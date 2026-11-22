@@ -1,16 +1,20 @@
-import { ContactShadows, OrbitControls } from '@react-three/drei';
+/**
+ * @file GameCanvas.tsx
+ * @brief Main 3D viewport canvas surface for AveroVerse.
+ * @details Configures WebGL renderer, ACES tonemapping, shadow maps, fog, garden scene,
+ * and PtzCameraController (Pan, Tilt, Zoom).
+ */
+
+import { ContactShadows } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
 import { ACESFilmicToneMapping, PCFShadowMap } from 'three';
 import { useUiStore } from '../state/ui';
 import { GardenScene } from './GardenScene';
+import { PtzCameraController } from './PtzCameraController';
 
 /**
- * Render surface.
- *
- * Full-viewport canvas, capped device pixel ratio (a 3D scene on a retina
- * laptop is bounded by fill rate, not by geometry) and ACES tonemapping so the
- * earthy palette does not clip to neon. No post-processing yet: bloom/SSAO are
- * a later, measurable decision, and they cost frames.
+ * @brief Main render surface for the 3D game world.
+ * @return React container wrapping R3F Canvas.
  */
 export function GameCanvas() {
   const quality = useUiStore((state) => state.quality);
@@ -33,17 +37,8 @@ export function GameCanvas() {
 
         <GardenScene quality={quality} />
 
-        <OrbitControls
-          makeDefault
-          target={[0, 0.7, 0]}
-          enablePan={false}
-          enableDamping
-          dampingFactor={0.075}
-          minDistance={7}
-          maxDistance={28}
-          minPolarAngle={0.4}
-          maxPolarAngle={Math.PI / 2.5}
-        />
+        {/* Pan, Tilt, Zoom interactive camera controller */}
+        <PtzCameraController />
 
         {quality === 'high' ? (
           <ContactShadows

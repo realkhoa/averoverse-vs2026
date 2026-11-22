@@ -1,0 +1,194 @@
+/**
+ * @file ptz.css
+ * @brief Styles for Pan, Tilt, Zoom (PTZ) on-screen camera controls.
+ */
+
+.ptz-widget {
+  position: fixed;
+  bottom: calc(var(--space-5) + 60px);
+  right: var(--space-4);
+  z-index: var(--z-hud);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.ptz-panel {
+  background: var(--c-surface);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-panel);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.ptz-presets {
+  display: flex;
+  gap: var(--space-1);
+  justify-content: center;
+}
+
+.ptz-preset-btn {
+  background: var(--c-bg-raise);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-muted);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ptz-preset-btn:hover {
+  background: var(--c-surface-strong);
+  color: var(--c-text);
+  border-color: var(--c-border-strong);
+}
+
+.ptz-preset-btn--active {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  border-color: var(--c-accent);
+  font-weight: 600;
+}
+
+.ptz-controls-grid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* D-Pad for Panning */
+.ptz-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  grid-template-rows: repeat(3, 26px);
+  gap: 2px;
+}
+
+.ptz-dpad-btn {
+  background: var(--c-bg-raise);
+  border: 1px solid var(--c-border);
+  color: var(--c-text);
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.ptz-dpad-btn:hover {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+
+.ptz-dpad-btn:active {
+  transform: scale(0.92);
+}
+
+.ptz-dpad-btn--up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.ptz-dpad-btn--left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.ptz-dpad-btn--center {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 13px;
+}
+
+.ptz-dpad-btn--right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.ptz-dpad-btn--down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+/* Vertical Zoom and Orbit sliders/buttons */
+.ptz-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ptz-action-row {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.ptz-btn {
+  background: var(--c-bg-raise);
+  border: 1px solid var(--c-border);
+  color: var(--c-text);
+  border-radius: var(--radius-sm);
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.ptz-btn:hover {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+
+.ptz-btn:active {
+  transform: scale(0.92);
+}
+
+.ptz-toggle-btn {
+  background: var(--c-surface);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-muted);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  box-shadow: var(--shadow-panel);
+  transition: all 0.15s ease;
+}
+
+.ptz-toggle-btn:hover {
+  color: var(--c-text);
+  border-color: var(--c-border-strong);
+}
+
+.ptz-hints {
+  font-size: 9px;
+  color: var(--c-text-faint);
+  text-align: center;
+  line-height: 1.2;
+}

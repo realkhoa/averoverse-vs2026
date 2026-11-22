@@ -1,8 +1,29 @@
+/**
+ * @file GardenScene.tsx
+ * @brief Integrated 3D scene combining agricultural farm fields and bistro dining patio.
+ * @details Blends procedural R3F models: crop beds, water well, barrels, harvest crates,
+ * dining tables, chairs, cooking equipment, decor monuments, and animated role characters.
+ */
+
 import { Grid } from '@react-three/drei';
 import type { RenderQuality } from '../state/ui';
 import { Cottage } from './Cottage';
+import { GameCharacter } from './models/CharacterModel';
+import { HarvestCrate, Scarecrow, WaterWell, WoodenBarrel } from './models/FarmModels';
+import {
+  DecorItem,
+  DrinkBar,
+  RestaurantChair,
+  RestaurantCounter,
+  RestaurantFridge,
+  RestaurantStove,
+  RestaurantTable,
+} from './models/RestaurantModels';
 import { Plots } from './Plots';
 
+/**
+ * @brief Properties for the GardenScene component.
+ */
 export interface GardenSceneProps {
   quality: RenderQuality;
 }
@@ -11,24 +32,22 @@ export interface GardenSceneProps {
 const GROUND_SIZE = 140;
 
 /**
- * The garden, in placeholder form.
- *
- * Geometry only: plots, a cottage and a market stall. There is no simulation
- * behind any of it yet — no crops, no timers, no interactions. That is the
- * point of this stage: the render budget and the camera are validated before
- * gameplay decides what has to be drawn every frame.
+ * @brief Renders the complete AveroVerse 3D world: farm garden and bistro restaurant.
+ * @param props Render quality setting.
+ * @return R3F scene tree.
  */
 export function GardenScene({ quality }: GardenSceneProps) {
   return (
     <>
       <Lighting quality={quality} />
 
+      {/* Terrestrial Ground Plane */}
       <mesh rotation-x={-Math.PI / 2} receiveShadow>
         <planeGeometry args={[GROUND_SIZE, GROUND_SIZE]} />
         <meshStandardMaterial color="#2c3724" roughness={0.97} metalness={0} />
       </mesh>
 
-      {/* The grid fades out before the ground edge, so there is no hard horizon. */}
+      {/* Grid overlay with edge fade-out */}
       <Grid
         position={[0, 0.02, 0]}
         args={[GROUND_SIZE, GROUND_SIZE]}
@@ -43,11 +62,62 @@ export function GardenScene({ quality }: GardenSceneProps) {
         infiniteGrid={false}
       />
 
+      {/* Central Agricultural Plots */}
       <Plots />
-      <Cottage position={[-6.2, 0, -4.2]} rotationY={0.62} />
-      <Cottage position={[5.9, 0, -4.2]} variant="stall" rotationY={-0.6} />
 
-      {/* Boundary posts: cheap geometry that still communicates "plot of land". */}
+      {/* Farmhouse Cottage */}
+      <Cottage position={[-6.2, 0, -4.2]} rotationY={0.62} />
+
+      {/* Farm Production & Logistics Area */}
+      <WaterWell position={[-6.0, 0, 1.2]} />
+      <Scarecrow position={[-4.8, 0, -1.8]} rotationY={0.4} />
+      <HarvestCrate content="carrots" position={[-4.5, 0, 3.2]} rotationY={0.2} />
+      <HarvestCrate content="pumpkins" position={[-3.6, 0, 3.6]} rotationY={-0.3} />
+      <WoodenBarrel position={[-5.6, 0, 3.0]} />
+      <WoodenBarrel position={[-5.8, 0, 2.3]} />
+      <GameCharacter jobRole="farmer" position={[-2.8, 0, 0.2]} rotationY={Math.PI / 3} />
+
+      {/* Bistro Stall & Kitchen Preparation Area */}
+      <Cottage position={[5.9, 0, -4.2]} variant="stall" rotationY={-0.6} />
+      <RestaurantStove variant="master" position={[5.9, 0, -2.6]} rotationY={Math.PI} />
+      <RestaurantCounter variant="warmer" position={[4.6, 0, -2.6]} rotationY={Math.PI} />
+      <RestaurantFridge variant="pro" position={[7.2, 0, -2.6]} rotationY={Math.PI} />
+      <DrinkBar variant="cafe" position={[8.4, 0, -3.2]} rotationY={-0.6} />
+      <GameCharacter jobRole="chef" position={[5.9, 0, -1.8]} rotationY={0} />
+
+      {/* Outdoor Bistro Dining Patio */}
+      <RestaurantTable variant="bistro" position={[5.6, 0, 1.8]} />
+      <RestaurantChair variant="velvet" position={[4.85, 0, 1.8]} rotationY={Math.PI / 2} />
+      <RestaurantChair variant="velvet" position={[6.35, 0, 1.8]} rotationY={-Math.PI / 2} />
+      <GameCharacter jobRole="customer" position={[4.85, 0, 1.8]} rotationY={Math.PI / 2} />
+
+      <RestaurantTable variant="festival_sakura" position={[8.4, 0, 1.8]} />
+      <RestaurantChair
+        variant="festival_lantern"
+        position={[7.65, 0, 1.8]}
+        rotationY={Math.PI / 2}
+      />
+      <RestaurantChair
+        variant="festival_lantern"
+        position={[9.15, 0, 1.8]}
+        rotationY={-Math.PI / 2}
+      />
+      <GameCharacter
+        jobRole="customer"
+        colorHex={0xd97706}
+        position={[9.15, 0, 1.8]}
+        rotationY={-Math.PI / 2}
+      />
+
+      <GameCharacter jobRole="waiter" position={[6.8, 0, 0.4]} rotationY={-Math.PI / 4} />
+
+      {/* Courtyard Decor & Landscape Ornaments */}
+      <DecorItem variant="lamp" position={[4.2, 0, 0.5]} />
+      <DecorItem variant="lamp" position={[7.2, 0, 3.2]} />
+      <DecorItem variant="fountain" position={[7.0, 0, 4.8]} />
+      <DecorItem variant="sakura_tree" position={[9.4, 0, -1.0]} />
+
+      {/* North and South boundary boundary fence posts */}
       {[-10.8, -6.75, -2.7, 2.7, 6.75, 10.8].map((x) => (
         <mesh key={`north-${x}`} position={[x, 0.55, -8.4]} castShadow>
           <boxGeometry args={[0.16, 1.1, 0.16]} />
@@ -64,6 +134,11 @@ export function GardenScene({ quality }: GardenSceneProps) {
   );
 }
 
+/**
+ * @brief Scene lighting setup including ambient, hemisphere, and shadow directional lights.
+ * @param quality Visual fidelity tier for shadow maps.
+ * @return R3F lighting elements.
+ */
 function Lighting({ quality }: { quality: RenderQuality }) {
   return (
     <>
@@ -80,7 +155,7 @@ function Lighting({ quality }: { quality: RenderQuality }) {
       >
         <orthographicCamera attach="shadow-camera" args={[-16, 16, 16, -16, 1, 50]} />
       </directionalLight>
-      {/* Cool rim light from the opposite side keeps silhouettes readable. */}
+      {/* Cool rim light from opposite side */}
       <directionalLight position={[-10, 7, -11]} intensity={0.55} color="#a9cfe4" />
     </>
   );

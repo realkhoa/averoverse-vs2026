@@ -4,6 +4,7 @@ import { useSessionStore } from '../state/session';
 import { useUiStore } from '../state/ui';
 import { ActionDock } from './ActionDock';
 import { DebugPanel } from './DebugPanel';
+import { PtzControls } from './PtzControls';
 
 const CONNECTION_LABEL: Record<string, string> = {
   idle: 'chưa kết nối',
@@ -85,6 +86,7 @@ export function Hud() {
 
       <div className="hud__spacer" />
 
+      <PtzControls />
       <ActionDock />
 
       {debugOpen ? <DebugPanel /> : null}
