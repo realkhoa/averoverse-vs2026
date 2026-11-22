@@ -1,0 +1,30 @@
+{
+  "name": "@averoverse/jobs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Background Worker: Queue consumers, Cron triggers and Workflows.",
+  "scripts": {
+    "dev": "wrangler dev --port 8788",
+    "build": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "pretypecheck": "wrangler types",
+    "types": "wrangler types",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@averoverse/config": "workspace:*",
+    "@averoverse/db": "workspace:*",
+    "@averoverse/game-core": "workspace:*",
+    "@averoverse/observability": "workspace:*",
+    "@averoverse/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "wrangler": "4.166.0"
+  }
+}

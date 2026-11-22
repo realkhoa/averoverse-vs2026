@@ -1,0 +1,16 @@
+{
+  "name": "@averoverse/observability",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Structured JSON logging shared by every Worker, so logs from api, jobs and Durable Objects share one shape.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

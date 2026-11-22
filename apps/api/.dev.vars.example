@@ -1,0 +1,16 @@
+# Local development overrides. Copy to `.dev.vars` (git-ignored) — never commit it.
+#
+# These override the `vars` block in wrangler.jsonc for `wrangler dev` only.
+ENVIRONMENT=local
+GAME_MODE=free-safe
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+
+# HMAC key for guest session cookies. Must be >= 32 characters.
+# Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+SESSION_SECRET=local-dev-only-session-secret-change-me-32
+
+# Turnstile (only required when GAME_MODE=full and the turnstile feature is on).
+TURNSTILE_SECRET=
+
+# Bearer token for /admin. When empty, /admin is closed.
+ADMIN_TOKEN=local-dev-admin-token

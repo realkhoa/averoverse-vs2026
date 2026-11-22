@@ -1,0 +1,23 @@
+{
+  "name": "@averoverse/config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runtime configuration, feature flags and the cost-guard limits every app agrees on.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@averoverse/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

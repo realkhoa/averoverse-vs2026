@@ -1,0 +1,51 @@
+/**
+ * Design tokens.
+ *
+ * One palette, one type scale, one spacing scale. Everything downstream reads
+ * these variables, so re-theming the garden is a single-file change instead of
+ * a search for hex codes.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Earthy night garden: warm cream text on deep moss, amber as the only accent. */
+  --c-bg: #0d1210;
+  --c-bg-raise: #141b16;
+  --c-surface: rgba(20, 27, 22, 0.82);
+  --c-surface-strong: rgba(16, 22, 18, 0.94);
+  --c-border: rgba(180, 205, 170, 0.14);
+  --c-border-strong: rgba(190, 214, 178, 0.28);
+
+  --c-text: #ece6d8;
+  --c-text-muted: #a3ad9b;
+  --c-text-faint: #74806e;
+
+  --c-accent: #e5a94b;
+  --c-accent-soft: rgba(229, 169, 75, 0.16);
+  --c-good: #7fb069;
+  --c-warn: #dda23b;
+  --c-bad: #cf6a5a;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+  --font-display: ui-serif, Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+
+  --shadow-panel: 0 18px 48px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --hud-blur: saturate(140%) blur(14px);
+
+  --z-scene: 0;
+  --z-hud: 10;
+  --z-panel: 20;
+  --z-boot: 40;
+}

@@ -1,0 +1,40 @@
+{
+  "name": "averoverse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AveroVerse — idle garden & restaurant web game on the Cloudflare Developer Platform",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter \"./apps/*\" dev",
+    "dev:web": "pnpm --filter @averoverse/web dev",
+    "dev:api": "pnpm --filter @averoverse/api dev",
+    "dev:jobs": "pnpm --filter @averoverse/jobs dev",
+    "build": "pnpm --filter @averoverse/web build && pnpm --filter @averoverse/api build && pnpm --filter @averoverse/jobs build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "test": "pnpm -r test",
+    "test:watch": "pnpm -r --parallel test:watch",
+    "types": "pnpm --filter @averoverse/api types && pnpm --filter @averoverse/jobs types",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "db:migrate:local": "pnpm --filter @averoverse/api db:migrate:local",
+    "db:migrate:remote": "pnpm --filter @averoverse/api db:migrate:remote",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:dry": "node scripts/deploy.mjs --dry-run",
+    "deploy:free": "node scripts/deploy.mjs --game-mode=free-safe",
+    "deploy:api": "pnpm --filter @averoverse/api deploy",
+    "deploy:jobs": "pnpm --filter @averoverse/jobs deploy",
+    "smoke:web": "node scripts/cdp-smoke.mjs http://localhost:5173 --out=.artifacts/web.png",
+    "cf:whoami": "wrangler whoami"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "typescript": "5.9.3",
+    "wrangler": "4.166.0"
+  }
+}

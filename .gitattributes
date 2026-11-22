@@ -1,0 +1,10 @@
+# Normalise line endings: the repo is edited on Windows and built on Linux CI.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.glb binary
+*.gltf binary
+*.mp3 binary
+*.woff2 binary

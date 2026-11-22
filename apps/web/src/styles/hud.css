@@ -1,0 +1,429 @@
+/**
+ * HUD styling.
+ *
+ * Panels float over the canvas with a single translucent surface and a hairline
+ * border — no stacked cards, no gradients pretending to be depth. Numerals are
+ * monospaced so resource values do not shimmer when they change.
+ */
+.hud {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hud);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  pointer-events: none;
+}
+
+.hud > * {
+  pointer-events: auto;
+}
+
+.hud__topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface);
+  backdrop-filter: var(--hud-blur);
+  box-shadow: var(--shadow-panel);
+}
+
+.hud__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.hud__brand-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: 18px;
+}
+
+.hud__brand-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.hud__brand-sub {
+  color: var(--c-text-faint);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hud__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+}
+
+.hud__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-text-faint);
+}
+
+.hud__dot--open {
+  background: var(--c-good);
+  box-shadow: 0 0 0 3px rgba(127, 176, 105, 0.16);
+}
+
+.hud__dot--connecting,
+.hud__dot--reconnecting {
+  background: var(--c-warn);
+}
+
+.hud__dot--closed {
+  background: var(--c-bad);
+}
+
+.hud__status-label {
+  color: var(--c-text-muted);
+  font-size: 12px;
+}
+
+.hud__resources {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.hud__chip {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 5px 10px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.hud__chip-key {
+  color: var(--c-text-faint);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.hud__chip-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud__account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--c-border);
+}
+
+.hud__handle {
+  max-width: 18ch;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud__icon-button {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text-muted);
+}
+
+.hud__icon-button:hover,
+.hud__icon-button[aria-pressed="true"] {
+  border-color: var(--c-border-strong);
+  color: var(--c-text);
+}
+
+.hud__spacer {
+  flex: 1;
+}
+
+.hud__dock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface);
+  backdrop-filter: var(--hud-blur);
+  box-shadow: var(--shadow-panel);
+}
+
+.hud__dock-list {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.hud__action {
+  padding: 8px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--c-text-muted);
+  font-size: 13px;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.hud__action:disabled {
+  opacity: 0.55;
+}
+
+.hud__dock-note {
+  color: var(--c-text-faint);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.hud__panel {
+  position: absolute;
+  top: 84px;
+  right: var(--space-4);
+  z-index: var(--z-panel);
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-strong);
+  backdrop-filter: var(--hud-blur);
+  box-shadow: var(--shadow-panel);
+}
+
+.hud__panel-title {
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-2);
+  color: var(--c-text-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.hud__panel-title:first-child {
+  margin-top: 0;
+}
+
+.hud__kv {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--space-3);
+  font-size: 12px;
+}
+
+.hud__kv dt {
+  color: var(--c-text-faint);
+}
+
+.hud__kv dd {
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.hud__flags {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.hud__flags li {
+  display: grid;
+  grid-template-columns: 12px 1fr auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px 0;
+}
+
+.hud__flag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-text-faint);
+}
+
+.hud__flags li.is-on .hud__flag-dot {
+  background: var(--c-good);
+}
+
+.hud__flags li.is-off .hud__flag-name {
+  color: var(--c-text-faint);
+}
+
+.hud__flag-state {
+  color: var(--c-text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.hud__panel-error {
+  padding: var(--space-2);
+  border: 1px solid rgba(207, 106, 90, 0.35);
+  border-radius: var(--radius-sm);
+  color: var(--c-bad);
+  font-size: 12px;
+}
+
+.hud__segmented {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+}
+
+.hud__segmented-legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hud__segmented button {
+  flex: 1;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text-muted);
+  font-size: 12px;
+}
+
+.hud__segmented button.is-active {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+/* Boot gate ---------------------------------------------------------------- */
+
+.boot {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-boot);
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 40%, rgba(20, 30, 22, 0.55), rgba(8, 12, 9, 0.92));
+  backdrop-filter: blur(3px);
+}
+
+.boot__card {
+  width: min(380px, calc(100vw - 40px));
+  padding: var(--space-5);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-strong);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+}
+
+.boot__eyebrow {
+  color: var(--c-accent);
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.boot__title {
+  margin-top: var(--space-2);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.boot__text {
+  margin-top: var(--space-2);
+  color: var(--c-text-muted);
+  font-size: 12px;
+}
+
+.boot__bar {
+  height: 2px;
+  margin-top: var(--space-5);
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.boot__bar span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--c-accent);
+  animation: boot-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes boot-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.boot__retry {
+  margin-top: var(--space-4);
+  padding: 8px 18px;
+  border: 1px solid var(--c-accent);
+  border-radius: var(--radius-md);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .hud {
+    padding: var(--space-2);
+  }
+
+  .hud__topbar {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .hud__resources {
+    margin-left: 0;
+    order: 3;
+    width: 100%;
+  }
+
+  .hud__dock-note {
+    display: none;
+  }
+
+  .hud__panel {
+    top: auto;
+    right: var(--space-2);
+    bottom: 108px;
+    max-height: 52vh;
+  }
+}
