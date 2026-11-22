@@ -53,12 +53,14 @@ export function fetchConfig(): Promise<PublicConfig> {
   return request<PublicConfig>('/api/config');
 }
 
-/** Returns null for a missing/expired session instead of throwing. */
+/** Returns null for a missing, expired or invalid session instead of throwing. */
 export async function fetchMe(): Promise<Session | null> {
   try {
     return await request<Session>('/api/me');
   } catch (error) {
-    if (error instanceof ApiClientError && error.status === 401) return null;
+    if (error instanceof ApiClientError && (error.status === 401 || error.status === 404)) {
+      return null;
+    }
     throw error;
   }
 }

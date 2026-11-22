@@ -96,7 +96,8 @@ export const sessionRoutes = new Hono<AppBindings>()
     const claims = await requireSession(c);
     const row = await findPlayerById(c.env.DB, claims.playerId);
     if (!row) {
-      throw new HttpError('not_found', 'player no longer exists');
+      deleteCookie(c, SESSION_COOKIE, { path: '/' });
+      throw new HttpError('unauthorized', 'player no longer exists');
     }
     await touchPlayer(c.env.DB, row.id, Date.now());
 
