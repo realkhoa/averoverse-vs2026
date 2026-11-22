@@ -66,6 +66,15 @@ pnpm exec wrangler secret put ADMIN_TOKEN      # nếu chưa dùng Cloudflare Ac
 
 Sinh secret: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
+> **Windows/PowerShell:** đừng pipe secret qua `|` — PowerShell mã hoá lại stdin và secret sẽ hỏng (triệu chứng: `/api/admin/status` trả 401 dù token đúng). Ghi ra file **không có newline** rồi redirect:
+>
+> ```powershell
+> [System.IO.File]::WriteAllText("$PWD\.artifacts\token.txt", $token)
+> cmd /c "cd /d apps\api && pnpm exec wrangler secret put ADMIN_TOKEN < ..\..\.artifacts\token.txt"
+> ```
+>
+> Secret đã set bằng `wrangler secret put` có hiệu lực ngay, không cần deploy lại.
+
 > Không có `SESSION_SECRET` ở môi trường `production` ⇒ API trả 500 ngay khi tạo phiên (cố ý fail closed), không âm thầm dùng secret dev.
 
 ## 4. Migrate D1
@@ -83,13 +92,17 @@ pnpm exec wrangler d1 execute averoverse-db --remote --command "SELECT name FROM
 node scripts/deploy.mjs --dry-run
 
 # Deploy đầy đủ: verify → migrate D1 → build web → deploy api → deploy jobs
-pnpm deploy
+pnpm deploy:cf
 
 # Các biến thể
 pnpm deploy:free                       # --game-mode=free-safe
 node scripts/deploy.mjs --skip-verify  # CI đã chạy verify rồi
 node scripts/deploy.mjs --skip-migrations
 ```
+
+> Dùng `pnpm deploy:cf`, **không** phải `pnpm deploy`: `deploy` là command built-in của pnpm
+> (deploy workspace package) nên sẽ báo `ERR_PNPM_NOTHING_TO_DEPLOY`. Script `deploy` vẫn có
+> trong `package.json` nhưng phải gọi bằng `pnpm run deploy`.
 
 Một script (`scripts/deploy.mjs`) là **con đường duy nhất** để deploy — dùng cho Gitea Actions, GitHub Actions hay máy cá nhân, nên ba nơi không thể lệch nhau. Xem [gitea.md](gitea.md) để cấu hình CI/CD trên Gitea.
 
@@ -130,6 +143,27 @@ Repo chính chạy trên Gitea: `https://git.khoav4.com/Avero/averoverse`.
   - `CLOUDFLARE_ACCOUNT_ID`
 
 Cần một `act_runner` đang online với label `ubuntu-latest`. Hướng dẫn đầy đủ (cài runner, secret, troubleshooting, deploy tay) ở [gitea.md](gitea.md).
+
+## 8. Deployment hiện tại
+
+| Thành phần              | Giá trị                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------- |
+| API + web (cùng origin) | `https://averoverse-api.nbk2124-z.workers.dev`                                  |
+| Worker jobs             | `averoverse-jobs` (`workers_dev` tắt — chỉ cron, queue, workflow)               |
+| D1                      | `averoverse-db` — `2f398a07-a6f4-402b-90dc-d1e24fa3ccb5`                        |
+| KV                      | `CONFIG_KV` — `415ec13fb7164a2face7fd22eee09f14`                                |
+| R2                      | `averoverse-assets`                                                             |
+| Queues                  | `averoverse-economy`, `averoverse-telemetry` + 2 DLQ                            |
+| Vectorize               | `averoverse-lore` (768 chiều, cosine)                                           |
+| Workflow                | `season-rollover` → `averoverse-jobs`                                           |
+| Secret đã set           | `SESSION_SECRET`, `ADMIN_TOKEN` (chưa set `TURNSTILE_SECRET` nên turnstile tắt) |
+
+Kiểm tra nhanh:
+
+```bash
+curl -s https://averoverse-api.nbk2124-z.workers.dev/api/health
+curl -s https://averoverse-api.nbk2124-z.workers.dev/api/config
+```
 
 ## Rollback
 

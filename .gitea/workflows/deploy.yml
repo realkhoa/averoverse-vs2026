@@ -46,7 +46,7 @@ jobs:
       # so the Gitea pipeline and a laptop deploy cannot drift apart. Invoked
       # through pnpm so the script can resolve pnpm without a Windows shell shim.
       - name: Deploy to Cloudflare
-        run: pnpm deploy
+        run: pnpm deploy:cf
 
       - name: Rollback hint on failure
         if: failure()

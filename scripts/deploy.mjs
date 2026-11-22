@@ -14,9 +14,11 @@
  *   node scripts/deploy.mjs --skip-verify
  *   node scripts/deploy.mjs --dry-run               # preflight only, no network
  *
+ * Auth (either works, wrangler decides):
+ *   pnpm exec wrangler login                      # OAuth, local development
+ *   CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID  # CI / headless
+ *
  * Environment:
- *   CLOUDFLARE_API_TOKEN   required unless --dry-run
- *   CLOUDFLARE_ACCOUNT_ID  required unless --dry-run
  *   GAME_MODE              full | free-safe (flag wins)
  *   SKIP_MIGRATIONS        "true" to skip D1 migrations
  */
@@ -37,7 +39,6 @@ const PLACEHOLDERS = [
 ];
 
 const CONFIG_FILES = ['apps/api/wrangler.jsonc', 'apps/jobs/wrangler.jsonc'];
-const REQUIRED_ENV = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'];
 
 function log(message) {
   console.log(`\n[deploy] ${message}`);
@@ -84,8 +85,10 @@ Options
   -h, --help                    This text
 
 Required environment (not needed with --dry-run)
-  CLOUDFLARE_API_TOKEN          API token with Workers Scripts:Edit + D1:Edit
-  CLOUDFLARE_ACCOUNT_ID         Account id from the Cloudflare dashboard
+  CLOUDFLARE_API_TOKEN          optional: API token with Workers Scripts:Edit + D1:Edit
+  CLOUDFLARE_ACCOUNT_ID         optional: account id (required together with the token)
+
+  Không có token vẫn deploy được nếu đã chạy: pnpm exec wrangler login
 `);
 }
 
@@ -161,10 +164,36 @@ function configProblems() {
   return problems;
 }
 
-function environmentProblems() {
-  return REQUIRED_ENV.filter((name) => !process.env[name]?.trim()).map(
-    (name) => `thiếu biến môi trường ${name}`,
-  );
+/**
+ * Auth preflight.
+ *
+ * Wrangler supports two authentication paths — an OAuth login on a developer
+ * machine and an API token in CI — so the script asks wrangler instead of
+ * demanding one specific environment variable. A deploy that fails at the first
+ * `wrangler deploy` after three minutes of tests is a worse failure mode.
+ */
+function authProblems() {
+  const args = ['whoami'];
+  const result = existsSync(WRANGLER_BIN)
+    ? spawnSync(process.execPath, [WRANGLER_BIN, ...args], { cwd: ROOT, encoding: 'utf8' })
+    : spawnSync(PNPM, ['exec', 'wrangler', ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        shell: IS_WINDOWS,
+      });
+
+  if (result.status === 0) return [];
+
+  const detail = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(-2)
+    .join(' ');
+
+  return [
+    `chưa đăng nhập Cloudflare — chạy \`pnpm exec wrangler login\` hoặc đặt CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID${detail ? ` (${detail})` : ''}`,
+  ];
 }
 
 function reportProblems(problems) {
@@ -183,7 +212,7 @@ function main() {
   // Preflight: a wrong resource id must fail here, not halfway through a deploy
   // with the API already updated and the jobs Worker still on the old version.
   const problems = configProblems();
-  if (!options.dryRun) problems.push(...environmentProblems());
+  if (!options.dryRun) problems.push(...authProblems());
 
   if (problems.length > 0) {
     console.error(`\n[deploy] cấu hình chưa sẵn sàng (${problems.length} vấn đề):`);

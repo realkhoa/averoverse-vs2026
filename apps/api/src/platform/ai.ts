@@ -10,9 +10,11 @@ import { notBound, type PlatformResult, upstreamError } from './result';
  *
  * Typed as a narrow structural call rather than importing generated model
  * interfaces: the model catalogue changes monthly, and a scaffold must not stop
- * compiling because a model id was retired. The id lives in one constant.
+ * compiling because a model id was retired. The id lives in one constant —
+ * `@cf/meta/llama-3.1-8b-instruct` was deprecated mid-2026 and started returning
+ * error 5028, so verify with `pnpm exec wrangler ai models list` before bumping.
  */
-export const DEFAULT_TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct' as const;
+export const DEFAULT_TEXT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast' as const;
 
 export interface AiTextInput {
   prompt: string;

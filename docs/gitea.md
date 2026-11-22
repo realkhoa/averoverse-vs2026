@@ -81,9 +81,11 @@ mkdir -p .github && cp -r .gitea/workflows .github/workflows
 
 ```bash
 pnpm deploy:dry         # preflight: kiểm tra id tài nguyên, không deploy
-pnpm deploy             # full: verify → migrate → build → deploy
+pnpm deploy:cf          # full: verify → migrate → build → deploy
 pnpm deploy:free        # gameMode=free-safe
 ```
+
+> `pnpm deploy` (không có `:cf`) là command built-in của pnpm nên sẽ báo `ERR_PNPM_NOTHING_TO_DEPLOY` — dùng `deploy:cf` hoặc `pnpm run deploy`.
 
 Trên máy cá nhân, thay vì đặt `CLOUDFLARE_API_TOKEN` có thể dùng `pnpm exec wrangler login` (mở browser, token được lưu cục bộ).
 

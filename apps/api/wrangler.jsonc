@@ -36,14 +36,14 @@
     {
       "binding": "DB",
       "database_name": "averoverse-db",
-      "database_id": "00000000-0000-4000-8000-000000000000",
+      "database_id": "2f398a07-a6f4-402b-90dc-d1e24fa3ccb5",
       "migrations_dir": "../../packages/db/migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CONFIG_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "415ec13fb7164a2face7fd22eee09f14"
     }
   ],
   "r2_buckets": [

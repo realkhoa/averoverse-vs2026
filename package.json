@@ -25,6 +25,7 @@
     "db:migrate:local": "pnpm --filter @averoverse/api db:migrate:local",
     "db:migrate:remote": "pnpm --filter @averoverse/api db:migrate:remote",
     "deploy": "node scripts/deploy.mjs",
+    "deploy:cf": "node scripts/deploy.mjs",
     "deploy:dry": "node scripts/deploy.mjs --dry-run",
     "deploy:free": "node scripts/deploy.mjs --game-mode=free-safe",
     "deploy:api": "pnpm --filter @averoverse/api deploy",

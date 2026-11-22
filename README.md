@@ -4,6 +4,8 @@ Web game **idle / trồng vườn + nhà hàng** (semi-automation, AFK, clicker)
 
 Repo: [git.khoav4.com/Avero/averoverse](https://git.khoav4.com/Avero/averoverse) · CI/CD: Gitea Actions ([docs/gitea.md](docs/gitea.md))
 
+Đang chạy (production): **https://averoverse-api.nbk2124-z.workers.dev**
+
 > Trạng thái: **scaffold khung**. Hạ tầng, protocol, Durable Object, D1, queue, workflow, cron, 3D scene và HUD đã chạy thật; **luật chơi chưa có** — đó là giai đoạn tiếp theo.
 
 ![AveroVerse scaffold](docs/screenshot.png)
@@ -64,7 +66,7 @@ curl -s -X POST -H 'content-type: application/json' -d '{}' localhost:8787/api/s
 | `pnpm types`                        | sinh lại `worker-configuration.d.ts` từ `wrangler.jsonc`                               |
 | `pnpm db:migrate:local` / `:remote` | apply D1 migrations                                                                    |
 | `pnpm deploy:dry`                   | preflight: kiểm tra id tài nguyên + toolchain, không deploy                            |
-| `pnpm deploy`                       | verify → migrate D1 → build → deploy api + jobs (script dùng chung với Gitea Actions)  |
+| `pnpm deploy:cf`                    | verify → migrate D1 → build → deploy api + jobs (script dùng chung với Gitea Actions)  |
 | `pnpm deploy:free`                  | như trên nhưng `--game-mode=free-safe`                                                 |
 | `pnpm smoke:web`                    | chụp ảnh + bắt lỗi console/network bằng Chrome headless (cần dev server)               |
 | `pnpm verify`                       | typecheck + lint + test + build (dùng trước khi push)                                  |
