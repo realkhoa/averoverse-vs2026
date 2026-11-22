@@ -3,9 +3,11 @@
  * @brief Integrated 3D scene combining agricultural farm fields and bistro dining patio.
  * @details Blends procedural R3F models: crop beds, water well, barrels, harvest crates,
  * dining tables, chairs, cooking equipment, decor monuments, and animated role characters.
+ * Supports direct raycasting interactions on props and NPC characters.
  */
 
 import { Grid } from '@react-three/drei';
+import { useGameplayStore } from '../state/gameplay';
 import type { RenderQuality } from '../state/ui';
 import { Cottage } from './Cottage';
 import { GameCharacter } from './models/CharacterModel';
@@ -37,6 +39,20 @@ const GROUND_SIZE = 140;
  * @return R3F scene tree.
  */
 export function GardenScene({ quality }: GardenSceneProps) {
+  const interactWell = useGameplayStore((state) => state.interactWell);
+  const interactBarrel = useGameplayStore((state) => state.interactBarrel);
+  const interactCrate = useGameplayStore((state) => state.interactCrate);
+  const interactScarecrow = useGameplayStore((state) => state.interactScarecrow);
+  const interactCharacter = useGameplayStore((state) => state.interactCharacter);
+  const cookDish = useGameplayStore((state) => state.cookDish);
+
+  const setPointer = () => {
+    document.body.style.cursor = 'pointer';
+  };
+  const resetPointer = () => {
+    document.body.style.cursor = 'auto';
+  };
+
   return (
     <>
       <Lighting quality={quality} />
@@ -62,34 +78,139 @@ export function GardenScene({ quality }: GardenSceneProps) {
         infiniteGrid={false}
       />
 
-      {/* Central Agricultural Plots */}
+      {/* Central Interactive Agricultural Plots */}
       <Plots />
 
       {/* Farmhouse Cottage */}
       <Cottage position={[-6.2, 0, -4.2]} rotationY={0.62} />
 
       {/* Farm Production & Logistics Area */}
-      <WaterWell position={[-6.0, 0, 1.2]} />
-      <Scarecrow position={[-4.8, 0, -1.8]} rotationY={0.4} />
-      <HarvestCrate content="carrots" position={[-4.5, 0, 3.2]} rotationY={0.2} />
-      <HarvestCrate content="pumpkins" position={[-3.6, 0, 3.6]} rotationY={-0.3} />
-      <WoodenBarrel position={[-5.6, 0, 3.0]} />
-      <WoodenBarrel position={[-5.8, 0, 2.3]} />
-      <GameCharacter jobRole="farmer" position={[-2.8, 0, 0.2]} rotationY={Math.PI / 3} />
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactWell();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <WaterWell position={[-6.0, 0, 1.2]} />
+      </group>
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactScarecrow();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <Scarecrow position={[-4.8, 0, -1.8]} rotationY={0.4} />
+      </group>
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCrate();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <HarvestCrate content="carrots" position={[-4.5, 0, 3.2]} rotationY={0.2} />
+        <HarvestCrate content="pumpkins" position={[-3.6, 0, 3.6]} rotationY={-0.3} />
+      </group>
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactBarrel();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <WoodenBarrel position={[-5.6, 0, 3.0]} />
+        <WoodenBarrel position={[-5.8, 0, 2.3]} />
+      </group>
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCharacter('farmer');
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <GameCharacter jobRole="farmer" position={[-2.8, 0, 0.2]} rotationY={Math.PI / 3} />
+      </group>
 
       {/* Bistro Stall & Kitchen Preparation Area */}
       <Cottage position={[5.9, 0, -4.2]} variant="stall" rotationY={-0.6} />
-      <RestaurantStove variant="master" position={[5.9, 0, -2.6]} rotationY={Math.PI} />
+
+      {/* Clickable Cooking Stove */}
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          cookDish();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <RestaurantStove variant="master" position={[5.9, 0, -2.6]} rotationY={Math.PI} />
+      </group>
+
       <RestaurantCounter variant="warmer" position={[4.6, 0, -2.6]} rotationY={Math.PI} />
       <RestaurantFridge variant="pro" position={[7.2, 0, -2.6]} rotationY={Math.PI} />
       <DrinkBar variant="cafe" position={[8.4, 0, -3.2]} rotationY={-0.6} />
-      <GameCharacter jobRole="chef" position={[5.9, 0, -1.8]} rotationY={0} />
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCharacter('chef');
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <GameCharacter jobRole="chef" position={[5.9, 0, -1.8]} rotationY={0} />
+      </group>
 
       {/* Outdoor Bistro Dining Patio */}
       <RestaurantTable variant="bistro" position={[5.6, 0, 1.8]} />
       <RestaurantChair variant="velvet" position={[4.85, 0, 1.8]} rotationY={Math.PI / 2} />
       <RestaurantChair variant="velvet" position={[6.35, 0, 1.8]} rotationY={-Math.PI / 2} />
-      <GameCharacter jobRole="customer" position={[4.85, 0, 1.8]} rotationY={Math.PI / 2} />
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCharacter('customer');
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <GameCharacter jobRole="customer" position={[4.85, 0, 1.8]} rotationY={Math.PI / 2} />
+      </group>
 
       <RestaurantTable variant="festival_sakura" position={[8.4, 0, 1.8]} />
       <RestaurantChair
@@ -102,14 +223,39 @@ export function GardenScene({ quality }: GardenSceneProps) {
         position={[9.15, 0, 1.8]}
         rotationY={-Math.PI / 2}
       />
-      <GameCharacter
-        jobRole="customer"
-        colorHex={0xd97706}
-        position={[9.15, 0, 1.8]}
-        rotationY={-Math.PI / 2}
-      />
 
-      <GameCharacter jobRole="waiter" position={[6.8, 0, 0.4]} rotationY={-Math.PI / 4} />
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCharacter('customer');
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <GameCharacter
+          jobRole="customer"
+          colorHex={0xd97706}
+          position={[9.15, 0, 1.8]}
+          rotationY={-Math.PI / 2}
+        />
+      </group>
+
+      <group
+        onClick={(e) => {
+          e.stopPropagation();
+          interactCharacter('waiter');
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setPointer();
+        }}
+        onPointerOut={resetPointer}
+      >
+        <GameCharacter jobRole="waiter" position={[6.8, 0, 0.4]} rotationY={-Math.PI / 4} />
+      </group>
 
       {/* Courtyard Decor & Landscape Ornaments */}
       <DecorItem variant="lamp" position={[4.2, 0, 0.5]} />
