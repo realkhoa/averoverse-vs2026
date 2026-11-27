@@ -365,3 +365,41 @@ export interface StockInspectResponse {
   /** Combined FireAnt & VOZ feed items. */
   feeds: StockFeedItem[];
 }
+
+/**
+ * @brief Shared server world clock state for AveroVerse Garden.
+ */
+export interface GardenWorldInfo {
+  /** Current shared server cycle (1-based). */
+  cycle: number;
+  /** Current shared server season. */
+  season: 'rainy' | 'dry';
+  /** Milliseconds remaining until the next 12-minute cycle. */
+  remainingMs: number;
+}
+
+/**
+ * @brief Summary of another player's garden shown in the Neighbors directory.
+ */
+export interface GardenNeighborSummary {
+  ownerId: string;
+  username: string;
+  displayName: string;
+  balanceVnd: number;
+  unlockedPlots: number;
+  plantedCount: number;
+  updatedAt: string;
+}
+
+/**
+ * @brief Represents a global server activity log entry stored in Cloudflare D1.
+ */
+export interface ServerLogItem {
+  id: number;
+  actor: string;
+  category: string;
+  action: string;
+  detail: string;
+  colo: string;
+  createdAt: string;
+}

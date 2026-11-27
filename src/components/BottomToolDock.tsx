@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { AlertCircle, AlertTriangle, Info, Terminal, FileText } from 'lucide-react';
-import type { DiagnosticItem } from '../../shared/types';
+import { AlertCircle, AlertTriangle, Info, Terminal, FileText, RefreshCw } from 'lucide-react';
+import type { DiagnosticItem, ServerLogItem } from '../../shared/types';
 
 /**
  * @file src/components/BottomToolDock.tsx
- * @brief Visual Studio 2026 bottom tool dock hosting Error List, Output, and Package Manager Console.
+ * @brief Visual Studio 2026 bottom tool dock hosting Error List, Output (Global Server Logs & Build), and Package Manager Console.
  */
 
 export type BottomTab = 'errors' | 'output' | 'console';
@@ -16,8 +16,12 @@ export interface BottomToolDockProps {
   onChangeTab: (tab: BottomTab) => void;
   /** Diagnostic entries shown in Error List. */
   diagnostics: DiagnosticItem[];
-  /** Log lines shown in the Output window. */
+  /** Local Build/IDE log lines shown in the Output window. */
   outputLines: string[];
+  /** Global server-wide activity logs fetched from Cloudflare D1. */
+  serverLogs?: ServerLogItem[];
+  /** Callback to manually refresh global server logs. */
+  onRefreshServerLogs?: () => void;
   /** Buffer lines shown in Package Manager Console. */
   consoleLines: string[];
   /** Callback to execute a Package Manager Console command. */
@@ -34,11 +38,14 @@ export function BottomToolDock({
   onChangeTab,
   diagnostics,
   outputLines,
+  serverLogs = [],
+  onRefreshServerLogs,
   consoleLines,
   onRunConsoleCommand,
 }: BottomToolDockProps) {
   const [commandInput, setCommandInput] = useState('');
   const [isRunningCmd, setIsRunningCmd] = useState(false);
+  const [outputSource, setOutputSource] = useState<'server' | 'build'>('server');
 
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
@@ -98,6 +105,31 @@ export function BottomToolDock({
           </button>
         </div>
 
+        {activeTab === 'output' && (
+          <div className="flex items-center gap-1.5 text-[10px]">
+            <span className="opacity-65 hidden sm:inline">Show output from:</span>
+            <select
+              aria-label="Show output from"
+              value={outputSource}
+              onChange={(e) => setOutputSource(e.target.value as 'server' | 'build')}
+              className="select select-xs h-5 min-h-0 rounded-sm border-base-300 bg-base-100 text-[10px] pr-5"
+            >
+              <option value="server">Server Activity (All Users)</option>
+              <option value="build">Build &amp; Local IDE</option>
+            </select>
+            {outputSource === 'server' && onRefreshServerLogs && (
+              <button
+                type="button"
+                onClick={onRefreshServerLogs}
+                className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
+                title="Refresh global server logs"
+              >
+                <RefreshCw className="h-3 w-3 opacity-75" />
+              </button>
+            )}
+          </div>
+        )}
+
         {activeTab === 'errors' && (
           <div className="hidden sm:flex items-center gap-2 text-[10px]">
             <span className="flex items-center gap-1 text-error">
@@ -155,9 +187,48 @@ export function BottomToolDock({
         )}
 
         {activeTab === 'output' && (
-          <pre className="p-2.5 font-mono text-[11px] leading-5 text-base-content/90 whitespace-pre-wrap select-text">
-            {outputLines.join('\n')}
-          </pre>
+          outputSource === 'server' ? (
+            <div className="p-2 font-mono text-[11px] leading-5 select-text space-y-0.5">
+              {serverLogs.length === 0 ? (
+                <div className="opacity-60">Waiting for global server activity logs...</div>
+              ) : (
+                serverLogs.map((log) => (
+                  <div key={log.id} className="flex flex-wrap items-baseline gap-1.5 hover:bg-base-200/50 px-1 rounded-sm">
+                    <span className="opacity-45 shrink-0">
+                      [
+                      {new Date(log.createdAt).toLocaleTimeString('en-US', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: false,
+                      })}
+                      ]
+                    </span>
+                    <span className="opacity-55 shrink-0">[{log.colo}]</span>
+                    <span className="text-primary font-semibold shrink-0">{log.actor}</span>
+                    <span
+                      className={`shrink-0 uppercase text-[10px] font-semibold ${
+                        log.category === 'auth'
+                          ? 'text-warning'
+                          : log.category === 'chat'
+                            ? 'text-info'
+                            : log.category === 'garden'
+                              ? 'text-success'
+                              : 'text-accent'
+                      }`}
+                    >
+                      [{log.category}:{log.action}]
+                    </span>
+                    <span className="text-base-content/90 break-words">{log.detail}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <pre className="p-2.5 font-mono text-[11px] leading-5 text-base-content/90 whitespace-pre-wrap select-text">
+              {outputLines.join('\n')}
+            </pre>
+          )
         )}
 
         {activeTab === 'console' && (

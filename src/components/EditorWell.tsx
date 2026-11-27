@@ -15,9 +15,12 @@ import type { AuthUser, SolutionNode } from '../../shared/types';
 import { Chat } from '../pages/Chat';
 import { Garden } from '../pages/Garden';
 import { Restaurant } from '../pages/Restaurant';
+import { Market } from '../pages/Market';
+import { Wiki } from '../pages/Wiki';
 import { StockWorkspace } from '../stock/StockWorkspace';
 import { QuickAccess } from '../stock/QuickAccess';
 import type { IdeNotification } from './NotificationCenter';
+import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/components/EditorWell.tsx
@@ -190,13 +193,17 @@ export function EditorWell({
   const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set([4]));
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set());
   const [zoom, setZoom] = useState('100%');
-  const [viewMode, setViewMode] = useState<'code' | 'design'>('design');
+  const [viewMode, setViewMode] = useState<'code' | 'design'>(() =>
+    getQueryParam('mode') === 'code' ? 'code' : 'design',
+  );
 
   useEffect(() => {
     if (
       activeTabId === 'file-page-chat' ||
       activeTabId === 'file-page-garden' ||
       activeTabId === 'file-page-restaurant' ||
+      activeTabId === 'file-page-market' ||
+      activeTabId === 'file-page-wiki' ||
       activeTabId === 'file-stock-workspace' ||
       activeTabId === 'file-stock-board' ||
       activeTabId === 'file-stock-chart' ||
@@ -204,7 +211,8 @@ export function EditorWell({
       activeTabId === 'file-stock-treemap' ||
       activeTabId === 'file-stock-quickaccess'
     ) {
-      setViewMode('design');
+      const urlMode = getQueryParam('mode');
+      setViewMode(urlMode === 'code' ? 'code' : 'design');
     } else {
       setViewMode('code');
     }
@@ -217,6 +225,8 @@ export function EditorWell({
     activeTab?.id === 'file-page-chat' ||
     activeTab?.id === 'file-page-garden' ||
     activeTab?.id === 'file-page-restaurant' ||
+    activeTab?.id === 'file-page-market' ||
+    activeTab?.id === 'file-page-wiki' ||
     activeTab?.id === 'file-stock-workspace' ||
     activeTab?.id === 'file-stock-board' ||
     activeTab?.id === 'file-stock-chart' ||
@@ -345,7 +355,10 @@ export function EditorWell({
               <div className="join">
                 <button
                   type="button"
-                  onClick={() => setViewMode('code')}
+                  onClick={() => {
+                    setViewMode('code');
+                    setQueryParams({ mode: 'code' });
+                  }}
                   className={`btn btn-xs h-5 min-h-0 join-item gap-1 px-2 text-[10px] ${
                     viewMode === 'code' ? 'btn-primary' : 'btn-ghost'
                   }`}
@@ -355,7 +368,10 @@ export function EditorWell({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewMode('design')}
+                  onClick={() => {
+                    setViewMode('design');
+                    setQueryParams({ mode: 'design' });
+                  }}
                   className={`btn btn-xs h-5 min-h-0 join-item gap-1 px-2 text-[10px] ${
                     viewMode === 'design' ? 'btn-primary' : 'btn-ghost'
                   }`}
@@ -379,6 +395,8 @@ export function EditorWell({
               )}
               {activeTab.id === 'file-page-garden' && <Garden />}
               {activeTab.id === 'file-page-restaurant' && <Restaurant />}
+              {activeTab.id === 'file-page-market' && <Market />}
+              {activeTab.id === 'file-page-wiki' && <Wiki />}
               {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board') && (
                 <StockWorkspace initialView="overview" />
               )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2 } from 'lucide-react';
 import type { StockInspectResponse, StockQuote } from '../../shared/types';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
@@ -6,6 +6,7 @@ import { PriceBoard, getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
 import { SectorTreemap } from './SectorTreemap';
+import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/stock/StockWorkspace.tsx
@@ -25,11 +26,23 @@ const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
  * @return StockWorkspace JSX element.
  */
 export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps) {
-  const [subView, setSubView] = useState<'overview' | 'treemap' | 'chart' | 'feed'>(initialView);
+  const [subView, setSubView] = useState<'overview' | 'treemap' | 'chart' | 'feed'>(() => {
+    if (initialView !== 'overview') return initialView;
+    const val = getQueryParam('sview');
+    return val === 'overview' || val === 'treemap' || val === 'chart' || val === 'feed'
+      ? val
+      : initialView;
+  });
   const [quotes, setQuotes] = useState<StockQuote[]>([]);
-  const [selectedSymbol, setSelectedSymbol] = useState('FPT');
+  const [selectedSymbol, setSelectedSymbol] = useState(
+    () => (getQueryParam('symbol') || 'FPT').toUpperCase(),
+  );
   const [searchInput, setSearchInput] = useState('');
-  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>('1M');
+  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>(() => {
+    const val = getQueryParam('tf');
+    return val === '1D' || val === '1W' || val === '1M' || val === '3M' ? val : '1M';
+  });
+  const prevInitialViewRef = useRef(initialView);
   const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
   const [watchlist, setWatchlist] = useState<string[]>(() => {
     try {
@@ -71,8 +84,22 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
   }, [selectedSymbol, timeframe]);
 
   useEffect(() => {
-    setSubView(initialView);
+    if (prevInitialViewRef.current !== initialView) {
+      prevInitialViewRef.current = initialView;
+      setSubView(initialView);
+    }
   }, [initialView]);
+
+  /**
+   * @brief Syncs Stock sub-view, selected ticker symbol, and chart timeframe to URL query parameters.
+   */
+  useEffect(() => {
+    setQueryParams({
+      sview: subView,
+      symbol: selectedSymbol,
+      tf: timeframe,
+    });
+  }, [subView, selectedSymbol, timeframe]);
 
   useEffect(() => {
     void loadBoardAndInspect();

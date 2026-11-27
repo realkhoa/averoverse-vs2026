@@ -5,6 +5,7 @@ import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
+import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/stock/QuickAccess.tsx
@@ -49,9 +50,14 @@ export function QuickAccess() {
     }
   });
   const [quotes, setQuotes] = useState<StockQuote[]>([]);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => watchlist[0] ?? 'FPT');
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(
+    () => (getQueryParam('symbol') || watchlist[0] || 'FPT').toUpperCase(),
+  );
   const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
-  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>('1D');
+  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>(() => {
+    const val = getQueryParam('tf');
+    return val === '1D' || val === '1W' || val === '1M' || val === '3M' ? val : '1D';
+  });
   const [newTicker, setNewTicker] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [showChart, setShowChart] = useState(false);
@@ -85,6 +91,16 @@ export function QuickAccess() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  /**
+   * @brief Syncs QuickAccess selected ticker symbol and chart timeframe to URL query parameters.
+   */
+  useEffect(() => {
+    setQueryParams({
+      symbol: selectedSymbol,
+      tf: timeframe,
+    });
+  }, [selectedSymbol, timeframe]);
 
   /**
    * @brief Polls realtime stock data from the frontend every 5 seconds when livePolling is active.

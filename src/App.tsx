@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AuthUser, DiagnosticItem, SolutionNode, WorkerHealthResponse } from '../shared/types';
+import type { AuthUser, DiagnosticItem, ServerLogItem, SolutionNode, WorkerHealthResponse } from '../shared/types';
 import {
   fetchAuthMe,
+  fetchServerLogs,
   fetchSolution,
   fetchWorkerHealth,
   logoutAccount,
@@ -18,6 +19,7 @@ import { BottomToolDock, type BottomTab } from './components/BottomToolDock';
 import { StatusBar } from './components/StatusBar';
 import { AuthModal } from './components/AuthModal';
 import { NotificationCenter, type IdeNotification } from './components/NotificationCenter';
+import { getQueryParam, setQueryParams } from './utils/urlState';
 
 /**
  * @file src/App.tsx
@@ -48,7 +50,12 @@ export function findNode(
  * @return Full-viewport IDE layout.
  */
 export default function App() {
-  const [theme, setTheme] = useState<VsTheme>('vs2026-dark');
+  const [theme, setTheme] = useState<VsTheme>(() => {
+    const val = getQueryParam('theme');
+    return val === 'vs2026-dark' || val === 'vs2026-tinted' || val === 'vs2026-light'
+      ? val
+      : 'vs2026-dark';
+  });
   const [solutionName, setSolutionName] = useState('AveroVerse');
   const [solutionRoot, setSolutionRoot] = useState<SolutionNode | null>(null);
   const [selectedNode, setSelectedNode] = useState<SolutionNode | null>(null);
@@ -60,10 +67,16 @@ export default function App() {
   const [tabs, setTabs] = useState<OpenDocumentTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
 
-  const [leftTab, setLeftTab] = useState<LeftTab>('server');
+  const [leftTab, setLeftTab] = useState<LeftTab>(() => {
+    const val = getQueryParam('left');
+    return val === 'toolbox' || val === 'server' || val === 'git' ? val : 'server';
+  });
   const [leftDockOpen, setLeftDockOpen] = useState(true);
   const [rightDockOpen, setRightDockOpen] = useState(true);
-  const [bottomTab, setBottomTab] = useState<BottomTab>('output');
+  const [bottomTab, setBottomTab] = useState<BottomTab>(() => {
+    const val = getQueryParam('bottom');
+    return val === 'errors' || val === 'output' || val === 'console' ? val : 'output';
+  });
   const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);
   const [outputLines, setOutputLines] = useState<string[]>([
     'Visual Studio 2026 (18.0) Fluent Shell initialized.',
@@ -86,6 +99,7 @@ export default function App() {
   const [toasts, setToasts] = useState<IdeNotification[]>([]);
   const [notifications, setNotifications] = useState<IdeNotification[]>([]);
   const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const [serverLogs, setServerLogs] = useState<ServerLogItem[]>([]);
 
   /**
    * @brief Applies the selected DaisyUI theme to the document root.
@@ -139,6 +153,7 @@ export default function App() {
       setWorkerHealth(health);
       setCurrentUser(auth.user);
 
+      const requestedTabId = getQueryParam('tab');
       const defaultFile = findNode(sol.root, (n) => n.id === 'file-worker-index');
       if (defaultFile) {
         openFileNode(defaultFile);
@@ -147,6 +162,16 @@ export default function App() {
       if (chatFile) {
         openFileNode(chatFile);
       }
+      if (requestedTabId) {
+        const requestedNode = findNode(
+          sol.root,
+          (n) => n.id === requestedTabId && n.kind === 'file',
+        );
+        if (requestedNode) {
+          openFileNode(requestedNode);
+          setSelectedNode(requestedNode);
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       setOutputLines((prev) => [...prev, `[Error] Failed to connect to Worker API: ${msg}`]);
@@ -154,9 +179,39 @@ export default function App() {
     }
   }, [openFileNode]);
 
+  /**
+   * @brief Fetches the latest global server-wide activity logs from /api/logs.
+   */
+  const refreshServerLogs = useCallback(async () => {
+    try {
+      const logs = await fetchServerLogs();
+      setServerLogs(logs);
+    } catch {
+      // Ignore transient log polling failures
+    }
+  }, []);
+
   useEffect(() => {
     void loadWorkspaceData();
-  }, [loadWorkspaceData]);
+    void refreshServerLogs();
+    const timer = window.setInterval(() => {
+      void refreshServerLogs();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [loadWorkspaceData, refreshServerLogs]);
+
+  /**
+   * @brief Syncs active tab, theme, left tool tab, and bottom tool tab to URL query parameters.
+   */
+  useEffect(() => {
+    if (!activeTabId) return;
+    setQueryParams({
+      tab: activeTabId,
+      theme,
+      bottom: bottomTab,
+      left: leftTab,
+    });
+  }, [activeTabId, theme, bottomTab, leftTab]);
 
   /**
    * @brief Pings /api/health and updates the Server Explorer & Status Bar.
@@ -439,6 +494,8 @@ export default function App() {
             onChangeTab={setBottomTab}
             diagnostics={diagnostics}
             outputLines={outputLines}
+            serverLogs={serverLogs}
+            onRefreshServerLogs={() => void refreshServerLogs()}
             consoleLines={consoleLines}
             onRunConsoleCommand={handleRunConsoleCommand}
           />

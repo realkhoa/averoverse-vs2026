@@ -11,6 +11,17 @@ import type {
 } from '../shared/types';
 import { handleAuthMe, handleLogin, handleLogout, handleRegister, readCookie, verifySessionToken } from './auth';
 import { getStockBoardLive, inspectStockSymbolLive } from './stock';
+import {
+  getSharedWorldInfo,
+  loadGardenCrops,
+  loadGardenWorldItems,
+  loadOrCreatePlayerGarden,
+  savePlayerGarden,
+  visitNeighborGarden,
+} from './garden';
+import { getMarketOverview, recordMarketTrade } from './market';
+import { getRecentServerLogs, recordServerLog } from './logs';
+import type { GardenState } from '../src/garden/gardenEngine';
 export { ChatRoomDO } from './chatRoom';
 
 /**
@@ -136,6 +147,34 @@ export function createDefaultSolutionTree(): SolutionNode {
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Restaurant Module\nimport { useState } from 'react';\n\nexport function Restaurant() {\n  const [orderCount, setOrderCount] = useState({ r1: 1 });\n  return <div className="p-4">Restaurant Module (Table 04)</div>;\n}`,
+              },
+              {
+                id: 'file-page-market',
+                name: 'Market.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Market.tsx',
+                properties: {
+                  'File Name': 'Market.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Dynamic Market Module\nexport function Market() {\n  return <div className="p-4">AveroVerse Market</div>;\n}`,
+              },
+              {
+                id: 'file-page-wiki',
+                name: 'Wiki.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Wiki.tsx',
+                properties: {
+                  'File Name': 'Wiki.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Almanac & Wiki Module\nexport function Wiki() {\n  return <div className="p-4">AveroVerse Almanac & Wiki</div>;\n}`,
               },
             ],
           },
@@ -499,19 +538,86 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   const sessionSecret = env.SESSION_SECRET ?? 'averoverse-dev-session-secret-change-in-prod';
 
+  /**
+   * @brief Resolves the current actor label from session cookie or fallback guest ID.
+   * @return Actor handle string.
+   */
+  const resolveActor = async (fallback = 'anonymous'): Promise<string> => {
+    const tok = readCookie(request, 'averoverse_session');
+    const user = tok ? await verifySessionToken(tok, sessionSecret) : null;
+    return user ? `@${user.username}` : fallback;
+  };
+
+  if (url.pathname === '/api/logs' && request.method === 'GET') {
+    const logs = await getRecentServerLogs(env.DB, 80);
+    return jsonResponse({ logs });
+  }
+
+  if (url.pathname === '/api/logs' && request.method === 'POST') {
+    try {
+      const body = (await request.json()) as {
+        category?: string;
+        action?: string;
+        detail?: string;
+        guestId?: string;
+      };
+      const actor = await resolveActor(body.guestId ?? 'guest');
+      await recordServerLog(env.DB, {
+        actor,
+        category: body.category ?? 'ide',
+        action: body.action ?? 'EVENT',
+        detail: body.detail ?? '',
+        colo,
+      });
+      return jsonResponse({ ok: true }, 201);
+    } catch {
+      return jsonResponse({ error: 'Invalid log JSON body.' }, 400);
+    }
+  }
+
   if (url.pathname === '/api/auth/me' && request.method === 'GET') {
     return handleAuthMe(request, sessionSecret);
   }
 
   if (url.pathname === '/api/auth/register' && request.method === 'POST') {
-    return handleRegister(request, env.DB, sessionSecret);
+    const res = await handleRegister(request, env.DB, sessionSecret);
+    if (res.status === 201) {
+      const cloned = (await res.clone().json()) as { user?: { username?: string } };
+      await recordServerLog(env.DB, {
+        actor: `@${cloned.user?.username ?? 'user'}`,
+        category: 'auth',
+        action: 'REGISTER',
+        detail: 'Created independent Cloudflare D1 account',
+        colo,
+      });
+    }
+    return res;
   }
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
-    return handleLogin(request, env.DB, sessionSecret);
+    const res = await handleLogin(request, env.DB, sessionSecret);
+    if (res.status === 200) {
+      const cloned = (await res.clone().json()) as { user?: { username?: string } };
+      await recordServerLog(env.DB, {
+        actor: `@${cloned.user?.username ?? 'user'}`,
+        category: 'auth',
+        action: 'LOGIN',
+        detail: 'Signed in to AveroVerse',
+        colo,
+      });
+    }
+    return res;
   }
 
   if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+    const actor = await resolveActor('guest');
+    await recordServerLog(env.DB, {
+      actor,
+      category: 'auth',
+      action: 'LOGOUT',
+      detail: 'Signed out',
+      colo,
+    });
     return handleLogout(request);
   }
 
@@ -577,6 +683,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       .run();
 
     const room: ChatRoom = { id: slug, name: rawName, createdBy, createdAt };
+    await recordServerLog(env.DB, {
+      actor: authUser ? `@${authUser.username}` : 'guest',
+      category: 'chat',
+      action: 'CREATE_ROOM',
+      detail: `Created chat room #${room.name}`,
+      colo,
+    });
     return jsonResponse({ room }, 201);
   }
 
@@ -587,16 +700,26 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const guestParam = (url.searchParams.get('guest') ?? '').trim().slice(0, 24);
 
     const forwardHeaders = new Headers(request.headers);
+    const actorLabel = authUser
+      ? `@${authUser.username}`
+      : guestParam || `Guest-${Math.floor(1000 + Math.random() * 9000)}`;
     if (authUser) {
       forwardHeaders.set('X-Chat-Username', authUser.username);
       forwardHeaders.set('X-Chat-DisplayName', authUser.displayName);
       forwardHeaders.set('X-Chat-Auth', '1');
     } else {
-      const guestName = guestParam || `Guest-${Math.floor(1000 + Math.random() * 9000)}`;
-      forwardHeaders.set('X-Chat-Username', guestName);
-      forwardHeaders.set('X-Chat-DisplayName', guestName);
+      forwardHeaders.set('X-Chat-Username', actorLabel);
+      forwardHeaders.set('X-Chat-DisplayName', actorLabel);
       forwardHeaders.set('X-Chat-Auth', '0');
     }
+
+    await recordServerLog(env.DB, {
+      actor: actorLabel,
+      category: 'chat',
+      action: 'JOIN_ROOM',
+      detail: `Connected to WebSocket room #${roomId}`,
+      colo,
+    });
 
     const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(roomId));
     return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
@@ -614,6 +737,113 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return jsonResponse(data);
   }
 
+  if (url.pathname === '/api/garden/crops' && request.method === 'GET') {
+    const crops = await loadGardenCrops(env.DB);
+    return jsonResponse({ crops });
+  }
+
+  if (url.pathname === '/api/garden/world-items' && request.method === 'GET') {
+    const items = await loadGardenWorldItems(env.DB);
+    return jsonResponse({ items });
+  }
+
+  if (url.pathname === '/api/market' && request.method === 'GET') {
+    const [world, crops, worldItems] = await Promise.all([
+      getSharedWorldInfo(env.DB),
+      loadGardenCrops(env.DB),
+      loadGardenWorldItems(env.DB),
+    ]);
+    const overview = await getMarketOverview(env.DB, world.cycle, crops, worldItems);
+    return jsonResponse({ ...overview, world });
+  }
+
+  if (url.pathname === '/api/market/trade' && request.method === 'POST') {
+    let body: { side?: 'sell' | 'buy'; items?: Array<{ itemId: string; qty: number }> };
+    try {
+      body = (await request.json()) as { side?: 'sell' | 'buy'; items?: Array<{ itemId: string; qty: number }> };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+    }
+    if ((body.side !== 'sell' && body.side !== 'buy') || !Array.isArray(body.items) || body.items.length === 0) {
+      return jsonResponse({ error: 'Invalid trade payload.' }, 400);
+    }
+    const [world, crops, worldItems] = await Promise.all([
+      getSharedWorldInfo(env.DB),
+      loadGardenCrops(env.DB),
+      loadGardenWorldItems(env.DB),
+    ]);
+    const overview = await recordMarketTrade(env.DB, world.cycle, crops, worldItems, body.side, body.items);
+    const actor = await resolveActor('guest');
+    await recordServerLog(env.DB, {
+      actor,
+      category: 'market',
+      action: body.side.toUpperCase(),
+      detail: `Market ${body.side} (${body.items.length} line(s), Cycle #${world.cycle})`,
+      colo,
+    });
+    return jsonResponse({ ...overview, world });
+  }
+
+  if (url.pathname === '/api/garden/me' && request.method === 'GET') {
+    const token = readCookie(request, 'averoverse_session');
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    const guestId = (url.searchParams.get('guestId') ?? 'guest-default').slice(0, 48);
+    const ownerId = authUser ? authUser.id : guestId;
+    const username = authUser ? authUser.username : guestId;
+    const displayName = authUser ? authUser.displayName : `Guest (${guestId.slice(-4)})`;
+
+    const data = await loadOrCreatePlayerGarden(env.DB, ownerId, username, displayName);
+    return jsonResponse(data);
+  }
+
+  if (url.pathname === '/api/garden/save' && request.method === 'POST') {
+    let body: { guestId?: string; state?: GardenState; actionLog?: string };
+    try {
+      body = (await request.json()) as { guestId?: string; state?: GardenState; actionLog?: string };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+    }
+    if (!body.state) {
+      return jsonResponse({ error: 'Missing garden state.' }, 400);
+    }
+    const token = readCookie(request, 'averoverse_session');
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    const guestId = (body.guestId ?? 'guest-default').slice(0, 48);
+    const ownerId = authUser ? authUser.id : guestId;
+    const username = authUser ? authUser.username : guestId;
+    const displayName = authUser ? authUser.displayName : `Guest (${guestId.slice(-4)})`;
+
+    const world = await savePlayerGarden(env.DB, ownerId, username, displayName, body.state);
+    await recordServerLog(env.DB, {
+      actor: authUser ? `@${authUser.username}` : guestId,
+      category: 'garden',
+      action: 'UPDATE',
+      detail: body.actionLog || `Saved garden (Cycle #${world.cycle}, ${Math.round(body.state.balanceVnd).toLocaleString()} đ)`,
+      colo,
+    });
+    return jsonResponse({ ok: true, world });
+  }
+
+  if (url.pathname === '/api/garden/visit' && request.method === 'GET') {
+    const ownerId = (url.searchParams.get('ownerId') ?? '').trim();
+    if (!ownerId) {
+      return jsonResponse({ error: 'ownerId is required.' }, 400);
+    }
+    const visited = await visitNeighborGarden(env.DB, ownerId);
+    if (!visited) {
+      return jsonResponse({ error: 'Neighbor garden not found.' }, 404);
+    }
+    const actor = await resolveActor('guest');
+    await recordServerLog(env.DB, {
+      actor,
+      category: 'garden',
+      action: 'VISIT',
+      detail: `Visited @${visited.owner.username}'s garden`,
+      colo,
+    });
+    return jsonResponse(visited);
+  }
+
   if (url.pathname === '/api/solution' && request.method === 'GET') {
     const payload: SolutionResponse = {
       solutionName: 'AveroVerse',
@@ -628,6 +858,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   if (url.pathname === '/api/build' && request.method === 'POST') {
     try {
       const body = (await request.json()) as BuildRequest;
+      const actor = await resolveActor('ide-user');
+      await recordServerLog(env.DB, {
+        actor,
+        category: 'build',
+        action: body.action.toUpperCase(),
+        detail: `${body.action} Solution (${body.configuration}|${body.platform})`,
+        colo,
+      });
       return jsonResponse(handleBuildRequest(body));
     } catch {
       return jsonResponse({ error: 'Invalid build request JSON payload.' }, 400);
@@ -637,6 +875,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   if (url.pathname === '/api/console' && request.method === 'POST') {
     try {
       const body = (await request.json()) as ConsoleCommandRequest;
+      const actor = await resolveActor('ide-user');
+      await recordServerLog(env.DB, {
+        actor,
+        category: 'console',
+        action: 'PM_CMD',
+        detail: `PM> ${(body.command ?? '').slice(0, 100)}`,
+        colo,
+      });
       return jsonResponse(handleConsoleCommand(body, env, colo));
     } catch {
       return jsonResponse({ error: 'Invalid console command JSON payload.' }, 400);

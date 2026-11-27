@@ -26,6 +26,7 @@ import type {
 import { createChatRoom, fetchChatRooms, fetchChatUsers } from '../services/workerApi';
 import { playNotificationSound } from '../utils/sound';
 import type { IdeNotification } from '../components/NotificationCenter';
+import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/pages/Chat.tsx
@@ -105,7 +106,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   const [rooms, setRooms] = useState<ChatRoom[]>([
     { id: 'general', name: 'general', createdBy: 'system', createdAt: '' },
   ]);
-  const [activeRoomId, setActiveRoomId] = useState<string>('general');
+  const [activeRoomId, setActiveRoomId] = useState<string>(() => getQueryParam('room') || 'general');
+
+  /**
+   * @brief Syncs active chat room ID to URL query parameter `?room=`.
+   */
+  useEffect(() => {
+    setQueryParams({ room: activeRoomId });
+  }, [activeRoomId]);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<ChatOnlineUser[]>([]);
   const [directoryUsers, setDirectoryUsers] = useState<

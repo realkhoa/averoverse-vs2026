@@ -8,10 +8,16 @@ import type {
   ConsoleCommandRequest,
   ConsoleCommandResponse,
   SolutionResponse,
+  GardenNeighborSummary,
+  GardenWorldInfo,
+  ServerLogItem,
   StockInspectResponse,
   StockQuote,
   WorkerHealthResponse,
 } from '../../shared/types';
+import type { CropSpec, GardenState } from '../garden/gardenEngine';
+import type { WorldItemSpec } from '../garden/worldEngine';
+import type { MarketHistoryPoint, MarketItemSnapshot } from '../market/marketEngine';
 import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../../shared/vpsParser';
 
 /**
@@ -255,4 +261,149 @@ export async function inspectStock(
     data.quote = parseVpsStockItem(vpsRes[0]);
   }
   return data;
+}
+
+/**
+ * @brief Fetches the active Garden crop catalog and pricing directly from Cloudflare D1.
+ * @return Promise resolving to Record keyed by crop ID.
+ */
+export async function fetchGardenCrops(): Promise<Record<string, CropSpec>> {
+  const response = await fetch('/api/garden/crops');
+  if (!response.ok) {
+    throw new Error(`Garden crops load failed (${response.status})`);
+  }
+  const data = (await response.json()) as { crops?: Record<string, CropSpec> };
+  return data.crops ?? {};
+}
+
+/**
+ * @brief Fetches the player's garden synced to shared server time plus neighbor list, D1 crop catalog, and world exploration items.
+ * @param guestId Persistent local guest ID used when not signed in.
+ * @return World info, synced GardenState, neighbors, active crop catalog, and world items catalog.
+ */
+export async function fetchMyGarden(guestId: string): Promise<{
+  world: GardenWorldInfo;
+  state: GardenState;
+  neighbors: GardenNeighborSummary[];
+  crops?: Record<string, CropSpec>;
+  worldItems?: Record<string, WorldItemSpec>;
+}> {
+  const response = await fetch(`/api/garden/me?guestId=${encodeURIComponent(guestId)}`);
+  if (!response.ok) {
+    throw new Error(`Garden load failed (${response.status})`);
+  }
+  return (await response.json()) as {
+    world: GardenWorldInfo;
+    state: GardenState;
+    neighbors: GardenNeighborSummary[];
+    crops?: Record<string, CropSpec>;
+    worldItems?: Record<string, WorldItemSpec>;
+  };
+}
+
+/**
+ * @brief Saves the player's updated GardenState to Cloudflare D1.
+ * @param guestId Persistent local guest ID.
+ * @param state Updated GardenState.
+ * @param actionLog Optional latest action description recorded in global server logs.
+ * @return Promise resolving to current GardenWorldInfo.
+ */
+export async function saveMyGarden(
+  guestId: string,
+  state: GardenState,
+  actionLog?: string,
+): Promise<{ ok: boolean; world: GardenWorldInfo }> {
+  const response = await fetch('/api/garden/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ guestId, state, actionLog }),
+  });
+  if (!response.ok) {
+    throw new Error(`Garden save failed (${response.status})`);
+  }
+  return (await response.json()) as { ok: boolean; world: GardenWorldInfo };
+}
+
+/**
+ * @brief Fetches the latest global server-wide activity logs from GET /api/logs.
+ * @return Promise resolving to an array of ServerLogItem entries.
+ */
+export async function fetchServerLogs(): Promise<ServerLogItem[]> {
+  const response = await fetch('/api/logs');
+  if (!response.ok) {
+    return [];
+  }
+  const data = (await response.json()) as { logs?: ServerLogItem[] };
+  return data.logs ?? [];
+}
+
+/**
+ * @brief Loads a neighbor's garden in read-only mode.
+ * @param ownerId Neighbor owner ID.
+ * @return Neighbor profile, world info, synced GardenState, and active crop catalog.
+ */
+export async function visitNeighborGarden(ownerId: string): Promise<{
+  world: GardenWorldInfo;
+  owner: { ownerId: string; username: string; displayName: string };
+  state: GardenState;
+  crops?: Record<string, CropSpec>;
+}> {
+  const response = await fetch(`/api/garden/visit?ownerId=${encodeURIComponent(ownerId)}`);
+  if (!response.ok) {
+    throw new Error(`Visit neighbor failed (${response.status})`);
+  }
+  return (await response.json()) as {
+    world: GardenWorldInfo;
+    owner: { ownerId: string; username: string; displayName: string };
+    state: GardenState;
+    crops?: Record<string, CropSpec>;
+  };
+}
+
+export interface MarketOverviewPayload {
+  /** Shared server cycle number. */
+  cycle: number;
+  /** Shared world clock state. */
+  world: GardenWorldInfo;
+  /** Dynamic server-wide average volume baseline. */
+  baselineQty: number;
+  /** Bid-ask spread percentage for buyers/Restaurant. */
+  spreadPct: number;
+  /** Current market item snapshots. */
+  items: MarketItemSnapshot[];
+  /** Per-item cycle history points for charts. */
+  historyByItem: Record<string, MarketHistoryPoint[]>;
+}
+
+/**
+ * @brief Fetches live dynamic market prices, server baseline, and cycle history from GET /api/market.
+ * @return Promise resolving to MarketOverviewPayload.
+ */
+export async function fetchMarketOverview(): Promise<MarketOverviewPayload> {
+  const response = await fetch('/api/market');
+  if (!response.ok) {
+    throw new Error(`Market fetch failed (${response.status})`);
+  }
+  return (await response.json()) as MarketOverviewPayload;
+}
+
+/**
+ * @brief Records sell or buy volume into the active cycle via POST /api/market/trade.
+ * @param side Trade side ('sell' or 'buy').
+ * @param items Line items with itemId and positive quantity.
+ * @return Updated MarketOverviewPayload.
+ */
+export async function recordMarketTrade(
+  side: 'sell' | 'buy',
+  items: Array<{ itemId: string; qty: number }>,
+): Promise<MarketOverviewPayload> {
+  const response = await fetch('/api/market/trade', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ side, items }),
+  });
+  if (!response.ok) {
+    throw new Error(`Market trade failed (${response.status})`);
+  }
+  return (await response.json()) as MarketOverviewPayload;
 }
