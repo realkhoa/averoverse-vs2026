@@ -1,0 +1,346 @@
+import type { StockCandle, StockFeedItem, StockInspectResponse, StockQuote } from '../shared/types';
+import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../shared/vpsParser';
+
+/**
+ * @file worker/stock.ts
+ * @brief Cloudflare Worker stock market data provider for price board, OHLCV charts, and FireAnt/VOZ feeds.
+ */
+
+interface SeedTicker {
+  symbol: string;
+  exchange: 'HOSE' | 'HNX' | 'UPCOM';
+  name: string;
+  sector: string;
+  refPrice: number;
+  basePrice: number;
+  volume: number;
+  pe: number;
+  pb: number;
+  eps: number;
+  roe: number;
+  marketCapB: number;
+  foreignNet: number;
+  rsi14: number;
+}
+
+const SEED_TICKERS: SeedTicker[] = [
+  { symbol: 'FPT', exchange: 'HOSE', name: 'FPT Corp', sector: 'Công nghệ & Bán lẻ', refPrice: 136.5, basePrice: 139.2, volume: 4_820_500, pe: 25.4, pb: 6.1, eps: 5480, roe: 27.2, marketCapB: 203_400, foreignNet: 412_000, rsi14: 64.2 },
+  { symbol: 'MWG', exchange: 'HOSE', name: 'Mobile World', sector: 'Công nghệ & Bán lẻ', refPrice: 61.8, basePrice: 61.2, volume: 5_310_000, pe: 23.1, pb: 3.3, eps: 2649, roe: 15.3, marketCapB: 89_500, foreignNet: -140_000, rsi14: 47.5 },
+  { symbol: 'DGW', exchange: 'HOSE', name: 'Digiworld', sector: 'Công nghệ & Bán lẻ', refPrice: 44.2, basePrice: 45.1, volume: 1_850_000, pe: 18.4, pb: 3.1, eps: 2450, roe: 16.8, marketCapB: 9_800, foreignNet: 42_000, rsi14: 58.9 },
+  { symbol: 'VCB', exchange: 'HOSE', name: 'Vietcombank', sector: 'Ngân hàng', refPrice: 92.4, basePrice: 93.1, volume: 1_940_200, pe: 15.2, pb: 2.8, eps: 6125, roe: 20.1, marketCapB: 520_300, foreignNet: 125_000, rsi14: 56.8 },
+  { symbol: 'TCB', exchange: 'HOSE', name: 'Techcombank', sector: 'Ngân hàng', refPrice: 23.85, basePrice: 24.15, volume: 11_200_000, pe: 8.1, pb: 1.2, eps: 2981, roe: 16.4, marketCapB: 170_200, foreignNet: 210_000, rsi14: 58.0 },
+  { symbol: 'MBB', exchange: 'HOSE', name: 'MB Bank', sector: 'Ngân hàng', refPrice: 25.1, basePrice: 25.6, volume: 13_400_000, pe: 6.2, pb: 1.3, eps: 4129, roe: 22.1, marketCapB: 135_800, foreignNet: 540_000, rsi14: 65.5 },
+  { symbol: 'STB', exchange: 'HOSE', name: 'Sacombank', sector: 'Ngân hàng', refPrice: 33.2, basePrice: 34.0, volume: 9_850_000, pe: 7.4, pb: 1.3, eps: 4594, roe: 18.7, marketCapB: 64_100, foreignNet: 185_000, rsi14: 67.3 },
+  { symbol: 'HPG', exchange: 'HOSE', name: 'Hoa Phat Group', sector: 'Công nghiệp & Vật liệu', refPrice: 27.15, basePrice: 27.6, volume: 22_450_000, pe: 14.8, pb: 1.6, eps: 1865, roe: 11.4, marketCapB: 176_500, foreignNet: -380_000, rsi14: 59.4 },
+  { symbol: 'ACV', exchange: 'UPCOM', name: 'Airports Corp VN', sector: 'Công nghiệp & Vật liệu', refPrice: 118.0, basePrice: 120.5, volume: 680_000, pe: 26.8, pb: 4.5, eps: 4496, roe: 18.2, marketCapB: 262_300, foreignNet: 32_000, rsi14: 61.7 },
+  { symbol: 'HSG', exchange: 'HOSE', name: 'Hoa Sen Group', sector: 'Công nghiệp & Vật liệu', refPrice: 19.8, basePrice: 19.55, volume: 8_420_000, pe: 13.5, pb: 1.1, eps: 1448, roe: 8.6, marketCapB: 12_100, foreignNet: -54_000, rsi14: 46.2 },
+  { symbol: 'SSI', exchange: 'HOSE', name: 'SSI Securities', sector: 'Chứng khoán', refPrice: 26.4, basePrice: 27.1, volume: 16_780_000, pe: 17.9, pb: 2.1, eps: 1514, roe: 12.6, marketCapB: 53_200, foreignNet: 290_000, rsi14: 62.1 },
+  { symbol: 'VCI', exchange: 'HOSE', name: 'Vietcap', sector: 'Chứng khoán', refPrice: 35.5, basePrice: 36.2, volume: 5_100_000, pe: 19.2, pb: 2.3, eps: 1885, roe: 12.4, marketCapB: 25_900, foreignNet: 88_000, rsi14: 60.5 },
+  { symbol: 'VND', exchange: 'HOSE', name: 'VNDirect', sector: 'Chứng khoán', refPrice: 14.5, basePrice: 14.25, volume: 14_900_000, pe: 12.4, pb: 1.1, eps: 1149, roe: 9.8, marketCapB: 21_700, foreignNet: -220_000, rsi14: 41.9 },
+  { symbol: 'VNM', exchange: 'HOSE', name: 'Vinamilk', sector: 'Tiêu dùng & Năng lượng', refPrice: 66.0, basePrice: 65.7, volume: 2_610_000, pe: 15.6, pb: 4.1, eps: 4211, roe: 26.8, marketCapB: 137_300, foreignNet: -95_000, rsi14: 44.3 },
+  { symbol: 'PVS', exchange: 'HNX', name: 'PTSC Services', sector: 'Tiêu dùng & Năng lượng', refPrice: 38.4, basePrice: 39.1, volume: 3_120_000, pe: 16.5, pb: 1.4, eps: 2369, roe: 9.1, marketCapB: 18_600, foreignNet: 64_000, rsi14: 60.2 },
+];
+
+/**
+ * @brief Rounds a Vietnamese stock price to 2 decimal places.
+ * @param val Raw floating point price.
+ * @return Rounded price.
+ */
+function round2(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+/**
+ * @brief Computes a deterministic pseudo-random jitter in [-1, 1] from a seed integer.
+ * @param seed Integer seed.
+ * @return Normalized float in [-1, 1].
+ */
+function pseudoJitter(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+/**
+ * @brief Builds a StockQuote with HOSE/HNX/UPCOM ceiling/floor bounds and time-seeded micro-ticks.
+ * @param item Seed ticker definition.
+ * @param tickBucket Time bucket integer for deterministic live movement.
+ * @return Computed StockQuote.
+ */
+function buildQuote(item: SeedTicker, tickBucket: number): StockQuote {
+  const band = item.exchange === 'HOSE' ? 0.07 : item.exchange === 'HNX' ? 0.1 : 0.15;
+  const ceilPrice = round2(item.refPrice * (1 + band));
+  const floorPrice = round2(item.refPrice * (1 - band));
+  const jitter = pseudoJitter(tickBucket + item.symbol.charCodeAt(0) * 17) * (item.refPrice * 0.008);
+  const rawPrice = Math.min(ceilPrice, Math.max(floorPrice, item.basePrice + jitter));
+  const price = round2(rawPrice);
+  const change = round2(price - item.refPrice);
+  const changePct = round2((change / item.refPrice) * 100);
+
+  return {
+    symbol: item.symbol,
+    exchange: item.exchange,
+    name: item.name,
+    sector: item.sector,
+    refPrice: item.refPrice,
+    ceilPrice,
+    floorPrice,
+    price,
+    change,
+    changePct,
+    volume: item.volume + Math.abs(Math.round(jitter * 50_000)),
+    bid1: round2(Math.max(floorPrice, price - 0.05)),
+    ask1: round2(Math.min(ceilPrice, price + 0.05)),
+    pe: item.pe,
+    pb: item.pb,
+    eps: item.eps,
+    roe: item.roe,
+    marketCapB: item.marketCapB,
+    foreignBuy: Math.max(0, Math.round(item.volume * 0.14 + Math.max(0, item.foreignNet))),
+    foreignSell: Math.max(0, Math.round(item.volume * 0.14 + Math.max(0, -item.foreignNet))),
+    foreignNet: item.foreignNet,
+    rsi14: item.rsi14,
+  };
+}
+
+/**
+ * @brief Returns the full Vietnamese stock price board, fetching live VPS bgapidatafeed with offline fallback.
+ * @return Promise resolving to an array of StockQuote entries.
+ */
+export async function getStockBoardLive(): Promise<StockQuote[]> {
+  try {
+    const res = await fetch(
+      `https://bgapidatafeed.vps.com.vn/getliststockdata/${DEFAULT_BOARD_SYMBOLS.join(',')}`,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as VpsRawItem[];
+      if (Array.isArray(json) && json.length > 0) {
+        return json.filter((item) => Boolean(item.sym)).map(parseVpsStockItem);
+      }
+    }
+  } catch {
+    // Fallback to deterministic seed board when offline or upstream times out
+  }
+  return getStockBoard();
+}
+
+/**
+ * @brief Fetches live OHLCV candles from DNSE Chart API with deterministic fallback.
+ * @param quote Target StockQuote.
+ * @param timeframe Requested chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @return Promise resolving to ordered StockCandle array.
+ */
+export async function fetchStockCandlesLive(
+  quote: StockQuote,
+  timeframe: string,
+): Promise<StockCandle[]> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const days = timeframe === '1D' ? 3 : timeframe === '1W' ? 14 : timeframe === '3M' ? 90 : 35;
+  const fromSec = nowSec - days * 86400;
+  const resolution = timeframe === '1D' ? '15' : '1D';
+
+  try {
+    const res = await fetch(
+      `https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${fromSec}&to=${nowSec}&symbol=${encodeURIComponent(quote.symbol)}&resolution=${resolution}`,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        t?: number[];
+        o?: number[];
+        h?: number[];
+        l?: number[];
+        c?: number[];
+        v?: number[];
+      };
+      if (Array.isArray(data.t) && data.t.length > 0) {
+        const len = data.t.length;
+        const start = Math.max(0, len - 32);
+        const candles: StockCandle[] = [];
+        for (let i = start; i < len; i += 1) {
+          const dt = new Date((data.t[i] ?? nowSec) * 1000);
+          const label =
+            timeframe === '1D'
+              ? dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
+              : `${dt.getMonth() + 1}/${dt.getDate()}`;
+          candles.push({
+            time: label,
+            open: round2(data.o?.[i] ?? quote.price),
+            high: round2(data.h?.[i] ?? quote.price),
+            low: round2(data.l?.[i] ?? quote.price),
+            close: round2(data.c?.[i] ?? quote.price),
+            volume: Math.round(data.v?.[i] ?? 0),
+          });
+        }
+        return candles;
+      }
+    }
+  } catch {
+    // Fallback to deterministic candles
+  }
+  return buildStockCandles(quote, timeframe);
+}
+
+/**
+ * @brief Live variant of inspectStockSymbol combining SSI quote and DNSE candles.
+ * @param symbolRaw Requested ticker symbol.
+ * @param timeframe Requested chart timeframe.
+ * @return Promise resolving to StockInspectResponse.
+ */
+export async function inspectStockSymbolLive(
+  symbolRaw: string,
+  timeframe = '1M',
+): Promise<StockInspectResponse> {
+  const symbol = (symbolRaw || 'FPT').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'FPT';
+  const board = await getStockBoardLive();
+  const matched = board.find((q) => q.symbol === symbol);
+  const baseInspect = inspectStockSymbol(symbol, timeframe);
+  const quote = matched ?? baseInspect.quote;
+  const candles = await fetchStockCandlesLive(quote, timeframe);
+  const feeds = buildCommunityFeeds(quote);
+  return { quote, candles, feeds };
+}
+
+/**
+ * @brief Returns the full Vietnamese stock price board with live micro-ticks.
+ * @return Array of StockQuote entries.
+ */
+export function getStockBoard(): StockQuote[] {
+  const bucket = Math.floor(Date.now() / 5000);
+  return SEED_TICKERS.map((item) => buildQuote(item, bucket));
+}
+
+/**
+ * @brief Generates deterministic OHLCV candlestick bars ending at the ticker's current price.
+ * @param quote Current StockQuote.
+ * @param timeframe Requested chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @return Ordered array of StockCandle bars.
+ */
+export function buildStockCandles(quote: StockQuote, timeframe: string): StockCandle[] {
+  const count = timeframe === '1D' ? 24 : timeframe === '1W' ? 20 : timeframe === '3M' ? 36 : 28;
+  const candles: StockCandle[] = [];
+  let cursor = quote.refPrice * 0.94;
+  const stepTarget = (quote.price - cursor) / count;
+
+  for (let i = 0; i < count; i += 1) {
+    const seed = quote.symbol.charCodeAt(0) * 31 + i * 7 + timeframe.length * 13;
+    const wave = pseudoJitter(seed) * (quote.refPrice * 0.015);
+    const open = round2(cursor);
+    const close = i === count - 1 ? quote.price : round2(Math.max(quote.floorPrice, cursor + stepTarget + wave));
+    const high = round2(Math.max(open, close) + Math.abs(pseudoJitter(seed + 1)) * (quote.refPrice * 0.01));
+    const low = round2(Math.min(open, close) - Math.abs(pseudoJitter(seed + 2)) * (quote.refPrice * 0.01));
+    const volume = Math.round((quote.volume / count) * (0.7 + Math.abs(pseudoJitter(seed + 3)) * 0.8));
+
+    const label =
+      timeframe === '1D'
+        ? `${String(9 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`
+        : `D${i + 1}`;
+
+    candles.push({ time: label, open, high, low, close, volume });
+    cursor = close;
+  }
+  return candles;
+}
+
+/**
+ * @brief Builds curated FireAnt and VOZ community feed items for a specific ticker symbol.
+ * @param quote Inspected StockQuote.
+ * @return Array of StockFeedItem entries from both FireAnt and VOZ.
+ */
+export function buildCommunityFeeds(quote: StockQuote): StockFeedItem[] {
+  const sym = quote.symbol;
+  const now = Date.now();
+  const trendWord = quote.change >= 0 ? 'breakout' : 'retest';
+
+  return [
+    {
+      id: `fa-${sym}-1`,
+      source: 'fireant',
+      symbol: sym,
+      author: 'FireAnt Research',
+      title: `[${sym}] Khối ngoại ${quote.foreignNet >= 0 ? 'mua ròng' : 'bán ròng'} ${Math.abs(Math.round(quote.foreignNet / 1000))}k cp phiên hôm nay`,
+      summary: `${quote.name} đang giao dịch quanh ${quote.price.toFixed(2)} (${quote.changePct >= 0 ? '+' : ''}${quote.changePct}%), P/E ${quote.pe}x, RSI(14) ở mức ${quote.rsi14}.`,
+      sentiment: quote.change >= 0 ? 'bullish' : 'bearish',
+      replies: 24,
+      likes: 86,
+      publishedAt: new Date(now - 12 * 60_000).toISOString(),
+    },
+    {
+      id: `fa-${sym}-2`,
+      source: 'fireant',
+      symbol: sym,
+      author: 'SmartMoney_VN',
+      title: `Phân tích kỹ thuật ${sym}: Dòng tiền lớn nhập cuộc vùng ${quote.refPrice.toFixed(2)}`,
+      summary: `Thanh khoản đạt ${(quote.volume / 1_000_000).toFixed(2)}M cổ phiếu, chú ý vùng kháng cự trần ${quote.ceilPrice.toFixed(2)}.`,
+      sentiment: 'bullish',
+      replies: 15,
+      likes: 53,
+      publishedAt: new Date(now - 45 * 60_000).toISOString(),
+    },
+    {
+      id: `voz-${sym}-1`,
+      source: 'voz',
+      symbol: sym,
+      author: 'vozer_f33_pro',
+      title: `[f33] Có ai đang ôm ${sym} giá ${quote.refPrice.toFixed(2)} không, nay ${trendWord} đẹp quá`,
+      summary: `Thấy lệnh chủ động vào ${sym} khá đều, anh em cầm trung hạn hay lướt T+ vậy?`,
+      sentiment: quote.change >= 0 ? 'bullish' : 'neutral',
+      replies: 68,
+      likes: 112,
+      publishedAt: new Date(now - 18 * 60_000).toISOString(),
+    },
+    {
+      id: `voz-${sym}-2`,
+      source: 'voz',
+      symbol: sym,
+      author: 'chim_lon_chua',
+      title: `[f33] ${sym} RSI ${quote.rsi14} rồi cẩn thận bulltrap cuối phiên nhé các fen`,
+      summary: `P/B hiện tại ${quote.pb}x, ai có lãi nhớ chốt bớt từng phần bảo toàn NAV.`,
+      sentiment: 'bearish',
+      replies: 41,
+      likes: 39,
+      publishedAt: new Date(now - 64 * 60_000).toISOString(),
+    },
+  ];
+}
+
+/**
+ * @brief Inspects any ticker symbol (known or custom) and returns quote, candles, and FireAnt/VOZ feeds.
+ * @param symbolRaw Requested ticker symbol.
+ * @param timeframe Requested chart timeframe.
+ * @return StockInspectResponse payload.
+ */
+export function inspectStockSymbol(symbolRaw: string, timeframe = '1M'): StockInspectResponse {
+  const symbol = (symbolRaw || 'FPT').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'FPT';
+  const bucket = Math.floor(Date.now() / 5000);
+  const known = SEED_TICKERS.find((t) => t.symbol === symbol);
+
+  const seed: SeedTicker = known ?? {
+    symbol,
+    exchange: 'HOSE',
+    name: `${symbol} Corp`,
+    sector: 'Khác',
+    refPrice: 25.0,
+    basePrice: 25.45,
+    volume: 1_500_000,
+    pe: 14.2,
+    pb: 1.8,
+    eps: 1790,
+    roe: 14.5,
+    marketCapB: 15_400,
+    foreignNet: 45_000,
+    rsi14: 54.0,
+  };
+
+  const quote = buildQuote(seed, bucket);
+  const candles = buildStockCandles(quote, timeframe);
+  const feeds = buildCommunityFeeds(quote);
+
+  return { quote, candles, feeds };
+}

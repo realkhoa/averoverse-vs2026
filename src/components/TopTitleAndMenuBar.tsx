@@ -1,0 +1,299 @@
+import {
+  Search,
+  Sparkles,
+  Palette,
+  ChevronDown,
+  Share2,
+  MessageSquarePlus,
+  Minus,
+  Square,
+  X,
+  LogOut,
+  UserCircle2,
+} from 'lucide-react';
+import type { AuthUser } from '../../shared/types';
+
+/**
+ * @file src/components/TopTitleAndMenuBar.tsx
+ * @brief Visual Studio 2026 Fluent top title bar, classic menu bar, global search, and Windows caption controls.
+ */
+
+export type VsTheme = 'vs2026-dark' | 'vs2026-tinted' | 'vs2026-light';
+
+export interface TopTitleAndMenuBarProps {
+  /** Active solution display name. */
+  solutionName: string;
+  /** Current DaisyUI Visual Studio 2026 theme. */
+  theme: VsTheme;
+  /** Callback to switch the active theme. */
+  onChangeTheme: (theme: VsTheme) => void;
+  /** Callback to trigger a build action from the Build menu. */
+  onBuildAction: (action: 'Build' | 'Rebuild' | 'Clean') => void;
+  /** Callback to focus or switch to a specific tool window. */
+  onFocusToolWindow: (target: 'solution' | 'output' | 'errors' | 'console' | 'toolbox') => void;
+  /** Global search query string. */
+  searchQuery: string;
+  /** Callback when the user types in Global Search (Ctrl+Q). */
+  onSearchChange: (value: string) => void;
+  /** Whether a debugging session is active. */
+  isDebugging: boolean;
+  /** Currently authenticated user, or null when signed out. */
+  currentUser: AuthUser | null;
+  /** Callback to open the Sign In / Create Account modal. */
+  onOpenAuthModal: () => void;
+  /** Callback to sign out the current user. */
+  onLogout: () => void;
+}
+
+/**
+ * @brief Renders the Visual Studio 2026 infinity emblem SVG icon.
+ * @return SVG JSX element styled with Visual Studio purple.
+ */
+function VisualStudioLogo() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <path
+        fill="currentColor"
+        className="text-primary"
+        d="M17.5 2L8.8 10.1 4.4 6.7 2 7.9v8.2l2.4 1.2 4.4-3.4L17.5 22l4.5-2.1V4.1L17.5 2zm0 5.4v9.2l-5.7-4.6 5.7-4.6zM4.4 14.2V9.8l2.8 2.2-2.8 2.2z"
+      />
+    </svg>
+  );
+}
+
+/**
+ * @brief Renders the Visual Studio 2026 unified Title Bar, Menu Bar, Search, and Window Caption buttons.
+ * @param props Component properties.
+ * @return Header element.
+ */
+export function TopTitleAndMenuBar({
+  solutionName,
+  theme,
+  onChangeTheme,
+  onBuildAction,
+  onFocusToolWindow,
+  searchQuery,
+  onSearchChange,
+  isDebugging,
+  currentUser,
+  onOpenAuthModal,
+  onLogout,
+}: TopTitleAndMenuBarProps) {
+  const initials = currentUser
+    ? currentUser.displayName
+        .split(/\s+/)
+        .map((p) => p[0]?.toUpperCase() ?? '')
+        .join('')
+        .slice(0, 2) || 'U'
+    : '';
+  return (
+    <header className="flex h-9 items-center justify-between border-b border-base-300 bg-base-200 pl-2.5 text-[12px]">
+      {/* Left: VS2026 Logo + Classic Menu Bar */}
+      <div className="flex items-center gap-1 min-w-0">
+        <div className="flex items-center pr-1.5">
+          <VisualStudioLogo />
+        </div>
+
+        <nav className="flex items-center" aria-label="Visual Studio Menu">
+          <div className="dropdown">
+            <button tabIndex={0} className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm">
+              File
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-52 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li><a onClick={() => onFocusToolWindow('solution')}>Open Project/Solution...</a></li>
+              <li><a onClick={() => onBuildAction('Build')}>Save All (Ctrl+Shift+S)</a></li>
+            </ul>
+          </div>
+
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden sm:inline-flex">Edit</button>
+
+          <div className="dropdown">
+            <button tabIndex={0} className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm">
+              View
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-56 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li><a onClick={() => onFocusToolWindow('solution')}>Solution Explorer (Ctrl+Alt+L)</a></li>
+              <li><a onClick={() => onFocusToolWindow('toolbox')}>Toolbox (Ctrl+Alt+X)</a></li>
+              <li><a onClick={() => onFocusToolWindow('errors')}>Error List (Ctrl+\, E)</a></li>
+              <li><a onClick={() => onFocusToolWindow('output')}>Output (Ctrl+Alt+O)</a></li>
+              <li><a onClick={() => onFocusToolWindow('console')}>Package Manager Console</a></li>
+            </ul>
+          </div>
+
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden md:inline-flex">Git</button>
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden md:inline-flex">Project</button>
+
+          <div className="dropdown">
+            <button tabIndex={0} className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm">
+              Build
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-52 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li><a onClick={() => onBuildAction('Build')}>Build Solution (Ctrl+Shift+B)</a></li>
+              <li><a onClick={() => onBuildAction('Rebuild')}>Rebuild Solution</a></li>
+              <li><a onClick={() => onBuildAction('Clean')}>Clean Solution</a></li>
+            </ul>
+          </div>
+
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden lg:inline-flex">Debug</button>
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden lg:inline-flex">Test</button>
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden xl:inline-flex">Analyze</button>
+
+          <div className="dropdown">
+            <button tabIndex={0} className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm">
+              Tools
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-56 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li className="menu-title text-[11px]">Theme (VS 2026 Fluent)</li>
+              <li>
+                <a className={theme === 'vs2026-dark' ? 'active' : ''} onClick={() => onChangeTheme('vs2026-dark')}>
+                  Dark (Fluent)
+                </a>
+              </li>
+              <li>
+                <a className={theme === 'vs2026-tinted' ? 'active' : ''} onClick={() => onChangeTheme('vs2026-tinted')}>
+                  Cool Breeze Purple
+                </a>
+              </li>
+              <li>
+                <a className={theme === 'vs2026-light' ? 'active' : ''} onClick={() => onChangeTheme('vs2026-light')}>
+                  Light (Fluent)
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden xl:inline-flex">Extensions</button>
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden xl:inline-flex">Window</button>
+          <button className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm hidden 2xl:inline-flex">Help</button>
+        </nav>
+
+        {/* Global Search (Ctrl+Q) + Solution Pill (VS 2026 Style) */}
+        <div className="hidden md:flex items-center gap-2 ml-2">
+          <label className="input input-xs h-6 w-64 items-center gap-1.5 rounded-md border-base-300 bg-base-100/90 focus-within:border-primary">
+            <Search className="h-3 w-3 opacity-60" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search (Ctrl+Q)"
+              className="grow text-[11px]"
+            />
+          </label>
+
+          <div className="flex items-center gap-1.5 rounded-md bg-base-300/70 px-2 py-0.5 text-[11px] font-medium">
+            <span className={`h-1.5 w-1.5 rounded-full ${isDebugging ? 'bg-warning animate-pulse' : 'bg-primary'}`} />
+            <span>{solutionName}</span>
+            {isDebugging && <span className="text-warning">(Running)</span>}
+          </div>
+        </div>
+      </div>
+
+      {/* Right: Copilot, Live Share, Feedback, Theme, Account, Windows Caption Buttons */}
+      <div className="flex items-center h-full">
+        <div className="flex items-center gap-1 pr-2">
+          <button
+            className="btn btn-ghost btn-xs h-6 gap-1 rounded-sm text-primary px-1.5"
+            title="GitHub Copilot"
+            onClick={() => onFocusToolWindow('console')}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            className="btn btn-ghost btn-xs h-6 gap-1 rounded-sm px-1.5 hidden sm:inline-flex"
+            title="Live Share"
+          >
+            <Share2 className="h-3 w-3 opacity-75" />
+            <span className="text-[11px] font-normal">Live Share</span>
+          </button>
+
+          <button
+            className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm hidden lg:inline-flex"
+            title="Send Feedback"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5 opacity-75" />
+          </button>
+
+          <div className="dropdown dropdown-end">
+            <button tabIndex={0} className="btn btn-ghost btn-xs h-6 gap-0.5 rounded-sm px-1.5" title="Switch VS 2026 Theme">
+              <Palette className="h-3.5 w-3.5 opacity-80" />
+              <ChevronDown className="h-2.5 w-2.5 opacity-60" />
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-44 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li><a onClick={() => onChangeTheme('vs2026-dark')}>Dark (Fluent)</a></li>
+              <li><a onClick={() => onChangeTheme('vs2026-tinted')}>Cool Breeze Purple</a></li>
+              <li><a onClick={() => onChangeTheme('vs2026-light')}>Light (Fluent)</a></li>
+            </ul>
+          </div>
+
+          {currentUser ? (
+            <div className="dropdown dropdown-end">
+              <button
+                tabIndex={0}
+                className="btn btn-ghost btn-xs h-6 gap-1.5 rounded-sm px-1.5"
+                title={`Signed in as ${currentUser.displayName} (@${currentUser.username})`}
+              >
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-content">
+                  {initials}
+                </span>
+                <span className="hidden lg:inline text-[11px] font-normal max-w-24 truncate">
+                  {currentUser.displayName}
+                </span>
+              </button>
+              <ul
+                tabIndex={0}
+                className="dropdown-content menu z-50 w-56 rounded-box border border-base-300 bg-base-200 p-1.5 shadow-xl"
+              >
+                <li className="menu-title text-[11px] px-2 py-1">
+                  <div className="font-semibold text-base-content">{currentUser.displayName}</div>
+                  <div className="text-[10px] font-normal opacity-70">{currentUser.email}</div>
+                </li>
+                <li>
+                  <a onClick={onLogout} className="text-error gap-2">
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign out</span>
+                  </a>
+                </li>
+              </ul>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              className="btn btn-ghost btn-xs h-6 gap-1 rounded-sm px-2 text-primary font-medium"
+              title="Sign in or create an independent AveroVerse account"
+            >
+              <UserCircle2 className="h-3.5 w-3.5" />
+              <span className="text-[11px]">Sign in</span>
+            </button>
+          )}
+        </div>
+
+        {/* Windows 11 Fluent Caption Buttons */}
+        <div className="hidden sm:flex h-full items-center border-l border-base-300/60">
+          <button
+            className="flex h-full w-9 items-center justify-center hover:bg-base-300/70 transition-colors"
+            title="Minimize"
+            aria-label="Minimize"
+          >
+            <Minus className="h-3 w-3 opacity-75" />
+          </button>
+          <button
+            className="flex h-full w-9 items-center justify-center hover:bg-base-300/70 transition-colors"
+            title="Restore Down"
+            aria-label="Restore Down"
+          >
+            <Square className="h-2.5 w-2.5 opacity-75" />
+          </button>
+          <button
+            className="flex h-full w-9 items-center justify-center hover:bg-error hover:text-error-content transition-colors"
+            title="Close"
+            aria-label="Close"
+          >
+            <X className="h-3.5 w-3.5 opacity-75" />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

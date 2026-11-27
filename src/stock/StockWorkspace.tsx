@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useState } from 'react';
+import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2 } from 'lucide-react';
+import type { StockInspectResponse, StockQuote } from '../../shared/types';
+import { fetchStockBoard, inspectStock } from '../services/workerApi';
+import { PriceBoard, getVnPriceColor } from './PriceBoard';
+import { StockChart } from './StockChart';
+import { CommunityFeed } from './CommunityFeed';
+import { SectorTreemap } from './SectorTreemap';
+
+/**
+ * @file src/stock/StockWorkspace.tsx
+ * @brief Visual Studio 2026-native Vietnamese Stock Market workspace (Board, Chart, FireAnt, VOZ, Treemap, Watchlist).
+ */
+
+export interface StockWorkspaceProps {
+  /** Initial sub-view ('overview' | 'treemap' | 'chart' | 'feed'). */
+  initialView?: 'overview' | 'treemap' | 'chart' | 'feed';
+}
+
+const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
+
+/**
+ * @brief Renders the full Stock Market workspace inside AveroVerse.Web.
+ * @param props Component properties.
+ * @return StockWorkspace JSX element.
+ */
+export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps) {
+  const [subView, setSubView] = useState<'overview' | 'treemap' | 'chart' | 'feed'>(initialView);
+  const [quotes, setQuotes] = useState<StockQuote[]>([]);
+  const [selectedSymbol, setSelectedSymbol] = useState('FPT');
+  const [searchInput, setSearchInput] = useState('');
+  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>('1M');
+  const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
+  const [watchlist, setWatchlist] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('averoverse_stock_watchlist');
+      return saved ? (JSON.parse(saved) as string[]) : DEFAULT_WATCHLIST;
+    } catch {
+      return DEFAULT_WATCHLIST;
+    }
+  });
+  const [refreshing, setRefreshing] = useState(false);
+  const [livePolling, setLivePolling] = useState(true);
+
+  /**
+   * @brief Persists fixed watchlist changes to localStorage.
+   */
+  useEffect(() => {
+    try {
+      localStorage.setItem('averoverse_stock_watchlist', JSON.stringify(watchlist));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [watchlist]);
+
+  /**
+   * @brief Loads the stock price board and inspected symbol details.
+   */
+  const loadBoardAndInspect = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [boardRes, detailRes] = await Promise.all([
+        fetchStockBoard(),
+        inspectStock(selectedSymbol, timeframe),
+      ]);
+      setQuotes(boardRes.quotes);
+      setInspectData(detailRes);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [selectedSymbol, timeframe]);
+
+  useEffect(() => {
+    setSubView(initialView);
+  }, [initialView]);
+
+  useEffect(() => {
+    void loadBoardAndInspect();
+  }, [loadBoardAndInspect]);
+
+  /**
+   * @brief Polls realtime stock data from the frontend every 5 seconds when livePolling is active.
+   */
+  useEffect(() => {
+    if (!livePolling) return;
+    const timer = window.setInterval(() => {
+      void loadBoardAndInspect();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [livePolling, loadBoardAndInspect]);
+
+  /**
+   * @brief Toggles a ticker in the fixed Watchlist / Tracking bar.
+   * @param symbol Ticker symbol to pin or unpin.
+   */
+  const toggleWatchlist = (symbol: string) => {
+    const clean = symbol.toUpperCase();
+    setWatchlist((prev) =>
+      prev.includes(clean) ? prev.filter((s) => s !== clean) : [...prev, clean],
+    );
+  };
+
+  /**
+   * @brief Handles inspecting any custom ticker typed into the Soi mã search box.
+   * @param e Form submit event.
+   */
+  const handleInspectSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const sym = searchInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!sym) return;
+    setSelectedSymbol(sym);
+    setSearchInput('');
+  };
+
+  const inspectedQuote = inspectData?.quote;
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto bg-base-100 p-3 gap-3 text-xs">
+      {/* Top Bar: Soi mã cụ thể + Fixed Watchlist Tracking */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300 bg-base-200/70 px-2.5 py-1.5 rounded-sm">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="h-4 w-4 text-primary" />
+          <span className="font-semibold">AveroVerse Stock</span>
+          <form onSubmit={handleInspectSubmit} className="flex items-center gap-1 ml-1">
+            <label className="input input-xs h-6 w-36 items-center gap-1 rounded-sm border-base-300 bg-base-100">
+              <Search className="h-3 w-3 opacity-60" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Soi mã (vd: FPT)..."
+                className="grow text-[11px] uppercase"
+              />
+            </label>
+            <button type="submit" className="btn btn-primary btn-xs h-6 min-h-0 px-2 rounded-sm text-[10px]">
+              Soi mã
+            </button>
+          </form>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <div className="join">
+            <button
+              type="button"
+              onClick={() => setSubView('overview')}
+              className={`btn btn-xs h-6 min-h-0 join-item gap-1 px-2 text-[10px] ${
+                subView === 'overview' ? 'btn-primary' : 'btn-ghost'
+              }`}
+            >
+              <Table2 className="h-3 w-3" />
+              <span>Bảng giá</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('chart')}
+              className={`btn btn-xs h-6 min-h-0 join-item gap-1 px-2 text-[10px] ${
+                subView === 'chart' ? 'btn-primary' : 'btn-ghost'
+              }`}
+            >
+              <TrendingUp className="h-3 w-3" />
+              <span>Chart</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('feed')}
+              className={`btn btn-xs h-6 min-h-0 join-item gap-1 px-2 text-[10px] ${
+                subView === 'feed' ? 'btn-primary' : 'btn-ghost'
+              }`}
+            >
+              <span>FireAnt / VOZ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('treemap')}
+              className={`btn btn-xs h-6 min-h-0 join-item gap-1 px-2 text-[10px] ${
+                subView === 'treemap' ? 'btn-primary' : 'btn-ghost'
+              }`}
+            >
+              <LayoutGrid className="h-3 w-3" />
+              <span>Ô vuông Ngành</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLivePolling((v) => !v)}
+            className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm px-2 text-[10px] ${
+              livePolling ? 'btn-success btn-outline' : 'btn-ghost opacity-70'
+            }`}
+            title="Toggle 5s realtime frontend polling"
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${livePolling ? 'bg-success animate-pulse' : 'bg-base-content/40'}`} />
+            <span>{livePolling ? 'LIVE 5s' : 'PAUSED'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadBoardAndInspect()}
+            className="btn btn-ghost btn-xs h-6 min-h-0 gap-1 rounded-sm px-2 text-[11px]"
+            disabled={refreshing}
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin text-primary' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Fixed Watchlist / Tracking Bar */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-sm border border-base-300 bg-base-200/40 px-2.5 py-1.5">
+        <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-75 mr-1">
+          <Star className="h-3 w-3 fill-warning text-warning" />
+          Tracking:
+        </span>
+        {watchlist.map((sym) => {
+          const q = quotes.find((item) => item.symbol === sym);
+          const isSelected = sym === selectedSymbol;
+          const color = q ? getVnPriceColor(q.price, q) : '';
+          return (
+            <div
+              key={sym}
+              onClick={() => setSelectedSymbol(sym)}
+              className={`group flex cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                isSelected
+                  ? 'border-primary bg-primary/15 font-semibold'
+                  : 'border-base-300 bg-base-100 hover:bg-base-200'
+              }`}
+            >
+              <span>{sym}</span>
+              {q && (
+                <span className={color}>
+                  {q.price.toFixed(2)} ({q.changePct >= 0 ? '+' : ''}
+                  {q.changePct.toFixed(1)}%)
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleWatchlist(sym);
+                }}
+                className="opacity-0 group-hover:opacity-70 hover:!opacity-100"
+                title={`Unpin ${sym}`}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Inspected Ticker Technical & Fundamental Strip (Ở trên) */}
+      {inspectedQuote && (
+        <div className="rounded-sm border border-base-300 bg-base-200/35 p-2 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-70">
+            <span>Thông số kỹ thuật &amp; Cơ bản · {inspectedQuote.name}</span>
+            <span className="font-mono">
+              Biên độ: {inspectedQuote.floorPrice.toFixed(2)} – {inspectedQuote.ceilPrice.toFixed(2)}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 font-mono text-[11px]">
+            <div>
+              <div className="text-[10px] opacity-60">Mã / Sàn</div>
+              <div className="font-bold text-primary">
+                {inspectedQuote.symbol} ({inspectedQuote.exchange})
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">Giá khớp</div>
+              <div className={`font-bold ${getVnPriceColor(inspectedQuote.price, inspectedQuote)}`}>
+                {inspectedQuote.price.toFixed(2)} ({inspectedQuote.changePct >= 0 ? '+' : ''}
+                {inspectedQuote.changePct}%)
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">RSI(14)</div>
+              <div
+                className={
+                  inspectedQuote.rsi14 >= 70
+                    ? 'text-error font-semibold'
+                    : inspectedQuote.rsi14 <= 30
+                      ? 'text-success font-semibold'
+                      : 'text-info font-semibold'
+                }
+              >
+                {inspectedQuote.rsi14} ({inspectedQuote.rsi14 >= 70 ? 'Quá mua' : inspectedQuote.rsi14 <= 30 ? 'Quá bán' : 'Trung tính'})
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">Tín hiệu MA</div>
+              <div className={inspectedQuote.price >= inspectedQuote.refPrice ? 'text-success font-semibold' : 'text-error font-semibold'}>
+                {inspectedQuote.price >= inspectedQuote.refPrice ? 'Tăng (Bullish)' : 'Giảm (Bearish)'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">Khối ngoại</div>
+              <div className={inspectedQuote.foreignNet >= 0 ? 'text-success' : 'text-error'}>
+                {inspectedQuote.foreignNet >= 0 ? '+' : ''}
+                {(inspectedQuote.foreignNet / 1000).toFixed(0)}k
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">P/E · P/B</div>
+              <div>
+                {inspectedQuote.pe}x · {inspectedQuote.pb}x
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">EPS · ROE</div>
+              <div>
+                {inspectedQuote.eps.toLocaleString()} · {inspectedQuote.roe}%
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] opacity-60">Vốn hóa</div>
+              <div>{inspectedQuote.marketCapB.toLocaleString()} tỷ</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subView === 'treemap' ? (
+        <SectorTreemap
+          quotes={quotes}
+          selectedSymbol={selectedSymbol}
+          onSelectSymbol={(sym) => {
+            setSelectedSymbol(sym);
+            setSubView('overview');
+          }}
+        />
+      ) : subView === 'chart' ? (
+        <StockChart
+          symbol={selectedSymbol}
+          candles={inspectData?.candles ?? []}
+          timeframe={timeframe}
+          onChangeTimeframe={setTimeframe}
+        />
+      ) : subView === 'feed' ? (
+        <CommunityFeed feeds={inspectData?.feeds ?? []} symbol={selectedSymbol} />
+      ) : (
+        <>
+          {/* Bảng giá ở trên */}
+          <PriceBoard
+            quotes={quotes}
+            selectedSymbol={selectedSymbol}
+            watchlist={watchlist}
+            onSelectSymbol={setSelectedSymbol}
+            onToggleWatchlist={toggleWatchlist}
+          />
+
+          {/* FireAnt/VOZ Feeds (Chart hidden from overview) */}
+          <CommunityFeed feeds={inspectData?.feeds ?? []} symbol={selectedSymbol} />
+        </>
+      )}
+    </div>
+  );
+}
