@@ -726,7 +726,7 @@ export function Wiki() {
                     <strong>30s Đột biến &amp; Quy luật Tỉ lệ Nghịch</strong>: Cứ mỗi <strong>30 giây</strong> phát triển, thời tiết quay thêm tối đa <strong>5 bản sao</strong> mỗi gen (31 gen đột biến, tối đa Kim Cương x9^5 = x59,049). Xác suất dính thêm gen <strong>tỉ lệ nghịch</strong> theo <code className="bg-base-300 px-1">1 / (gen.mult × cây.mult)</code> — gen càng đắt và cây đã tích nhiều multiplier càng khó dính thêm.
                   </li>
                   <li>
-                    <strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày hoặc giống lai) vào Máy ở Tab 3 hoặc Tab 5 sẽ ép ra <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ đột biến</em> (kể cả qua lứa tái thu hoạch) và loại bỏ sâu bệnh.
+                    <strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày hoặc giống lai) vào Máy ở Tab 3 hoặc Tab 5 để ủ trong <strong>24h IRL</strong> (tối đa 12 khay chạy song song), sau đó nhận <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ đột biến</em> (kể cả qua lứa tái thu hoạch) và loại bỏ sâu bệnh.
                   </li>
                   <li>
                     <strong>Chu kỳ Ngày 20 phút &amp; 30 Thời tiết</strong>: 7p Ngày · 3p Chạng vạng (0.9x TG) · 7p Đêm (1.15x TG) · 3p Bình minh (0.85x TG) với <strong>{MUTANT_EVENTS.length} sự kiện thời tiết</strong> và sóng chợ đổi mỗi 5 phút.

@@ -54,6 +54,8 @@ import {
   PLOTS_PER_PATCH,
   PRESTIGE_SHOP,
   PRESTIGE_UPGRADE_COSTS,
+  SEED_MAKER_DURATION_MS,
+  SEED_MAKER_MAX_JOBS,
   SEED_MAKER_YIELD,
   SEED_NAMES_VI,
   SEED_SHORT_VI,
@@ -97,6 +99,7 @@ import {
   type HybridTier,
   type MarketNewsSnapshot,
   type MutatedSeedStack,
+  type SeedMakerJob,
   type MutantBagState,
   type MutantGardenAction,
   type MutantGardenState,
@@ -1436,6 +1439,28 @@ function addMutatedSeedsToBag(
 }
 
 /**
+ * @brief Credits the output seeds of a completed Seed Maker job to either `mutatedSeeds` or normal `seeds`.
+ * @param bag Current player bag state.
+ * @param job Finished Seed Maker batch whose seeds are being claimed.
+ * @return Updated bag state containing the newly extracted seeds.
+ */
+function creditSeedMakerJobToBag(bag: MutantBagState, job: SeedMakerJob): MutantBagState {
+  if (job.effects.length > 0) {
+    return {
+      ...bag,
+      mutatedSeeds: addMutatedSeedsToBag(bag.mutatedSeeds, job.seed, job.effects, job.seedQty),
+    };
+  }
+  return {
+    ...bag,
+    seeds: {
+      ...bag.seeds,
+      [job.seed]: (bag.seeds[job.seed] ?? 0) + job.seedQty,
+    },
+  };
+}
+
+/**
  * @brief Resolves and consumes up to `maxCount` seeds from either normal `bag.seeds` or `bag.mutatedSeeds`.
  * @param bag Current player bag state.
  * @param seed Seed identifier.
@@ -2546,6 +2571,14 @@ export function applyMutantGardenAction(
           'BAD_REQUEST',
         );
       }
+      const existingJobs = settled.seedMakerJobs ?? [];
+      if (existingJobs.length >= SEED_MAKER_MAX_JOBS) {
+        return failResult(
+          settled,
+          `Máy tạo hạt đang đầy (${SEED_MAKER_MAX_JOBS}/${SEED_MAKER_MAX_JOBS} khay đang chạy 24h). Hãy chờ thu hạt xong!`,
+          'MAX_JOBS',
+        );
+      }
       const canonical = canonicalEffects(action.effects);
       const wantPest = Boolean(action.pest);
       const idx = settled.bag.crops.findIndex(
@@ -2567,26 +2600,75 @@ export function applyMutantGardenAction(
       const nextCrops = settled.bag.crops
         .map((entry, i) => (i === idx ? { ...entry, qty: entry.qty - reqQty } : entry))
         .filter((entry) => entry.qty > 0);
-      const nextBag: MutantBagState =
-        canonical.length > 0
-          ? {
-              ...settled.bag,
-              crops: nextCrops,
-              mutatedSeeds: addMutatedSeedsToBag(settled.bag.mutatedSeeds, action.item, canonical, gained),
-            }
-          : {
-              ...settled.bag,
-              crops: nextCrops,
-              seeds: {
-                ...settled.bag.seeds,
-                [action.item]: (settled.bag.seeds[action.item] ?? 0) + gained,
-              },
-            };
+      const job: SeedMakerJob = {
+        id: `sm-${now.toString(36)}-${settled.rev.toString(36)}`,
+        seed: action.item,
+        effects: canonical,
+        seedQty: gained,
+        startedAt: now,
+        readyAt: now + SEED_MAKER_DURATION_MS,
+      };
       const mutLabel =
         canonical.length > 0 ? ` [${canonical.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]` : ' (Thường)';
       return okResult(
-        { ...settled, bag: nextBag },
-        `Máy tạo hạt: ép ${reqQty} ${itemNameVi(action.item, settled.hybrids)} -> +${gained} hạt${mutLabel}!`,
+        {
+          ...settled,
+          bag: { ...settled.bag, crops: nextCrops },
+          seedMakerJobs: [...existingJobs, job],
+        },
+        `Máy tạo hạt: đưa ${reqQty} ${itemNameVi(action.item, settled.hybrids)} vào ủ 24h IRL -> chờ nhận +${gained} hạt${mutLabel}.`,
+        now,
+      );
+    }
+
+    case 'collectSeedMaker': {
+      const jobs = settled.seedMakerJobs ?? [];
+      if (jobs.length === 0) {
+        return failResult(settled, 'Máy tạo hạt đang trống.', 'NOTHING_TO_DO');
+      }
+      if (action.jobId !== undefined) {
+        const job = jobs.find((entry) => entry.id === action.jobId);
+        if (!job) {
+          return failResult(settled, 'Không tìm thấy khay hạt cần thu.', 'NOT_FOUND');
+        }
+        if (now < job.readyAt) {
+          const remainMin = Math.max(1, Math.ceil((job.readyAt - now) / 60_000));
+          return failResult(
+            settled,
+            `Khay hạt chưa chạy xong 24h IRL (còn ${remainMin} phút nữa).`,
+            'NOT_READY',
+          );
+        }
+        const nextBag = creditSeedMakerJobToBag(settled.bag, job);
+        const remaining = jobs.filter((entry) => entry.id !== job.id);
+        const mutLabel =
+          job.effects.length > 0 ? ` [${job.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]` : ' (Thường)';
+        return okResult(
+          { ...settled, bag: nextBag, seedMakerJobs: remaining },
+          `Nhận +${job.seedQty} hạt ${itemNameVi(job.seed, settled.hybrids)}${mutLabel} từ Máy tạo hạt!`,
+          now,
+        );
+      }
+      const readyJobs = jobs.filter((entry) => now >= entry.readyAt);
+      if (readyJobs.length === 0) {
+        const nextReadyAt = Math.min(...jobs.map((entry) => entry.readyAt));
+        const remainMin = Math.max(1, Math.ceil((nextReadyAt - now) / 60_000));
+        return failResult(
+          settled,
+          `Chưa có khay nào xong 24h IRL (khay gần nhất còn ${remainMin} phút).`,
+          'NOT_READY',
+        );
+      }
+      const pendingJobs = jobs.filter((entry) => now < entry.readyAt);
+      let nextBag = settled.bag;
+      let totalSeeds = 0;
+      for (const job of readyJobs) {
+        nextBag = creditSeedMakerJobToBag(nextBag, job);
+        totalSeeds += job.seedQty;
+      }
+      return okResult(
+        { ...settled, bag: nextBag, seedMakerJobs: pendingJobs },
+        `Thu hoạch ${readyJobs.length} khay Máy tạo hạt (+${totalSeeds} hạt giống)!`,
         now,
       );
     }

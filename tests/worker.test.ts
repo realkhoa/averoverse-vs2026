@@ -180,6 +180,8 @@ import {
   MAX_EFFECT_STACK,
   NURSERY_BASE_COST,
   PLANT_THIRST_MS,
+  SEED_MAKER_DURATION_MS,
+  SEED_MAKER_MAX_JOBS,
   SEED_MAKER_YIELD,
   SEEDS,
   STARTING_COINS,
@@ -4292,7 +4294,9 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     );
     expect(rejectTree.ok).toBe(false);
 
-    // Pressing 1 mutated strawberry yields +SEED_MAKER_YIELD (2) clean mutated seeds retaining [golden, rainbow]
+    // Enqueuing 1 mutated strawberry starts a 24h IRL Seed Maker job retaining [golden, rainbow]
+    expect(SEED_MAKER_DURATION_MS).toBe(24 * 60 * 60_000);
+    expect(SEED_MAKER_MAX_JOBS).toBeGreaterThanOrEqual(1);
     const makeMut = applyMutantGardenAction(
       seededState,
       {
@@ -4308,26 +4312,52 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     expect(makeMut.ok).toBe(true);
     const leftoverStraw = makeMut.state.bag.crops.find((c) => c.item === 'strawberry');
     expect(leftoverStraw?.qty).toBe(1);
-    const mutBatches = makeMut.state.bag.mutatedSeeds ?? [];
-    expect(mutBatches).toHaveLength(1);
-    expect(mutBatches[0]!.seed).toBe('strawberry');
-    expect(mutBatches[0]!.effects).toEqual(canonicalEffects(['golden', 'rainbow']));
-    expect(mutBatches[0]!.qty).toBe(SEED_MAKER_YIELD);
+    expect(makeMut.state.bag.mutatedSeeds ?? []).toHaveLength(0);
+    expect(makeMut.state.seedMakerJobs).toHaveLength(1);
+    const firstJob = makeMut.state.seedMakerJobs![0]!;
+    expect(firstJob.readyAt - firstJob.startedAt).toBe(SEED_MAKER_DURATION_MS);
+    expect(firstJob.effects).toEqual(canonicalEffects(['golden', 'rainbow']));
+    expect(firstJob.seedQty).toBe(SEED_MAKER_YIELD);
 
-    // Pressing 1 plain carrot adds +SEED_MAKER_YIELD normal seeds
+    // Enqueuing 1 plain carrot starts a second 24h IRL Seed Maker job without instant bag credit
     const makePlain = applyMutantGardenAction(
       makeMut.state,
       { kind: 'makeSeeds', item: 'carrot', star: 2, effects: [], qty: 1 },
       t0 + 2000,
     );
     expect(makePlain.ok).toBe(true);
-    expect(makePlain.state.bag.seeds.carrot).toBe(STARTING_SEEDS + SEED_MAKER_YIELD);
+    expect(makePlain.state.seedMakerJobs).toHaveLength(2);
+    expect(makePlain.state.bag.seeds.carrot).toBe(STARTING_SEEDS);
+
+    // Collecting before 24h IRL elapses is rejected
+    const collectTooSoon = applyMutantGardenAction(
+      makePlain.state,
+      { kind: 'collectSeedMaker' },
+      t0 + 12 * 60 * 60_000,
+    );
+    expect(collectTooSoon.ok).toBe(false);
+
+    // Collecting after 24h IRL delivers +SEED_MAKER_YIELD clean mutated seeds + plain seeds
+    const readyTime = t0 + 2000 + SEED_MAKER_DURATION_MS;
+    const collected = applyMutantGardenAction(
+      makePlain.state,
+      { kind: 'collectSeedMaker' },
+      readyTime,
+    );
+    expect(collected.ok).toBe(true);
+    expect(collected.state.seedMakerJobs ?? []).toHaveLength(0);
+    const mutBatches = collected.state.bag.mutatedSeeds ?? [];
+    expect(mutBatches).toHaveLength(1);
+    expect(mutBatches[0]!.seed).toBe('strawberry');
+    expect(mutBatches[0]!.effects).toEqual(canonicalEffects(['golden', 'rainbow']));
+    expect(mutBatches[0]!.qty).toBe(SEED_MAKER_YIELD);
+    expect(collected.state.bag.seeds.carrot).toBe(STARTING_SEEDS + SEED_MAKER_YIELD);
 
     // Planting the mutated seed batch outside preserves all inherited mutations + retains them after regrow harvest
     const plantMut = applyMutantGardenAction(
-      makePlain.state,
+      collected.state,
       { kind: 'plant', slot: 0, seed: 'strawberry', seedEffects: ['golden', 'rainbow'] },
-      t0 + 3000,
+      readyTime + 1000,
     );
     expect(plantMut.ok).toBe(true);
     expect(plantMut.state.plots[0]?.effects).toEqual(expect.arrayContaining(['golden', 'rainbow']));
@@ -4337,7 +4367,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     const watered = applyMutantGardenAction(
       plantMut.state,
       { kind: 'water', slot: 0, tree: false },
-      t0 + 4000,
+      readyTime + 2000,
     );
     expect(watered.ok).toBe(true);
     const harvMut = applyMutantGardenAction(

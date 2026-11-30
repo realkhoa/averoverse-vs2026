@@ -174,6 +174,12 @@ export const COMPOST_RATIO = 2;
 /** @brief Number of seeds extracted per crop processed by the Mutant Garden Seed Maker. */
 export const SEED_MAKER_YIELD = 2;
 
+/** @brief Real-world duration (24h IRL) required by the Seed Maker to process one batch. */
+export const SEED_MAKER_DURATION_MS = DAY_MS;
+
+/** @brief Maximum concurrent Seed Maker processing jobs queued at the same time. */
+export const SEED_MAKER_MAX_JOBS = 12;
+
 /** @brief Phases within the 20-minute day/night rotation. */
 export type DayPhaseId = 'day' | 'dusk' | 'night' | 'dawn';
 
@@ -931,6 +937,22 @@ export interface MutatedSeedStack {
   readonly qty: number;
 }
 
+/** @brief In-progress 24h Seed Maker batch queued from harvested crops. */
+export interface SeedMakerJob {
+  /** @brief Unique processing job identifier. */
+  readonly id: string;
+  /** @brief Base seed or custom hybrid identifier being extracted. */
+  readonly seed: AnySeedId;
+  /** @brief Canonical mutations preserved from the source crop. */
+  readonly effects: readonly EffectId[];
+  /** @brief Number of seeds awarded once processing finishes. */
+  readonly seedQty: number;
+  /** @brief Epoch milliseconds when the batch entered the Seed Maker. */
+  readonly startedAt: number;
+  /** @brief Epoch milliseconds when seeds become ready to collect (startedAt + 24h IRL). */
+  readonly readyAt: number;
+}
+
 /** @brief Custom Nursery cross-bred hybrid seed definition. */
 export interface HybridSeed {
   readonly id: HybridId;
@@ -1031,6 +1053,8 @@ export interface MutantGardenState {
   readonly farmingXp: number;
   readonly farmingLevel: number;
   readonly bag: MutantBagState;
+  /** @brief Queued 24h IRL Seed Maker batches awaiting completion or collection. */
+  readonly seedMakerJobs?: readonly SeedMakerJob[];
   readonly shopWave: number;
   readonly shopStock: Readonly<Partial<Record<string, number>>>;
   readonly stats: MutantStats;
@@ -1085,6 +1109,7 @@ export type MutantGardenAction =
       readonly pest?: boolean;
       readonly qty: number;
     }
+  | { readonly kind: 'collectSeedMaker'; readonly jobId?: string }
   | { readonly kind: 'buyGreenhouse' }
   | { readonly kind: 'plantGreenhouse'; readonly slot: number; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
   | { readonly kind: 'plantAllGreenhouse'; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
