@@ -732,27 +732,69 @@ export function growTimeForEvents(
 }
 
 /**
- * @brief Rolls initial weather mutations at planting time (full event/base odds + stack chains up to 5).
+ * @brief Computes inverse probability scale factor from a mutation's value multiplier and the plant's current combined multiplier.
+ * @param effectMultiplier Price multiplier of the candidate mutation (`effect.multiplier`).
+ * @param currentPlantMultiplier Current combined `effectsMultiplier` already present on the plant (`>= 1` effective floor).
+ * @return Inverse scaling factor `1 / (max(1, effectMultiplier) * max(1, currentPlantMultiplier))`.
+ */
+export function inverseMutationScale(effectMultiplier: number, currentPlantMultiplier = 1): number {
+  const effFactor = Math.max(1, effectMultiplier);
+  const plantFactor = Math.max(1, currentPlantMultiplier);
+  return 1 / (effFactor * plantFactor);
+}
+
+/**
+ * @brief Computes effective natural mutation chance/weight inversely proportional to mutation multiplier and current plant value multiplier.
+ * @param baseChance Unscaled base/event/bonus probability weight.
+ * @param effect Candidate effect definition.
+ * @param currentPlantMultiplier Combined multiplier of existing mutations currently on the plant.
+ * @param boost Optional active spray multiplier.
+ * @return Scaled probability weight in `[0, +inf)`.
+ */
+export function computeNaturalMutationWeight(
+  baseChance: number,
+  effect: EffectDefinition,
+  currentPlantMultiplier = 1,
+  boost = 1,
+): number {
+  if (baseChance <= 0) return 0;
+  return baseChance * boost * inverseMutationScale(effect.multiplier, currentPlantMultiplier);
+}
+
+/**
+ * @brief Rolls initial weather mutations at planting time, scaling inversely with effect multiplier and accumulated plant multiplier.
  * @param events Active weather events at planting time.
  * @param rng Deterministic PRNG source.
  * @param boost Active spray boosts.
- * @return Canonicalized rolled mutations.
+ * @param initialEffects Optional pre-existing mutations inherited from hybrid/greenhouse/Seed Maker before rolling.
+ * @return Canonicalized rolled mutations combined with `initialEffects`.
  */
 export function rollPlantingEffects(
   events: readonly EventDefinition[],
   rng: () => number,
   boost: Readonly<Partial<Record<EffectId, number>>> = {},
+  initialEffects: readonly EffectId[] = [],
 ): EffectId[] {
-  const rolled: EffectId[] = [];
+  const rolled: EffectId[] = [...initialEffects];
   for (const event of (events.length > 0 ? events : [CALM_EVENT])) {
     for (const effect of EFFECTS) {
       if (!effect.natural) continue;
       const base = (BASE_EFFECT_CHANCES[effect.id] ?? 0) + (event.effectChances[effect.id] ?? 0);
-      const chance = base * (boost[effect.id] ?? 1);
+      const chance = computeNaturalMutationWeight(
+        base,
+        effect,
+        effectsMultiplier(rolled),
+        boost[effect.id] ?? 1,
+      );
       if (chance <= 0 || rng() >= chance) continue;
       rolled.push(effect.id);
       for (let copy = 2; copy <= MAX_EFFECT_STACK; copy += 1) {
-        const stackChance = EFFECT_STACK_CHANCES[copy] ?? 0;
+        const stackChance = computeNaturalMutationWeight(
+          EFFECT_STACK_CHANCES[copy] ?? 0,
+          effect,
+          effectsMultiplier(rolled),
+          1,
+        );
         if (stackChance <= 0 || rng() >= stackChance) break;
         rolled.push(effect.id);
       }
@@ -762,7 +804,14 @@ export function rollPlantingEffects(
 }
 
 /**
- * @brief Rolls at most one mutation during a single 30-second periodic growth check.
+ * @brief Rolls at most one mutation during a 30-second check inversely weighted by effect multiplier and current plant value multiplier.
+ * @param events Active weather events during the poll window.
+ * @param rng Deterministic PRNG source.
+ * @param boost Active spray boost map.
+ * @param goodOnly Excludes negative mutations when true (e.g. inside Greenhouse).
+ * @param mutationBoost Passive bonus mutation rate per 5 minutes.
+ * @param currentPlantMultiplier Current combined multiplier already on the plant.
+ * @return Selected EffectId or undefined when no mutation procs.
  */
 function rollOneMutation(
   events: readonly EventDefinition[],
@@ -770,16 +819,19 @@ function rollOneMutation(
   boost: Readonly<Partial<Record<EffectId, number>>>,
   goodOnly: boolean,
   mutationBoost: number,
+  currentPlantMultiplier = 1,
 ): EffectId | undefined {
   const weights: Array<{ id: EffectId; weight: number }> = [];
   let total = 0;
   for (const effect of EFFECTS) {
     if (!effect.natural) continue;
     if (goodOnly && effect.multiplier <= 1) continue;
-    let weight = BASE_EFFECT_CHANCES[effect.id] ?? 0;
-    for (const event of events) weight += event.effectChances[effect.id] ?? 0;
-    weight = weight * MUTATION_POLL_SCALE * (boost[effect.id] ?? 1);
-    weight += mutationBoost * (MUTATION_POLL_MS / MUTATION_BONUS_INTERVAL_MS);
+    let rawChance = BASE_EFFECT_CHANCES[effect.id] ?? 0;
+    for (const event of events) rawChance += event.effectChances[effect.id] ?? 0;
+    const baseScaled =
+      rawChance * MUTATION_POLL_SCALE * (boost[effect.id] ?? 1) +
+      mutationBoost * (MUTATION_POLL_MS / MUTATION_BONUS_INTERVAL_MS);
+    const weight = computeNaturalMutationWeight(baseScaled, effect, currentPlantMultiplier, 1);
     if (weight <= 0) continue;
     weights.push({ id: effect.id, weight });
     total += weight;
@@ -802,7 +854,8 @@ function rollOneMutation(
  * @param spray Active mutation spray charge.
  * @param goodOnly Excludes negative mutations (`burnt`, `shriveled`, `pale`) when true.
  * @param mutationBoost Additional passive mutation bonus rate.
- * @return Canonicalized array of weather mutations accumulated.
+ * @param existingEffects Pre-existing mutations already present on the plant at growth start.
+ * @return Canonicalized array of newly rolled weather mutations accumulated across polls.
  */
 export function weatherEffects(
   kindId: string,
@@ -812,16 +865,28 @@ export function weatherEffects(
   spray: ActiveSpray | null = null,
   goodOnly = false,
   mutationBoost = 0,
+  existingEffects: readonly EffectId[] = [],
 ): EffectId[] {
   const end = Math.max(plantedAt, until);
   const effects: EffectId[] = [];
+  const running: EffectId[] = [...existingEffects];
   let at = plantedAt + MUTATION_POLL_MS;
   for (let guard = 0; at <= end && guard < 2000; guard += 1) {
     const events = phaseEvents(dayPhaseAt(at));
     const poll = Math.floor(at / MUTATION_POLL_MS);
     const rng = createRng(hash32(`${kindId}:${slot}:poll:${poll}`));
-    const rolled = rollOneMutation(events, rng, sprayBoostFor(spray), goodOnly, mutationBoost);
-    if (rolled !== undefined) effects.push(rolled);
+    const rolled = rollOneMutation(
+      events,
+      rng,
+      sprayBoostFor(spray),
+      goodOnly,
+      mutationBoost,
+      effectsMultiplier(running),
+    );
+    if (rolled !== undefined) {
+      effects.push(rolled);
+      running.push(rolled);
+    }
     at += MUTATION_POLL_MS;
   }
   return canonicalEffects(effects);
@@ -843,6 +908,7 @@ export function resolvedCropEffects(plot: PlotState, until: number, greenhouse =
     plot.spray,
     greenhouse,
     plot.mutationBoost ?? 0,
+    plot.effects,
   );
   const combined = [...plot.effects, ...weather];
   if (greenhouse) {
@@ -869,6 +935,7 @@ export function resolvedTreeEffects(tree: TreeState, until: number): EffectId[] 
       tree.spray,
       false,
       tree.mutationBoost ?? 0,
+      tree.effects,
     ),
   ]);
 }
@@ -1484,10 +1551,14 @@ function createPlantedPlot(
 
   const rng = createRng(hash32(`plant:${state.ownerId}:${slot}:${seedId}:${state.rev}:${now}`));
   const cleanInherited = canonicalEffects(inheritedEffects);
-  let effects = canonicalEffects([...rollPlantingEffects(events, rng), ...cleanInherited]);
-  if (hybrid?.bonusEffect) effects = canonicalEffects([...effects, hybrid.bonusEffect]);
+  const presetEffects = canonicalEffects([
+    ...cleanInherited,
+    ...(hybrid?.bonusEffect ? [hybrid.bonusEffect] : []),
+    ...(greenhouse ? [GREENHOUSE_MUTATION] : []),
+  ]);
+  let effects = rollPlantingEffects(events, rng, {}, presetEffects);
   if (greenhouse) {
-    effects = canonicalEffects([...effects, GREENHOUSE_MUTATION].filter((e) => !BAD_MUTATIONS.has(e)));
+    effects = canonicalEffects(effects.filter((e) => !BAD_MUTATIONS.has(e)));
   }
 
   return {

@@ -1871,6 +1871,7 @@ export function MutantGarden() {
             <pre className="border border-base-300 bg-base-200/50 p-2 leading-relaxed whitespace-pre-wrap">
               {`+--- BÁCH KHOA 31 ĐỘT BIẾN & CƠ CHẾ CỘNG DỒN (TỐI ĐA 5 BẢN SAO / GEN) ---+\n`}
               {`| Mỗi 30 giây sinh trưởng, thời tiết quay số thêm 1 gen đột biến ngẫu nhiên.\n`}
+              {`| Xác suất dính đột biến TỈ LỆ NGHỊCH với hệ số giá của gen & multiplier đang có trên cây.\n`}
               {`| Nhiều bản sao cùng loại nhân lũy thừa (VD: Kim Cương x9 x 5 = x59,049 lần!)\n`}
               {`| Cộng hưởng 3x3: [Bộ 3] -15% TG | [Kề Hoa] +Thượng Hạng | [Đa Hệ 3+] +Vàng\n`}
               {`+-------------------------------------------------------------------------+`}

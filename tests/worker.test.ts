@@ -189,11 +189,15 @@ import {
 import {
   applyMutantGardenAction,
   canonicalEffects,
+  computeNaturalMutationWeight,
   createInitialMutantGarden,
   cropSellPrice,
   dayPhaseAt,
+  effectById,
   effectsMultiplier,
+  inverseMutationScale,
   plotSynergyAt,
+  rollPlantingEffects,
   seasonAt,
   settleMutantGarden,
   weatherEffects,
@@ -4355,5 +4359,64 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       expect.arrayContaining(['golden', 'rainbow', GREENHOUSE_MUTATION]),
     );
     expect(plantGh.state.bag.mutatedSeeds ?? []).toHaveLength(0);
+  });
+
+  it('scales mutation acquisition inversely with effect multiplier and current plant value multiplier', () => {
+    const frozen = effectById('frozen')!;
+    const golden = effectById('golden')!;
+    const diamond = effectById('diamond')!;
+    const shriveled = effectById('shriveled')!;
+
+    // Higher-multiplier mutations roll proportionally less frequently
+    expect(inverseMutationScale(frozen.multiplier, 1)).toBeCloseTo(1 / 3, 6);
+    expect(inverseMutationScale(diamond.multiplier, 1)).toBeCloseTo(1 / 9, 6);
+    expect(computeNaturalMutationWeight(0.15, frozen, 1)).toBeCloseTo(
+      computeNaturalMutationWeight(0.15, diamond, 1) * 3,
+      6,
+    );
+
+    // Richer plants with existing mutations receive proportionally lower chance for additional mutations
+    const weightPlain = computeNaturalMutationWeight(0.15, golden, 1);
+    const weightGoldPlant = computeNaturalMutationWeight(0.15, golden, 5);
+    expect(weightGoldPlant).toBeCloseTo(weightPlain / 5, 6);
+
+    // Negative mutations (< 1x) clamp divisor at 1 instead of inflating odds above base
+    expect(inverseMutationScale(shriveled.multiplier, 1)).toBe(1);
+
+    // Deterministic trial across 400 planting rolls: rich (x72) plants gain far fewer extra mutations than plain (x1) plants
+    const goldenHour = EVENTS.find((e) => e.id === 'goldenHour')!;
+    const storm = EVENTS.find((e) => e.id === 'thunderstorm')!;
+    let plainAdded = 0;
+    let richAdded = 0;
+    for (let i = 0; i < 400; i += 1) {
+      let s = (i + 1) * 2654435761;
+      const rngPlain = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      let s2 = (i + 1) * 2654435761;
+      const rngRich = () => {
+        s2 = (s2 * 1664525 + 1013904223) >>> 0;
+        return s2 / 4294967296;
+      };
+      plainAdded += rollPlantingEffects([goldenHour, storm], rngPlain).length;
+      const richTotal = rollPlantingEffects([goldenHour, storm], rngRich, {}, ['diamond', 'cosmic']).length;
+      richAdded += Math.max(0, richTotal - 2);
+    }
+    expect(plainAdded).toBeGreaterThan(0);
+    expect(richAdded).toBeLessThan(plainAdded);
+
+    // Weather polling over 60 minutes yields fewer extra mutations for a high-multiplier plant than a plain plant
+    const tBase = 1_767_225_600_000;
+    let weatherPlainCount = 0;
+    let weatherRichCount = 0;
+    for (let slot = 0; slot < 40; slot += 1) {
+      weatherPlainCount += weatherEffects('carrot', slot, tBase, tBase + 60 * 60_000, null, false, 0, []).length;
+      weatherRichCount += weatherEffects('carrot', slot, tBase, tBase + 60 * 60_000, null, false, 0, [
+        'diamond',
+        'cosmic',
+      ]).length;
+    }
+    expect(weatherRichCount).toBeLessThanOrEqual(weatherPlainCount);
   });
 });
