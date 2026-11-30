@@ -2728,6 +2728,14 @@ export function applyMutantGardenAction(
     }
 
     case 'accelerateSeedMaker': {
+      const todayKey = new Date(now).toISOString().slice(0, 10);
+      if (settled.lastCatalystDay === todayKey) {
+        return failResult(
+          settled,
+          'Mỗi ngày chỉ được dùng Xúc tác 24h tối đa 1 lần! Hãy quay lại vào ngày mai (UTC).',
+          'DAILY_LIMIT',
+        );
+      }
       const ownedCatalysts = settled.bag.supplies.seedCatalyst ?? 0;
       if (ownedCatalysts < 1) {
         return failResult(settled, `Cần Xúc tác 24h (${SEED_CATALYST_PRICE}c/lọ) để tăng tốc khay.`, 'NO_SUPPLY');
@@ -2749,6 +2757,7 @@ export function applyMutantGardenAction(
         {
           ...settled,
           seedMakerJobs: nextJobs,
+          lastCatalystDay: todayKey,
           bag: {
             ...settled.bag,
             supplies: { ...settled.bag.supplies, seedCatalyst: ownedCatalysts - 1 },

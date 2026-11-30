@@ -4465,11 +4465,11 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       },
     };
 
-    // Buy 1 Seed Catalyst
-    const bought = applyMutantGardenAction(rich, { kind: 'buySupply', supply: 'seedCatalyst', qty: 1 }, t0 + 1000);
+    // Buy 2 Seed Catalysts
+    const bought = applyMutantGardenAction(rich, { kind: 'buySupply', supply: 'seedCatalyst', qty: 2 }, t0 + 1000);
     expect(bought.ok).toBe(true);
-    expect(bought.state.coins).toBe(5_000_000 - SEED_CATALYST_PRICE);
-    expect(bought.state.bag.supplies.seedCatalyst).toBe(1);
+    expect(bought.state.coins).toBe(5_000_000 - SEED_CATALYST_PRICE * 2);
+    expect(bought.state.bag.supplies.seedCatalyst).toBe(2);
 
     // Enqueue 2 Seed Maker batches to satisfy seed_maker_2 daily quest
     const q1 = applyMutantGardenAction(
@@ -4488,15 +4488,26 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
 
     // Accelerate first job by 50% (24h -> ~12h)
     const job1 = q2.state.seedMakerJobs![0]!;
+    const job2 = q2.state.seedMakerJobs![1]!;
     const accel = applyMutantGardenAction(
       q2.state,
       { kind: 'accelerateSeedMaker', jobId: job1.id },
       t0 + 4000,
     );
     expect(accel.ok).toBe(true);
-    expect(accel.state.bag.supplies.seedCatalyst).toBe(0);
+    expect(accel.state.bag.supplies.seedCatalyst).toBe(1);
     const updatedJob1 = accel.state.seedMakerJobs!.find((j) => j.id === job1.id)!;
     expect(updatedJob1.readyAt - (t0 + 4000)).toBe(Math.floor((job1.readyAt - (t0 + 4000)) * 0.5));
+
+    // Second catalyst use on the same UTC day is rejected
+    const sameDaySecond = applyMutantGardenAction(
+      accel.state,
+      { kind: 'accelerateSeedMaker', jobId: job2.id },
+      t0 + 4500,
+    );
+    expect(sameDaySecond.ok).toBe(false);
+    expect(sameDaySecond.errorCode).toBe('DAILY_LIMIT');
+    expect(sameDaySecond.state.bag.supplies.seedCatalyst).toBe(1);
 
     // Claim seed_maker_2 daily quest (+250,000c and +1 seedCatalyst)
     const claimed = applyMutantGardenAction(
@@ -4506,7 +4517,16 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     );
     expect(claimed.ok).toBe(true);
     expect(claimed.state.coins).toBe(accel.state.coins + 250_000);
-    expect(claimed.state.bag.supplies.seedCatalyst).toBe(1);
+    expect(claimed.state.bag.supplies.seedCatalyst).toBe(2);
+
+    // Next UTC day allows using catalyst again
+    const nextDay = applyMutantGardenAction(
+      claimed.state,
+      { kind: 'accelerateSeedMaker', jobId: job2.id },
+      t0 + 24 * 60 * 60_000 + 1000,
+    );
+    expect(nextDay.ok).toBe(true);
+    expect(nextDay.state.bag.supplies.seedCatalyst).toBe(1);
 
     // Duplicate claim same UTC day is rejected
     const dup = applyMutantGardenAction(

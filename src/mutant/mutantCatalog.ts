@@ -1102,6 +1102,8 @@ export interface MutantGardenState {
   readonly bag: MutantBagState;
   /** @brief Queued 24h IRL Seed Maker batches awaiting completion or collection. */
   readonly seedMakerJobs?: readonly SeedMakerJob[];
+  /** @brief UTC YYYY-MM-DD date string of the last Seed Catalyst usage (max 1 per day). */
+  readonly lastCatalystDay?: string;
   /** @brief UTC-daily quest counters and claimed reward IDs. */
   readonly dailyQuests?: {
     readonly dayKey: string;

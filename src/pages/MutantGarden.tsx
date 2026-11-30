@@ -371,6 +371,7 @@ export function MutantGarden() {
     [state.plots, now],
   );
   const dailyQuests = useMemo(() => dailyQuestsForState(state, now), [state, now]);
+  const catalystUsedToday = state.lastCatalystDay === dailyQuests.dayKey;
 
   /** @brief Lists mutated seed packets on the Mutant Garden P2P market. */
   const handleListMutatedSeed = useCallback(
@@ -1517,7 +1518,7 @@ export function MutantGarden() {
               <div className="border border-info/50 bg-base-100 p-2 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-info">
-                    HÀNG ĐỢI MÁY TẠO HẠT ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} khay · xong {readySeedJobsCount}) · Xúc tác 24h: {state.bag.supplies.seedCatalyst ?? 0}
+                    HÀNG ĐỢI MÁY TẠO HẠT ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} khay · xong {readySeedJobsCount}) · Xúc tác 24h: {state.bag.supplies.seedCatalyst ?? 0} ({catalystUsedToday ? 'Đã dùng hôm nay' : '1 lượt/ngày'})
                   </span>
                   <div className="flex flex-wrap gap-1">
                     <AsciiBtn
@@ -1576,9 +1577,9 @@ export function MutantGarden() {
                                 <div className="inline-flex gap-1">
                                   {!ready && (
                                     <AsciiBtn
-                                      label="Tăng tốc -50%"
-                                      tone="warning"
-                                      disabled={busy || (state.bag.supplies.seedCatalyst ?? 0) < 1}
+                                      label={catalystUsedToday ? 'Hết lượt/ngày' : 'Tăng tốc -50%'}
+                                      tone={catalystUsedToday ? 'default' : 'warning'}
+                                      disabled={busy || catalystUsedToday || (state.bag.supplies.seedCatalyst ?? 0) < 1}
                                       onClick={() =>
                                         void dispatchAction({ kind: 'accelerateSeedMaker', jobId: job.id })
                                       }
