@@ -412,7 +412,11 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
           onChangeTimeframe={setTimeframe}
         />
       ) : subView === 'feed' ? (
-        <CommunityFeed feeds={inspectData?.feeds ?? []} symbol={selectedSymbol} />
+        <CommunityFeed
+          feeds={inspectData?.feeds ?? []}
+          symbol={selectedSymbol}
+          className="flex-1 min-h-0"
+        />
       ) : (
         <>
           {/* Bảng giá ở trên */}

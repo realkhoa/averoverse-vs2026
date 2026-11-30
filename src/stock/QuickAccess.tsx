@@ -388,16 +388,26 @@ export function QuickAccess() {
         </aside>
 
         {/* Right Pane: Feeds (Chart hidden by default) */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        <div
+          className={`flex-1 min-h-0 flex flex-col p-3 gap-3 ${
+            showChart ? 'overflow-y-auto' : 'overflow-hidden'
+          }`}
+        >
           {showChart && (
-            <StockChart
-              symbol={selectedSymbol}
-              candles={inspectData?.candles ?? []}
-              timeframe={timeframe}
-              onChangeTimeframe={setTimeframe}
-            />
+            <div className="shrink-0">
+              <StockChart
+                symbol={selectedSymbol}
+                candles={inspectData?.candles ?? []}
+                timeframe={timeframe}
+                onChangeTimeframe={setTimeframe}
+              />
+            </div>
           )}
-          <CommunityFeed feeds={inspectData?.feeds ?? []} symbol={selectedSymbol} />
+          <CommunityFeed
+            feeds={inspectData?.feeds ?? []}
+            symbol={selectedSymbol}
+            className={showChart ? 'shrink-0' : 'flex-1 min-h-0'}
+          />
         </div>
       </div>
     </div>

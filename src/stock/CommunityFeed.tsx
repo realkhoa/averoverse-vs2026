@@ -12,6 +12,8 @@ export interface CommunityFeedProps {
   feeds: StockFeedItem[];
   /** Currently inspected ticker symbol. */
   symbol: string;
+  /** Optional wrapper layout classes (e.g. `flex-1 min-h-0` to stretch with parent viewport). */
+  className?: string;
 }
 
 type FeedSourceFilter = 'all' | 'simplize' | 'vietstock' | 'cafef' | 'vneconomy';
@@ -43,7 +45,7 @@ function getSourceBadge(source: StockFeedItem['source']): { label: string; cls: 
  * @param props Component properties.
  * @return CommunityFeed JSX element.
  */
-export function CommunityFeed({ feeds, symbol }: CommunityFeedProps) {
+export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedProps) {
   const [sourceTab, setSourceTab] = useState<FeedSourceFilter>('all');
 
   const filtered = feeds.filter((f) => {
@@ -56,9 +58,9 @@ export function CommunityFeed({ feeds, symbol }: CommunityFeedProps) {
   );
 
   return (
-    <div className="flex flex-col border border-base-300 bg-base-100 rounded-sm overflow-hidden">
+    <div className={`flex flex-col border border-base-300 bg-base-100 rounded-sm overflow-hidden ${className}`}>
       {/* Feed Header Tabs */}
-      <div className="flex flex-wrap min-h-7 items-center justify-between gap-1 border-b border-base-300 bg-base-200/70 px-2 py-1 text-[11px]">
+      <div className="flex shrink-0 flex-wrap min-h-7 items-center justify-between gap-1 border-b border-base-300 bg-base-200/70 px-2 py-1 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
@@ -117,7 +119,7 @@ export function CommunityFeed({ feeds, symbol }: CommunityFeedProps) {
       </div>
 
       {/* Feed Items */}
-      <div className="divide-y divide-base-300/60 max-h-72 overflow-y-auto">
+      <div className="divide-y divide-base-300/60 flex-1 min-h-0 overflow-y-auto">
         {filtered.length === 0 ? (
           <div className="p-4 text-center text-[11px] opacity-65">
             Không có bài viết từ nguồn này trong lần sync hiện tại.
