@@ -1457,12 +1457,17 @@ export function MutantGarden() {
                       <tr className="border-b border-base-300 bg-base-200/50 text-[10px]">
                         <th>Cây đưa vào</th>
                         <th>Đột biến giữ lại trên hạt mới</th>
+                        <th className="text-right">Hệ số</th>
+                        <th className="text-right">Giá/quả</th>
                         <th className="text-right">SL có</th>
                         <th className="text-right">Đưa vào máy (24h)</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {seedMakerStacks.map(({ stack, index }) => (
+                      {seedMakerStacks.map(({ stack, index }) => {
+                        const effMult = effectsMultiplier(stack.effects);
+                        const unitPrice = cropSellPrice(stack, liveSeason, state.hybrids, state.prestige);
+                        return (
                         <tr key={`sm-${stack.item}-${stack.star}-${index}`} className="border-b border-base-300/40">
                           <td className="font-semibold">
                             {itemNameVi(stack.item, state.hybrids)} {'★'.repeat(stack.star)}
@@ -1473,6 +1478,8 @@ export function MutantGarden() {
                               ? stack.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')
                               : 'Hạt thường'}
                           </td>
+                          <td className="text-right text-secondary">x{effMult.toFixed(1)}</td>
+                          <td className="text-right text-success">{formatCompactCoins(unitPrice)}c</td>
                           <td className="text-right">{stack.qty}</td>
                           <td className="text-right">
                             <div className="inline-flex gap-1">
@@ -1511,7 +1518,8 @@ export function MutantGarden() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
