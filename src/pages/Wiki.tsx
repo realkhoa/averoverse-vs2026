@@ -16,6 +16,8 @@ import {
   EFFECTS as MUTANT_EFFECTS,
   EVENT_NAMES_VI,
   EVENTS as MUTANT_EVENTS,
+  PRESTIGE_UPGRADE_COSTS,
+  SEED_MAKER_YIELD,
   SEEDS as MUTANT_SEEDS,
   TREES as MUTANT_TREES,
 } from '../mutant/mutantCatalog';
@@ -718,19 +720,28 @@ export function Wiki() {
                     <strong>Giao diện thuần ASCII 100%</strong>: Hiển thị trong khung monospace cố định 10 ký tự mỗi ô (<code className="bg-base-300 px-1">MutantGarden.tsx</code>), mở được từ Solution Explorer, thanh điều hướng hoặc tham số <code className="bg-base-300 px-1">?tab=file-page-mutant</code>.
                   </li>
                   <li>
-                    <strong>Quy luật Khát &amp; 30s Đột biến</strong>: Cây gieo xong chưa tự mọc — phải bấm <strong>Tưới nước</strong> để bắt đầu đếm giờ (-15% thời gian &amp; +<strong>Ướt ~ x2</strong>). Để khô 24h ngoài trời cây sẽ chết. Cứ mỗi <strong>30 giây</strong> phát triển, thời tiết quay thêm đột biến cộng dồn tối đa <strong>5 bản sao</strong> mỗi loại (31 gen đột biến, tối đa Kim Cương x9^5!).
+                    <strong>Quy luật Khát, Đất &amp; Sâu bệnh 6 phút</strong>: Cây gieo xong chưa tự mọc — phải bấm <strong>Tưới nước</strong> (-15% thời gian &amp; +<strong>Ướt ~ x2</strong>), để khô quá 24h ngoài trời sẽ chết. Chu kỳ sâu bệnh 6 phút (4% dính sâu làm giảm -50% giá &amp; chậm 1.5x; xịt thuốc 100c bảo vệ 24h; 2 quả sâu ủ thành +1 Phân hữu cơ). Độ phì đất 100% giảm -5% mỗi vụ (cải tạo 10c/5%).
                   </li>
                   <li>
-                    <strong>Chu kỳ Ngày 20 phút &amp; 30 Thời tiết</strong>: 7p Ngày · 3p Chạng vạng · 7p Đêm · 3p Bình minh với <strong>{MUTANT_EVENTS.length} sự kiện thời tiết</strong> quyết định tốc độ lớn, thưởng giá bán và gen đột biến.
+                    <strong>30s Đột biến &amp; Quy luật Tỉ lệ Nghịch</strong>: Cứ mỗi <strong>30 giây</strong> phát triển, thời tiết quay thêm tối đa <strong>5 bản sao</strong> mỗi gen (31 gen đột biến, tối đa Kim Cương x9^5 = x59,049). Xác suất dính thêm gen <strong>tỉ lệ nghịch</strong> theo <code className="bg-base-300 px-1">1 / (gen.mult × cây.mult)</code> — gen càng đắt và cây đã tích nhiều multiplier càng khó dính thêm.
                   </li>
                   <li>
-                    <strong>Cộng hưởng Mảnh 3×3</strong>: Bộ 3 thẳng hàng cùng giống (-15% TG, +15% giá), Kề hoa/thảo mộc (+Thượng Hạng x3), Đa hệ 3+ giống (+Vàng x5).
+                    <strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày hoặc giống lai) vào Máy ở Tab 3 hoặc Tab 5 sẽ ép ra <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ đột biến</em> (kể cả qua lứa tái thu hoạch) và loại bỏ sâu bệnh.
                   </li>
                   <li>
-                    <strong>Nhà Kính 81 ô &amp; Vườn Ươm Lai Tạo</strong>: Nhà kính 3 cấp (27/54/81 ô) tự tưới, miễn nhiễm sâu bệnh &amp; đột biến xấu, luôn gắn <strong>Thượng Hạng (H x3)</strong>. Vườn Ươm lai 2–6 bố mẹ (<code className="bg-base-300 px-1">50K × 3^(k-2)</code>) cho ra <em>Siêu Lai / Thường / Cây Đểu</em>.
+                    <strong>Chu kỳ Ngày 20 phút &amp; 30 Thời tiết</strong>: 7p Ngày · 3p Chạng vạng (0.9x TG) · 7p Đêm (1.15x TG) · 3p Bình minh (0.85x TG) với <strong>{MUTANT_EVENTS.length} sự kiện thời tiết</strong> và sóng chợ đổi mỗi 5 phút.
                   </li>
                   <li>
-                    <strong>Backend-Authoritative &amp; API</strong>: Đồng bộ thời gian thực qua <code className="bg-base-300 px-1">/api/mutant-garden/state</code>, <code className="bg-base-300 px-1">/api/mutant-garden/action</code>, <code className="bg-base-300 px-1">/api/mutant-garden/catalog</code> và lệnh <code className="bg-base-300 px-1">mutant_action</code> trên WebSocket <code className="bg-base-300 px-1">/api/game/ws</code>. ({MUTANT_SEEDS.length} hạt giống · {MUTANT_TREES.length} cây ăn quả · {MUTANT_EFFECTS.length} gen đột biến).
+                    <strong>Cộng hưởng Mảnh 3×3 &amp; Công thức Giá Bán</strong>: Bộ 3 thẳng hàng (-15% TG, +15% giá), Kề hoa (+25% giá &amp; +Thượng Hạng x3), Đa hệ 3+ (+50% giá &amp; +Vàng x5). Giá bán nhân thêm Sao (<code className="bg-base-300 px-1">1★=1x .. 5★=16x</code>), Tin chợ/Thời tiết và Prestige (+5%/cấp), trừ 10% thuế chợ.
+                  </li>
+                  <li>
+                    <strong>Nhà Kính 81 ô, Vườn Ươm &amp; Prestige (P1–P5)</strong>: Nhà kính 3 cấp (2M/4M/8M → 27/54/81 ô) tự tưới, miễn nhiễm sâu &amp; gen xấu, gắn +Thượng Hạng (x3). Vườn Ươm lai 2–6 bố mẹ (<code className="bg-base-300 px-1">50K × 3^(k-2)</code>) + Ghép Gen (+1%..+20%). Thang Prestige (bậc sau x10 bậc trước):{' '}
+                    <code className="bg-base-300 px-1">
+                      {PRESTIGE_UPGRADE_COSTS.map((c) => `${(c >= 1e12 ? `${c / 1e12}T` : c >= 1e9 ? `${c / 1e9}B` : `${c / 1e6}M`)}`).join(' → ')}
+                    </code>.
+                  </li>
+                  <li>
+                    <strong>Backend-Authoritative &amp; Hệ sinh thái Liên Server</strong>: Đồng bộ real-time qua <code className="bg-base-300 px-1">/api/mutant-garden/*</code> và WebSocket <code className="bg-base-300 px-1">/api/game/ws</code> ({MUTANT_SEEDS.length} hạt giống · {MUTANT_TREES.length} cây ăn quả · {MUTANT_EFFECTS.length} gen). Hỗ trợ Bảng Xếp Hạng, Nhiệm vụ ngày &amp; Chợ Hạt Giống P2P tại <code className="bg-base-300 px-1">Leaderboard.tsx</code>.
                   </li>
                 </ul>
               </div>

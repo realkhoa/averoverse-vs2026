@@ -1868,14 +1868,52 @@ export function MutantGarden() {
               </div>
             </div>
 
-            <pre className="border border-base-300 bg-base-200/50 p-2 leading-relaxed whitespace-pre-wrap">
-              {`+--- BÁCH KHOA 31 ĐỘT BIẾN & CƠ CHẾ CỘNG DỒN (TỐI ĐA 5 BẢN SAO / GEN) ---+\n`}
-              {`| Mỗi 30 giây sinh trưởng, thời tiết quay số thêm 1 gen đột biến ngẫu nhiên.\n`}
-              {`| Xác suất dính đột biến TỈ LỆ NGHỊCH với hệ số giá của gen & multiplier đang có trên cây.\n`}
-              {`| Nhiều bản sao cùng loại nhân lũy thừa (VD: Kim Cương x9 x 5 = x59,049 lần!)\n`}
-              {`| Cộng hưởng 3x3: [Bộ 3] -15% TG | [Kề Hoa] +Thượng Hạng | [Đa Hệ 3+] +Vàng\n`}
-              {`+-------------------------------------------------------------------------+`}
-            </pre>
+            {/* Complete Game Mechanics Codex Grid */}
+            <div className="border border-primary/50 bg-base-200/40 p-2.5 space-y-2">
+              <div className="font-bold text-primary">
+                +=== BÁCH KHOA TOÀN THƯ CƠ CHẾ GAME MUTANT GARDEN (CẬP NHẬT ĐẦY ĐỦ) ===+
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                <div className="border border-base-300 bg-base-100 p-2 space-y-1">
+                  <div className="font-bold text-info">[1] CHU KỲ NGÀY/ĐÊM, KHÁT &amp; SÂU BỆNH</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
+                    <li><strong>Chu kỳ 20 phút (4 pha)</strong>: Ngày (7p · 1.0x) → Chạng vạng (3p · 0.9x TG) → Đêm (7p · 1.15x TG) → Bình minh (3p · 0.85x TG). Chợ đổi sóng mỗi <strong>5 phút</strong>.</li>
+                    <li><strong>Tưới nước &amp; Khát 24h</strong>: Gieo hạt xong phải tưới mới bắt đầu lớn (-15% TG &amp; +Ướt <code>~</code> x2). Quá <strong>24h</strong> chưa tưới sẽ chết héo.</li>
+                    <li><strong>Sâu bệnh (chu kỳ 6 phút)</strong>: 4%/chu kỳ dính sâu (giảm -50% giá, chậm 1.5x mọc). Xịt thuốc 100c bảo vệ <strong>24h</strong>. 2 quả sâu ủ thành +1 Phân hữu cơ.</li>
+                    <li><strong>Độ phì đất</strong>: Khởi đầu 100%, giảm -5%/vụ; cải tạo lại 10c mỗi 5%.</li>
+                  </ul>
+                </div>
+
+                <div className="border border-base-300 bg-base-100 p-2 space-y-1">
+                  <div className="font-bold text-secondary">[2] ĐỘT BIẾN TỈ LỆ NGHỊCH &amp; GIÁ BÁN</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
+                    <li><strong>Quay 30s &amp; Cộng dồn 5x</strong>: Mỗi 30 giây sinh trưởng quay thêm tối đa 5 bản sao mỗi gen (VD: Kim Cương x9^5 = x59,049!).</li>
+                    <li><strong>Quy luật Tỉ lệ nghịch</strong>: Tỉ lệ dính gen mới = <code>Base / (max(1, gen.mult) × max(1, cây.mult))</code> — gen càng đắt &amp; cây đã có nhiều tiền càng khó dính thêm.</li>
+                    <li><strong>Cộng hưởng 3×3</strong>: [Bộ 3 thẳng hàng] -15% TG, +15% giá · [Kề Hoa] +25% giá &amp; +Thượng Hạng (x3) · [Đa Hệ 3+] +50% giá &amp; +Vàng (x5).</li>
+                    <li><strong>Giá bán ròng (trừ 10% thuế)</strong>: Giá gốc × Đột biến × Sao (1★=1x .. 5★=16x) × Tin chợ/Thời tiết × Prestige (+5%/cấp).</li>
+                  </ul>
+                </div>
+
+                <div className="border border-base-300 bg-base-100 p-2 space-y-1">
+                  <div className="font-bold text-success">[3] MÁY TẠO HẠT, NHÀ KÍNH &amp; VƯỜN ƯƠM</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
+                    <li><strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày / giống lai) vào máy ở Tab 3 hoặc Tab 5 → tạo <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ mutation</em> (kể cả lứa tái thu hoạch) &amp; làm sạch sâu.</li>
+                    <li><strong>Nhà Kính (3 cấp: 27/54/81 ô)</strong>: Tự tưới 100%, chặn sâu bệnh &amp; đột biến xấu, luôn gắn <strong>+Thượng Hạng (H x3)</strong> khi thu hoạch.</li>
+                    <li><strong>Vườn Ươm &amp; Ghép Gen</strong>: Lai 2–6 giống (50K × 3^(k-2)) tạo Siêu Lai/Thường/Cây Đểu; ghép 2 quả cùng loại tăng +1% tỷ lệ Siêu Lai (tối đa +20%).</li>
+                  </ul>
+                </div>
+
+                <div className="border border-base-300 bg-base-100 p-2 space-y-1">
+                  <div className="font-bold text-warning">[4] PRESTIGE x10 &amp; KINH TẾ LIÊN SERVER</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
+                    <li><strong>Thang giá Prestige P1→P5</strong>: <strong>500M → 5B → 50B → 500B → 5T xu</strong> (bậc sau gấp 10x bậc trước).</li>
+                    <li><strong>Thưởng Prestige</strong>: +5% giá bán toàn vườn mỗi cấp (P5 = +25%) và mở khóa nhóm hạt Thần thoại siêu giá trị trong Chợ.</li>
+                    <li><strong>Công cụ hiếm (Xoay vòng 5p)</strong>: Máy tưới (AutoWater), Chiết hạt (Reclaimer), Xẻng dời cây, Khóa bảo vệ (Favorite).</li>
+                    <li><strong>Leaderboard &amp; Chợ Hạt P2P</strong>: Mở <code>Leaderboard.tsx</code> để đua Top server, làm Nhiệm vụ ngày &amp; mua bán hạt giống giữa người chơi.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               <div className="border border-base-300 p-2 bg-base-200/20">
