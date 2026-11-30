@@ -312,6 +312,21 @@ export interface StockQuote {
   rsi14: number;
 }
 
+/** @brief Supported chart intervals covering live minute bars (`1m`..`30m`) and daily/swing windows. */
+export const STOCK_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1D', '1W', '1M', '3M'] as const;
+
+/** @brief Union of valid stock candlestick timeframes. */
+export type StockTimeframe = (typeof STOCK_TIMEFRAMES)[number];
+
+/**
+ * @brief Type guard checking whether a string is a supported {@link StockTimeframe}.
+ * @param val Raw timeframe string (e.g. from URL query parameters).
+ * @return True if valid timeframe.
+ */
+export function isValidStockTimeframe(val: string | null | undefined): val is StockTimeframe {
+  return Boolean(val && (STOCK_TIMEFRAMES as readonly string[]).includes(val));
+}
+
 /**
  * @brief OHLCV candlestick bar for stock charting.
  */

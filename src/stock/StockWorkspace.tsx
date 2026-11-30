@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2 } from 'lucide-react';
-import type { StockInspectResponse, StockQuote } from '../../shared/types';
+import {
+  isValidStockTimeframe,
+  type StockInspectResponse,
+  type StockQuote,
+  type StockTimeframe,
+} from '../../shared/types';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { PriceBoard, getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
@@ -45,9 +50,9 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
     () => (getQueryParam('symbol') || 'FPT').toUpperCase(),
   );
   const [searchInput, setSearchInput] = useState('');
-  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>(() => {
+  const [timeframe, setTimeframe] = useState<StockTimeframe>(() => {
     const val = getQueryParam('tf');
-    return val === '1D' || val === '1W' || val === '1M' || val === '3M' ? val : '1M';
+    return isValidStockTimeframe(val) ? val : '1M';
   });
   const prevInitialViewRef = useRef(initialView);
   const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
@@ -410,6 +415,9 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
           candles={inspectData?.candles ?? []}
           timeframe={timeframe}
           onChangeTimeframe={setTimeframe}
+          livePrice={inspectedQuote?.price}
+          isRealtime={(inspectData?.isRealtime ?? true) && livePolling}
+          lastSyncedAt={lastSyncedAt}
         />
       ) : subView === 'feed' ? (
         <CommunityFeed

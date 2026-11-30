@@ -1,41 +1,75 @@
-import { useState } from 'react';
-import { EyeOff, CandlestickChart } from 'lucide-react';
-import type { StockCandle } from '../../shared/types';
-
 /**
  * @file src/stock/StockChart.tsx
- * @brief Interactive SVG chart with a discreet Visual Studio Profiler "Stealth" mode and classic Candlestick mode.
+ * @brief Interactive realtime SVG chart supporting minute (`1m`..`30m`) and daily timeframes in Stealth or Candlestick mode.
  */
+
+import { useState } from 'react';
+import { CandlestickChart, EyeOff } from 'lucide-react';
+import { STOCK_TIMEFRAMES, type StockCandle, type StockTimeframe } from '../../shared/types';
 
 export interface StockChartProps {
   /** Ticker symbol shown in the chart header. */
   symbol: string;
   /** Ordered OHLCV candlestick bars. */
   candles: StockCandle[];
-  /** Active timeframe ('1D' | '1W' | '1M' | '3M'). */
-  timeframe: '1D' | '1W' | '1M' | '3M';
+  /** Active timeframe (`1m` | `5m` | `15m` | `30m` | `1D` | `1W` | `1M` | `3M`). */
+  timeframe: StockTimeframe;
   /** Callback to change chart timeframe. */
-  onChangeTimeframe: (tf: '1D' | '1W' | '1M' | '3M') => void;
+  onChangeTimeframe: (tf: StockTimeframe) => void;
+  /** Optional realtime live matched price overlaid onto the latest candle bar. */
+  livePrice?: number;
+  /** True when live intraday updates are actively streaming. */
+  isRealtime?: boolean;
+  /** Optional HH:MM:SS label of the latest synced tick. */
+  lastSyncedAt?: string;
 }
 
-const TIMEFRAMES: Array<'1D' | '1W' | '1M' | '3M'> = ['1D', '1W', '1M', '3M'];
+/**
+ * @brief Synchronizes the rightmost active bar with the latest realtime matched quote price.
+ * @param candles Ordered input OHLCV bars.
+ * @param livePrice Latest live matched price from VPS / Worker.
+ * @return Updated candle array (or original array if unchanged).
+ */
+export function applyLivePriceToCandles(candles: StockCandle[], livePrice?: number): StockCandle[] {
+  if (!candles.length || typeof livePrice !== 'number' || !Number.isFinite(livePrice) || livePrice <= 0) {
+    return candles;
+  }
+  const last = candles[candles.length - 1];
+  const updatedLast: StockCandle = {
+    ...last,
+    close: livePrice,
+    high: Math.max(last.high, livePrice),
+    low: Math.min(last.low, livePrice),
+  };
+  return [...candles.slice(0, -1), updatedLast];
+}
 
 /**
- * @brief Renders an interactive SVG chart defaulting to a discreet IDE-native Stealth mode.
+ * @brief Renders an interactive SVG chart defaulting to discreet IDE-native Stealth mode with live tick line.
  * @param props Component properties.
  * @return StockChart JSX element.
  */
-export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: StockChartProps) {
+export function StockChart({
+  symbol,
+  candles: rawCandles,
+  timeframe,
+  onChangeTimeframe,
+  livePrice,
+  isRealtime = false,
+  lastSyncedAt,
+}: StockChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [mode, setMode] = useState<'stealth' | 'candle'>('stealth');
 
+  const candles = applyLivePriceToCandles(rawCandles, livePrice);
+
   const width = 680;
-  const height = mode === 'stealth' ? 150 : 220;
+  const height = mode === 'stealth' ? 155 : 225;
   const padLeft = 10;
-  const padRight = 46;
+  const padRight = 50;
   const padTop = 12;
-  const priceHeight = mode === 'stealth' ? 96 : 145;
-  const volTop = mode === 'stealth' ? 116 : 168;
+  const priceHeight = mode === 'stealth' ? 98 : 148;
+  const volTop = mode === 'stealth' ? 120 : 172;
   const volHeight = mode === 'stealth' ? 22 : 36;
 
   if (candles.length === 0) {
@@ -73,22 +107,31 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
     })
     .join(' ');
 
-  const hovered = hoverIdx !== null ? candles[hoverIdx] : candles[candles.length - 1];
+  const latest = candles[candles.length - 1];
+  const hovered = hoverIdx !== null && candles[hoverIdx] ? candles[hoverIdx] : latest;
+  const latestY = yForPrice(latest.close);
+  const latestUp = latest.close >= latest.open;
 
   return (
     <div className="flex flex-col border border-base-300 bg-base-100 rounded-sm">
       {/* Chart Header & Timeframes */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200/60 px-2.5 py-1 text-[11px]">
-        <div className="flex items-center gap-2 font-mono">
+        <div className="flex flex-wrap items-center gap-2 font-mono">
           <span className="font-bold text-primary">{symbol}</span>
+          {isRealtime && (
+            <span className="inline-flex items-center gap-1 rounded-sm bg-success/15 px-1.5 py-0.5 text-[9px] font-semibold text-success">
+              <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
+              <span>LIVE{lastSyncedAt ? ` ${lastSyncedAt}` : ''}</span>
+            </span>
+          )}
           {hovered && (
-            <span className="text-[10px] opacity-75">
-              O:{hovered.open.toFixed(2)} H:{hovered.high.toFixed(2)} L:{hovered.low.toFixed(2)} C:
-              {hovered.close.toFixed(2)} Vol:{(hovered.volume / 1000).toFixed(0)}k
+            <span className="text-[10px] opacity-80">
+              [{hovered.time}] O:{hovered.open.toFixed(2)} H:{hovered.high.toFixed(2)} L:
+              {hovered.low.toFixed(2)} C:{hovered.close.toFixed(2)} Vol:{(hovered.volume / 1000).toFixed(0)}k
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setMode((m) => (m === 'stealth' ? 'candle' : 'stealth'))}
@@ -108,8 +151,8 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
             )}
           </button>
 
-          <div className="flex items-center gap-0.5">
-            {TIMEFRAMES.map((tf) => (
+          <div className="flex flex-wrap items-center gap-0.5">
+            {STOCK_TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
                 type="button"
@@ -129,7 +172,7 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
       <div className="relative w-full overflow-hidden">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className={`${mode === 'stealth' ? 'h-36' : 'h-52'} w-full select-none`}
+          className={`${mode === 'stealth' ? 'h-40' : 'h-56'} w-full select-none`}
         >
           {/* Subtle IDE Profiler Gridlines */}
           {[0, 0.5, 1].map((ratio) => {
@@ -160,6 +203,35 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
             );
           })}
 
+          {/* Live Price Horizontal Guide & Right-Axis Pill */}
+          <line
+            x1={padLeft}
+            y1={latestY}
+            x2={width - padRight}
+            y2={latestY}
+            stroke={latestUp ? '#4ec97b' : '#f16a6a'}
+            strokeOpacity={0.45}
+            strokeDasharray="3 3"
+          />
+          <rect
+            x={width - padRight + 2}
+            y={latestY - 7}
+            width={46}
+            height={14}
+            rx={2}
+            fill={latestUp ? '#2e7d4f' : '#a83838'}
+          />
+          <text
+            x={width - padRight + 25}
+            y={latestY + 3}
+            textAnchor="middle"
+            fontSize="9"
+            fill="#ffffff"
+            className="font-mono font-bold"
+          >
+            {latest.close.toFixed(2)}
+          </text>
+
           {mode === 'stealth' ? (
             <>
               {/* Muted Diagnostic Baseline Trendline */}
@@ -171,13 +243,13 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
                 points={closePoints}
               />
 
-              {/* Discreet Up/Down Thin Sample Ticks & Dots (Green vs Red) */}
               {candles.map((c, idx) => {
                 const cx = padLeft + idx * stepX + stepX / 2;
                 const isUp = c.close >= c.open;
                 const mutedColor = isUp ? '#4ec97b' : '#f16a6a';
                 const cy = yForPrice(c.close);
                 const vH = (c.volume / maxVol) * volHeight;
+                const isLast = idx === candles.length - 1;
 
                 return (
                   <g
@@ -204,9 +276,13 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
                         strokeDasharray="2 2"
                       />
                     )}
-                    {/* Tiny 2px colored node on the line */}
-                    <circle cx={cx} cy={cy} r={2} fill={mutedColor} fillOpacity={0.78} />
-                    {/* Thin 2px profiler-style delta hairline at bottom */}
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={isLast ? 3 : 2}
+                      fill={mutedColor}
+                      fillOpacity={isLast ? 1 : 0.78}
+                    />
                     <rect
                       x={cx - 1}
                       y={volTop + volHeight - vH}
@@ -231,7 +307,6 @@ export function StockChart({ symbol, candles, timeframe, onChangeTimeframe }: St
                 points={maPoints}
               />
 
-              {/* Classic Candlesticks + Volume Bars */}
               {candles.map((c, idx) => {
                 const cx = padLeft + idx * stepX + stepX / 2;
                 const isUp = c.close >= c.open;

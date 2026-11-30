@@ -7,6 +7,7 @@ import {
   parseSimplizeNewsItems,
   resetStockFeedCaches,
 } from '../worker/stockFeeds';
+import { applyLivePriceToCandles } from '../src/stock/StockChart';
 import {
   handleBuildRequest,
   handleConsoleCommand,
@@ -771,6 +772,60 @@ describe('Stock Market API', () => {
     } finally {
       vi.restoreAllMocks();
       resetStockFeedCaches();
+    }
+  });
+
+  it('supports minute timeframes (1m, 5m, 15m, 30m) and updates active candle bar with live price ticks', async () => {
+    const synced = applyLivePriceToCandles(
+      [
+        { time: '13:00', open: 47.0, high: 47.1, low: 46.9, close: 47.05, volume: 1000 },
+        { time: '13:05', open: 47.05, high: 47.1, low: 47.0, close: 47.05, volume: 500 },
+      ],
+      47.35,
+    );
+    expect(synced[1]?.close).toBe(47.35);
+    expect(synced[1]?.high).toBe(47.35);
+    expect(synced[1]?.low).toBe(47.0);
+
+    resetStockLiveCaches();
+    const seenResolutions: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('bgapidatafeed.vps.com.vn')) {
+        return new Response(
+          JSON.stringify([{ sym: 'FPT', r: 46.5, c: 49.7, f: 43.3, lastPrice: 47.25 }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('services.entrade.com.vn')) {
+        const resParam = new URL(url).searchParams.get('resolution') ?? '';
+        seenResolutions.push(resParam);
+        return new Response(
+          JSON.stringify({
+            t: [1_796_018_400, 1_796_018_460],
+            o: [47.0, 47.1],
+            h: [47.15, 47.2],
+            l: [46.95, 47.05],
+            c: [47.1, 47.15],
+            v: [1200, 1500],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('', { status: 500 });
+    });
+
+    try {
+      const res1m = await inspectStockSymbolLive('FPT', '1m', true);
+      const res5m = await inspectStockSymbolLive('FPT', '5m', true);
+      const res30m = await inspectStockSymbolLive('FPT', '30m', true);
+      expect(seenResolutions).toEqual(['1', '5', '30']);
+      expect(res1m.candles[res1m.candles.length - 1]?.close).toBe(47.25);
+      expect(res5m.candles[res5m.candles.length - 1]?.high).toBe(47.25);
+      expect(res30m.candles.length).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      resetStockLiveCaches();
     }
   });
 

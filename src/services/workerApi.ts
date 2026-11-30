@@ -14,6 +14,7 @@ import type {
   ServerLogItem,
   StockInspectResponse,
   StockQuote,
+  StockTimeframe,
   WorkerHealthResponse,
 } from '../../shared/types';
 import type { CropSpec, GardenState } from '../garden/gardenEngine';
@@ -320,7 +321,7 @@ export async function fetchStockBoard(
  */
 export async function inspectStock(
   symbol: string,
-  timeframe: '1D' | '1W' | '1M' | '3M' = '1M',
+  timeframe: StockTimeframe = '1M',
   skipDirectVps = false,
   forceFresh = true,
 ): Promise<StockInspectResponse> {

@@ -105,7 +105,6 @@ function buildQuote(item: SeedTicker, tickBucket: number): StockQuote {
 
 const UPSTREAM_TIMEOUT_MS = 1500;
 const BOARD_CACHE_TTL_MS = 1200;
-const CANDLES_1D_CACHE_TTL_MS = 5000;
 const CANDLES_SWING_CACHE_TTL_MS = 30_000;
 const NEGATIVE_COOLDOWN_MS = 8000;
 
@@ -309,10 +308,38 @@ export async function getStockBoardLive(
   return merged;
 }
 
+/** @brief Maps UI chart timeframe strings onto DNSE resolution, lookback window, bar count cap, and intraday flag. */
+function resolveCandleTimeframe(timeframe: string): {
+  resolution: string;
+  days: number;
+  maxBars: number;
+  isIntraday: boolean;
+  stepMinutes: number;
+} {
+  switch (timeframe) {
+    case '1m':
+      return { resolution: '1', days: 2, maxBars: 48, isIntraday: true, stepMinutes: 1 };
+    case '5m':
+      return { resolution: '5', days: 4, maxBars: 48, isIntraday: true, stepMinutes: 5 };
+    case '15m':
+      return { resolution: '15', days: 6, maxBars: 44, isIntraday: true, stepMinutes: 15 };
+    case '30m':
+      return { resolution: '30', days: 10, maxBars: 40, isIntraday: true, stepMinutes: 30 };
+    case '1D':
+      return { resolution: '15', days: 3, maxBars: 32, isIntraday: true, stepMinutes: 15 };
+    case '1W':
+      return { resolution: '1D', days: 14, maxBars: 20, isIntraday: false, stepMinutes: 1440 };
+    case '3M':
+      return { resolution: '1D', days: 90, maxBars: 45, isIntraday: false, stepMinutes: 1440 };
+    default:
+      return { resolution: '1D', days: 35, maxBars: 32, isIntraday: false, stepMinutes: 1440 };
+  }
+}
+
 /**
- * @brief Fetches live OHLCV candles from DNSE Chart API with short intraday TTL, deduplication, and no-store fetch.
+ * @brief Fetches live OHLCV candles from DNSE Chart API supporting minute intervals (`1m`..`30m`) & Asia/Ho_Chi_Minh formatting.
  * @param quote Target StockQuote.
- * @param timeframe Requested chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @param timeframe Requested chart timeframe (`1m` | `5m` | `15m` | `30m` | `1D` | `1W` | `1M` | `3M`).
  * @param forceFresh When true, bypasses isolate cache and cooldown.
  * @return Promise resolving to ordered StockCandle array.
  */
@@ -321,9 +348,10 @@ export async function fetchStockCandlesLive(
   timeframe: string,
   forceFresh = false,
 ): Promise<StockCandle[]> {
+  const cfg = resolveCandleTimeframe(timeframe);
   const cacheKey = `${quote.symbol}:${timeframe}`;
   const now = Date.now();
-  const ttlMs = timeframe === '1D' ? CANDLES_1D_CACHE_TTL_MS : CANDLES_SWING_CACHE_TTL_MS;
+  const ttlMs = cfg.isIntraday ? 2000 : CANDLES_SWING_CACHE_TTL_MS;
   const cached = candlesCache.get(cacheKey);
   if (!forceFresh && cached && now - cached.fetchedAtMs < ttlMs) {
     return cached.value;
@@ -337,14 +365,12 @@ export async function fetchStockCandlesLive(
   }
 
   const nowSec = Math.floor(now / 1000);
-  const days = timeframe === '1D' ? 3 : timeframe === '1W' ? 14 : timeframe === '3M' ? 90 : 35;
-  const fromSec = nowSec - days * 86400;
-  const resolution = timeframe === '1D' ? '15' : '1D';
+  const fromSec = nowSec - cfg.days * 86400;
 
   const requestPromise = (async () => {
     try {
       const res = await fetch(
-        `https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${fromSec}&to=${nowSec}&symbol=${encodeURIComponent(quote.symbol)}&resolution=${resolution}`,
+        `https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${fromSec}&to=${nowSec}&symbol=${encodeURIComponent(quote.symbol)}&resolution=${cfg.resolution}`,
         {
           cf: { cacheTtl: 0 },
           headers: {
@@ -365,14 +391,22 @@ export async function fetchStockCandlesLive(
         };
         if (Array.isArray(data.t) && data.t.length > 0) {
           const len = data.t.length;
-          const start = Math.max(0, len - 32);
+          const start = Math.max(0, len - cfg.maxBars);
           const candles: StockCandle[] = [];
           for (let i = start; i < len; i += 1) {
             const dt = new Date((data.t[i] ?? nowSec) * 1000);
-            const label =
-              timeframe === '1D'
-                ? dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
-                : `${dt.getMonth() + 1}/${dt.getDate()}`;
+            const label = cfg.isIntraday
+              ? dt.toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                  timeZone: 'Asia/Ho_Chi_Minh',
+                })
+              : dt.toLocaleDateString('en-US', {
+                  month: 'numeric',
+                  day: 'numeric',
+                  timeZone: 'Asia/Ho_Chi_Minh',
+                });
             candles.push({
               time: label,
               open: round2(data.o?.[i] ?? quote.price),
@@ -405,7 +439,7 @@ export async function fetchStockCandlesLive(
 }
 
 /**
- * @brief Live variant of inspectStockSymbol fetching custom ticker quote and DNSE candles concurrently.
+ * @brief Live variant of inspectStockSymbol fetching custom ticker quote, realtime minute/daily candles, and live feeds concurrently.
  * @param symbolRaw Requested ticker symbol.
  * @param timeframe Requested chart timeframe.
  * @param forceFresh When true, bypasses short caches for real-time refresh.
@@ -418,13 +452,25 @@ export async function inspectStockSymbolLive(
 ): Promise<StockInspectResponse> {
   const symbol = (symbolRaw || 'FPT').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'FPT';
   const baseInspect = inspectStockSymbol(symbol, timeframe);
-  const [board, candles, liveFeeds] = await Promise.all([
+  const [board, rawCandles, liveFeeds] = await Promise.all([
     getStockBoardLive([symbol], forceFresh),
     fetchStockCandlesLive(baseInspect.quote, timeframe, forceFresh),
     fetchCommunityFeedsLive(symbol, false),
   ]);
   const matched = board.find((q) => q.symbol === symbol);
   const quote = matched ?? baseInspect.quote;
+  const candles =
+    rawCandles.length > 0 && matched
+      ? [
+          ...rawCandles.slice(0, -1),
+          {
+            ...rawCandles[rawCandles.length - 1],
+            close: quote.price,
+            high: Math.max(rawCandles[rawCandles.length - 1].high, quote.price),
+            low: Math.min(rawCandles[rawCandles.length - 1].low, quote.price),
+          },
+        ]
+      : rawCandles;
   const feeds = liveFeeds.length > 0 ? liveFeeds : buildCommunityFeeds(quote);
   const isLiveQuote =
     (boardCache?.isLive && DEFAULT_BOARD_SYMBOLS.includes(symbol)) ||
@@ -451,28 +497,34 @@ export function getStockBoard(): StockQuote[] {
 /**
  * @brief Generates deterministic OHLCV candlestick bars ending at the ticker's current price.
  * @param quote Current StockQuote.
- * @param timeframe Requested chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @param timeframe Requested chart timeframe (`1m`..`3M`).
  * @return Ordered array of StockCandle bars.
  */
 export function buildStockCandles(quote: StockQuote, timeframe: string): StockCandle[] {
-  const count = timeframe === '1D' ? 24 : timeframe === '1W' ? 20 : timeframe === '3M' ? 36 : 28;
+  const cfg = resolveCandleTimeframe(timeframe);
+  const count = cfg.maxBars;
   const candles: StockCandle[] = [];
-  let cursor = quote.refPrice * 0.94;
+  let cursor = quote.refPrice * (cfg.isIntraday ? 0.985 : 0.94);
   const stepTarget = (quote.price - cursor) / count;
+  const nowMs = Date.now();
 
   for (let i = 0; i < count; i += 1) {
     const seed = quote.symbol.charCodeAt(0) * 31 + i * 7 + timeframe.length * 13;
-    const wave = pseudoJitter(seed) * (quote.refPrice * 0.015);
+    const wave = pseudoJitter(seed) * (quote.refPrice * (cfg.isIntraday ? 0.004 : 0.015));
     const open = round2(cursor);
     const close = i === count - 1 ? quote.price : round2(Math.max(quote.floorPrice, cursor + stepTarget + wave));
-    const high = round2(Math.max(open, close) + Math.abs(pseudoJitter(seed + 1)) * (quote.refPrice * 0.01));
-    const low = round2(Math.min(open, close) - Math.abs(pseudoJitter(seed + 2)) * (quote.refPrice * 0.01));
+    const high = round2(Math.max(open, close) + Math.abs(pseudoJitter(seed + 1)) * (quote.refPrice * (cfg.isIntraday ? 0.003 : 0.01)));
+    const low = round2(Math.min(open, close) - Math.abs(pseudoJitter(seed + 2)) * (quote.refPrice * (cfg.isIntraday ? 0.003 : 0.01)));
     const volume = Math.round((quote.volume / count) * (0.7 + Math.abs(pseudoJitter(seed + 3)) * 0.8));
 
-    const label =
-      timeframe === '1D'
-        ? `${String(9 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`
-        : `D${i + 1}`;
+    const label = cfg.isIntraday
+      ? new Date(nowMs - (count - 1 - i) * cfg.stepMinutes * 60_000).toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+          timeZone: 'Asia/Ho_Chi_Minh',
+        })
+      : `D${i + 1}`;
 
     candles.push({ time: label, open, high, low, close, volume });
     cursor = close;

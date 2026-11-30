@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Star, RefreshCw, Plus, X, ArrowUpRight, ArrowDownRight } from 'lucide-react';
-import type { StockInspectResponse, StockQuote } from '../../shared/types';
+import {
+  isValidStockTimeframe,
+  type StockInspectResponse,
+  type StockQuote,
+  type StockTimeframe,
+} from '../../shared/types';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
@@ -61,9 +66,9 @@ export function QuickAccess() {
     () => (getQueryParam('symbol') || watchlist[0] || 'FPT').toUpperCase(),
   );
   const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
-  const [timeframe, setTimeframe] = useState<'1D' | '1W' | '1M' | '3M'>(() => {
+  const [timeframe, setTimeframe] = useState<StockTimeframe>(() => {
     const val = getQueryParam('tf');
-    return val === '1D' || val === '1W' || val === '1M' || val === '3M' ? val : '1D';
+    return isValidStockTimeframe(val) ? val : '5m';
   });
   const [newTicker, setNewTicker] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -264,8 +269,16 @@ export function QuickAccess() {
           </span>
           <button
             type="button"
-            onClick={() => setShowChart((v) => !v)}
-            className="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm opacity-70"
+            onClick={() =>
+              setShowChart((v) => {
+                const next = !v;
+                if (next) void loadData(true);
+                return next;
+              })
+            }
+            className={`btn btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm ${
+              showChart ? 'btn-primary' : 'btn-ghost opacity-70'
+            }`}
           >
             {showChart ? 'Hide Chart' : 'Show Chart'}
           </button>
@@ -400,6 +413,9 @@ export function QuickAccess() {
                 candles={inspectData?.candles ?? []}
                 timeframe={timeframe}
                 onChangeTimeframe={setTimeframe}
+                livePrice={activeQuote?.price}
+                isRealtime={(inspectData?.isRealtime ?? true) && livePolling}
+                lastSyncedAt={lastSyncedAt}
               />
             </div>
           )}
