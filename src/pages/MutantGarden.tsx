@@ -18,6 +18,7 @@ import {
   PLOTS_PER_PATCH,
   PRESTIGE_SHOP,
   PRESTIGE_UPGRADE_COSTS,
+  SEED_MAKER_YIELD,
   SEED_NAMES_VI,
   SEEDS,
   SOIL_START,
@@ -32,6 +33,7 @@ import {
   TREES_PER_TAB,
   type AnyItemId,
   type AnySeedId,
+  type EffectId,
   type FertilizerId,
   type HybridId,
   type MutantGardenAction,
@@ -58,6 +60,7 @@ import {
   plotSynergyAt,
   plotView,
   prestigeTierForSeed,
+  resolveSeed,
   resolvedCropEffects,
   resolvedTreeEffects,
   seasonAt,
@@ -114,12 +117,13 @@ function AsciiBtn(props: {
   readonly label: string;
   readonly onClick: () => void;
   readonly disabled?: boolean;
-  readonly tone?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'info';
+  readonly tone?: 'default' | 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info';
   readonly active?: boolean;
 }) {
   const toneStyles: Record<NonNullable<typeof props.tone>, string> = {
     default: 'border-base-300 text-base-content hover:border-primary hover:text-primary',
     primary: 'border-primary/70 text-primary hover:bg-primary hover:text-primary-content',
+    secondary: 'border-secondary/70 text-secondary hover:bg-secondary hover:text-secondary-content',
     success: 'border-success/70 text-success hover:bg-success hover:text-success-content',
     warning: 'border-warning/70 text-warning hover:bg-warning hover:text-warning-content',
     error: 'border-error/70 text-error hover:bg-error hover:text-error-content',
@@ -160,6 +164,7 @@ export function MutantGarden() {
   const [selectedTreeSlot, setSelectedTreeSlot] = useState<number | null>(null);
   const [selectedGhSlot, setSelectedGhSlot] = useState<number>(0);
   const [activeSeed, setActiveSeed] = useState<AnySeedId>('carrot');
+  const [activeSeedEffects, setActiveSeedEffects] = useState<readonly EffectId[]>([]);
   const [activeTreeSapling, setActiveTreeSapling] = useState<TreeId>('apple');
   const [activeFertilizer, setActiveFertilizer] = useState<FertilizerId>('compost');
   const [activeSpray, setActiveSpray] = useState<SprayId>('goldenSpray');
@@ -316,6 +321,33 @@ export function MutantGarden() {
     [state.bag.seeds],
   );
 
+  const ownedMutatedSeeds = useMemo(
+    () => (state.bag.mutatedSeeds ?? []).filter((entry) => entry.qty > 0),
+    [state.bag.mutatedSeeds],
+  );
+  const seedMakerStacks = useMemo(
+    () =>
+      state.bag.crops
+        .map((stack, index) => ({ stack, index }))
+        .filter(({ stack }) => Boolean(resolveSeed(stack.item as AnySeedId, state.hybrids))),
+    [state.bag.crops, state.hybrids],
+  );
+  const activeSeedQty = useMemo(() => {
+    if (activeSeedEffects.length === 0) return state.bag.seeds[activeSeed] ?? 0;
+    const found = ownedMutatedSeeds.find(
+      (entry) =>
+        entry.seed === activeSeed &&
+        entry.effects.length === activeSeedEffects.length &&
+        entry.effects.every((eff, i) => eff === activeSeedEffects[i]),
+    );
+    return found?.qty ?? 0;
+  }, [activeSeed, activeSeedEffects, ownedMutatedSeeds, state.bag.seeds]);
+  const activeSeedLabel = useMemo(() => {
+    const base = itemNameVi(activeSeed, state.hybrids, true);
+    if (activeSeedEffects.length === 0) return base;
+    return `${base} [${activeSeedEffects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]`;
+  }, [activeSeed, activeSeedEffects, state.hybrids]);
+
   const selectedIsTree = selectedTreeSlot !== null;
   const selectedCropPlot = !selectedIsTree ? (state.plots[selectedCropSlot] ?? null) : null;
   const selectedTreePlot = selectedIsTree ? (state.trees[selectedTreeSlot] ?? null) : null;
@@ -323,12 +355,19 @@ export function MutantGarden() {
   const tabBaseTreeSlot = activeGardenTab * TREES_PER_TAB;
   const openPatchesInTab = state.unlockedPatches[activeGardenTab] ?? 1;
 
-  // Pick a valid owned seed if the currently selected palette seed ran out
+  // Pick a valid owned normal or mutated seed if the currently selected palette seed ran out
   useEffect(() => {
-    if ((state.bag.seeds[activeSeed] ?? 0) <= 0 && ownedSeeds.length > 0) {
-      setActiveSeed(ownedSeeds[0]![0]);
+    if (activeSeedQty > 0) return;
+    if (ownedMutatedSeeds.length > 0) {
+      setActiveSeed(ownedMutatedSeeds[0]!.seed);
+      setActiveSeedEffects(ownedMutatedSeeds[0]!.effects);
+      return;
     }
-  }, [activeSeed, ownedSeeds, state.bag.seeds]);
+    if (ownedSeeds.length > 0) {
+      setActiveSeed(ownedSeeds[0]![0]);
+      setActiveSeedEffects([]);
+    }
+  }, [activeSeedQty, ownedMutatedSeeds, ownedSeeds]);
 
   const phaseRem = Math.max(0, liveSeason.phase.endsAt - now);
   const restockRem = Math.max(0, liveSeason.restockAt - now);
@@ -403,7 +442,7 @@ export function MutantGarden() {
               onClick={() => setSubTab('greenhouse')}
             />
             <AsciiBtn
-              label={`3:Vườn Ươm (${state.hybrids.length})`}
+              label={`3:Ươm & Máy Tạo Hạt (${state.hybrids.length})`}
               active={subTab === 'nursery'}
               tone="primary"
               onClick={() => setSubTab('nursery')}
@@ -533,30 +572,65 @@ export function MutantGarden() {
                 </div>
               </div>
 
-              {/* Owned Seed Strip */}
-              <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
-                <span className="text-base-content/70 mr-1">HẠT ĐANG CÓ:</span>
-                {ownedSeeds.length === 0 ? (
-                  <span className="text-warning">
-                    [ Túi hạt trống — sang Tab 4:Chợ để mua hoặc bấm Trồng nhanh ROI ]
-                  </span>
-                ) : (
-                  ownedSeeds.map(([sId, qty]) => (
+              {/* Owned Seed Strip (Normal + Seed Maker Mutated Seeds) */}
+              <div className="space-y-1.5 pt-1 border-t border-base-300/60">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-base-content/70 mr-1">HẠT ĐANG CÓ:</span>
+                  {ownedSeeds.length === 0 && ownedMutatedSeeds.length === 0 ? (
+                    <span className="text-warning">
+                      [ Túi hạt trống — sang Tab 4:Chợ để mua hoặc ép hạt ở Máy Tạo Hạt ]
+                    </span>
+                  ) : (
+                    ownedSeeds.map(([sId, qty]) => (
+                      <AsciiBtn
+                        key={sId}
+                        label={`${itemNameVi(sId, state.hybrids, true)} x${qty}`}
+                        active={activeSeed === sId && activeSeedEffects.length === 0}
+                        onClick={() => {
+                          setActiveSeed(sId);
+                          setActiveSeedEffects([]);
+                        }}
+                      />
+                    ))
+                  )}
+                  {(ownedSeeds.length > 0 || ownedMutatedSeeds.length > 0) && (
                     <AsciiBtn
-                      key={sId}
-                      label={`${itemNameVi(sId, state.hybrids, true)} x${qty}`}
-                      active={activeSeed === sId}
-                      onClick={() => setActiveSeed(sId)}
+                      label={`Gieo hết ${activeSeedLabel}`}
+                      tone="primary"
+                      disabled={busy || activeSeedQty < 1}
+                      onClick={() =>
+                        void dispatchAction({
+                          kind: 'plantAll',
+                          seed: activeSeed,
+                          ...(activeSeedEffects.length > 0 ? { seedEffects: activeSeedEffects } : {}),
+                        })
+                      }
                     />
-                  ))
-                )}
-                {ownedSeeds.length > 0 && (
-                  <AsciiBtn
-                    label={`Gieo hết ${itemNameVi(activeSeed, state.hybrids, true)}`}
-                    tone="primary"
-                    disabled={busy}
-                    onClick={() => void dispatchAction({ kind: 'plantAll', seed: activeSeed })}
-                  />
+                  )}
+                </div>
+
+                {ownedMutatedSeeds.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-secondary font-bold mr-1">HẠT ĐỘT BIẾN:</span>
+                    {ownedMutatedSeeds.map((ms, idx) => {
+                      const isSel =
+                        activeSeed === ms.seed &&
+                        activeSeedEffects.length === ms.effects.length &&
+                        activeSeedEffects.every((e, i) => e === ms.effects[i]);
+                      return (
+                        <AsciiBtn
+                          key={`mut-${ms.seed}-${ms.effects.join(',')}-${idx}`}
+                          label={`${itemNameVi(ms.seed, state.hybrids, true)} [${ms.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}] x${ms.qty}`}
+                          tone="secondary"
+                          active={isSel}
+                          onClick={() => {
+                            setActiveSeed(ms.seed);
+                            setActiveSeedEffects(ms.effects);
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -869,18 +943,19 @@ export function MutantGarden() {
                 {!selectedIsTree && !selectedCropPlot && (
                   <div className="space-y-2 text-[11px]">
                     <pre className="bg-base-100 border border-base-300 p-2 leading-relaxed">
-                      {`Ô #${selectedCropSlot + 1}: [TRỐNG]\nĐộ phì đất: ${state.soil[selectedCropSlot] ?? SOIL_START}%\nHạt đang chọn: ${itemNameVi(activeSeed, state.hybrids)} (còn ${state.bag.seeds[activeSeed] ?? 0})`}
+                      {`Ô #${selectedCropSlot + 1}: [TRỐNG]\nĐộ phì đất: ${state.soil[selectedCropSlot] ?? SOIL_START}%\nHạt đang chọn: ${activeSeedLabel} (còn ${activeSeedQty})`}
                     </pre>
                     <div className="flex flex-wrap gap-1">
                       <AsciiBtn
-                        label={`Gieo ${itemNameVi(activeSeed, state.hybrids, true)} vào ô #${selectedCropSlot + 1}`}
+                        label={`Gieo ${activeSeedLabel} vào ô #${selectedCropSlot + 1}`}
                         tone="primary"
-                        disabled={busy || (state.bag.seeds[activeSeed] ?? 0) < 1}
+                        disabled={busy || activeSeedQty < 1}
                         onClick={() =>
                           void dispatchAction({
                             kind: 'plant',
                             slot: selectedCropSlot,
                             seed: activeSeed,
+                            ...(activeSeedEffects.length > 0 ? { seedEffects: activeSeedEffects } : {}),
                           })
                         }
                       />
@@ -1009,10 +1084,16 @@ export function MutantGarden() {
               {ghCapacity > 0 && (
                 <>
                   <AsciiBtn
-                    label={`Phủ kín ${itemNameVi(activeSeed, state.hybrids, true)}`}
+                    label={`Phủ kín ${activeSeedLabel}`}
                     tone="primary"
-                    disabled={busy || (state.bag.seeds[activeSeed] ?? 0) < 1}
-                    onClick={() => void dispatchAction({ kind: 'plantAllGreenhouse', seed: activeSeed })}
+                    disabled={busy || activeSeedQty < 1}
+                    onClick={() =>
+                      void dispatchAction({
+                        kind: 'plantAllGreenhouse',
+                        seed: activeSeed,
+                        ...(activeSeedEffects.length > 0 ? { seedEffects: activeSeedEffects } : {}),
+                      })
+                    }
                   />
                   <AsciiBtn
                     label="Thu hết Nhà kính"
@@ -1032,10 +1113,31 @@ export function MutantGarden() {
                     <AsciiBtn
                       key={sId}
                       label={`${itemNameVi(sId, state.hybrids, true)} x${qty}`}
-                      active={activeSeed === sId}
-                      onClick={() => setActiveSeed(sId)}
+                      active={activeSeed === sId && activeSeedEffects.length === 0}
+                      onClick={() => {
+                        setActiveSeed(sId);
+                        setActiveSeedEffects([]);
+                      }}
                     />
                   ))}
+                  {ownedMutatedSeeds.map((ms, idx) => {
+                    const isSel =
+                      activeSeed === ms.seed &&
+                      activeSeedEffects.length === ms.effects.length &&
+                      activeSeedEffects.every((e, i) => e === ms.effects[i]);
+                    return (
+                      <AsciiBtn
+                        key={`gh-mut-${ms.seed}-${ms.effects.join(',')}-${idx}`}
+                        label={`${itemNameVi(ms.seed, state.hybrids, true)} [${ms.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}] x${ms.qty}`}
+                        tone="secondary"
+                        active={isSel}
+                        onClick={() => {
+                          setActiveSeed(ms.seed);
+                          setActiveSeedEffects(ms.effects);
+                        }}
+                      />
+                    );
+                  })}
                 </div>
 
                 <div className="overflow-x-auto border border-base-300 p-2 bg-base-200/20">
@@ -1095,14 +1197,15 @@ export function MutantGarden() {
                     </>
                   ) : (
                     <AsciiBtn
-                      label={`Gieo ${itemNameVi(activeSeed, state.hybrids, true)} vào K#${selectedGhSlot + 1}`}
+                      label={`Gieo ${activeSeedLabel} vào K#${selectedGhSlot + 1}`}
                       tone="primary"
-                      disabled={busy || (state.bag.seeds[activeSeed] ?? 0) < 1}
+                      disabled={busy || activeSeedQty < 1}
                       onClick={() =>
                         void dispatchAction({
                           kind: 'plantGreenhouse',
                           slot: selectedGhSlot,
                           seed: activeSeed,
+                          ...(activeSeedEffects.length > 0 ? { seedEffects: activeSeedEffects } : {}),
                         })
                       }
                     />
@@ -1259,6 +1362,105 @@ export function MutantGarden() {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Seed Maker (Máy Tạo Hạt Giống Giữ Đột Biến) */}
+            <div className="border border-secondary/50 bg-base-200/30 p-2.5 space-y-2">
+              <pre className="text-[11px] text-secondary font-bold leading-relaxed whitespace-pre-wrap">
+                {`+--- MÁY TẠO HẠT GIỐNG (SEED MAKER · +${SEED_MAKER_YIELD} hạt/quả) ---+\n`}
+                {`| Đưa cây thu hoạch vào Máy -> Trích xuất +${SEED_MAKER_YIELD} hạt giống GIỮ NGUYÊN toàn bộ Đột biến! |`}
+              </pre>
+
+              {seedMakerStacks.length === 0 ? (
+                <div className="border border-base-300 bg-base-100 p-2 text-base-content/60">
+                  [ Chưa có nông sản trồng từ hạt trong túi. Thu hoạch cây chín ở Vườn hoặc Nhà Kính để ép hạt! ]
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-base-300 bg-base-100">
+                  <table className="table table-xs font-mono w-full">
+                    <thead>
+                      <tr className="border-b border-base-300 bg-base-200/50 text-[10px]">
+                        <th>Cây đưa vào</th>
+                        <th>Đột biến giữ lại trên hạt mới</th>
+                        <th className="text-right">SL có</th>
+                        <th className="text-right">Ép thành hạt</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {seedMakerStacks.map(({ stack, index }) => (
+                        <tr key={`sm-${stack.item}-${stack.star}-${index}`} className="border-b border-base-300/40">
+                          <td className="font-semibold">
+                            {itemNameVi(stack.item, state.hybrids)} {'★'.repeat(stack.star)}
+                            {stack.pest && <span className="ml-1 text-error">[Sâu]</span>}
+                          </td>
+                          <td className="text-[10px] text-secondary">
+                            {stack.effects.length > 0
+                              ? stack.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')
+                              : 'Hạt thường'}
+                          </td>
+                          <td className="text-right">{stack.qty}</td>
+                          <td className="text-right">
+                            <div className="inline-flex gap-1">
+                              <AsciiBtn
+                                label={`Ép 1 -> +${SEED_MAKER_YIELD} hạt`}
+                                tone="secondary"
+                                disabled={busy}
+                                onClick={() =>
+                                  void dispatchAction({
+                                    kind: 'makeSeeds',
+                                    item: stack.item as AnySeedId,
+                                    star: stack.star,
+                                    effects: stack.effects,
+                                    ...(stack.pest ? { pest: true } : {}),
+                                    qty: 1,
+                                  })
+                                }
+                              />
+                              {stack.qty > 1 && (
+                                <AsciiBtn
+                                  label={`Ép ${stack.qty} -> +${stack.qty * SEED_MAKER_YIELD}`}
+                                  tone="primary"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void dispatchAction({
+                                      kind: 'makeSeeds',
+                                      item: stack.item as AnySeedId,
+                                      star: stack.star,
+                                      effects: stack.effects,
+                                      ...(stack.pest ? { pest: true } : {}),
+                                      qty: stack.qty,
+                                    })
+                                  }
+                                />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {ownedMutatedSeeds.length > 0 && (
+                <div className="border-t border-base-300 pt-2 flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-secondary font-bold mr-1">
+                    HẠT ĐỘT BIẾN ĐÃ ÉP ({ownedMutatedSeeds.reduce((s, e) => s + e.qty, 0)}):
+                  </span>
+                  {ownedMutatedSeeds.map((ms, idx) => (
+                    <AsciiBtn
+                      key={`sm-bag-${ms.seed}-${ms.effects.join(',')}-${idx}`}
+                      label={`${itemNameVi(ms.seed, state.hybrids, true)} [${ms.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}] x${ms.qty} -> Chọn gieo`}
+                      tone="secondary"
+                      onClick={() => {
+                        setActiveSeed(ms.seed);
+                        setActiveSeedEffects(ms.effects);
+                        setSubTab('garden');
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1536,7 +1738,24 @@ export function MutantGarden() {
                           <td className="text-right text-success">{formatCompactCoins(unitPrice)}c</td>
                           <td className="text-right">{stack.qty}</td>
                           <td className="text-right">
-                            <div className="inline-flex gap-1">
+                            <div className="inline-flex flex-wrap justify-end gap-1">
+                              {resolveSeed(stack.item as AnySeedId, state.hybrids) && (
+                                <AsciiBtn
+                                  label={`Ép +${SEED_MAKER_YIELD} hạt`}
+                                  tone="secondary"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void dispatchAction({
+                                      kind: 'makeSeeds',
+                                      item: stack.item as AnySeedId,
+                                      star: stack.star,
+                                      effects: stack.effects,
+                                      ...(stack.pest ? { pest: true } : {}),
+                                      qty: 1,
+                                    })
+                                  }
+                                />
+                              )}
                               <AsciiBtn
                                 label="Bán 1"
                                 onClick={() =>

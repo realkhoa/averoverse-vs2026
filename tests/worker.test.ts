@@ -180,6 +180,7 @@ import {
   MAX_EFFECT_STACK,
   NURSERY_BASE_COST,
   PLANT_THIRST_MS,
+  SEED_MAKER_YIELD,
   SEEDS,
   STARTING_COINS,
   STARTING_SEEDS,
@@ -4236,5 +4237,121 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     const lbJson = (await lbRes.json()) as { mutant: unknown[]; stock: unknown[] };
     expect(lbJson.mutant.length).toBeGreaterThanOrEqual(2);
     expect(lbJson.stock.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('extracts mutated seeds via Mutant Garden Seed Maker preserving input crop mutations across outdoor, regrow, and greenhouse planting', () => {
+    const t0 = 1_767_225_600_000;
+    const base = createInitialMutantGarden('seedmaker-tester', t0);
+    const seededState = {
+      ...base,
+      coins: 1_000_000,
+      greenhouseLevel: 1,
+      bag: {
+        ...base.bag,
+        crops: [
+          {
+            item: 'strawberry' as const,
+            effects: canonicalEffects(['golden', 'rainbow']),
+            qty: 2,
+            star: 4,
+            pest: true,
+          },
+          {
+            item: 'carrot' as const,
+            effects: [],
+            qty: 1,
+            star: 2,
+          },
+          {
+            item: 'apple' as const,
+            effects: ['golden' as const],
+            qty: 1,
+            star: 3,
+          },
+        ],
+      },
+    };
+
+    // Fruit tree crops cannot be pressed by Seed Maker
+    const rejectTree = applyMutantGardenAction(
+      seededState,
+      {
+        kind: 'makeSeeds',
+        item: 'apple' as never,
+        star: 3,
+        effects: ['golden'],
+        qty: 1,
+      },
+      t0,
+    );
+    expect(rejectTree.ok).toBe(false);
+
+    // Pressing 1 mutated strawberry yields +SEED_MAKER_YIELD (2) clean mutated seeds retaining [golden, rainbow]
+    const makeMut = applyMutantGardenAction(
+      seededState,
+      {
+        kind: 'makeSeeds',
+        item: 'strawberry',
+        star: 4,
+        effects: ['rainbow', 'golden'],
+        pest: true,
+        qty: 1,
+      },
+      t0 + 1000,
+    );
+    expect(makeMut.ok).toBe(true);
+    const leftoverStraw = makeMut.state.bag.crops.find((c) => c.item === 'strawberry');
+    expect(leftoverStraw?.qty).toBe(1);
+    const mutBatches = makeMut.state.bag.mutatedSeeds ?? [];
+    expect(mutBatches).toHaveLength(1);
+    expect(mutBatches[0]!.seed).toBe('strawberry');
+    expect(mutBatches[0]!.effects).toEqual(canonicalEffects(['golden', 'rainbow']));
+    expect(mutBatches[0]!.qty).toBe(SEED_MAKER_YIELD);
+
+    // Pressing 1 plain carrot adds +SEED_MAKER_YIELD normal seeds
+    const makePlain = applyMutantGardenAction(
+      makeMut.state,
+      { kind: 'makeSeeds', item: 'carrot', star: 2, effects: [], qty: 1 },
+      t0 + 2000,
+    );
+    expect(makePlain.ok).toBe(true);
+    expect(makePlain.state.bag.seeds.carrot).toBe(STARTING_SEEDS + SEED_MAKER_YIELD);
+
+    // Planting the mutated seed batch outside preserves all inherited mutations + retains them after regrow harvest
+    const plantMut = applyMutantGardenAction(
+      makePlain.state,
+      { kind: 'plant', slot: 0, seed: 'strawberry', seedEffects: ['golden', 'rainbow'] },
+      t0 + 3000,
+    );
+    expect(plantMut.ok).toBe(true);
+    expect(plantMut.state.plots[0]?.effects).toEqual(expect.arrayContaining(['golden', 'rainbow']));
+    expect(plantMut.state.bag.mutatedSeeds?.[0]?.qty).toBe(SEED_MAKER_YIELD - 1);
+
+    // Water and harvest regrowing crop: regrow cycle must still retain inherited effects
+    const watered = applyMutantGardenAction(
+      plantMut.state,
+      { kind: 'water', slot: 0, tree: false },
+      t0 + 4000,
+    );
+    expect(watered.ok).toBe(true);
+    const harvMut = applyMutantGardenAction(
+      watered.state,
+      { kind: 'harvest', slot: 0, tree: false },
+      watered.state.plots[0]!.readyAt + 1000,
+    );
+    expect(harvMut.ok).toBe(true);
+    expect(harvMut.state.plots[0]?.effects).toEqual(expect.arrayContaining(['golden', 'rainbow']));
+
+    // Remaining mutated seed can also be planted in Greenhouse (inherits golden + rainbow + highquality)
+    const plantGh = applyMutantGardenAction(
+      harvMut.state,
+      { kind: 'plantGreenhouse', slot: 0, seed: 'strawberry', seedEffects: ['golden', 'rainbow'] },
+      harvMut.state.plots[0]!.readyAt + 2000,
+    );
+    expect(plantGh.ok).toBe(true);
+    expect(plantGh.state.greenhousePlots[0]?.effects).toEqual(
+      expect.arrayContaining(['golden', 'rainbow', GREENHOUSE_MUTATION]),
+    );
+    expect(plantGh.state.bag.mutatedSeeds ?? []).toHaveLength(0);
   });
 });

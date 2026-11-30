@@ -171,6 +171,9 @@ export const SPLICE_MAX_BONUS = 20;
 /** @brief Minimum pest-infested crops required to compost into one Organic Compost. */
 export const COMPOST_RATIO = 2;
 
+/** @brief Number of seeds extracted per crop processed by the Mutant Garden Seed Maker. */
+export const SEED_MAKER_YIELD = 2;
+
 /** @brief Phases within the 20-minute day/night rotation. */
 export type DayPhaseId = 'day' | 'dusk' | 'night' | 'dawn';
 
@@ -884,6 +887,8 @@ export interface PlotState {
   readonly fertilizer: ActiveFertilizer | null;
   readonly spray: ActiveSpray | null;
   readonly mutationBoost?: number;
+  /** @brief Inherited mutations carried from a Seed Maker mutant seed batch. */
+  readonly inheritedEffects?: readonly EffectId[];
 }
 
 /** @brief Planted perennial fruit tree state. */
@@ -916,6 +921,16 @@ export interface CropStack {
   readonly star: number;
 }
 
+/** @brief Seed stack produced by the Seed Maker preserving inherited crop mutations. */
+export interface MutatedSeedStack {
+  /** @brief Seed or custom hybrid identifier. */
+  readonly seed: AnySeedId;
+  /** @brief Canonical mutations retained from the processed crop. */
+  readonly effects: readonly EffectId[];
+  /** @brief Available packet count in player's bag. */
+  readonly qty: number;
+}
+
 /** @brief Custom Nursery cross-bred hybrid seed definition. */
 export interface HybridSeed {
   readonly id: HybridId;
@@ -933,6 +948,7 @@ export interface HybridSeed {
 /** @brief Player inventory bag. */
 export interface MutantBagState {
   readonly seeds: Partial<Record<AnySeedId, number>>;
+  readonly mutatedSeeds?: readonly MutatedSeedStack[];
   readonly crops: readonly CropStack[];
   readonly supplies: Partial<Record<SupplyId, number>>;
   readonly tools: Partial<Record<ToolId, number>>;
@@ -1027,8 +1043,8 @@ export interface MutantGardenState {
 
 /** @brief Discriminated union of all Mutant Garden mutations sent over HTTP/WS. */
 export type MutantGardenAction =
-  | { readonly kind: 'plant'; readonly slot: number; readonly seed: AnySeedId }
-  | { readonly kind: 'plantAll'; readonly seed: AnySeedId }
+  | { readonly kind: 'plant'; readonly slot: number; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
+  | { readonly kind: 'plantAll'; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
   | { readonly kind: 'water'; readonly slot: number; readonly tree: boolean }
   | { readonly kind: 'waterAll' }
   | { readonly kind: 'harvest'; readonly slot: number; readonly tree: boolean }
@@ -1061,9 +1077,17 @@ export type MutantGardenAction =
     }
   | { readonly kind: 'sellAll' }
   | { readonly kind: 'compostCrops' }
+  | {
+      readonly kind: 'makeSeeds';
+      readonly item: AnySeedId;
+      readonly star: number;
+      readonly effects: readonly EffectId[];
+      readonly pest?: boolean;
+      readonly qty: number;
+    }
   | { readonly kind: 'buyGreenhouse' }
-  | { readonly kind: 'plantGreenhouse'; readonly slot: number; readonly seed: AnySeedId }
-  | { readonly kind: 'plantAllGreenhouse'; readonly seed: AnySeedId }
+  | { readonly kind: 'plantGreenhouse'; readonly slot: number; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
+  | { readonly kind: 'plantAllGreenhouse'; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
   | { readonly kind: 'harvestGreenhouse'; readonly slot: number }
   | { readonly kind: 'harvestAllGreenhouse' }
   | { readonly kind: 'uprootGreenhouse'; readonly slot: number }

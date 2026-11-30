@@ -54,6 +54,7 @@ import {
   PLOTS_PER_PATCH,
   PRESTIGE_SHOP,
   PRESTIGE_UPGRADE_COSTS,
+  SEED_MAKER_YIELD,
   SEED_NAMES_VI,
   SEED_SHORT_VI,
   SEEDS,
@@ -95,6 +96,8 @@ import {
   type HybridSeed,
   type HybridTier,
   type MarketNewsSnapshot,
+  type MutatedSeedStack,
+  type MutantBagState,
   type MutantGardenAction,
   type MutantGardenState,
   type PlotState,
@@ -1343,6 +1346,80 @@ function addCropToBag(
   return out;
 }
 
+function sameEffects(a: readonly EffectId[], b: readonly EffectId[]): boolean {
+  return a.length === b.length && a.every((eff, i) => eff === b[i]);
+}
+
+function addMutatedSeedsToBag(
+  stacks: readonly MutatedSeedStack[] | undefined,
+  seed: AnySeedId,
+  effects: readonly EffectId[],
+  qty: number,
+): MutatedSeedStack[] {
+  const canonical = canonicalEffects(effects);
+  const out = [...(stacks ?? [])];
+  const idx = out.findIndex((entry) => entry.seed === seed && sameEffects(entry.effects, canonical));
+  if (idx < 0) {
+    out.push({ seed, effects: canonical, qty });
+  } else {
+    const existing = out[idx]!;
+    out[idx] = { ...existing, qty: existing.qty + qty };
+  }
+  return out;
+}
+
+/**
+ * @brief Resolves and consumes up to `maxCount` seeds from either normal `bag.seeds` or `bag.mutatedSeeds`.
+ * @param bag Current player bag state.
+ * @param seed Seed identifier.
+ * @param seedEffects Optional mutation signature when planting a mutated seed batch.
+ * @param maxCount Maximum seed packets requested (`1` for single plot, `Infinity` for bulk).
+ * @return Consumed count, canonical inherited mutations, and updated bag, or null when insufficient.
+ */
+function consumeBagSeeds(
+  bag: MutantBagState,
+  seed: AnySeedId,
+  seedEffects: readonly EffectId[] | undefined,
+  maxCount: number,
+): {
+  readonly count: number;
+  readonly inherited: readonly EffectId[];
+  readonly bag: MutantBagState;
+} | null {
+  const canonical = canonicalEffects(seedEffects ?? []);
+  if (canonical.length === 0) {
+    const owned = bag.seeds[seed] ?? 0;
+    const count = Math.min(owned, maxCount);
+    if (count < 1) return null;
+    return {
+      count,
+      inherited: [],
+      bag: {
+        ...bag,
+        seeds: { ...bag.seeds, [seed]: owned - count },
+      },
+    };
+  }
+
+  const stacks = bag.mutatedSeeds ?? [];
+  const idx = stacks.findIndex((entry) => entry.seed === seed && sameEffects(entry.effects, canonical));
+  if (idx < 0) return null;
+  const target = stacks[idx]!;
+  const count = Math.min(target.qty, maxCount);
+  if (count < 1) return null;
+  const nextMutated = stacks
+    .map((entry, i) => (i === idx ? { ...entry, qty: entry.qty - count } : entry))
+    .filter((entry) => entry.qty > 0);
+  return {
+    count,
+    inherited: canonical,
+    bag: {
+      ...bag,
+      mutatedSeeds: nextMutated,
+    },
+  };
+}
+
 function recordDiscoveredEffects(
   current: readonly EffectId[],
   incoming: readonly EffectId[],
@@ -1392,6 +1469,7 @@ function createPlantedPlot(
   now: number,
   greenhouse: boolean,
   synergyGrowScale = 1,
+  inheritedEffects: readonly EffectId[] = [],
 ): PlotState {
   const def = resolveSeed(seedId, state.hybrids)!;
   const hybrid = isHybridId(seedId) ? state.hybrids.find((h) => h.id === seedId) : undefined;
@@ -1405,7 +1483,8 @@ function createPlantedPlot(
   const growMs = greenhouse ? Math.max(5_000, Math.round(rawGrowMs * (1 - WATER_CUT_RATIO))) : rawGrowMs;
 
   const rng = createRng(hash32(`plant:${state.ownerId}:${slot}:${seedId}:${state.rev}:${now}`));
-  let effects = rollPlantingEffects(events, rng);
+  const cleanInherited = canonicalEffects(inheritedEffects);
+  let effects = canonicalEffects([...rollPlantingEffects(events, rng), ...cleanInherited]);
   if (hybrid?.bonusEffect) effects = canonicalEffects([...effects, hybrid.bonusEffect]);
   if (greenhouse) {
     effects = canonicalEffects([...effects, GREENHOUSE_MUTATION].filter((e) => !BAD_MUTATIONS.has(e)));
@@ -1425,6 +1504,7 @@ function createPlantedPlot(
     harvests: 0,
     fertilizer: null,
     spray: null,
+    ...(cleanInherited.length > 0 ? { inheritedEffects: cleanInherited } : {}),
   };
 }
 
@@ -1498,21 +1578,26 @@ export function applyMutantGardenAction(
       if (!isHybridId(action.seed) && prestigeTierForSeed(def.id as SeedId) > settled.prestige) {
         return failResult(settled, 'Chưa đủ cấp Prestige để trồng hạt này.', 'PRESTIGE_LOCKED');
       }
-      const owned = settled.bag.seeds[action.seed] ?? 0;
-      if (owned < 1) return failResult(settled, 'Không đủ hạt giống trong túi.', 'NO_SEED');
+      const consumed = consumeBagSeeds(settled.bag, action.seed, action.seedEffects, 1);
+      if (!consumed) return failResult(settled, 'Không đủ hạt giống trong túi.', 'NO_SEED');
 
       const plots = [...settled.plots];
       const synergy = plotSynergyAt(plots, action.slot, 3, settled.hybrids);
-      const created = createPlantedPlot(settled, action.slot, action.seed, now, false, synergy.growScale);
+      const created = createPlantedPlot(
+        settled,
+        action.slot,
+        action.seed,
+        now,
+        false,
+        synergy.growScale,
+        consumed.inherited,
+      );
       plots[action.slot] = created;
 
       const next: MutantGardenState = {
         ...settled,
         plots,
-        bag: {
-          ...settled.bag,
-          seeds: { ...settled.bag.seeds, [action.seed]: owned - 1 },
-        },
+        bag: consumed.bag,
         discoveredEffects: recordDiscoveredEffects(settled.discoveredEffects, created.effects),
         stats: { ...settled.stats, planted: settled.stats.planted + 1 },
       };
@@ -1529,32 +1614,43 @@ export function applyMutantGardenAction(
       if (!isHybridId(action.seed) && prestigeTierForSeed(def.id as SeedId) > settled.prestige) {
         return failResult(settled, 'Chưa đủ Prestige.', 'PRESTIGE_LOCKED');
       }
-      let owned = settled.bag.seeds[action.seed] ?? 0;
-      if (owned < 1) return failResult(settled, 'Không còn hạt giống này trong túi.', 'NO_SEED');
+      const freeSlots: number[] = [];
+      for (let slot = 0; slot < settled.plots.length; slot += 1) {
+        if (isCropSlotOpen(settled.unlockedPatches, slot) && settled.plots[slot] === null) {
+          freeSlots.push(slot);
+        }
+      }
+      if (freeSlots.length === 0) return failResult(settled, 'Không còn ô đất trống để gieo.', 'NOTHING_TO_DO');
+      const consumed = consumeBagSeeds(settled.bag, action.seed, action.seedEffects, freeSlots.length);
+      if (!consumed) return failResult(settled, 'Không còn hạt giống này trong túi.', 'NO_SEED');
 
       const plots = [...settled.plots];
-      let planted = 0;
       let discovered = settled.discoveredEffects;
-      for (let slot = 0; slot < plots.length && owned > 0; slot += 1) {
-        if (!isCropSlotOpen(settled.unlockedPatches, slot) || plots[slot] !== null) continue;
+      for (let idx = 0; idx < consumed.count; idx += 1) {
+        const slot = freeSlots[idx]!;
         const synergy = plotSynergyAt(plots, slot, 3, settled.hybrids);
-        const created = createPlantedPlot(settled, slot, action.seed, now, false, synergy.growScale);
+        const created = createPlantedPlot(
+          settled,
+          slot,
+          action.seed,
+          now,
+          false,
+          synergy.growScale,
+          consumed.inherited,
+        );
         plots[slot] = created;
         discovered = recordDiscoveredEffects(discovered, created.effects);
-        owned -= 1;
-        planted += 1;
       }
-      if (planted === 0) return failResult(settled, 'Không còn ô đất trống để gieo.', 'NOTHING_TO_DO');
       const next: MutantGardenState = {
         ...settled,
         plots,
         discoveredEffects: discovered,
-        bag: { ...settled.bag, seeds: { ...settled.bag.seeds, [action.seed]: owned } },
-        stats: { ...settled.stats, planted: settled.stats.planted + planted },
+        bag: consumed.bag,
+        stats: { ...settled.stats, planted: settled.stats.planted + consumed.count },
       };
       return okResult(
         next,
-        `Gieo hàng loạt ${planted} ô ${itemNameVi(action.seed, settled.hybrids)}. Hãy bấm [Tưới hết] để cây bắt đầu mọc!`,
+        `Gieo hàng loạt ${consumed.count} ô ${itemNameVi(action.seed, settled.hybrids)}${consumed.inherited.length > 0 ? ` [${consumed.inherited.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]` : ''}. Hãy bấm [Tưới hết] để cây bắt đầu mọc!`,
         now,
       );
     }
@@ -1737,7 +1833,10 @@ export function applyMutantGardenAction(
           plantedAt: now,
           readyAt: now + regrowMs,
           growMs: regrowMs,
-          effects: hybrid?.bonusEffect ? [hybrid.bonusEffect] : [],
+          effects: canonicalEffects([
+            ...(hybrid?.bonusEffect ? [hybrid.bonusEffect] : []),
+            ...(plot.inheritedEffects ?? []),
+          ]),
           pest: false,
           protectedUntil: plot.protectedUntil,
           favorite: plot.favorite,
@@ -1746,6 +1845,9 @@ export function applyMutantGardenAction(
           harvests: plot.harvests + 1,
           fertilizer: nextFert,
           spray: nextSpray,
+          ...(plot.inheritedEffects && plot.inheritedEffects.length > 0
+            ? { inheritedEffects: plot.inheritedEffects }
+            : {}),
         };
       } else {
         plots[action.slot] = null;
@@ -2364,6 +2466,60 @@ export function applyMutantGardenAction(
       );
     }
 
+    case 'makeSeeds': {
+      const def = resolveSeed(action.item, settled.hybrids);
+      if (!def) {
+        return failResult(
+          settled,
+          'Máy tạo hạt chỉ ép được cây trồng và giống lai (không áp dụng cho cây ăn quả).',
+          'BAD_REQUEST',
+        );
+      }
+      const canonical = canonicalEffects(action.effects);
+      const wantPest = Boolean(action.pest);
+      const idx = settled.bag.crops.findIndex(
+        (entry) =>
+          entry.item === action.item &&
+          entry.star === action.star &&
+          Boolean(entry.pest) === wantPest &&
+          sameEffects(entry.effects, canonical),
+      );
+      if (idx < 0 || settled.bag.crops[idx]!.qty < 1) {
+        return failResult(settled, 'Không tìm thấy nông sản phù hợp trong túi.', 'NO_CROP');
+      }
+      const stack = settled.bag.crops[idx]!;
+      const reqQty = Math.floor(action.qty);
+      if (!Number.isFinite(reqQty) || reqQty < 1 || reqQty > stack.qty) {
+        return failResult(settled, `Số lượng ép không hợp lệ (hiện có ${stack.qty}).`, 'BAD_REQUEST');
+      }
+      const gained = reqQty * SEED_MAKER_YIELD;
+      const nextCrops = settled.bag.crops
+        .map((entry, i) => (i === idx ? { ...entry, qty: entry.qty - reqQty } : entry))
+        .filter((entry) => entry.qty > 0);
+      const nextBag: MutantBagState =
+        canonical.length > 0
+          ? {
+              ...settled.bag,
+              crops: nextCrops,
+              mutatedSeeds: addMutatedSeedsToBag(settled.bag.mutatedSeeds, action.item, canonical, gained),
+            }
+          : {
+              ...settled.bag,
+              crops: nextCrops,
+              seeds: {
+                ...settled.bag.seeds,
+                [action.item]: (settled.bag.seeds[action.item] ?? 0) + gained,
+              },
+            };
+      const mutLabel =
+        canonical.length > 0 ? ` [${canonical.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]` : ' (Thường)';
+      return okResult(
+        { ...settled, bag: nextBag },
+        `Máy tạo hạt: ép ${reqQty} ${itemNameVi(action.item, settled.hybrids)} -> +${gained} hạt${mutLabel}!`,
+        now,
+      );
+    }
+
     case 'buyGreenhouse': {
       if (settled.greenhouseLevel >= GREENHOUSE_PRICES.length) {
         return failResult(settled, 'Nhà kính đã đạt cấp tối đa (81 ô).', 'MAX_LEVEL');
@@ -2391,18 +2547,26 @@ export function applyMutantGardenAction(
       if (!isHybridId(action.seed) && prestigeTierForSeed(def.id as SeedId) > settled.prestige) {
         return failResult(settled, 'Chưa đủ Prestige.', 'PRESTIGE_LOCKED');
       }
-      const owned = settled.bag.seeds[action.seed] ?? 0;
-      if (owned < 1) return failResult(settled, 'Không còn hạt này trong túi.', 'NO_SEED');
+      const consumed = consumeBagSeeds(settled.bag, action.seed, action.seedEffects, 1);
+      if (!consumed) return failResult(settled, 'Không còn hạt này trong túi.', 'NO_SEED');
       const ghPlots = [...settled.greenhousePlots];
       const synergy = plotSynergyAt(ghPlots, action.slot, 9, settled.hybrids);
-      const created = createPlantedPlot(settled, action.slot, action.seed, now, true, synergy.growScale);
+      const created = createPlantedPlot(
+        settled,
+        action.slot,
+        action.seed,
+        now,
+        true,
+        synergy.growScale,
+        consumed.inherited,
+      );
       ghPlots[action.slot] = created;
       return okResult(
         {
           ...settled,
           greenhousePlots: ghPlots,
           discoveredEffects: recordDiscoveredEffects(settled.discoveredEffects, created.effects),
-          bag: { ...settled.bag, seeds: { ...settled.bag.seeds, [action.seed]: owned - 1 } },
+          bag: consumed.bag,
           stats: { ...settled.stats, planted: settled.stats.planted + 1 },
         },
         `Trồng ${itemNameVi(action.seed, settled.hybrids)} trong Nhà kính #${action.slot + 1} (Tự tưới + Thượng hạng H x3).`,
@@ -2413,30 +2577,45 @@ export function applyMutantGardenAction(
     case 'plantAllGreenhouse': {
       const cap = greenhouseCapacity(settled.greenhouseLevel);
       if (cap <= 0) return failResult(settled, 'Bạn chưa mở khóa Nhà kính.', 'GREENHOUSE_LOCKED');
-      let owned = settled.bag.seeds[action.seed] ?? 0;
-      if (owned < 1) return failResult(settled, 'Không còn hạt giống này.', 'NO_SEED');
+      const def = resolveSeed(action.seed, settled.hybrids);
+      if (!def) return failResult(settled, 'Hạt không hợp lệ.', 'NO_SEED');
+      if (!isHybridId(action.seed) && prestigeTierForSeed(def.id as SeedId) > settled.prestige) {
+        return failResult(settled, 'Chưa đủ Prestige.', 'PRESTIGE_LOCKED');
+      }
+      const freeSlots: number[] = [];
+      for (let slot = 0; slot < cap; slot += 1) {
+        if (settled.greenhousePlots[slot] === null) freeSlots.push(slot);
+      }
+      if (freeSlots.length === 0) return failResult(settled, 'Nhà kính đã kín chỗ.', 'NOTHING_TO_DO');
+      const consumed = consumeBagSeeds(settled.bag, action.seed, action.seedEffects, freeSlots.length);
+      if (!consumed) return failResult(settled, 'Không còn hạt giống này.', 'NO_SEED');
+
       const ghPlots = [...settled.greenhousePlots];
-      let count = 0;
       let discovered = settled.discoveredEffects;
-      for (let slot = 0; slot < cap && owned > 0; slot += 1) {
-        if (ghPlots[slot] !== null) continue;
+      for (let idx = 0; idx < consumed.count; idx += 1) {
+        const slot = freeSlots[idx]!;
         const synergy = plotSynergyAt(ghPlots, slot, 9, settled.hybrids);
-        const created = createPlantedPlot(settled, slot, action.seed, now, true, synergy.growScale);
+        const created = createPlantedPlot(
+          settled,
+          slot,
+          action.seed,
+          now,
+          true,
+          synergy.growScale,
+          consumed.inherited,
+        );
         ghPlots[slot] = created;
         discovered = recordDiscoveredEffects(discovered, created.effects);
-        owned -= 1;
-        count += 1;
       }
-      if (count === 0) return failResult(settled, 'Nhà kính đã kín chỗ.', 'NOTHING_TO_DO');
       return okResult(
         {
           ...settled,
           greenhousePlots: ghPlots,
           discoveredEffects: discovered,
-          bag: { ...settled.bag, seeds: { ...settled.bag.seeds, [action.seed]: owned } },
-          stats: { ...settled.stats, planted: settled.stats.planted + count },
+          bag: consumed.bag,
+          stats: { ...settled.stats, planted: settled.stats.planted + consumed.count },
         },
-        `Đã phủ kín ${count} ô Nhà kính bằng ${itemNameVi(action.seed, settled.hybrids)}.`,
+        `Đã phủ kín ${consumed.count} ô Nhà kính bằng ${itemNameVi(action.seed, settled.hybrids)}${consumed.inherited.length > 0 ? ` [${consumed.inherited.map((e) => EFFECT_NAMES_VI[e]).join(', ')}]` : ''}.`,
         now,
       );
     }
@@ -2470,7 +2649,11 @@ export function applyMutantGardenAction(
           plantedAt: now,
           readyAt: now + regrowMs,
           growMs: regrowMs,
-          effects: canonicalEffects([GREENHOUSE_MUTATION, ...(hybrid?.bonusEffect ? [hybrid.bonusEffect] : [])]),
+          effects: canonicalEffects([
+            GREENHOUSE_MUTATION,
+            ...(hybrid?.bonusEffect ? [hybrid.bonusEffect] : []),
+            ...(plot.inheritedEffects ?? []),
+          ]),
           pest: false,
           protectedUntil: Number.MAX_SAFE_INTEGER,
           watered: true,
@@ -2478,6 +2661,9 @@ export function applyMutantGardenAction(
           harvests: plot.harvests + 1,
           fertilizer: nextFert,
           spray: nextSpray,
+          ...(plot.inheritedEffects && plot.inheritedEffects.length > 0
+            ? { inheritedEffects: plot.inheritedEffects }
+            : {}),
         };
       } else {
         ghPlots[action.slot] = null;
