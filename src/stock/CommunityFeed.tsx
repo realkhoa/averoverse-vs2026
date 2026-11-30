@@ -1,34 +1,65 @@
-import { useState } from 'react';
-import { Flame, MessageSquare, ThumbsUp } from 'lucide-react';
-import type { StockFeedItem } from '../../shared/types';
-
 /**
  * @file src/stock/CommunityFeed.tsx
- * @brief Displays FireAnt and VOZ f33 community feeds with sentiment badges for the inspected ticker.
+ * @brief Displays real-time Vietnamese market feeds (Simplize, Vietstock, CafeF, VnEconomy) with sentiment & links.
  */
 
+import { useState } from 'react';
+import { ExternalLink, Flame, MessageSquare, Newspaper, ThumbsUp, TrendingUp } from 'lucide-react';
+import type { StockFeedItem } from '../../shared/types';
+
 export interface CommunityFeedProps {
-  /** Combined feed items from FireAnt and VOZ. */
+  /** Combined live feed items aggregated from real market APIs and RSS feeds. */
   feeds: StockFeedItem[];
   /** Currently inspected ticker symbol. */
   symbol: string;
 }
 
+type FeedSourceFilter = 'all' | 'simplize' | 'vietstock' | 'cafef' | 'vneconomy';
+
 /**
- * @brief Renders tabbed FireAnt and VOZ feeds for a stock ticker.
+ * @brief Resolves human-readable label and badge styling for each feed source platform.
+ * @param source Feed platform identifier.
+ * @return Display label and DaisyUI badge CSS classes.
+ */
+function getSourceBadge(source: StockFeedItem['source']): { label: string; cls: string } {
+  switch (source) {
+    case 'simplize':
+      return { label: 'Simplize', cls: 'badge-primary' };
+    case 'vietstock':
+      return { label: 'Vietstock', cls: 'badge-success' };
+    case 'cafef':
+      return { label: 'CafeF', cls: 'badge-warning' };
+    case 'vneconomy':
+      return { label: 'VnEconomy', cls: 'badge-info' };
+    case 'fireant':
+      return { label: 'FireAnt', cls: 'badge-warning' };
+    case 'voz':
+      return { label: 'VOZ f33', cls: 'badge-info' };
+  }
+}
+
+/**
+ * @brief Renders tabbed live news & sentiment feeds for the inspected Vietnamese stock ticker.
  * @param props Component properties.
  * @return CommunityFeed JSX element.
  */
 export function CommunityFeed({ feeds, symbol }: CommunityFeedProps) {
-  const [sourceTab, setSourceTab] = useState<'all' | 'fireant' | 'voz'>('all');
+  const [sourceTab, setSourceTab] = useState<FeedSourceFilter>('all');
 
-  const filtered = feeds.filter((f) => sourceTab === 'all' || f.source === sourceTab);
+  const filtered = feeds.filter((f) => {
+    if (sourceTab === 'all') return true;
+    return f.source === sourceTab;
+  });
+
+  const isLiveFeed = feeds.some(
+    (f) => f.source === 'simplize' || f.source === 'vietstock' || f.source === 'cafef' || f.source === 'vneconomy',
+  );
 
   return (
     <div className="flex flex-col border border-base-300 bg-base-100 rounded-sm overflow-hidden">
       {/* Feed Header Tabs */}
-      <div className="flex h-7 items-center justify-between border-b border-base-300 bg-base-200/70 px-2 text-[11px]">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap min-h-7 items-center justify-between gap-1 border-b border-base-300 bg-base-200/70 px-2 py-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setSourceTab('all')}
@@ -36,81 +67,126 @@ export function CommunityFeed({ feeds, symbol }: CommunityFeedProps) {
               sourceTab === 'all' ? 'bg-base-100 font-semibold text-primary' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            All Feeds ({symbol})
+            All Live ({symbol})
           </button>
           <button
             type="button"
-            onClick={() => setSourceTab('fireant')}
+            onClick={() => setSourceTab('simplize')}
             className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${
-              sourceTab === 'fireant' ? 'bg-base-100 font-semibold text-warning' : 'opacity-70 hover:opacity-100'
+              sourceTab === 'simplize' ? 'bg-base-100 font-semibold text-primary' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <Flame className="h-3 w-3 text-warning" />
-            <span>FireAnt</span>
+            <TrendingUp className="h-3 w-3 text-primary" />
+            <span>Simplize</span>
           </button>
           <button
             type="button"
-            onClick={() => setSourceTab('voz')}
+            onClick={() => setSourceTab('vietstock')}
             className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${
-              sourceTab === 'voz' ? 'bg-base-100 font-semibold text-info' : 'opacity-70 hover:opacity-100'
+              sourceTab === 'vietstock' ? 'bg-base-100 font-semibold text-success' : 'opacity-70 hover:opacity-100'
+            }`}
+          >
+            <Flame className="h-3 w-3 text-success" />
+            <span>Vietstock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceTab('cafef')}
+            className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${
+              sourceTab === 'cafef' ? 'bg-base-100 font-semibold text-warning' : 'opacity-70 hover:opacity-100'
+            }`}
+          >
+            <Newspaper className="h-3 w-3 text-warning" />
+            <span>CafeF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceTab('vneconomy')}
+            className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${
+              sourceTab === 'vneconomy' ? 'bg-base-100 font-semibold text-info' : 'opacity-70 hover:opacity-100'
             }`}
           >
             <MessageSquare className="h-3 w-3 text-info" />
-            <span>VOZ f33</span>
+            <span>VnEconomy</span>
           </button>
         </div>
+
+        <span className={`font-mono text-[10px] ${isLiveFeed ? 'text-success' : 'opacity-60'}`}>
+          {isLiveFeed ? '● REALTIME RSS/JSON' : 'Offline Fallback'}
+        </span>
       </div>
 
       {/* Feed Items */}
-      <div className="divide-y divide-base-300/60 max-h-64 overflow-y-auto">
-        {filtered.map((item) => (
-          <div key={item.id} className="p-2.5 text-xs hover:bg-base-200/40 transition-colors">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`badge badge-xs rounded-sm ${
-                    item.source === 'fireant' ? 'badge-warning' : 'badge-info'
-                  }`}
-                >
-                  {item.source === 'fireant' ? 'FireAnt' : 'VOZ'}
-                </span>
-                <span className="font-semibold text-[11px]">{item.author}</span>
-                <span
-                  className={`badge badge-xs badge-outline rounded-sm ${
-                    item.sentiment === 'bullish'
-                      ? 'badge-success'
-                      : item.sentiment === 'bearish'
-                        ? 'badge-error'
-                        : 'badge-ghost'
-                  }`}
-                >
-                  {item.sentiment === 'bullish'
-                    ? 'Bìm bịp'
-                    : item.sentiment === 'bearish'
-                      ? 'Chim lợn'
-                      : 'Trung lập'}
-                </span>
-              </div>
-              <span className="font-mono text-[10px] opacity-55">
-                {new Date(item.publishedAt).toLocaleTimeString('en-US', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false,
-                })}
-              </span>
-            </div>
-            <div className="font-medium text-[12px] text-base-content mb-0.5">{item.title}</div>
-            <p className="text-[11px] opacity-75 leading-relaxed">{item.summary}</p>
-            <div className="mt-1.5 flex items-center gap-3 text-[10px] opacity-60">
-              <span className="flex items-center gap-1">
-                <ThumbsUp className="h-3 w-3" /> {item.likes}
-              </span>
-              <span className="flex items-center gap-1">
-                <MessageSquare className="h-3 w-3" /> {item.replies} bình luận
-              </span>
-            </div>
+      <div className="divide-y divide-base-300/60 max-h-72 overflow-y-auto">
+        {filtered.length === 0 ? (
+          <div className="p-4 text-center text-[11px] opacity-65">
+            Không có bài viết từ nguồn này trong lần sync hiện tại.
           </div>
-        ))}
+        ) : (
+          filtered.map((item) => {
+            const badge = getSourceBadge(item.source);
+            const dt = new Date(item.publishedAt);
+            const dateTimeText = Number.isFinite(dt.getTime())
+              ? `${dt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })} ${dt.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`
+              : '';
+
+            return (
+              <div key={item.id} className="p-2.5 text-xs hover:bg-base-200/40 transition-colors">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`badge badge-xs rounded-sm ${badge.cls}`}>{badge.label}</span>
+                    <span className="font-semibold text-[11px]">{item.author}</span>
+                    <span
+                      className={`badge badge-xs badge-outline rounded-sm ${
+                        item.sentiment === 'bullish'
+                          ? 'badge-success'
+                          : item.sentiment === 'bearish'
+                            ? 'badge-error'
+                            : 'badge-ghost'
+                      }`}
+                    >
+                      {item.sentiment === 'bullish'
+                        ? 'Tích cực'
+                        : item.sentiment === 'bearish'
+                          ? 'Tiêu cực'
+                          : 'Trung lập'}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10px] opacity-60 shrink-0">
+                    {item.timeAgo ? `${item.timeAgo} · ${dateTimeText}` : dateTimeText}
+                  </span>
+                </div>
+
+                {item.url ? (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group inline-flex items-start gap-1 font-medium text-[12px] text-base-content hover:text-primary mb-0.5"
+                  >
+                    <span>{item.title}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0 mt-0.5 opacity-55 group-hover:opacity-100" />
+                  </a>
+                ) : (
+                  <div className="font-medium text-[12px] text-base-content mb-0.5">{item.title}</div>
+                )}
+
+                <p className="text-[11px] opacity-75 leading-relaxed">{item.summary}</p>
+
+                {(item.likes > 0 || item.replies > 0) && (
+                  <div className="mt-1.5 flex items-center gap-3 text-[10px] opacity-60">
+                    <span className="flex items-center gap-1">
+                      <ThumbsUp className="h-3 w-3" /> {item.likes}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <MessageSquare className="h-3 w-3" /> {item.replies} bình luận
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

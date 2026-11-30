@@ -337,7 +337,7 @@ export interface StockFeedItem {
   /** Unique feed item ID. */
   id: string;
   /** Source platform. */
-  source: 'fireant' | 'voz';
+  source: 'simplize' | 'vietstock' | 'cafef' | 'vneconomy' | 'fireant' | 'voz';
   /** Related ticker symbol. */
   symbol: string;
   /** Author or thread starter. */
@@ -354,6 +354,10 @@ export interface StockFeedItem {
   likes: number;
   /** ISO-8601 timestamp. */
   publishedAt: string;
+  /** Optional external link to original article or thread. */
+  url?: string;
+  /** Optional localized relative age label (e.g. '2 giờ trước'). */
+  timeAgo?: string;
 }
 
 /**

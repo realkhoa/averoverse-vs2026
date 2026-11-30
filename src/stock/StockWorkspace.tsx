@@ -234,7 +234,7 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
                 subView === 'feed' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <span>FireAnt / VOZ</span>
+              <span>Tin tức Live</span>
             </button>
             <button
               type="button"

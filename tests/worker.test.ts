@@ -1,6 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { getStockBoardLive, inspectStockSymbolLive, resetStockLiveCaches } from '../worker/stock';
 import {
+  classifyFeedSentiment,
+  fetchCommunityFeedsLive,
+  parseRssFeedItems,
+  parseSimplizeNewsItems,
+  resetStockFeedCaches,
+} from '../worker/stockFeeds';
+import {
   handleBuildRequest,
   handleConsoleCommand,
   handleRequest,
@@ -687,8 +694,84 @@ describe('Stock Market API', () => {
     };
     expect(inspectData.quote.symbol).toBe('HPG');
     expect(inspectData.candles.length).toBeGreaterThan(0);
-    expect(inspectData.feeds.some((f) => f.source === 'fireant')).toBe(true);
-    expect(inspectData.feeds.some((f) => f.source === 'voz')).toBe(true);
+    expect(inspectData.feeds.length).toBeGreaterThan(0);
+    expect(
+      inspectData.feeds.every((f) =>
+        ['simplize', 'vietstock', 'cafef', 'vneconomy', 'fireant', 'voz'].includes(f.source),
+      ),
+    ).toBe(true);
+  });
+
+  it('parses real Simplize JSON and Vietstock/CafeF/VnEconomy RSS feeds with HTML cleaning, date normalization, and sentiment scoring', async () => {
+    expect(classifyFeedSentiment('FPT bứt phá vượt đỉnh nhờ khối ngoại mua ròng kỷ lục')).toBe('bullish');
+    expect(classifyFeedSentiment('Áp lực bán ròng mạnh khiến VN-Index giảm đỏ')).toBe('bearish');
+    expect(classifyFeedSentiment('Thông báo ngày đăng ký cuối cùng họp ĐHCĐ')).toBe('neutral');
+
+    const rssXml = `<rss version="2.0"><channel><item>
+      <title><![CDATA[FPT &amp; HPG tăng mạnh cuối phiên]]></title>
+      <link>https://cafef.vn/fpt-tang-manh.chn</link>
+      <description><![CDATA[<a href="https://cafef.vn/fpt.chn"><img src="x.jpg"/></a>Khối ngoại mua ròng tích cực cổ phiếu đầu ngành.]]></description>
+      <pubDate>Mon, 30 Nov 26 12:45:00 +0700</pubDate>
+    </item></channel></rss>`;
+    const rssParsed = parseRssFeedItems(rssXml, 'cafef', 'CafeF', 'FPT', 5);
+    expect(rssParsed).toHaveLength(1);
+    expect(rssParsed[0]?.title).toBe('FPT & HPG tăng mạnh cuối phiên');
+    expect(rssParsed[0]?.summary).toBe('Khối ngoại mua ròng tích cực cổ phiếu đầu ngành.');
+    expect(rssParsed[0]?.url).toBe('https://cafef.vn/fpt-tang-manh.chn');
+    expect(rssParsed[0]?.sentiment).toBe('bullish');
+    expect(rssParsed[0]?.publishedAt.startsWith('2026-11-30')).toBe(true);
+
+    const simplizeParsed = parseSimplizeNewsItems(
+      {
+        data: [
+          {
+            id: 'art-1',
+            slug: 'fpt-bao-lai-ky-luc',
+            title: 'FPT báo lãi kỷ lục',
+            aiContent: 'Lợi nhuận tăng trưởng ổn định trên 20%.',
+            sourceNameDisplay: 'Nguoiquansat',
+            author: 'Minh Anh',
+            createdDateTimeAgo: '1 giờ',
+            ts: 1_796_012_763_581,
+          },
+        ],
+      },
+      'FPT',
+    );
+    expect(simplizeParsed).toHaveLength(1);
+    expect(simplizeParsed[0]?.source).toBe('simplize');
+    expect(simplizeParsed[0]?.url).toBe('https://simplize.vn/tin-tuc/fpt-bao-lai-ky-luc');
+    expect(simplizeParsed[0]?.timeAgo).toBe('1 giờ');
+
+    resetStockFeedCaches();
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('api.simplize.vn')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: 's1', slug: 'fpt-live', title: 'FPT hút tiền ngoại', description: 'Tăng mạnh', ts: Date.now() }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('vneconomy.vn')) {
+        return new Response(
+          `<rss><channel><item><title>VN-Index đỏ vì trụ</title><link>https://vneconomy.vn/1.htm</link><description>Áp lực giảm nhẹ</description><pubDate>Mon, 30 Nov 2026 05:06:20 GMT</pubDate></item></channel></rss>`,
+          { status: 200 },
+        );
+      }
+      return new Response('', { status: 500 });
+    });
+
+    try {
+      const liveItems = await fetchCommunityFeedsLive('FPT', true);
+      expect(liveItems.some((i) => i.source === 'simplize' && i.title === 'FPT hút tiền ngoại')).toBe(true);
+      expect(liveItems.some((i) => i.source === 'vneconomy' && i.title === 'VN-Index đỏ vì trụ')).toBe(true);
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      resetStockFeedCaches();
+    }
   });
 
   it('deduplicates concurrent upstream stock requests via singleflight, caches warm responses, and short-circuits failures', async () => {
