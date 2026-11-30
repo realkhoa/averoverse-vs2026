@@ -4614,4 +4614,27 @@ describe('Flower Backyard & Apiary Integration', () => {
     const binnedMango = harvMango.state.shippingBin[harvMango.state.shippingBin.length - 1]!;
     expect(binnedMango.weightKg).toBeGreaterThan(0);
   });
+
+  it('allows hired Farm Worker to auto-plant, water, harvest flowers and care for beehives', () => {
+    let state = {
+      ...createInitialGardenState(),
+      balanceVnd: 50_000_000,
+    };
+    const buildHive = applyGardenActionPure(state, { type: 'flower_build_hive' });
+    expect(buildHive.ok).toBe(true);
+    const hired = applyGardenActionPure(buildHive.state, { type: 'hire_worker' });
+    expect(hired.ok).toBe(true);
+    const enablePlant = applyGardenActionPure(hired.state, { type: 'toggle_worker_task', task: 'plant' });
+    expect(enablePlant.ok).toBe(true);
+
+    // Advance 4 cycles -> worker stocks beehive, plants & waters flowers, and collects honey
+    let cur = enablePlant.state;
+    for (let i = 0; i < 4; i += 1) {
+      cur = advanceOneCycle(cur, () => 0.1);
+    }
+
+    expect(cur.flowerBackyard?.hives[0]?.hasColony).toBe(true);
+    expect(cur.flowerBackyard?.plots.some((p) => p.flowerId !== null)).toBe(true);
+    expect(cur.flowerBackyard?.totalHoneyCollected ?? 0).toBeGreaterThan(0);
+  });
 });

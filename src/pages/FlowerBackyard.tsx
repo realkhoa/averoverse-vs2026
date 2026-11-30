@@ -252,12 +252,15 @@ export function FlowerBackyard() {
           <div className="border border-secondary/30 bg-secondary/5 px-3 py-2 rounded-sm flex items-center justify-between gap-2">
             <div>
               <div className="font-bold text-secondary flex items-center gap-1">
-                <UtensilsCrossed className="h-3.5 w-3.5" /> Bình Hoa Tươi Bistro
+                <UtensilsCrossed className="h-3.5 w-3.5" /> Bình Hoa Tươi Bistro &amp; Nhân Viên
               </div>
               <div className="text-[11px] opacity-80">
                 {bistroDecorCycles > 0
-                  ? `${bistroDecorName ?? 'Hoa tươi'} · còn ${bistroDecorCycles} cycle (-25% tụt kiên nhẫn & +15% Tip)`
-                  : 'Chưa cắm hoa (gửi hoa từ kho bên phải)'}
+                  ? `${bistroDecorName ?? 'Hoa tươi'} · còn ${bistroDecorCycles}c`
+                  : 'Chưa cắm hoa'} · NV:{' '}
+                {state.farmWorker?.hired
+                  ? `Đang làm (${state.farmWorker.tasks.plant ? 'Tự trồng hoa & chăm ong' : 'Chỉ tưới/thu hoa & thu mật'})`
+                  : 'Chưa thuê (thuê ở Garden.tsx)'}
               </div>
             </div>
           </div>

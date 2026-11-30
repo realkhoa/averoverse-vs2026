@@ -31,6 +31,7 @@ import {
   createInitialFlowerBackyardState,
   getFlowerBackyardOrchardBuff,
   isFlowerBackyardAction,
+  runWorkerFlowerAndApiaryAutomation,
   type FlowerBackyardState,
 } from './flowerBackyardEngine';
 
@@ -5550,6 +5551,7 @@ export function advanceOneCycle(
   if (fbAdvance.logs.length > 0) {
     logs.unshift(...fbAdvance.logs);
   }
+  let nextFlowerBackyard = fbAdvance.state;
 
   const settledRestaurant = prev.restaurant
     ? settleRestaurantCycle(getRestaurantState(prev.restaurant), balanceVnd, prev.cycle)
@@ -5570,6 +5572,43 @@ export function advanceOneCycle(
     };
   }
 
+  if (workerActive) {
+    const fbAuto = runWorkerFlowerAndApiaryAutomation({
+      flowerBackyard: nextFlowerBackyard,
+      balanceVnd,
+      waterLevel,
+      waterSource: prev.waterSource,
+      tasks: worker.tasks,
+      ...(nextRestaurant
+        ? {
+            bistroFridge: nextRestaurant.fridge,
+            bistroDecor: {
+              cyclesLeft: nextRestaurant.flowerDecorCyclesLeft ?? 0,
+              flowerName: nextRestaurant.flowerDecorName ?? null,
+            },
+          }
+        : {}),
+    });
+    nextFlowerBackyard = fbAuto.flowerBackyard;
+    balanceVnd = fbAuto.balanceVnd;
+    waterLevel = fbAuto.waterLevel;
+    if (nextRestaurant && (fbAuto.bistroFridge || fbAuto.bistroDecor)) {
+      nextRestaurant = {
+        ...nextRestaurant,
+        ...(fbAuto.bistroFridge ? { fridge: fbAuto.bistroFridge } : {}),
+        ...(fbAuto.bistroDecor
+          ? {
+              flowerDecorCyclesLeft: fbAuto.bistroDecor.cyclesLeft,
+              flowerDecorName: fbAuto.bistroDecor.flowerName,
+            }
+          : {}),
+      };
+    }
+    if (fbAuto.summaryParts.length > 0) {
+      logs.unshift(`Nhân viên Sân Sau: ${fbAuto.summaryParts.join(', ')}.`);
+    }
+  }
+
   return {
     ...prev,
     balanceVnd,
@@ -5585,7 +5624,7 @@ export function advanceOneCycle(
     farmWorker: nextFarmWorker,
     worldExploration: nextWorld,
     restaurant: nextRestaurant,
-    flowerBackyard: fbAdvance.state,
+    flowerBackyard: nextFlowerBackyard,
     hasBirds,
     inventory,
     shippingBin,

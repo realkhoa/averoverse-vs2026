@@ -749,3 +749,221 @@ export function applyFlowerBackyardAction(
       return fail('Thao tác Flower Backyard không hợp lệ.');
   }
 }
+
+/**
+ * @brief Executes automated Flower Backyard & Apiary care on behalf of the hired Farm Worker.
+ * @param input Current state slices (flowerBackyard, balance, water, worker task flags, bistro).
+ * @return Updated state slices and concise summary parts for worker logs.
+ */
+export function runWorkerFlowerAndApiaryAutomation(input: {
+  readonly flowerBackyard?: FlowerBackyardState;
+  readonly balanceVnd: number;
+  readonly waterLevel: number;
+  readonly waterSource: 'clean' | 'well';
+  readonly tasks: {
+    readonly water: boolean;
+    readonly harvest: boolean;
+    readonly plant: boolean;
+    readonly sell: boolean;
+    readonly expandPlot: boolean;
+    readonly prioritizeRestaurant: boolean;
+  };
+  readonly bistroFridge?: Readonly<Record<string, number>>;
+  readonly bistroDecor?: { readonly cyclesLeft: number; readonly flowerName: string | null };
+}): {
+  readonly flowerBackyard: FlowerBackyardState;
+  readonly balanceVnd: number;
+  readonly waterLevel: number;
+  readonly bistroFridge?: Record<string, number>;
+  readonly bistroDecor?: { readonly cyclesLeft: number; readonly flowerName: string | null };
+  readonly summaryParts: string[];
+} {
+  let fb = normalizeFlowerBackyardState(input.flowerBackyard);
+  let balance = input.balanceVnd;
+  let water = input.waterLevel;
+  let fridge = input.bistroFridge ? { ...input.bistroFridge } : undefined;
+  let decor = input.bistroDecor ? { ...input.bistroDecor } : undefined;
+
+  let harvestedPlots = 0;
+  let plantedPlots = 0;
+  let wateredPlots = 0;
+  let collectedHoney = 0;
+  let stockedHives = 0;
+  let soldVnd = 0;
+
+  // 1. Harvest blooming flowers & clear dead flower beds
+  if (input.tasks.harvest) {
+    const nextBundles = { ...fb.flowerBundles };
+    let totalHarvested = fb.totalFlowersHarvested;
+    const nextPlots = fb.plots.map((p) => {
+      if (!p.flowerId) return p;
+      if (p.dead) return createEmptyFlowerPlot(p.index);
+      const spec = FLOWERS[p.flowerId];
+      if (!spec || p.stage < spec.growCycles) return p;
+      nextBundles[spec.id] = (nextBundles[spec.id] ?? 0) + spec.yieldBundles;
+      totalHarvested += spec.yieldBundles;
+      harvestedPlots += 1;
+      return createEmptyFlowerPlot(p.index);
+    });
+    fb = { ...fb, plots: nextPlots, flowerBundles: nextBundles, totalFlowersHarvested: totalHarvested };
+  }
+
+  // 2. Expand flower plots if enabled & affordable
+  if (input.tasks.expandPlot && fb.unlockedPlots < MAX_FLOWER_PLOTS) {
+    const expPrice = nextFlowerPlotPrice(fb.unlockedPlots);
+    if (balance >= expPrice) {
+      balance -= expPrice;
+      const idx = fb.unlockedPlots + 1;
+      fb = {
+        ...fb,
+        unlockedPlots: idx,
+        plots: [...fb.plots, createEmptyFlowerPlot(idx)],
+      };
+    }
+  }
+
+  // 3. Plant empty flower beds (use owned seeds first, then buy best affordable seeds)
+  if (input.tasks.plant) {
+    const flowerPriority: readonly FlowerId[] = input.tasks.prioritizeRestaurant
+      ? ['orchid', 'jasmine', 'lavender', 'rose', 'sunflower', 'daisy']
+      : ['orchid', 'lavender', 'jasmine', 'rose', 'sunflower', 'daisy'];
+    const seeds = { ...fb.seedPackets };
+    const nextPlots = fb.plots.map((p) => {
+      if (p.flowerId !== null) return p;
+      let chosen: FlowerId | null = flowerPriority.find((id) => (seeds[id] ?? 0) > 0) ?? null;
+      if (!chosen) {
+        const affordable = flowerPriority.find((id) => balance >= FLOWERS[id].packetPriceVnd);
+        if (affordable) {
+          const spec = FLOWERS[affordable];
+          balance -= spec.packetPriceVnd;
+          seeds[affordable] = (seeds[affordable] ?? 0) + spec.packetSize;
+          chosen = affordable;
+        }
+      }
+      if (!chosen) return p;
+      seeds[chosen] = (seeds[chosen] ?? 1) - 1;
+      plantedPlots += 1;
+      return { ...p, flowerId: chosen, stage: 0, watered: false, dryCycles: 0, dead: false };
+    });
+    fb = { ...fb, seedPackets: seeds, plots: nextPlots };
+  }
+
+  // 4. Water flower beds
+  if (input.tasks.water) {
+    const nextPlots = fb.plots.map((p) => {
+      if (!p.flowerId || p.dead || p.watered) return p;
+      if (input.waterSource !== 'well' && water < 1) return p;
+      if (input.waterSource !== 'well') water -= 1;
+      wateredPlots += 1;
+      return { ...p, watered: true, dryCycles: 0 };
+    });
+    fb = { ...fb, plots: nextPlots };
+  }
+
+  // 5. Apiary care: stock empty beehives if affordable, then collect honey/wax/royal jelly
+  if (input.tasks.plant) {
+    const nextHives = fb.hives.map((h) => {
+      if (h.hasColony || balance < BEE_COLONY_PRICE) return h;
+      balance -= BEE_COLONY_PRICE;
+      stockedHives += 1;
+      return { ...h, hasColony: true };
+    });
+    fb = { ...fb, hives: nextHives };
+  }
+
+  if (input.tasks.harvest && fb.hives.length > 0) {
+    let rawSum = 0;
+    let fruitSum = 0;
+    let waxSum = 0;
+    let jellySum = 0;
+    const nextHives = fb.hives.map((h) => {
+      rawSum += h.rawHoneyStored;
+      fruitSum += h.fruitHoneyStored;
+      waxSum += h.beeswaxStored;
+      jellySum += h.royalJellyStored;
+      return { ...h, rawHoneyStored: 0, fruitHoneyStored: 0, beeswaxStored: 0, royalJellyStored: 0 };
+    });
+    const totalItems = rawSum + fruitSum + waxSum + jellySum;
+    if (totalItems > 0) {
+      collectedHoney = rawSum + fruitSum;
+      fb = {
+        ...fb,
+        hives: nextHives,
+        totalHoneyCollected: fb.totalHoneyCollected + collectedHoney,
+        apiaryProducts: {
+          ...fb.apiaryProducts,
+          raw_honey: (fb.apiaryProducts.raw_honey ?? 0) + rawSum,
+          fruit_honey: (fb.apiaryProducts.fruit_honey ?? 0) + fruitSum,
+          beeswax: (fb.apiaryProducts.beeswax ?? 0) + waxSum,
+          royal_jelly: (fb.apiaryProducts.royal_jelly ?? 0) + jellySum,
+        },
+      };
+    }
+  }
+
+  // 6. Auto-supply Bistro fridge & table vase when prioritizeRestaurant is active
+  if (input.tasks.prioritizeRestaurant && fridge) {
+    const nextBundles = { ...fb.flowerBundles };
+    const nextProducts = { ...fb.apiaryProducts };
+    if (decor && decor.cyclesLeft <= 0) {
+      const decorFlower = (['daisy', 'sunflower', 'rose', 'lavender', 'jasmine', 'orchid'] as const).find(
+        (id) => (nextBundles[id] ?? 0) > 0,
+      );
+      if (decorFlower) {
+        nextBundles[decorFlower] = (nextBundles[decorFlower] ?? 1) - 1;
+        decor = { cyclesLeft: BISTRO_DECOR_CYCLES_PER_BUNDLE, flowerName: FLOWERS[decorFlower].name };
+      }
+    }
+    for (const spec of Object.values(FLOWERS)) {
+      if (!spec.bistroIngredientId) continue;
+      const qty = nextBundles[spec.id] ?? 0;
+      if (qty > 0) {
+        fridge[spec.bistroIngredientId] = (fridge[spec.bistroIngredientId] ?? 0) + qty;
+        nextBundles[spec.id] = 0;
+      }
+    }
+    for (const key of ['raw_honey', 'fruit_honey', 'royal_jelly'] as const) {
+      const qty = nextProducts[key] ?? 0;
+      if (qty > 0) {
+        fridge[key] = (fridge[key] ?? 0) + qty;
+        nextProducts[key] = 0;
+      }
+    }
+    fb = { ...fb, flowerBundles: nextBundles, apiaryProducts: nextProducts };
+  }
+
+  // 7. Auto-sell remaining flower bundles & apiary products if tasks.sell is enabled
+  if (input.tasks.sell) {
+    let earned = 0;
+    for (const [fId, qty] of Object.entries(fb.flowerBundles)) {
+      const spec = FLOWERS[fId as FlowerId];
+      if (spec && qty > 0) earned += spec.basePricePerBundleVnd * qty;
+    }
+    for (const [pId, qty] of Object.entries(fb.apiaryProducts)) {
+      const meta = APIARY_PRODUCT_META[pId as ApiaryProductId];
+      if (meta && qty > 0) earned += meta.unitPriceVnd * qty;
+    }
+    if (earned > 0) {
+      balance += earned;
+      soldVnd = earned;
+      fb = { ...fb, flowerBundles: {}, apiaryProducts: {} };
+    }
+  }
+
+  const summaryParts: string[] = [];
+  if (harvestedPlots > 0) summaryParts.push(`thu ${harvestedPlots} luống hoa`);
+  if (plantedPlots > 0) summaryParts.push(`trồng ${plantedPlots} luống hoa`);
+  if (wateredPlots > 0) summaryParts.push(`tưới ${wateredPlots} luống hoa`);
+  if (stockedHives > 0) summaryParts.push(`thả ${stockedHives} đàn ong`);
+  if (collectedHoney > 0) summaryParts.push(`thu ${collectedHoney} hũ mật ong`);
+  if (soldVnd > 0) summaryParts.push(`bán hoa/mật (+${soldVnd.toLocaleString('en-US')}đ)`);
+
+  return {
+    flowerBackyard: fb,
+    balanceVnd: balance,
+    waterLevel: water,
+    bistroFridge: fridge,
+    bistroDecor: decor,
+    summaryParts,
+  };
+}
