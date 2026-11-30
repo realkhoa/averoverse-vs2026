@@ -17,6 +17,7 @@ import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 const Chat = lazy(() => import('../pages/Chat').then((m) => ({ default: m.Chat })));
 const Garden = lazy(() => import('../pages/Garden').then((m) => ({ default: m.Garden })));
+const FlowerBackyard = lazy(() => import('../pages/FlowerBackyard').then((m) => ({ default: m.FlowerBackyard })));
 const MutantGarden = lazy(() => import('../pages/MutantGarden').then((m) => ({ default: m.MutantGarden })));
 const Leaderboard = lazy(() => import('../pages/Leaderboard').then((m) => ({ default: m.Leaderboard })));
 const Dropbox = lazy(() => import('../pages/Dropbox').then((m) => ({ default: m.Dropbox })));
@@ -33,6 +34,8 @@ const DESIGNABLE_TAB_IDS = new Set([
   'nav-chat',
   'file-page-garden',
   'nav-garden',
+  'file-page-flower-backyard',
+  'nav-flower-backyard',
   'file-page-mutant',
   'nav-mutant',
   'file-page-leaderboard',
@@ -417,6 +420,7 @@ export function EditorWell({
                   />
                 )}
                 {(activeTab.id === 'file-page-garden' || activeTab.id === 'nav-garden') && <Garden />}
+                {(activeTab.id === 'file-page-flower-backyard' || activeTab.id === 'nav-flower-backyard') && <FlowerBackyard />}
                 {(activeTab.id === 'file-page-mutant' || activeTab.id === 'nav-mutant') && <MutantGarden />}
                 {(activeTab.id === 'file-page-leaderboard' || activeTab.id === 'nav-leaderboard') && (
                   <Leaderboard currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />

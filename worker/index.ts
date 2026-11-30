@@ -262,6 +262,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                 content: `// AveroVerse.Web - Bistro Farm Garden Module\nimport { useState } from 'react';\n\nexport function Garden() {\n  const [plots, setPlots] = useState([\n    { id: 'p1', plant: 'Pennywort (Centella)', moisture: 78 }\n  ]);\n  return <div className="p-4">Garden Module ({plots.length} plots)</div>;\n}`,
               },
               {
+                id: 'file-page-flower-backyard',
+                name: 'FlowerBackyard.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/FlowerBackyard.tsx',
+                properties: {
+                  'File Name': 'FlowerBackyard.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Bistro',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Flower Backyard & Apiary Module\nexport function FlowerBackyard() {\n  return <div className="p-4">Flower Backyard & Apiary</div>;\n}`,
+              },
+              {
                 id: 'file-page-restaurant',
                 name: 'Restaurant.tsx',
                 kind: 'file',

@@ -595,6 +595,8 @@ export default function App() {
                     'nav-market',
                     'nav-wiki',
                     'file-page-garden',
+                    'file-page-flower-backyard',
+                    'nav-flower-backyard',
                     'file-page-restaurant',
                     'file-page-market',
                     'file-page-wiki',
@@ -613,6 +615,7 @@ export default function App() {
                 {(
                   [
                     { id: 'garden', name: 'Garden.tsx', path: 'src/pages/Garden.tsx', label: '🌱 Garden (Farm)' },
+                    { id: 'flower-backyard', name: 'FlowerBackyard.tsx', path: 'src/pages/FlowerBackyard.tsx', label: '🌸 Flower Backyard' },
                     { id: 'restaurant', name: 'Restaurant.tsx', path: 'src/pages/Restaurant.tsx', label: '🍽️ Bistro' },
                     { id: 'market', name: 'Market.tsx', path: 'src/pages/Market.tsx', label: '📈 Market' },
                     { id: 'wiki', name: 'Wiki.tsx', path: 'src/pages/Wiki.tsx', label: '📖 Wiki' },

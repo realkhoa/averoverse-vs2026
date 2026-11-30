@@ -499,6 +499,21 @@ export type GardenActionPayload =
   | { type: 'world_deploy_trap'; trapKind: 'crab_trap' | 'fish_trap' | 'cast_net' }
   | { type: 'world_collect_trap'; trapId: string }
   | { type: 'world_ship_bag'; itemId?: string }
+  | { type: 'flower_buy_seed'; flowerId: string; qty?: number }
+  | { type: 'flower_plant'; plotId: string; flowerId: string }
+  | { type: 'flower_water'; plotId: string }
+  | { type: 'flower_water_all' }
+  | { type: 'flower_harvest'; plotId: string }
+  | { type: 'flower_harvest_all' }
+  | { type: 'flower_expand_plot' }
+  | { type: 'flower_build_hive' }
+  | { type: 'flower_stock_bees'; hiveId: string }
+  | { type: 'flower_upgrade_hive'; hiveId: string }
+  | { type: 'flower_collect_hive'; hiveId: string }
+  | { type: 'flower_collect_all_hives' }
+  | { type: 'flower_sell_all' }
+  | { type: 'flower_send_decor_bistro'; flowerId: string }
+  | { type: 'flower_transfer_to_bistro' }
   | { type: 'reset_garden' };
 
 import type { MutantGardenAction } from '../src/mutant/mutantCatalog';

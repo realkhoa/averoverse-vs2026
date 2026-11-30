@@ -25,6 +25,14 @@ import {
   settleRestaurantCycle,
   type RestaurantState,
 } from '../restaurant/restaurantEngine';
+import {
+  advanceFlowerBackyardOneCycle,
+  applyFlowerBackyardAction,
+  createInitialFlowerBackyardState,
+  getFlowerBackyardOrchardBuff,
+  isFlowerBackyardAction,
+  type FlowerBackyardState,
+} from './flowerBackyardEngine';
 
 /**
  * @file src/garden/gardenEngine.ts
@@ -486,6 +494,7 @@ export interface GardenState {
   cowBarn?: CowBarnState;
   worldExploration?: WorldExplorationState;
   restaurant?: RestaurantState;
+  flowerBackyard?: FlowerBackyardState;
   hasBirds: boolean;
   inventory: Record<string, number>;
   shippingBin: HarvestItem[];
@@ -4061,6 +4070,7 @@ export function createInitialGardenState(cropsCatalog: Record<string, CropSpec> 
     farmWorker: createInitialFarmWorkerState(),
     worldExploration: createInitialWorldState(),
     restaurant: createInitialRestaurantState(),
+    flowerBackyard: createInitialFlowerBackyardState(),
     hasBirds: false,
     inventory: {
       seed_cabbage: cropsCatalog.cabbage?.packetSize ?? 2000,
@@ -4107,6 +4117,7 @@ export function advanceOneCycle(
   logs.unshift(`[Cycle #${nextCycle}] Mùa ${season === 'rainy' ? 'Mưa' : 'Khô'} · Thời tiết: ${weather.toUpperCase()}`);
 
   const hasPerennial = prev.plots.some((p) => p.zone === 'perennial' && p.cropId !== null);
+  const fbBuff = getFlowerBackyardOrchardBuff(prev.flowerBackyard);
   const hasBirds = prev.hasBirds || (hasPerennial && rng() < 0.45);
   let waterLevel = prev.waterLevel;
   let balanceVnd = prev.balanceVnd;
@@ -4471,10 +4482,12 @@ export function advanceOneCycle(
         if (next.stage < 100 && nextCycle % 5 === 0) {
           next.stage = Math.min(100, next.stage + 1);
         }
-        const fruitStep = next.attachments.includes('grow_light') && nextCycle % 2 === 0 ? 2 : 1;
+        const fruitStep =
+          (next.attachments.includes('grow_light') && nextCycle % 2 === 0 ? 2 : 1) +
+          (rng() < fbBuff.extraFruitCycleChance ? 1 : 0);
         next.fruitTimer += fruitStep;
         if (next.fruitTimer >= 10) {
-          const beeBoost = next.attachments.includes('bee_box') ? 1.2 : 1;
+          const beeBoost = (next.attachments.includes('bee_box') ? 1.2 : 1) * fbBuff.yieldMultiplier;
           next.hasFruit = true;
           next.fruitCount = Math.max(8, Math.round((12 + next.stage * 0.4) * next.fertility * beeBoost));
           next.fruitTimer = 0;
@@ -5528,14 +5541,33 @@ export function advanceOneCycle(
     }
   }
 
+  const fbAdvance = advanceFlowerBackyardOneCycle(
+    prev.flowerBackyard,
+    hasPerennial,
+    weather === 'rain',
+    rng,
+  );
+  if (fbAdvance.logs.length > 0) {
+    logs.unshift(...fbAdvance.logs);
+  }
+
   const settledRestaurant = prev.restaurant
     ? settleRestaurantCycle(getRestaurantState(prev.restaurant), balanceVnd, prev.cycle)
     : null;
+  let nextRestaurant = settledRestaurant ? settledRestaurant.state : prev.restaurant;
   if (settledRestaurant) {
     balanceVnd = settledRestaurant.nextBalanceVnd;
     if (settledRestaurant.summaryLog) {
       logs.unshift(settledRestaurant.summaryLog);
     }
+  }
+  if (nextRestaurant && (nextRestaurant.flowerDecorCyclesLeft ?? 0) > 0) {
+    const nextDecorCycles = Math.max(0, (nextRestaurant.flowerDecorCyclesLeft ?? 0) - 1);
+    nextRestaurant = {
+      ...nextRestaurant,
+      flowerDecorCyclesLeft: nextDecorCycles,
+      flowerDecorName: nextDecorCycles > 0 ? nextRestaurant.flowerDecorName : null,
+    };
   }
 
   return {
@@ -5552,7 +5584,8 @@ export function advanceOneCycle(
     cowBarn: nextCowBarn,
     farmWorker: nextFarmWorker,
     worldExploration: nextWorld,
-    restaurant: settledRestaurant ? settledRestaurant.state : prev.restaurant,
+    restaurant: nextRestaurant,
+    flowerBackyard: fbAdvance.state,
     hasBirds,
     inventory,
     shippingBin,
@@ -5611,6 +5644,47 @@ export function applyGardenActionPure(
     ok: true,
     actionLog: msg ?? nextState.logs[0] ?? `Garden ${action.type}`,
   });
+
+  if (isFlowerBackyardAction(action)) {
+    const rest = getRestaurantState(prev.restaurant);
+    const res = applyFlowerBackyardAction(
+      {
+        balanceVnd: prev.balanceVnd,
+        waterLevel: prev.waterLevel,
+        flowerBackyard: prev.flowerBackyard,
+        bistroFridge: rest.fridge,
+        bistroDecor: {
+          cyclesLeft: rest.flowerDecorCyclesLeft ?? 0,
+          flowerName: rest.flowerDecorName ?? null,
+        },
+      },
+      action,
+    );
+    if (!res.ok) return fail(res.actionLog);
+    const nextRest =
+      res.bistroFridge || res.bistroDecor
+        ? {
+            ...rest,
+            ...(res.bistroFridge ? { fridge: res.bistroFridge } : {}),
+            ...(res.bistroDecor
+              ? {
+                  flowerDecorCyclesLeft: res.bistroDecor.cyclesLeft,
+                  flowerDecorName: res.bistroDecor.flowerName,
+                }
+              : {}),
+          }
+        : prev.restaurant;
+    return succeed(
+      {
+        ...prev,
+        balanceVnd: res.balanceVnd,
+        waterLevel: res.waterLevel,
+        flowerBackyard: res.flowerBackyard,
+        ...(nextRest ? { restaurant: nextRest } : {}),
+      },
+      res.actionLog,
+    );
+  }
 
   const fromHelper = (
     nextState: GardenState,
@@ -5839,7 +5913,9 @@ export function applyGardenActionPure(
       }
       if (spec.isPerennial) {
         if (!plot.hasFruit) return fail('Cây lâu năm chưa có quả để thu.');
-        const weightKg = estimateHarvestWeightKg(spec, plot);
+        const fbBuff = getFlowerBackyardOrchardBuff(prev.flowerBackyard);
+        const baseWeightKg = estimateHarvestWeightKg(spec, plot);
+        const weightKg = Math.round(baseWeightKg * fbBuff.yieldMultiplier * 10) / 10;
         const unitPrice = computeHarvestUnitPrice(spec, plot, false);
         const item: HarvestItem = {
           id: `harv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,

@@ -141,6 +141,10 @@ export interface RestaurantState {
   cycleHistory?: RestaurantCycleMetricPoint[];
   reviews?: RestaurantCustomerReview[];
   autoRestockFromMarket?: boolean;
+  /** Remaining server cycles of Flower Backyard table vase decor buff (-25% patience decay, +15% tip). */
+  flowerDecorCyclesLeft?: number;
+  /** Display name of the flower currently decorating Bistro tables. */
+  flowerDecorName?: string | null;
   lastSimMs?: number;
   logs: string[];
 }
@@ -502,6 +506,50 @@ export const RESTAURANT_DISHES: Record<string, RestaurantDishSpec> = {
     unlockCostVnd: 3_800_000,
     minLevel: 4,
     ingredients: { aged_cheese: 0.25, wine_grape: 0.35, strawberry: 0.15 },
+  },
+  tra_hoa_nhai_mat_ong: {
+    id: 'tra_hoa_nhai_mat_ong',
+    name: 'Trà Hoa Nhài Mật Ong',
+    itemKind: 'drink',
+    requiredTier: 1,
+    sellPriceVnd: 95_000,
+    cookSeconds: 2.8,
+    unlockCostVnd: 420_000,
+    minLevel: 1,
+    ingredients: { jasmine_flower: 1, raw_honey: 1 },
+  },
+  tra_hoa_qua_mat_ong: {
+    id: 'tra_hoa_qua_mat_ong',
+    name: 'Trà Trái Cây Mật Ong',
+    itemKind: 'drink',
+    requiredTier: 2,
+    sellPriceVnd: 135_000,
+    cookSeconds: 3.2,
+    unlockCostVnd: 750_000,
+    minLevel: 2,
+    ingredients: { fruit_honey: 1, mango: 0.2 },
+  },
+  banh_mat_ong_bo: {
+    id: 'banh_mat_ong_bo',
+    name: 'Bánh Mật Ong Bơ Sữa',
+    itemKind: 'food',
+    requiredTier: 2,
+    sellPriceVnd: 175_000,
+    cookSeconds: 4.0,
+    unlockCostVnd: 980_000,
+    minLevel: 2,
+    ingredients: { raw_honey: 1, fresh_milk: 0.2 },
+  },
+  kem_phong_lan: {
+    id: 'kem_phong_lan',
+    name: 'Kem Phong Lan Sữa Ong Chúa',
+    itemKind: 'food',
+    requiredTier: 3,
+    sellPriceVnd: 290_000,
+    cookSeconds: 4.5,
+    unlockCostVnd: 2_100_000,
+    minLevel: 3,
+    ingredients: { orchid_flower: 1, royal_jelly: 1, fresh_milk: 0.15 },
   },
 };
 
@@ -1337,9 +1385,12 @@ export function stepRestaurantSimulation(
   const remainingOrders: RestaurantOrder[] = [];
   const completedOrderIds = new Set<string>();
 
+  const hasFlowerDecor = (prev.flowerDecorCyclesLeft ?? 0) > 0;
+  const patienceDecayScale = hasFlowerDecor ? 0.75 : 1;
+
   for (const tbl of tables) {
     if (tbl.status === 'waiting_order') {
-      tbl.patiencePct = Math.max(0, tbl.patiencePct - safeDt * 0.85);
+      tbl.patiencePct = Math.max(0, tbl.patiencePct - safeDt * 0.85 * patienceDecayScale);
       if (tbl.patiencePct <= 0 && tbl.activeOrderId) {
         completedOrderIds.add(tbl.activeOrderId);
         const lostOrd = orders.find((o) => o.id === tbl.activeOrderId);
@@ -1371,7 +1422,9 @@ export function stepRestaurantSimulation(
       if (tbl.eatRemainingSec <= 0 && tbl.activeOrderId) {
         const doneOrd = orders.find((o) => o.id === tbl.activeOrderId);
         if (doneOrd) {
-          const tip = Math.round(doneOrd.priceVnd * (rating >= 4.5 ? 0.12 : 0.05));
+          const baseTipRate = rating >= 4.5 ? 0.12 : 0.05;
+          const tipRate = hasFlowerDecor ? baseTipRate + 0.15 : baseTipRate;
+          const tip = Math.round(doneOrd.priceVnd * tipRate);
           const earned = doneOrd.priceVnd + tip;
           nextBalance += earned;
           cycleRevenueVnd += earned;

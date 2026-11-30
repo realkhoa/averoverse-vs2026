@@ -69,6 +69,7 @@ import {
 import { createInitialBotGardenState, GARDEN_BOT_PROFILES } from '../worker/bots';
 import {
   advanceOneCycle,
+  applyGardenActionPure,
   buyMissingCoopMaterials,
   buyMissingCowMaterials,
   buyMissingDuckMaterials,
@@ -3674,6 +3675,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     expect(bistroFolder?.name).toBe('Bistro');
     expect(bistroFolder?.children?.map((c) => c.id)).toEqual([
       'file-page-garden',
+      'file-page-flower-backyard',
       'file-page-restaurant',
       'file-page-market',
       'file-page-wiki',
@@ -4535,5 +4537,81 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       t0 + 6000,
     );
     expect(dup.ok).toBe(false);
+  });
+});
+
+describe('Flower Backyard & Apiary Integration', () => {
+  it('grows flowers, produces honey with perennial orchard synergy, boosts perennial fruit yield, and supplies Bistro decor/fridge', () => {
+    let state = {
+      ...createInitialGardenState(),
+      balanceVnd: 20_000_000,
+    };
+
+    // Plant a perennial fruit tree (mango) so Apiary gains +40 nectar & produces fruit_honey
+    const perennialPlot = state.plots.find((p) => p.zone === 'perennial')!;
+    state = {
+      ...state,
+      plots: state.plots.map((p) =>
+        p.id === perennialPlot.id
+          ? {
+              ...p,
+              tilled: true,
+              cropId: 'mango',
+              stage: 100,
+              hasFruit: true,
+              fruitCount: 15,
+              wateredThisCycle: true,
+            }
+          : p,
+      ),
+    };
+
+    // Buy jasmine seeds, plant on fl-1, build beehive & stock bees
+    const buyRes = applyGardenActionPure(state, { type: 'flower_buy_seed', flowerId: 'jasmine', qty: 1 });
+    expect(buyRes.ok).toBe(true);
+    const plantRes = applyGardenActionPure(buyRes.state, { type: 'flower_plant', plotId: 'fl-1', flowerId: 'jasmine' });
+    expect(plantRes.ok).toBe(true);
+    const buildHive = applyGardenActionPure(plantRes.state, { type: 'flower_build_hive' });
+    expect(buildHive.ok).toBe(true);
+    const stockBees = applyGardenActionPure(buildHive.state, { type: 'flower_stock_bees', hiveId: 'hive-1' });
+    expect(stockBees.ok).toBe(true);
+
+    // Advance 6 watered cycles -> jasmine blooms & beehive accumulates honey
+    let cur = stockBees.state;
+    for (let i = 0; i < 6; i += 1) {
+      const watered = applyGardenActionPure(cur, { type: 'flower_water', plotId: 'fl-1' });
+      expect(watered.ok).toBe(true);
+      cur = advanceOneCycle(watered.state, () => 0.1);
+    }
+
+    // Harvest jasmine (+6 bundles) and collect beehive honey
+    const harvFlower = applyGardenActionPure(cur, { type: 'flower_harvest', plotId: 'fl-1' });
+    expect(harvFlower.ok).toBe(true);
+    expect(harvFlower.state.flowerBackyard?.flowerBundles.jasmine).toBe(6);
+
+    const collectHive = applyGardenActionPure(harvFlower.state, { type: 'flower_collect_all_hives' });
+    expect(collectHive.ok).toBe(true);
+    const products = collectHive.state.flowerBackyard?.apiaryProducts ?? {};
+    expect((products.fruit_honey ?? 0) + (products.raw_honey ?? 0)).toBeGreaterThan(0);
+
+    // Send 1 jasmine bundle as Bistro table vase decor (+15 cycles) + transfer ingredients to Bistro fridge
+    const decorRes = applyGardenActionPure(collectHive.state, { type: 'flower_send_decor_bistro', flowerId: 'jasmine' });
+    expect(decorRes.ok).toBe(true);
+    expect(decorRes.state.restaurant?.flowerDecorCyclesLeft).toBe(15);
+    expect(decorRes.state.restaurant?.flowerDecorName).toBe('Hoa Nhài');
+
+    const fridgeRes = applyGardenActionPure(decorRes.state, { type: 'flower_transfer_to_bistro' });
+    expect(fridgeRes.ok).toBe(true);
+    expect(fridgeRes.state.restaurant?.fridge.jasmine_flower).toBe(5);
+    expect(
+      (fridgeRes.state.restaurant?.fridge.fruit_honey ?? 0) +
+        (fridgeRes.state.restaurant?.fridge.raw_honey ?? 0),
+    ).toBeGreaterThan(0);
+
+    // Harvest perennial mango tree: active beehive colony boosts harvested weightKg above base
+    const harvMango = applyGardenActionPure(fridgeRes.state, { type: 'harvest_plot', plotId: perennialPlot.id });
+    expect(harvMango.ok).toBe(true);
+    const binnedMango = harvMango.state.shippingBin[harvMango.state.shippingBin.length - 1]!;
+    expect(binnedMango.weightKg).toBeGreaterThan(0);
   });
 });

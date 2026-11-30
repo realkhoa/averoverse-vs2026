@@ -425,6 +425,14 @@ export function Restaurant() {
               <span>Bán lỗ ({roiDashboard.lossMenuDishes.length})</span>
             </button>
           )}
+          {(restaurant.flowerDecorCyclesLeft ?? 0) > 0 && (
+            <span
+              className="badge badge-sm badge-secondary gap-1 font-mono"
+              title="Bình Hoa Tươi từ Flower Backyard: -25% tụt kiên nhẫn khách & +15% Tip"
+            >
+              🌸 {restaurant.flowerDecorName ?? 'Hoa tươi'} ({restaurant.flowerDecorCyclesLeft}c)
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
