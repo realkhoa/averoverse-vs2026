@@ -113,16 +113,21 @@ export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedPr
           </button>
         </div>
 
-        <span className={`font-mono text-[10px] ${isLiveFeed ? 'text-success' : 'opacity-60'}`}>
-          {isLiveFeed ? '● REALTIME RSS/JSON' : 'Offline Fallback'}
+        <span className={`font-mono text-[10px] ${isLiveFeed ? 'text-success' : 'opacity-70'}`}>
+          {isLiveFeed
+            ? `● LIVE FILTER · ${symbol}`
+            : feeds.length === 0
+              ? `● LIVE FILTER · 0 tin khớp ${symbol}`
+              : 'Offline Fallback'}
         </span>
       </div>
 
       {/* Feed Items */}
       <div className="divide-y divide-base-300/60 flex-1 min-h-0 overflow-y-auto">
         {filtered.length === 0 ? (
-          <div className="p-4 text-center text-[11px] opacity-65">
-            Không có bài viết từ nguồn này trong lần sync hiện tại.
+          <div className="p-6 text-center text-[11px] opacity-70">
+            Chưa có bài viết nào chứa từ khóa <strong className="text-primary">{symbol}</strong> trên{' '}
+            {sourceTab === 'all' ? 'Simplize / Vietstock / CafeF / VnEconomy' : sourceTab} (đã loại bỏ toàn bộ tin không liên quan).
           </div>
         ) : (
           filtered.map((item) => {

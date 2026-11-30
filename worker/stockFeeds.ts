@@ -1,12 +1,12 @@
 /**
  * @file worker/stockFeeds.ts
- * @brief Live Vietnamese stock news & community feed aggregator (Simplize JSON + Vietstock, CafeF, VnEconomy RSS).
- * @details Fetches zero-auth open market feeds concurrently in Cloudflare Workers with isolate caching and singleflight deduplication.
+ * @brief Live Vietnamese stock news aggregator (Simplize JSON + Vietstock, CafeF, VnEconomy RSS) with strict ticker keyword filtering.
+ * @details Rejects off-topic headlines and untargeted clickbait; only items explicitly referencing the inspected ticker (or its exact company name) are kept.
  */
 
 import type { StockFeedItem } from '../shared/types';
 
-const FEED_TIMEOUT_MS = 1800;
+const FEED_TIMEOUT_MS = 2200;
 const FEED_CACHE_TTL_MS = 15_000;
 
 interface FeedCacheEntry {
@@ -47,6 +47,36 @@ const RSS_SOURCES: readonly RssSourceConfig[] = [
   },
 ];
 
+/** @brief Unambiguous Vietnamese company name aliases paired with ticker codes for accurate RSS filtering. */
+const TICKER_COMPANY_ALIASES: Record<string, readonly string[]> = {
+  VCB: ['vietcombank'],
+  TCB: ['techcombank'],
+  MBB: ['mb bank', 'mbbank', 'ngân hàng quân đội'],
+  STB: ['sacombank'],
+  CTG: ['vietinbank'],
+  BID: ['bidv'],
+  ACB: ['ngân hàng á châu'],
+  VPB: ['vpbank'],
+  HPG: ['hòa phát', 'hoa phat'],
+  HSG: ['hoa sen'],
+  MWG: ['thế giới di động', 'the gioi di dong', 'bách hóa xanh'],
+  VNM: ['vinamilk', 'sữa việt nam'],
+  VIC: ['vingroup'],
+  VHM: ['vinhomes'],
+  VRE: ['vincom retail'],
+  MSN: ['masan'],
+  SSI: ['chứng khoán ssi'],
+  VND: ['vndirect'],
+  VCI: ['vietcap'],
+  DGW: ['digiworld'],
+  GAS: ['pv gas'],
+  PVS: ['ptsc'],
+  ACV: ['cảng hàng không việt nam'],
+  PNJ: ['vàng bạc đá quý phú nhuận'],
+  NLG: ['nam long'],
+  FRT: ['fpt retail'],
+};
+
 interface SimplizeRawArticle {
   readonly id?: string;
   readonly slug?: string;
@@ -59,6 +89,12 @@ interface SimplizeRawArticle {
   readonly author?: string;
   readonly createdDateTimeAgo?: string;
   readonly ts?: number;
+}
+
+/** @brief Result returned by {@link fetchCommunityFeedsLiveWithStatus}. */
+export interface LiveFeedsQueryResult {
+  readonly items: StockFeedItem[];
+  readonly upstreamReachable: boolean;
 }
 
 /**
@@ -150,6 +186,47 @@ export function classifyFeedSentiment(text: string): 'bullish' | 'bearish' | 'ne
 }
 
 /**
+ * @brief Escapes regex metacharacters in dynamic ticker tokens.
+ * @param text Raw symbol token.
+ * @return Regex-safe literal string.
+ */
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * @brief Verifies strictly whether an article explicitly mentions the target ticker code or its official company alias.
+ * @details Rejects unrelated clickbait and broad index articles that lack the exact symbol/company keyword.
+ * @param symbol Uppercase ticker symbol (e.g. `FPT`, `HPG`, `VIC`).
+ * @param title Article headline.
+ * @param summary Article excerpt/body.
+ * @return True if article is strictly about or mentions the inspected ticker.
+ */
+export function matchesTickerKeyword(symbol: string, title: string, summary: string): boolean {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) return false;
+  const combined = `${title} ${summary}`;
+
+  // Exact uppercase ticker token bounded by non-alphanumeric / non-Vietnamese-letter boundaries
+  const tickerRegex = new RegExp(
+    `(?:^|[^A-Za-zÀ-ỹ0-9])${escapeRegex(cleanSym)}(?:$|[^A-Za-zÀ-ỹ0-9])`,
+  );
+  if (tickerRegex.test(combined)) {
+    return true;
+  }
+
+  const aliases = TICKER_COMPANY_ALIASES[cleanSym];
+  if (aliases) {
+    const lower = combined.toLowerCase();
+    for (const alias of aliases) {
+      if (lower.includes(alias)) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * @brief Extracts structured {@link StockFeedItem} records from a Vietnamese stock RSS 2.0 XML payload.
  * @param xml Raw RSS XML document string.
  * @param source Feed platform identifier.
@@ -163,7 +240,7 @@ export function parseRssFeedItems(
   source: 'vietstock' | 'cafef' | 'vneconomy',
   defaultAuthor: string,
   fallbackSymbol: string,
-  limit = 10,
+  limit = 50,
 ): StockFeedItem[] {
   const itemMatches = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
   const items: StockFeedItem[] = [];
@@ -179,15 +256,13 @@ export function parseRssFeedItems(
     const rawPubDate = cleanRssText(block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] ?? '');
     const publishedAt = rawPubDate ? parseRssPubDate(rawPubDate) : new Date().toISOString();
 
-    const tickerHit = title.match(/\b([A-Z]{3})\b/);
-    const detectedSym = tickerHit ? tickerHit[1] : fallbackSymbol;
     const summary =
-      rawDesc.length > 220 ? `${rawDesc.slice(0, 217).trim()}...` : rawDesc || title;
+      rawDesc.length > 260 ? `${rawDesc.slice(0, 257).trim()}...` : rawDesc || title;
 
     items.push({
       id: `${source}-${idx}-${publishedAt}`,
       source,
-      symbol: detectedSym,
+      symbol: fallbackSymbol,
       author: rawAuthor || defaultAuthor,
       title,
       summary,
@@ -203,15 +278,16 @@ export function parseRssFeedItems(
 }
 
 /**
- * @brief Parses Simplize company/ticker JSON news items into {@link StockFeedItem} entries.
+ * @brief Parses Simplize company/ticker JSON news items into strictly ticker-matching {@link StockFeedItem} entries.
  * @param jsonPayload Parsed Simplize API JSON body.
  * @param symbol Target ticker symbol.
- * @return Normalized array of Simplize feed items.
+ * @return Normalized array of Simplize feed items strictly matching the target ticker.
  */
 export function parseSimplizeNewsItems(
   jsonPayload: { data?: SimplizeRawArticle[] },
   symbol: string,
 ): StockFeedItem[] {
+  const cleanSym = symbol.trim().toUpperCase();
   const rows = Array.isArray(jsonPayload?.data) ? jsonPayload.data : [];
   return rows
     .filter((item) => Boolean(item.title))
@@ -219,15 +295,15 @@ export function parseSimplizeNewsItems(
       const title = cleanRssText(item.title ?? '');
       const rawSummary = cleanRssText(item.aiContent || item.description || title);
       const summary =
-        rawSummary.length > 240 ? `${rawSummary.slice(0, 237).trim()}...` : rawSummary;
+        rawSummary.length > 260 ? `${rawSummary.slice(0, 257).trim()}...` : rawSummary;
       const ts = typeof item.ts === 'number' && item.ts > 0 ? item.ts : Date.now() - idx * 60_000;
       const authorParts = [item.sourceNameDisplay || item.sourceName, item.author].filter(Boolean);
       const url = item.slug ? `https://simplize.vn/tin-tuc/${item.slug}` : undefined;
 
       return {
-        id: `simplize-${item.id ?? `${symbol}-${idx}`}`,
+        id: `simplize-${item.id ?? `${cleanSym}-${idx}`}`,
         source: 'simplize' as const,
-        symbol,
+        symbol: cleanSym,
         author: authorParts.join(' · ') || 'Simplize News',
         title,
         summary,
@@ -238,59 +314,68 @@ export function parseSimplizeNewsItems(
         url,
         timeAgo: item.createdDateTimeAgo || undefined,
       };
-    });
+    })
+    .filter((item) => matchesTickerKeyword(cleanSym, item.title, item.summary));
 }
 
 /**
  * @brief Fetches symbol-specific real news from Simplize with 15s cache and singleflight deduplication.
  * @param symbol Normalized uppercase ticker symbol.
  * @param forceFresh When true, bypasses cache TTL.
- * @return Promise resolving to Simplize StockFeedItem entries (empty on failure).
+ * @return Reachability flag and strictly filtered Simplize feed items.
  */
-async function fetchSimplizeLive(symbol: string, forceFresh: boolean): Promise<StockFeedItem[]> {
+async function fetchSimplizeLive(
+  symbol: string,
+  forceFresh: boolean,
+): Promise<{ items: StockFeedItem[]; ok: boolean }> {
   const now = Date.now();
   const hit = simplizeCache.get(symbol);
   if (!forceFresh && hit && now - hit.fetchedAtMs < FEED_CACHE_TTL_MS) {
-    return hit.items;
+    return { items: hit.items, ok: true };
   }
 
   const key = `simplize:${symbol}`;
-  const inFlight = !forceFresh ? inFlightRequests.get(key) : undefined;
-  if (inFlight) return inFlight;
+  let task = !forceFresh ? inFlightRequests.get(key) : undefined;
+  let reachable = Boolean(hit);
 
-  const task = (async () => {
-    try {
-      const res = await fetch(
-        `https://api.simplize.vn/api/company/news-event/list-news?ticker=${encodeURIComponent(symbol)}&page=0&size=8`,
-        {
-          cf: { cacheTtl: 0 },
-          headers: {
-            'User-Agent': 'Mozilla/5.0',
-            Accept: 'application/json',
-            'Cache-Control': 'no-cache, no-store',
+  if (!task) {
+    task = (async () => {
+      try {
+        const res = await fetch(
+          `https://api.simplize.vn/api/company/news-event/list-news?ticker=${encodeURIComponent(symbol)}&page=0&size=15`,
+          {
+            cf: { cacheTtl: 0 },
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache, no-store',
+            },
+            signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
           },
-          signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
-        },
-      );
-      if (res.ok) {
-        const json = (await res.json()) as { data?: SimplizeRawArticle[] };
-        const items = parseSimplizeNewsItems(json, symbol);
-        if (items.length > 0) {
+        );
+        if (res.ok) {
+          reachable = true;
+          const json = (await res.json()) as { data?: SimplizeRawArticle[] };
+          const items = parseSimplizeNewsItems(json, symbol);
           simplizeCache.set(symbol, { items, fetchedAtMs: Date.now() });
           return items;
         }
+      } catch {
+        // Fallback below
       }
-    } catch {
-      // Return stale cache if available, else empty so other feeds fill in
-    }
-    return hit?.items ?? [];
-  })();
+      return hit?.items ?? [];
+    })();
 
-  if (!forceFresh) {
-    inFlightRequests.set(key, task);
+    if (!forceFresh) {
+      inFlightRequests.set(key, task);
+    }
+  } else {
+    reachable = true;
   }
+
   try {
-    return await task;
+    const items = await task;
+    return { items, ok: reachable || items.length > 0 };
   } finally {
     inFlightRequests.delete(key);
   }
@@ -299,101 +384,113 @@ async function fetchSimplizeLive(symbol: string, forceFresh: boolean): Promise<S
 /**
  * @brief Fetches and parses an open Vietnamese stock RSS endpoint with isolate caching and singleflight.
  * @param cfg RSS source configuration.
- * @param fallbackSymbol Symbol hint assigned when headline lacks an explicit ticker.
+ * @param fallbackSymbol Symbol label assigned to parsed items before filtering.
  * @param forceFresh Bypasses 15s cache when true.
- * @return Promise resolving to parsed RSS feed items.
+ * @return Reachability flag and full parsed RSS entries (prior to ticker filtering).
  */
 async function fetchRssSourceLive(
   cfg: RssSourceConfig,
   fallbackSymbol: string,
   forceFresh: boolean,
-): Promise<StockFeedItem[]> {
+): Promise<{ items: StockFeedItem[]; ok: boolean }> {
   const now = Date.now();
   const hit = rssFeedCache.get(cfg.url);
   if (!forceFresh && hit && now - hit.fetchedAtMs < FEED_CACHE_TTL_MS) {
-    return hit.items;
+    return { items: hit.items, ok: true };
   }
 
   const key = `rss:${cfg.url}`;
-  const inFlight = !forceFresh ? inFlightRequests.get(key) : undefined;
-  if (inFlight) return inFlight;
+  let task = !forceFresh ? inFlightRequests.get(key) : undefined;
+  let reachable = Boolean(hit);
 
-  const task = (async () => {
-    try {
-      const res = await fetch(cfg.url, {
-        cf: { cacheTtl: 0 },
-        headers: {
-          'User-Agent': 'Mozilla/5.0',
-          Accept: 'application/rss+xml, application/xml, text/xml, */*',
-          'Cache-Control': 'no-cache, no-store',
-        },
-        signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
-      });
-      if (res.ok) {
-        const xml = await res.text();
-        const items = parseRssFeedItems(xml, cfg.source, cfg.defaultAuthor, fallbackSymbol, 8);
-        if (items.length > 0) {
+  if (!task) {
+    task = (async () => {
+      try {
+        const res = await fetch(cfg.url, {
+          cf: { cacheTtl: 0 },
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+            Accept: 'application/rss+xml, application/xml, text/xml, */*',
+            'Cache-Control': 'no-cache, no-store',
+          },
+          signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+        });
+        if (res.ok) {
+          reachable = true;
+          const xml = await res.text();
+          const items = parseRssFeedItems(xml, cfg.source, cfg.defaultAuthor, fallbackSymbol, 50);
           rssFeedCache.set(cfg.url, { items, fetchedAtMs: Date.now() });
           return items;
         }
+      } catch {
+        // Fallback below
       }
-    } catch {
-      // Fall through to cached or empty list
-    }
-    return hit?.items ?? [];
-  })();
+      return hit?.items ?? [];
+    })();
 
-  if (!forceFresh) {
-    inFlightRequests.set(key, task);
+    if (!forceFresh) {
+      inFlightRequests.set(key, task);
+    }
+  } else {
+    reachable = true;
   }
+
   try {
-    return await task;
+    const items = await task;
+    return { items, ok: reachable || items.length > 0 };
   } finally {
     inFlightRequests.delete(key);
   }
 }
 
 /**
- * @brief Aggregates live Vietnamese stock feeds concurrently from Simplize, Vietstock, CafeF, and VnEconomy.
- * @details Prioritizes symbol-specific items first while keeping global market headlines sorted newest-first.
+ * @brief Aggregates ticker-strict Vietnamese stock news concurrently from Simplize, Vietstock, CafeF, and VnEconomy.
  * @param symbol Uppercase ticker symbol being inspected.
  * @param forceFresh When true, bypasses the 15s feed cache to fetch fresh articles immediately.
- * @return Promise resolving to deduplicated live StockFeedItem list (empty only if every upstream fails).
+ * @return Combined filtered articles plus upstream reachability flag.
  */
-export async function fetchCommunityFeedsLive(
+export async function fetchCommunityFeedsLiveWithStatus(
   symbol: string,
   forceFresh = false,
-): Promise<StockFeedItem[]> {
+): Promise<LiveFeedsQueryResult> {
   const cleanSym = symbol.trim().toUpperCase() || 'FPT';
   const results = await Promise.all([
     fetchSimplizeLive(cleanSym, forceFresh),
     ...RSS_SOURCES.map((cfg) => fetchRssSourceLive(cfg, cleanSym, forceFresh)),
   ]);
 
-  const combined = results.flat();
-  if (combined.length === 0) return [];
+  const upstreamReachable = results.some((r) => r.ok);
+  const rawCombined = results.flatMap((r) => r.items);
 
-  const deduped: StockFeedItem[] = [];
+  const strictFiltered: StockFeedItem[] = [];
   const seenTitles = new Set<string>();
-  for (const item of combined) {
+  for (const item of rawCombined) {
+    if (!matchesTickerKeyword(cleanSym, item.title, item.summary)) {
+      continue;
+    }
     const normTitle = item.title.toLowerCase();
     if (seenTitles.has(normTitle)) continue;
     seenTitles.add(normTitle);
-    deduped.push(item);
+    strictFiltered.push({ ...item, symbol: cleanSym });
   }
 
-  deduped.sort((a, b) => {
-    const aMatchesSym =
-      a.source === 'simplize' ||
-      a.title.toUpperCase().includes(cleanSym) ||
-      a.summary.toUpperCase().includes(cleanSym);
-    const bMatchesSym =
-      b.source === 'simplize' ||
-      b.title.toUpperCase().includes(cleanSym) ||
-      b.summary.toUpperCase().includes(cleanSym);
-    if (aMatchesSym !== bMatchesSym) return aMatchesSym ? -1 : 1;
-    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
-  });
+  strictFiltered.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+  return {
+    items: strictFiltered.slice(0, 24),
+    upstreamReachable,
+  };
+}
 
-  return deduped.slice(0, 24);
+/**
+ * @brief Convenience wrapper returning only strictly ticker-filtered live feed items.
+ * @param symbol Uppercase ticker symbol being inspected.
+ * @param forceFresh When true, bypasses the 15s feed cache.
+ * @return Strictly filtered StockFeedItem list sorted newest-first.
+ */
+export async function fetchCommunityFeedsLive(
+  symbol: string,
+  forceFresh = false,
+): Promise<StockFeedItem[]> {
+  const result = await fetchCommunityFeedsLiveWithStatus(symbol, forceFresh);
+  return result.items;
 }

@@ -3,6 +3,7 @@ import { getStockBoardLive, inspectStockSymbolLive, resetStockLiveCaches } from 
 import {
   classifyFeedSentiment,
   fetchCommunityFeedsLive,
+  matchesTickerKeyword,
   parseRssFeedItems,
   parseSimplizeNewsItems,
   resetStockFeedCaches,
@@ -695,7 +696,7 @@ describe('Stock Market API', () => {
     };
     expect(inspectData.quote.symbol).toBe('HPG');
     expect(inspectData.candles.length).toBeGreaterThan(0);
-    expect(inspectData.feeds.length).toBeGreaterThan(0);
+    expect(Array.isArray(inspectData.feeds)).toBe(true);
     expect(
       inspectData.feeds.every((f) =>
         ['simplize', 'vietstock', 'cafef', 'vneconomy', 'fireant', 'voz'].includes(f.source),
@@ -703,10 +704,16 @@ describe('Stock Market API', () => {
     ).toBe(true);
   });
 
-  it('parses real Simplize JSON and Vietstock/CafeF/VnEconomy RSS feeds with HTML cleaning, date normalization, and sentiment scoring', async () => {
+  it('parses real Simplize JSON and Vietstock/CafeF/VnEconomy RSS feeds with HTML cleaning, date normalization, sentiment, and strict ticker filtering', async () => {
     expect(classifyFeedSentiment('FPT bứt phá vượt đỉnh nhờ khối ngoại mua ròng kỷ lục')).toBe('bullish');
     expect(classifyFeedSentiment('Áp lực bán ròng mạnh khiến VN-Index giảm đỏ')).toBe('bearish');
     expect(classifyFeedSentiment('Thông báo ngày đăng ký cuối cùng họp ĐHCĐ')).toBe('neutral');
+
+    // Strict ticker keyword filter: accepts exact ticker or company alias, drops unrelated clickbait & substring false positives
+    expect(matchesTickerKeyword('FPT', 'FPT đã tái sinh thật chưa?', 'Triển vọng tăng trưởng')).toBe(true);
+    expect(matchesTickerKeyword('FPT', 'Ông Đặng Lê Nguyên Vũ kể chuyện', 'Chọn đúng nghề')).toBe(false);
+    expect(matchesTickerKeyword('VIC', 'DỊCH VỤ ngân hàng tăng mạnh', 'Thị trường chung')).toBe(false);
+    expect(matchesTickerKeyword('HPG', 'Tập đoàn Hòa Phát mở rộng sản xuất thép', 'Kế hoạch Q4')).toBe(true);
 
     const rssXml = `<rss version="2.0"><channel><item>
       <title><![CDATA[FPT &amp; HPG tăng mạnh cuối phiên]]></title>
@@ -735,6 +742,13 @@ describe('Stock Market API', () => {
             createdDateTimeAgo: '1 giờ',
             ts: 1_796_012_763_581,
           },
+          {
+            id: 'art-irrelevant',
+            slug: 'msci-co-cau',
+            title: 'MSCI bổ sung NLG và PNJ',
+            aiContent: 'Không nhắc gì mã mục tiêu.',
+            ts: 1_796_012_760_000,
+          },
         ],
       },
       'FPT',
@@ -750,14 +764,20 @@ describe('Stock Market API', () => {
       if (url.includes('api.simplize.vn')) {
         return new Response(
           JSON.stringify({
-            data: [{ id: 's1', slug: 'fpt-live', title: 'FPT hút tiền ngoại', description: 'Tăng mạnh', ts: Date.now() }],
+            data: [
+              { id: 's1', slug: 'fpt-live', title: 'FPT hút tiền ngoại', description: 'Tăng mạnh', ts: Date.now() },
+              { id: 's2', slug: 'off-topic', title: 'Câu chuyện bên lề không liên quan', description: 'Chuyện nghề', ts: Date.now() },
+            ],
           }),
           { status: 200 },
         );
       }
       if (url.includes('vneconomy.vn')) {
         return new Response(
-          `<rss><channel><item><title>VN-Index đỏ vì trụ</title><link>https://vneconomy.vn/1.htm</link><description>Áp lực giảm nhẹ</description><pubDate>Mon, 30 Nov 2026 05:06:20 GMT</pubDate></item></channel></rss>`,
+          `<rss><channel>
+            <item><title>VN-Index đỏ vì trụ</title><link>https://vneconomy.vn/1.htm</link><description>Áp lực giảm nhẹ</description><pubDate>Mon, 30 Nov 2026 05:06:20 GMT</pubDate></item>
+            <item><title>Cổ phiếu FPT bứt phá mạnh phiên chiều</title><link>https://vneconomy.vn/fpt.htm</link><description>Dòng tiền vào FPT tích cực</description><pubDate>Mon, 30 Nov 2026 05:10:20 GMT</pubDate></item>
+          </channel></rss>`,
           { status: 200 },
         );
       }
@@ -767,7 +787,9 @@ describe('Stock Market API', () => {
     try {
       const liveItems = await fetchCommunityFeedsLive('FPT', true);
       expect(liveItems.some((i) => i.source === 'simplize' && i.title === 'FPT hút tiền ngoại')).toBe(true);
-      expect(liveItems.some((i) => i.source === 'vneconomy' && i.title === 'VN-Index đỏ vì trụ')).toBe(true);
+      expect(liveItems.some((i) => i.source === 'vneconomy' && i.title === 'Cổ phiếu FPT bứt phá mạnh phiên chiều')).toBe(true);
+      // Unrelated items without keyword FPT MUST be filtered out completely
+      expect(liveItems.some((i) => i.title.includes('VN-Index đỏ') || i.title.includes('không liên quan'))).toBe(false);
       expect(spy).toHaveBeenCalled();
     } finally {
       vi.restoreAllMocks();

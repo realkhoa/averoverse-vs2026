@@ -1,6 +1,9 @@
 import type { StockCandle, StockFeedItem, StockInspectResponse, StockQuote } from '../shared/types';
 import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../shared/vpsParser';
-import { fetchCommunityFeedsLive, resetStockFeedCaches } from './stockFeeds';
+import {
+  fetchCommunityFeedsLiveWithStatus,
+  resetStockFeedCaches,
+} from './stockFeeds';
 
 /**
  * @file worker/stock.ts
@@ -452,10 +455,10 @@ export async function inspectStockSymbolLive(
 ): Promise<StockInspectResponse> {
   const symbol = (symbolRaw || 'FPT').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'FPT';
   const baseInspect = inspectStockSymbol(symbol, timeframe);
-  const [board, rawCandles, liveFeeds] = await Promise.all([
+  const [board, rawCandles, liveFeedResult] = await Promise.all([
     getStockBoardLive([symbol], forceFresh),
     fetchStockCandlesLive(baseInspect.quote, timeframe, forceFresh),
-    fetchCommunityFeedsLive(symbol, false),
+    fetchCommunityFeedsLiveWithStatus(symbol, false),
   ]);
   const matched = board.find((q) => q.symbol === symbol);
   const isLiveQuote =
@@ -482,7 +485,9 @@ export async function inspectStockSymbolLive(
           },
         ]
       : rawCandles;
-  const feeds = liveFeeds.length > 0 ? liveFeeds : buildCommunityFeeds(quote);
+  const feeds = liveFeedResult.upstreamReachable
+    ? liveFeedResult.items
+    : buildCommunityFeeds(quote);
   return {
     quote,
     candles,
