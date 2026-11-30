@@ -18,7 +18,19 @@ import {
   handleRegister,
   verifySessionToken,
 } from './auth';
-import { getStockBoardLive, inspectStockSymbolLive } from './stock';
+import { getStockBoardLive, getStockIndicesLive, inspectStockSymbolLive } from './stock';
+import {
+  addStockComment,
+  executePaperOrder,
+  listStockComments,
+  loadOrCreatePortfolio,
+} from './stockCommunity';
+import {
+  buyMutantMarketListing,
+  createMutantMarketListing,
+  getLeaderboardSnapshot,
+  listMutantMarketListings,
+} from './leaderboard';
 import {
   getSharedWorldInfo,
   loadGardenCrops,
@@ -206,6 +218,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                 },
                 content: `// AveroVerse.Web - Pure Frontend ffmpeg.wasm Media Converter\nexport function Converter() {\n  return <div className="p-4">Client-Side Media Converter (ffmpeg.wasm)</div>;\n}`,
               },
+              {
+                id: 'file-page-devtools',
+                name: 'DevTools.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/DevTools.tsx',
+                properties: {
+                  'File Name': 'DevTools.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Pure Client Visual Studio DevTools (JSON, JWT, Base64, Regex)\nexport function DevTools() {\n  return <div className="p-4">Pure Frontend Developer Toolbox</div>;\n}`,
+              },
             ],
           },
           {
@@ -297,6 +323,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Mutant Garden (ASCII Edition)\nexport function MutantGarden() {\n  return <pre className="p-4 font-mono">[ Mutant Garden ASCII Runtime ]</pre>;\n}`,
+              },
+              {
+                id: 'file-page-leaderboard',
+                name: 'Leaderboard.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Leaderboard.tsx',
+                properties: {
+                  'File Name': 'Leaderboard.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Garden',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Server Leaderboard, Daily Quests & P2P Mutant Seed Market\nexport function Leaderboard() {\n  return <div className="p-4">Server Leaderboard & Mutant Seed Exchange</div>;\n}`,
               },
             ],
           },
@@ -1080,8 +1120,11 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const rawSymbols = url.searchParams.get('symbols') ?? '';
     const extraSymbols = rawSymbols ? rawSymbols.split(',').filter(Boolean).slice(0, 40) : [];
     const forceFresh = url.searchParams.get('fresh') === '1';
-    const quotes = await getStockBoardLive(extraSymbols, forceFresh);
-    const res = jsonResponse({ quotes, updatedAt: new Date().toISOString() }, 200, request);
+    const [quotes, indices] = await Promise.all([
+      getStockBoardLive(extraSymbols, forceFresh),
+      getStockIndicesLive(forceFresh),
+    ]);
+    const res = jsonResponse({ quotes, indices, updatedAt: new Date().toISOString() }, 200, request);
     res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     return res;
   }
@@ -1094,6 +1137,138 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const res = jsonResponse(data, 200, request);
     res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     return res;
+  }
+
+  if (url.pathname === '/api/stock/comments' && request.method === 'GET') {
+    const symbol = url.searchParams.get('symbol') ?? 'FPT';
+    const comments = await listStockComments(env.DB, symbol);
+    return jsonResponse({ comments }, 200, request);
+  }
+
+  if (url.pathname === '/api/stock/comments' && request.method === 'POST') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Vui lòng đăng nhập để gửi bình luận chứng khoán.' }, 401, request);
+    }
+    let body: { symbol?: string; sentiment?: 'bullish' | 'bearish' | 'neutral'; body?: string };
+    try {
+      body = (await request.json()) as {
+        symbol?: string;
+        sentiment?: 'bullish' | 'bearish' | 'neutral';
+        body?: string;
+      };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    try {
+      const comment = await addStockComment(
+        env.DB,
+        authUser,
+        body.symbol ?? 'FPT',
+        body.sentiment ?? 'neutral',
+        body.body ?? '',
+      );
+      return jsonResponse({ ok: true, comment }, 201, request);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Comment failed.' },
+        400,
+        request,
+      );
+    }
+  }
+
+  if (url.pathname === '/api/stock/portfolio' && request.method === 'GET') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required for Paper Trading.' }, 401, request);
+    }
+    const portfolio = await loadOrCreatePortfolio(env.DB, authUser);
+    return jsonResponse({ portfolio }, 200, request);
+  }
+
+  if (url.pathname === '/api/stock/portfolio/order' && request.method === 'POST') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Vui lòng đăng nhập để giao dịch Paper Trading.' }, 401, request);
+    }
+    let body: { side?: 'buy' | 'sell'; symbol?: string; qty?: number; price?: number };
+    try {
+      body = (await request.json()) as {
+        side?: 'buy' | 'sell';
+        symbol?: string;
+        qty?: number;
+        price?: number;
+      };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (body.side !== 'buy' && body.side !== 'sell') {
+      return jsonResponse({ error: 'Order side must be buy or sell.' }, 400, request);
+    }
+    const result = await executePaperOrder(
+      env.DB,
+      authUser,
+      body.side,
+      body.symbol ?? 'FPT',
+      Number(body.qty ?? 0),
+      Number(body.price ?? 0),
+    );
+    if (!result.ok) {
+      return jsonResponse({ error: result.error }, 400, request);
+    }
+    return jsonResponse(result, 200, request);
+  }
+
+  if (url.pathname === '/api/leaderboard' && request.method === 'GET') {
+    const snapshot = await getLeaderboardSnapshot(env.DB);
+    return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname === '/api/mutant/market' && request.method === 'GET') {
+    const listings = await listMutantMarketListings(env.DB);
+    return jsonResponse({ listings }, 200, request);
+  }
+
+  if (url.pathname === '/api/mutant/market/list' && request.method === 'POST') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required to list mutant seeds.' }, 401, request);
+    }
+    let body: { seedId?: string; qty?: number; priceCoins?: number };
+    try {
+      body = (await request.json()) as { seedId?: string; qty?: number; priceCoins?: number };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const result = await createMutantMarketListing(
+      env.DB,
+      authUser,
+      body.seedId ?? '',
+      Number(body.qty ?? 0),
+      Number(body.priceCoins ?? 0),
+    );
+    return jsonResponse(result, result.ok ? 201 : 400, request);
+  }
+
+  if (url.pathname === '/api/mutant/market/buy' && request.method === 'POST') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required to buy mutant seeds.' }, 401, request);
+    }
+    let body: { listingId?: string };
+    try {
+      body = (await request.json()) as { listingId?: string };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const result = await buyMutantMarketListing(env.DB, authUser, body.listingId ?? '');
+    return jsonResponse(result, result.ok ? 200 : 400, request);
   }
 
   if (url.pathname === '/api/garden/crops' && request.method === 'GET') {
@@ -1282,6 +1457,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         return jsonResponse({ error: 'File exceeds maximum 95 MiB limit.' }, 413, request);
       }
 
+      const pinCode = request.headers.get('X-Dropbox-Pin') ?? url.searchParams.get('pin');
       const file = await saveDropboxFile(
         env.DB,
         env.DROPBOX_BUCKET,
@@ -1291,12 +1467,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         bodyPayload,
         sizeBytes,
         sessionSecret,
+        Date.now(),
+        pinCode,
       );
       await recordServerLog(env.DB, {
         actor: `@${authUser.username}`,
         category: 'dropbox',
         action: 'UPLOAD',
-        detail: `Uploaded ${file.fileName} (${file.sizeBytes} bytes, TTL 1h)`,
+        detail: `Uploaded ${file.fileName} (${file.sizeBytes} bytes, TTL 1h${file.hasPin ? ', PIN locked' : ''})`,
         colo,
       });
       return jsonResponse({ ok: true, file }, 201, request);
@@ -1345,6 +1523,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
     const exp = url.searchParams.get('exp');
     const sig = url.searchParams.get('sig');
+    const pin = url.searchParams.get('pin') ?? request.headers.get('X-Dropbox-Pin');
+    const isInline = url.searchParams.get('inline') === '1';
     const resolved = await resolveDropboxDownload(
       env.DB,
       env.DROPBOX_BUCKET,
@@ -1353,16 +1533,19 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       sig,
       authUser,
       sessionSecret,
+      Date.now(),
+      pin,
     );
     if (!resolved.ok) {
       return jsonResponse({ error: resolved.error }, resolved.status, request);
     }
     const safeAsciiName = resolved.row.file_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_');
+    const dispKind = isInline ? 'inline' : 'attachment';
     return new Response(resolved.object.body, {
       status: 200,
       headers: {
         'Content-Type': resolved.row.content_type || 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(resolved.row.file_name)}`,
+        'Content-Disposition': `${dispKind}; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(resolved.row.file_name)}`,
         'Content-Length': String(resolved.row.size_bytes),
         'X-Dropbox-Expires-At': new Date(resolved.row.expires_at_ms).toISOString(),
         'Cache-Control': 'private, no-store',

@@ -73,7 +73,7 @@ async function ensureMutantGardenSchema(db: D1Database): Promise<void> {
  * @param displayName Display name.
  * @param state Authoritative MutantGardenState.
  */
-async function saveMutantGardenRow(
+export async function saveMutantGardenRow(
   db: D1Database,
   ownerId: string,
   username: string,

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import {
   X,
   FileCode2,
@@ -12,18 +12,51 @@ import {
   Code2,
 } from 'lucide-react';
 import type { AuthUser, SolutionNode } from '../../shared/types';
-import { Chat } from '../pages/Chat';
-import { Garden } from '../pages/Garden';
-import { MutantGarden } from '../pages/MutantGarden';
-import { Dropbox } from '../pages/Dropbox';
-import { Converter } from '../pages/Converter';
-import { Restaurant } from '../pages/Restaurant';
-import { Market } from '../pages/Market';
-import { Wiki } from '../pages/Wiki';
-import { StockWorkspace } from '../stock/StockWorkspace';
-import { QuickAccess } from '../stock/QuickAccess';
 import type { IdeNotification } from './NotificationCenter';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
+
+const Chat = lazy(() => import('../pages/Chat').then((m) => ({ default: m.Chat })));
+const Garden = lazy(() => import('../pages/Garden').then((m) => ({ default: m.Garden })));
+const MutantGarden = lazy(() => import('../pages/MutantGarden').then((m) => ({ default: m.MutantGarden })));
+const Leaderboard = lazy(() => import('../pages/Leaderboard').then((m) => ({ default: m.Leaderboard })));
+const Dropbox = lazy(() => import('../pages/Dropbox').then((m) => ({ default: m.Dropbox })));
+const Converter = lazy(() => import('../pages/Converter').then((m) => ({ default: m.Converter })));
+const DevTools = lazy(() => import('../pages/DevTools').then((m) => ({ default: m.DevTools })));
+const Restaurant = lazy(() => import('../pages/Restaurant').then((m) => ({ default: m.Restaurant })));
+const Market = lazy(() => import('../pages/Market').then((m) => ({ default: m.Market })));
+const Wiki = lazy(() => import('../pages/Wiki').then((m) => ({ default: m.Wiki })));
+const StockWorkspace = lazy(() => import('../stock/StockWorkspace').then((m) => ({ default: m.StockWorkspace })));
+const QuickAccess = lazy(() => import('../stock/QuickAccess').then((m) => ({ default: m.QuickAccess })));
+
+const DESIGNABLE_TAB_IDS = new Set([
+  'file-page-chat',
+  'nav-chat',
+  'file-page-garden',
+  'nav-garden',
+  'file-page-mutant',
+  'nav-mutant',
+  'file-page-leaderboard',
+  'nav-leaderboard',
+  'file-page-dropbox',
+  'nav-dropbox',
+  'file-page-converter',
+  'nav-converter',
+  'file-page-devtools',
+  'nav-devtools',
+  'file-page-restaurant',
+  'nav-restaurant',
+  'file-page-market',
+  'nav-market',
+  'file-page-wiki',
+  'nav-wiki',
+  'nav-stock',
+  'file-stock-workspace',
+  'file-stock-board',
+  'file-stock-chart',
+  'file-stock-feed',
+  'file-stock-treemap',
+  'file-stock-quickaccess',
+]);
 
 /**
  * @file src/components/EditorWell.tsx
@@ -204,31 +237,7 @@ export function EditorWell({
   );
 
   useEffect(() => {
-    if (
-      activeTabId === 'file-page-chat' ||
-      activeTabId === 'nav-chat' ||
-      activeTabId === 'file-page-garden' ||
-      activeTabId === 'nav-garden' ||
-      activeTabId === 'file-page-mutant' ||
-      activeTabId === 'nav-mutant' ||
-      activeTabId === 'file-page-dropbox' ||
-      activeTabId === 'nav-dropbox' ||
-      activeTabId === 'file-page-converter' ||
-      activeTabId === 'nav-converter' ||
-      activeTabId === 'file-page-restaurant' ||
-      activeTabId === 'nav-restaurant' ||
-      activeTabId === 'file-page-market' ||
-      activeTabId === 'nav-market' ||
-      activeTabId === 'file-page-wiki' ||
-      activeTabId === 'nav-wiki' ||
-      activeTabId === 'nav-stock' ||
-      activeTabId === 'file-stock-workspace' ||
-      activeTabId === 'file-stock-board' ||
-      activeTabId === 'file-stock-chart' ||
-      activeTabId === 'file-stock-feed' ||
-      activeTabId === 'file-stock-treemap' ||
-      activeTabId === 'file-stock-quickaccess'
-    ) {
+    if (activeTabId && DESIGNABLE_TAB_IDS.has(activeTabId)) {
       const urlMode = getQueryParam('mode');
       setViewMode(urlMode === 'code' ? 'code' : 'design');
     } else {
@@ -239,30 +248,7 @@ export function EditorWell({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const lines = activeTab ? activeTab.content.split('\n') : [];
   const navCtx = activeTab ? getNavBarContext(activeTab) : null;
-  const isDesignablePage =
-    activeTab?.id === 'file-page-chat' ||
-    activeTab?.id === 'nav-chat' ||
-    activeTab?.id === 'file-page-garden' ||
-    activeTab?.id === 'nav-garden' ||
-    activeTab?.id === 'file-page-mutant' ||
-    activeTab?.id === 'nav-mutant' ||
-    activeTab?.id === 'file-page-dropbox' ||
-    activeTab?.id === 'nav-dropbox' ||
-    activeTab?.id === 'file-page-converter' ||
-    activeTab?.id === 'nav-converter' ||
-    activeTab?.id === 'file-page-restaurant' ||
-    activeTab?.id === 'nav-restaurant' ||
-    activeTab?.id === 'file-page-market' ||
-    activeTab?.id === 'nav-market' ||
-    activeTab?.id === 'file-page-wiki' ||
-    activeTab?.id === 'nav-wiki' ||
-    activeTab?.id === 'nav-stock' ||
-    activeTab?.id === 'file-stock-workspace' ||
-    activeTab?.id === 'file-stock-board' ||
-    activeTab?.id === 'file-stock-chart' ||
-    activeTab?.id === 'file-stock-feed' ||
-    activeTab?.id === 'file-stock-treemap' ||
-    activeTab?.id === 'file-stock-quickaccess';
+  const isDesignablePage = Boolean(activeTab && DESIGNABLE_TAB_IDS.has(activeTab.id));
 
   /**
    * @brief Toggles a debugger breakpoint on a 1-based line number.
@@ -415,32 +401,76 @@ export function EditorWell({
 
           {isDesignablePage && viewMode === 'design' ? (
             <div className="flex-1 min-h-0 overflow-hidden bg-base-100">
-              {(activeTab.id === 'file-page-chat' || activeTab.id === 'nav-chat') && (
-                <Chat
-                  currentUser={currentUser}
-                  soundEnabled={soundEnabled}
-                  onToggleSound={onToggleSound}
-                  onNotify={onNotify}
-                />
-              )}
-              {(activeTab.id === 'file-page-garden' || activeTab.id === 'nav-garden') && <Garden />}
-              {(activeTab.id === 'file-page-mutant' || activeTab.id === 'nav-mutant') && <MutantGarden />}
-              {(activeTab.id === 'file-page-dropbox' || activeTab.id === 'nav-dropbox') && (
-                <Dropbox currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
-              )}
-              {(activeTab.id === 'file-page-converter' || activeTab.id === 'nav-converter') && (
-                <Converter />
-              )}
-              {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
-              {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
-              {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}
-              {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board' || activeTab.id === 'nav-stock') && (
-                <StockWorkspace initialView="overview" />
-              )}
-              {activeTab.id === 'file-stock-chart' && <StockWorkspace initialView="chart" />}
-              {activeTab.id === 'file-stock-feed' && <StockWorkspace initialView="feed" />}
-              {activeTab.id === 'file-stock-treemap' && <StockWorkspace initialView="treemap" />}
-              {activeTab.id === 'file-stock-quickaccess' && <QuickAccess />}
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs opacity-60">
+                    Đang tải module...
+                  </div>
+                }
+              >
+                {(activeTab.id === 'file-page-chat' || activeTab.id === 'nav-chat') && (
+                  <Chat
+                    currentUser={currentUser}
+                    soundEnabled={soundEnabled}
+                    onToggleSound={onToggleSound}
+                    onNotify={onNotify}
+                  />
+                )}
+                {(activeTab.id === 'file-page-garden' || activeTab.id === 'nav-garden') && <Garden />}
+                {(activeTab.id === 'file-page-mutant' || activeTab.id === 'nav-mutant') && <MutantGarden />}
+                {(activeTab.id === 'file-page-leaderboard' || activeTab.id === 'nav-leaderboard') && (
+                  <Leaderboard currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
+                )}
+                {(activeTab.id === 'file-page-dropbox' || activeTab.id === 'nav-dropbox') && (
+                  <Dropbox currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
+                )}
+                {(activeTab.id === 'file-page-converter' || activeTab.id === 'nav-converter') && (
+                  <Converter currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
+                )}
+                {(activeTab.id === 'file-page-devtools' || activeTab.id === 'nav-devtools') && <DevTools />}
+                {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
+                {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
+                {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}
+                {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board' || activeTab.id === 'nav-stock') && (
+                  <StockWorkspace
+                    initialView="overview"
+                    currentUser={currentUser}
+                    onOpenAuthModal={onOpenAuthModal}
+                    onNotify={onNotify}
+                  />
+                )}
+                {activeTab.id === 'file-stock-chart' && (
+                  <StockWorkspace
+                    initialView="chart"
+                    currentUser={currentUser}
+                    onOpenAuthModal={onOpenAuthModal}
+                    onNotify={onNotify}
+                  />
+                )}
+                {activeTab.id === 'file-stock-feed' && (
+                  <StockWorkspace
+                    initialView="feed"
+                    currentUser={currentUser}
+                    onOpenAuthModal={onOpenAuthModal}
+                    onNotify={onNotify}
+                  />
+                )}
+                {activeTab.id === 'file-stock-treemap' && (
+                  <StockWorkspace
+                    initialView="treemap"
+                    currentUser={currentUser}
+                    onOpenAuthModal={onOpenAuthModal}
+                    onNotify={onNotify}
+                  />
+                )}
+                {activeTab.id === 'file-stock-quickaccess' && (
+                  <QuickAccess
+                    currentUser={currentUser}
+                    onOpenAuthModal={onOpenAuthModal}
+                    onNotify={onNotify}
+                  />
+                )}
+              </Suspense>
             </div>
           ) : (
             <div className="flex flex-1 min-h-0 overflow-auto font-mono text-[13px] leading-6">

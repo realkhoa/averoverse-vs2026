@@ -19,7 +19,10 @@ import { BottomToolDock, type BottomTab } from './components/BottomToolDock';
 import { StatusBar } from './components/StatusBar';
 import { AuthModal } from './components/AuthModal';
 import { NotificationCenter, type IdeNotification } from './components/NotificationCenter';
+import { QuickOpenModal } from './components/QuickOpenModal';
 import { getQueryParam, setQueryParams } from './utils/urlState';
+
+const OPEN_TABS_STORAGE_KEY = 'averoverse_open_tabs_v1';
 
 /**
  * @file src/App.tsx
@@ -102,6 +105,7 @@ export default function App() {
   const [toasts, setToasts] = useState<IdeNotification[]>([]);
   const [notifications, setNotifications] = useState<IdeNotification[]>([]);
   const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [serverLogs, setServerLogs] = useState<ServerLogItem[]>([]);
 
   /**
@@ -110,6 +114,18 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  /**
+   * @brief Persists open editor tab IDs to localStorage so workspace tabs survive page reloads.
+   */
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    try {
+      localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(tabs.map((t) => t.id)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [tabs]);
 
   /**
    * @brief Opens a file node in the Editor Well or focuses it if already open.
@@ -138,7 +154,7 @@ export default function App() {
   }, []);
 
   /**
-   * @brief Loads solution tree and worker health from the Cloudflare Worker API.
+   * @brief Loads solution tree and worker health from the Cloudflare Worker API, restoring persisted tabs.
    */
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -156,15 +172,32 @@ export default function App() {
       setWorkerHealth(health);
       setCurrentUser(auth.user);
 
+      let restoredAny = false;
+      try {
+        const rawIds = localStorage.getItem(OPEN_TABS_STORAGE_KEY);
+        const parsedIds = rawIds ? (JSON.parse(rawIds) as unknown) : null;
+        if (Array.isArray(parsedIds) && parsedIds.length > 0) {
+          for (const id of parsedIds) {
+            if (typeof id !== 'string') continue;
+            const node = findNode(sol.root, (n) => n.id === id && n.kind === 'file');
+            if (node) {
+              openFileNode(node);
+              restoredAny = true;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed localStorage cache
+      }
+
+      if (!restoredAny) {
+        const defaultFile = findNode(sol.root, (n) => n.id === 'file-worker-index');
+        if (defaultFile) openFileNode(defaultFile);
+        const chatFile = findNode(sol.root, (n) => n.id === 'file-page-chat');
+        if (chatFile) openFileNode(chatFile);
+      }
+
       const requestedTabId = getQueryParam('tab');
-      const defaultFile = findNode(sol.root, (n) => n.id === 'file-worker-index');
-      if (defaultFile) {
-        openFileNode(defaultFile);
-      }
-      const chatFile = findNode(sol.root, (n) => n.id === 'file-page-chat');
-      if (chatFile) {
-        openFileNode(chatFile);
-      }
       if (requestedTabId) {
         const requestedNode = findNode(
           sol.root,
@@ -218,11 +251,17 @@ export default function App() {
   }, [activeTabId, theme, bottomTab, bottomDockOpen, leftTab]);
 
   /**
-   * @brief Binds Ctrl+Alt+O shortcut to toggle the Visual Studio Output panel.
+   * @brief Binds IDE keyboard shortcuts: Ctrl+Alt+O (Output panel) and Ctrl+P / Ctrl+K (Quick Open).
    */
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'o') {
+      const lower = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (lower === 'p' || lower === 'k')) {
+        e.preventDefault();
+        setQuickOpenOpen((open) => !open);
+        return;
+      }
+      if (e.ctrlKey && e.altKey && lower === 'o') {
         e.preventDefault();
         setBottomDockOpen((open) => {
           if (open && bottomTab === 'output') return false;
@@ -399,6 +438,7 @@ export default function App() {
         onChangeTheme={setTheme}
         onBuildAction={(action) => void handleBuildAction(action)}
         onFocusToolWindow={(target) => {
+          if (target === 'quick-open') setQuickOpenOpen(true);
           if (target === 'toolbox') {
             setLeftDockOpen(true);
             setLeftTab('toolbox');
@@ -739,6 +779,50 @@ export default function App() {
           ]);
           setStatusText(`Signed in as ${user.username}`);
         }}
+      />
+
+      <QuickOpenModal
+        isOpen={quickOpenOpen}
+        onClose={() => setQuickOpenOpen(false)}
+        root={solutionRoot}
+        onOpenFile={(node) => {
+          openFileNode(node);
+          setSelectedNode(node);
+        }}
+        onJumpStock={(symbol) => {
+          setQueryParams({ symbol, sview: 'overview' });
+          const stockNode = findNode(solutionRoot, (n) => n.id === 'file-stock-workspace');
+          if (stockNode) {
+            openFileNode(stockNode);
+            setSelectedNode(stockNode);
+          }
+        }}
+        commands={[
+          {
+            id: 'toggle-output',
+            label: bottomDockOpen ? 'View: Hide Output Panel' : 'View: Show Output Panel',
+            detail: 'Ctrl+Alt+O',
+            run: () => setBottomDockOpen((v) => !v),
+          },
+          {
+            id: 'theme-dark',
+            label: 'Theme: Dark (Fluent)',
+            detail: 'vs2026-dark',
+            run: () => setTheme('vs2026-dark'),
+          },
+          {
+            id: 'theme-purple',
+            label: 'Theme: Cool Breeze Purple',
+            detail: 'vs2026-tinted',
+            run: () => setTheme('vs2026-tinted'),
+          },
+          {
+            id: 'theme-light',
+            label: 'Theme: Light (Fluent)',
+            detail: 'vs2026-light',
+            run: () => setTheme('vs2026-light'),
+          },
+        ]}
       />
     </div>
   );

@@ -8,11 +8,16 @@ import type {
   ConsoleCommandRequest,
   ConsoleCommandResponse,
   DropboxFileItem,
-  SolutionResponse,
   GardenNeighborSummary,
   GardenWorldInfo,
+  LeaderboardSnapshot,
+  MutantMarketListing,
   ServerLogItem,
+  SolutionResponse,
+  StockCommentItem,
   StockInspectResponse,
+  StockMarketIndex,
+  StockPortfolioState,
   StockQuote,
   StockTimeframe,
   WorkerHealthResponse,
@@ -20,7 +25,13 @@ import type {
 import type { CropSpec, GardenState } from '../garden/gardenEngine';
 import type { WorldItemSpec } from '../garden/worldEngine';
 import type { MarketHistoryPoint, MarketItemSnapshot } from '../market/marketEngine';
-import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../../shared/vpsParser';
+import {
+  DEFAULT_BOARD_SYMBOLS,
+  parseVpsIndexItem,
+  parseVpsStockItem,
+  type VpsRawIndexItem,
+  type VpsRawItem,
+} from '../../shared/vpsParser';
 
 const AUTH_TOKEN_STORAGE_KEY = 'averoverse_auth_token';
 export const AUTH_CHANGED_EVENT = 'averoverse-auth-changed';
@@ -251,32 +262,49 @@ export async function fetchChatUsers(): Promise<
   return data.users ?? [];
 }
 
-const STOCK_DIRECT_TIMEOUT_MS = 1500;
+const STOCK_DIRECT_TIMEOUT_MS = 1800;
 const STOCK_VPS_COOLDOWN_MS = 8000;
 let browserVpsCooldownUntil = 0;
 
 /**
- * @brief Fetches fresh live Vietnamese stock quotes directly from VPS (`no-store`) or falls back to Worker `/api/stock/board?fresh=1`.
+ * @brief Fetches fresh live Vietnamese stock quotes & indices directly from VPS (`no-store`) or falls back to Worker `/api/stock/board?fresh=1`.
  * @param extraSymbols Optional additional ticker symbols to include in the fetch.
  * @param forceFresh Bypasses short cooldowns when forcing an immediate realtime refresh.
- * @return Promise resolving to quotes, update timestamp, and source indicator.
+ * @return Promise resolving to quotes, indices, update timestamp, and source indicator.
  */
 export async function fetchStockBoard(
   extraSymbols: string[] = [],
   forceFresh = true,
-): Promise<{ quotes: StockQuote[]; updatedAt: string; source: string; isRealtime: boolean }> {
+): Promise<{
+  quotes: StockQuote[];
+  indices: StockMarketIndex[];
+  updatedAt: string;
+  source: string;
+  isRealtime: boolean;
+}> {
   const symbols = Array.from(new Set([...DEFAULT_BOARD_SYMBOLS, ...extraSymbols.map((s) => s.toUpperCase())]));
   if (forceFresh || Date.now() >= browserVpsCooldownUntil) {
     try {
-      const res = await fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${symbols.join(',')}`, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(STOCK_DIRECT_TIMEOUT_MS),
-      });
-      if (res.ok) {
-        const raw = (await res.json()) as VpsRawItem[];
+      const [stockRes, indexRes] = await Promise.all([
+        fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${symbols.join(',')}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(STOCK_DIRECT_TIMEOUT_MS),
+        }),
+        fetch('https://bgapidatafeed.vps.com.vn/getlistindexdetail/10,11,02', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(STOCK_DIRECT_TIMEOUT_MS),
+        }).catch(() => null),
+      ]);
+      if (stockRes.ok) {
+        const raw = (await stockRes.json()) as VpsRawItem[];
+        const rawIndices = indexRes && indexRes.ok ? ((await indexRes.json()) as VpsRawIndexItem[]) : [];
+        const indices = Array.isArray(rawIndices)
+          ? rawIndices.map(parseVpsIndexItem).filter((i): i is StockMarketIndex => i !== null)
+          : [];
         if (Array.isArray(raw) && raw.length > 0) {
           return {
             quotes: raw.map(parseVpsStockItem),
+            indices,
             updatedAt: new Date().toISOString(),
             source: 'VPS Direct Realtime',
             isRealtime: true,
@@ -303,9 +331,15 @@ export async function fetchStockBoard(
   if (!response.ok) {
     throw new Error(`Stock board fetch failed (${response.status})`);
   }
-  const payload = (await response.json()) as { quotes: StockQuote[]; updatedAt: string };
+  const payload = (await response.json()) as {
+    quotes: StockQuote[];
+    indices?: StockMarketIndex[];
+    updatedAt: string;
+  };
   return {
-    ...payload,
+    quotes: payload.quotes ?? [],
+    indices: payload.indices ?? [],
+    updatedAt: payload.updatedAt,
     source: 'Worker VPS Relay',
     isRealtime: true,
   };
@@ -753,6 +787,7 @@ export async function fetchDropboxFiles(): Promise<{
 export function uploadDropboxFile(
   file: File,
   onProgress?: (percent: number) => void,
+  pinCode?: string,
 ): Promise<DropboxFileItem> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -766,6 +801,10 @@ export function uploadDropboxFile(
     xhr.setRequestHeader('X-Content-Type', file.type || 'application/octet-stream');
     xhr.setRequestHeader('X-File-Size', String(file.size));
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    const cleanPin = (pinCode ?? '').trim();
+    if (cleanPin) {
+      xhr.setRequestHeader('X-Dropbox-Pin', cleanPin);
+    }
 
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && onProgress) {
@@ -805,4 +844,154 @@ export async function deleteDropboxFile(fileId: string): Promise<void> {
   if (!response.ok) {
     throw new Error(data.error ?? `Delete failed (${response.status})`);
   }
+}
+
+/**
+ * @brief Fetches community stock discussion posts stored in Cloudflare D1 for a specific ticker.
+ * @param symbol Target stock symbol.
+ * @return List of StockCommentItem records.
+ */
+export async function fetchStockComments(symbol: string): Promise<StockCommentItem[]> {
+  const response = await fetch(`/api/stock/comments?symbol=${encodeURIComponent(symbol)}`, {
+    cache: 'no-store',
+  });
+  if (!response.ok) return [];
+  const data = (await response.json()) as { comments?: StockCommentItem[] };
+  return data.comments ?? [];
+}
+
+/**
+ * @brief Submits an authenticated community comment on a stock ticker to D1.
+ * @param symbol Target stock symbol.
+ * @param sentiment Author sentiment stance.
+ * @param body Comment text body.
+ * @return Created StockCommentItem.
+ */
+export async function postStockComment(
+  symbol: string,
+  sentiment: 'bullish' | 'bearish' | 'neutral',
+  body: string,
+): Promise<StockCommentItem> {
+  const response = await fetch('/api/stock/comments', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
+    body: JSON.stringify({ symbol, sentiment, body }),
+  });
+  const data = (await response.json()) as { comment?: StockCommentItem; error?: string };
+  if (!response.ok || !data.comment) {
+    throw new Error(data.error ?? `Comment failed (${response.status})`);
+  }
+  return data.comment;
+}
+
+/**
+ * @brief Loads the authenticated user's Paper Trading portfolio state from Cloudflare D1.
+ * @return User's StockPortfolioState.
+ */
+export async function fetchStockPortfolio(): Promise<StockPortfolioState> {
+  const response = await fetch('/api/stock/portfolio', {
+    headers: buildApiHeaders(),
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = (await response.json()) as { portfolio?: StockPortfolioState; error?: string };
+  if (!response.ok || !data.portfolio) {
+    throw new Error(data.error ?? `Portfolio fetch failed (${response.status})`);
+  }
+  return data.portfolio;
+}
+
+/**
+ * @brief Executes a Paper Trading buy/sell order persisted to Cloudflare D1.
+ * @param side Order direction ('buy' | 'sell').
+ * @param symbol Stock symbol.
+ * @param qty Share quantity.
+ * @param price Execution price in thousand VND.
+ * @return Updated StockPortfolioState.
+ */
+export async function submitPaperOrder(
+  side: 'buy' | 'sell',
+  symbol: string,
+  qty: number,
+  price: number,
+): Promise<StockPortfolioState> {
+  const response = await fetch('/api/stock/portfolio/order', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
+    body: JSON.stringify({ side, symbol, qty, price }),
+  });
+  const data = (await response.json()) as { portfolio?: StockPortfolioState; error?: string };
+  if (!response.ok || !data.portfolio) {
+    throw new Error(data.error ?? `Order failed (${response.status})`);
+  }
+  return data.portfolio;
+}
+
+/**
+ * @brief Fetches the cross-server Leaderboard across Mutant Garden, Bistro, and Stock Paper Trading.
+ * @return LeaderboardSnapshot object.
+ */
+export async function fetchLeaderboard(): Promise<LeaderboardSnapshot> {
+  const response = await fetch('/api/leaderboard', { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`Leaderboard fetch failed (${response.status})`);
+  }
+  return (await response.json()) as LeaderboardSnapshot;
+}
+
+/**
+ * @brief Lists active P2P Mutant Seed Exchange offers in D1.
+ * @return Array of MutantMarketListing items.
+ */
+export async function fetchMutantMarket(): Promise<MutantMarketListing[]> {
+  const response = await fetch('/api/mutant/market', { cache: 'no-store' });
+  if (!response.ok) return [];
+  const data = (await response.json()) as { listings?: MutantMarketListing[] };
+  return data.listings ?? [];
+}
+
+/**
+ * @brief Creates a P2P Mutant Seed sell listing on D1.
+ * @param seedId Seed ID from Mutant Garden catalog.
+ * @param qty Packet count.
+ * @param priceCoins Total asking coins.
+ * @return Created listing.
+ */
+export async function createMutantMarketOffer(
+  seedId: string,
+  qty: number,
+  priceCoins: number,
+): Promise<MutantMarketListing> {
+  const response = await fetch('/api/mutant/market/list', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
+    body: JSON.stringify({ seedId, qty, priceCoins }),
+  });
+  const data = (await response.json()) as { listing?: MutantMarketListing; error?: string };
+  if (!response.ok || !data.listing) {
+    throw new Error(data.error ?? `Create listing failed (${response.status})`);
+  }
+  return data.listing;
+}
+
+/**
+ * @brief Purchases or cancels a P2P Mutant Seed listing on D1.
+ * @param listingId Target listing UUID.
+ * @return Result message string.
+ */
+export async function buyMutantMarketOffer(listingId: string): Promise<string> {
+  const response = await fetch('/api/mutant/market/buy', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
+    body: JSON.stringify({ listingId }),
+  });
+  const data = (await response.json()) as { message?: string; error?: string };
+  if (!response.ok) {
+    throw new Error(data.error ?? `Trade failed (${response.status})`);
+  }
+  return data.message ?? 'Giao dịch thành công!';
 }

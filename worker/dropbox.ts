@@ -24,12 +24,13 @@ interface DropboxFileRow {
   r2_key: string;
   created_at_ms: number;
   expires_at_ms: number;
+  pin_code?: string | null;
 }
 
 let dropboxSchemaInitialized = false;
 
 /**
- * @brief Ensures the `dropbox_files` D1 metadata table exists idempotently.
+ * @brief Ensures the `dropbox_files` D1 metadata table and optional `pin_code` column exist idempotently.
  * @param db Cloudflare D1 database binding.
  */
 export async function ensureDropboxSchema(db: D1Database): Promise<void> {
@@ -46,10 +47,16 @@ export async function ensureDropboxSchema(db: D1Database): Promise<void> {
           size_bytes INTEGER NOT NULL,
           r2_key TEXT NOT NULL,
           created_at_ms INTEGER NOT NULL,
-          expires_at_ms INTEGER NOT NULL
+          expires_at_ms INTEGER NOT NULL,
+          pin_code TEXT
         )`,
       )
       .run();
+    try {
+      await db.prepare('ALTER TABLE dropbox_files ADD COLUMN pin_code TEXT').run();
+    } catch {
+      // Column already present on freshly created tables
+    }
     dropboxSchemaInitialized = true;
   } catch {
     // Allow retry on transient failures
@@ -185,7 +192,7 @@ export async function listUserDropboxFiles(
   await purgeExpiredDropboxFiles(db, bucket, now);
   const res = await db
     .prepare(
-      `SELECT id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms
+      `SELECT id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms, pin_code
        FROM dropbox_files
        WHERE owner_id = ?1 AND expires_at_ms > ?2
        ORDER BY created_at_ms DESC`,
@@ -207,6 +214,7 @@ export async function listUserDropboxFiles(
       expiresAtMs: row.expires_at_ms,
       remainingSeconds: Math.max(0, Math.ceil((row.expires_at_ms - now) / 1000)),
       downloadUrl: await buildSignedDropboxUrl(row.id, row.expires_at_ms, secret),
+      hasPin: Boolean(row.pin_code),
     })),
   );
 }
@@ -219,8 +227,10 @@ export async function listUserDropboxFiles(
  * @param rawFileName Requested filename.
  * @param contentType MIME type string.
  * @param bytes Uploaded binary bytes buffer.
- * @param secret HMAC secret for generating signed download link.
+ * @param sizeBytes Byte count.
+ * @param secret HMAC secret for generating signed download link and optional PIN digest.
  * @param now Current clock timestamp in ms.
+ * @param rawPin Optional 4-8 digit access PIN protecting download.
  * @return Stored {@link DropboxFileItem} metadata.
  */
 export async function saveDropboxFile(
@@ -233,6 +243,7 @@ export async function saveDropboxFile(
   sizeBytes: number,
   secret: string,
   now = Date.now(),
+  rawPin?: string | null,
 ): Promise<DropboxFileItem> {
   await ensureDropboxSchema(db);
   await purgeExpiredDropboxFiles(db, bucket, now);
@@ -243,6 +254,12 @@ export async function saveDropboxFile(
   if (sizeBytes > MAX_DROPBOX_FILE_BYTES) {
     throw new Error(`File exceeds maximum 95 MiB limit (Worker HTTP 100 MB cap).`);
   }
+
+  const cleanPin = (rawPin ?? '').trim();
+  if (cleanPin && !/^\d{4,8}$/.test(cleanPin)) {
+    throw new Error('PIN must be 4-8 numeric digits.');
+  }
+  const pinDigest = cleanPin ? await hmacHex(`pin:${cleanPin}`, secret) : null;
 
   const fileName = sanitizeDropboxFileName(rawFileName);
   const safeContentType = contentType.trim() || 'application/octet-stream';
@@ -265,8 +282,8 @@ export async function saveDropboxFile(
   await db
     .prepare(
       `INSERT INTO dropbox_files
-        (id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+        (id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms, pin_code)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
     )
     .bind(
       id,
@@ -278,6 +295,7 @@ export async function saveDropboxFile(
       r2Key,
       now,
       expiresAtMs,
+      pinDigest,
     )
     .run();
 
@@ -293,6 +311,7 @@ export async function saveDropboxFile(
     expiresAtMs,
     remainingSeconds: Math.ceil(DROPBOX_TTL_MS / 1000),
     downloadUrl: await buildSignedDropboxUrl(id, expiresAtMs, secret),
+    hasPin: Boolean(pinDigest),
   };
 }
 
@@ -327,7 +346,7 @@ export async function deleteUserDropboxFile(
 }
 
 /**
- * @brief Authorizes and streams an unexpired Dropbox file from R2, immediately deleting and rejecting expired items.
+ * @brief Authorizes and streams an unexpired Dropbox file from R2, verifying optional PIN lock and deleting expired items.
  * @param db Cloudflare D1 database binding.
  * @param bucket Cloudflare R2 bucket binding.
  * @param fileId File UUID.
@@ -336,6 +355,7 @@ export async function deleteUserDropboxFile(
  * @param authUser Authenticated user if logged in.
  * @param secret HMAC signing secret.
  * @param now Current clock timestamp in milliseconds.
+ * @param pinParam Optional PIN passed via query param or header for PIN-locked files.
  * @return Structured status + R2 object/row when permitted.
  */
 export async function resolveDropboxDownload(
@@ -347,6 +367,7 @@ export async function resolveDropboxDownload(
   authUser: AuthUser | null,
   secret: string,
   now = Date.now(),
+  pinParam: string | null = null,
 ): Promise<
   | { readonly ok: false; readonly status: 401 | 403 | 404 | 410 | 503; readonly error: string }
   | { readonly ok: true; readonly row: DropboxFileRow; readonly object: R2ObjectBody }
@@ -354,7 +375,7 @@ export async function resolveDropboxDownload(
   await ensureDropboxSchema(db);
   const row = await db
     .prepare(
-      `SELECT id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms
+      `SELECT id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms, pin_code
        FROM dropbox_files WHERE id = ?1 LIMIT 1`,
     )
     .bind(fileId)
@@ -383,6 +404,14 @@ export async function resolveDropboxDownload(
       status: authUser ? 403 : 401,
       error: authUser ? 'Forbidden: you do not own this file.' : 'Unauthorized download link.',
     };
+  }
+
+  if (row.pin_code && !isOwner) {
+    const submittedPin = (pinParam ?? '').trim();
+    const submittedDigest = submittedPin ? await hmacHex(`pin:${submittedPin}`, secret) : '';
+    if (!submittedPin || submittedDigest !== row.pin_code) {
+      return { ok: false, status: 403, error: 'PIN required or incorrect for this Dropbox link.' };
+    }
   }
 
   if (!bucket) {

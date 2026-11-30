@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Hash,
+  ImagePlus,
+  Loader2,
   Plus,
   Send,
   Users,
@@ -23,7 +25,7 @@ import type {
   ChatRoom,
   ChatSocketEvent,
 } from '../../shared/types';
-import { createChatRoom, fetchChatRooms, fetchChatUsers } from '../services/workerApi';
+import { createChatRoom, fetchChatRooms, fetchChatUsers, uploadDropboxFile } from '../services/workerApi';
 import { playNotificationSound } from '../utils/sound';
 import type { IdeNotification } from '../components/NotificationCenter';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
@@ -62,38 +64,82 @@ function formatTime(iso: string): string {
 }
 
 /**
- * @brief Renders message text with highlighted @mention tags.
+ * @brief Validates an image share URL inside `[img]...[/img]` tags so only safe `/api/dropbox/download/...` or HTTPS URLs render.
+ * @param rawUrl Candidate URL extracted from a chat message tag.
+ * @return Sanitized URL string, or null when unsafe.
+ */
+function sanitizeChatImageUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/api/dropbox/download/')) return trimmed;
+  if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  return null;
+}
+
+/**
+ * @brief Renders message text with highlighted `@mention` tags and safe inline `[img]...[/img]` previews.
  * @param text Raw message text.
  * @param myUsername Current user's handle for self-mention emphasis.
- * @return Array of text and styled mention spans.
+ * @param taggableUsernames Registered accounts eligible for highlighted mentions.
+ * @return Array of text, clickable image thumbnails, and styled mention spans.
  */
 function renderMessageText(
   text: string,
   myUsername: string,
   taggableUsernames: Set<string>,
 ): ReactNode[] {
-  const parts = text.split(/(@[a-zA-Z0-9_-]+)/g);
-  return parts.map((part, idx) => {
-    if (/^@[a-zA-Z0-9_-]+$/.test(part)) {
-      const target = part.slice(1).toLowerCase();
-      if (target !== 'everyone' && !taggableUsernames.has(target)) {
-        return <span key={idx}>{part}</span>;
+  const blocks = text.split(/(\[img\][^\]]+\[\/img\])/g);
+  return blocks.map((block, blockIdx) => {
+    const imgMatch = /^\[img\](.+)\[\/img\]$/.exec(block);
+    if (imgMatch) {
+      const safeSrc = sanitizeChatImageUrl(imgMatch[1]);
+      if (safeSrc) {
+        return (
+          <a
+            key={`img-${blockIdx}`}
+            href={safeSrc}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="my-1 block max-w-xs overflow-hidden rounded-sm border border-base-300 bg-base-200 hover:border-primary"
+            title="Open full image (1h R2 link)"
+          >
+            <img
+              src={safeSrc}
+              alt="Pasted chat attachment"
+              loading="lazy"
+              className="max-h-56 w-auto object-contain"
+            />
+          </a>
+        );
       }
-      const isMe = target === myUsername.toLowerCase() || target === 'everyone';
-      return (
-        <span
-          key={idx}
-          className={`inline-block rounded-sm px-1 font-mono text-[11px] font-medium transition-colors ${
-            isMe
-              ? 'bg-warning/25 text-warning ring-1 ring-warning/40'
-              : 'bg-primary/20 text-primary'
-          }`}
-        >
-          {part}
-        </span>
-      );
     }
-    return <span key={idx}>{part}</span>;
+
+    const parts = block.split(/(@[a-zA-Z0-9_-]+)/g);
+    return (
+      <span key={`txt-${blockIdx}`}>
+        {parts.map((part, idx) => {
+          if (/^@[a-zA-Z0-9_-]+$/.test(part)) {
+            const target = part.slice(1).toLowerCase();
+            if (target !== 'everyone' && !taggableUsernames.has(target)) {
+              return <span key={idx}>{part}</span>;
+            }
+            const isMe = target === myUsername.toLowerCase() || target === 'everyone';
+            return (
+              <span
+                key={idx}
+                className={`inline-block rounded-sm px-1 font-mono text-[11px] font-medium transition-colors ${
+                  isMe
+                    ? 'bg-warning/25 text-warning ring-1 ring-warning/40'
+                    : 'bg-primary/20 text-primary'
+                }`}
+              >
+                {part}
+              </span>
+            );
+          }
+          return <span key={idx}>{part}</span>;
+        })}
+      </span>
+    );
   });
 }
 
@@ -134,6 +180,8 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   const [newRoomName, setNewRoomName] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
   const [creatingRoom, setCreatingRoom] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -785,16 +833,78 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
           </div>
         )}
 
+        {/* Image paste status notice */}
+        {pasteNotice && (
+          <div className="flex items-center justify-between border-t border-warning/40 bg-warning/10 px-2.5 py-1 text-[11px] text-warning">
+            <span>{pasteNotice}</span>
+            <button
+              type="button"
+              onClick={() => setPasteNotice(null)}
+              className="btn btn-ghost btn-xs h-4 w-4 p-0"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
         {/* Input Box */}
         <form
           onSubmit={handleSend}
           className="flex items-center gap-1.5 border-t border-base-300 bg-base-200/60 p-2"
         >
+          <span
+            className="hidden sm:inline-flex items-center gap-1 text-[10px] opacity-60 px-1"
+            title="Ctrl+V ảnh chụp màn hình để upload R2 1h"
+          >
+            {uploadingImage ? (
+              <Loader2 className="h-3 w-3 animate-spin text-primary" />
+            ) : (
+              <ImagePlus className="h-3 w-3" />
+            )}
+          </span>
           <input
             ref={inputRef}
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={async (e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const imgItem = items.find((it) => it.type.startsWith('image/'));
+              if (!imgItem) return;
+              e.preventDefault();
+              const rawBlob = imgItem.getAsFile();
+              if (!rawBlob) return;
+              if (!currentUser) {
+                setPasteNotice('Vui lòng đăng nhập để dán & upload ảnh (Ctrl+V) lên R2 Chat.');
+                return;
+              }
+              if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+
+              setUploadingImage(true);
+              setPasteNotice(null);
+              try {
+                const ext = imgItem.type.includes('png') ? 'png' : 'webp';
+                const file = new File([rawBlob], `chat-${Date.now()}.${ext}`, { type: imgItem.type });
+                const uploaded = await uploadDropboxFile(file);
+                const sep = uploaded.downloadUrl.includes('?') ? '&' : '?';
+                const inlineUrl = `${uploaded.downloadUrl}${sep}inline=1`;
+                const caption = draft.trim();
+                const payloadText = caption ? `[img]${inlineUrl}[/img] ${caption}` : `[img]${inlineUrl}[/img]`;
+                wsRef.current.send(
+                  JSON.stringify({
+                    type: 'send',
+                    text: payloadText,
+                    ...(replyingTo ? { replyTo: replyingTo } : {}),
+                  }),
+                );
+                setDraft('');
+                setReplyingTo(null);
+              } catch (err) {
+                setPasteNotice(err instanceof Error ? err.message : 'Upload ảnh thất bại.');
+              } finally {
+                setUploadingImage(false);
+              }
+            }}
             onKeyDown={(e) => {
               if (mentionCandidates.length === 0) return;
               if (e.key === 'ArrowDown') {
@@ -808,13 +918,17 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                 insertMention(mentionCandidates[mentionIdx].username);
               }
             }}
-            placeholder={`Message #${activeRoom?.name ?? activeRoomId} (type @ to tag)...`}
+            placeholder={
+              uploadingImage
+                ? 'Đang upload ảnh lên Cloudflare R2...'
+                : `Message #${activeRoom?.name ?? activeRoomId} (type @ to tag, Ctrl+V image)...`
+            }
             disabled={connState !== 'connected'}
             className="input input-xs h-7 flex-1 rounded-sm border-base-300 bg-base-100 text-xs focus:border-primary"
           />
           <button
             type="submit"
-            disabled={connState !== 'connected' || !draft.trim()}
+            disabled={connState !== 'connected' || uploadingImage || !draft.trim()}
             className="btn btn-primary btn-xs h-7 gap-1 rounded-sm px-2.5 transition-transform active:scale-95"
           >
             <Send className="h-3 w-3" />

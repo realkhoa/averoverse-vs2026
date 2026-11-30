@@ -1,4 +1,4 @@
-import type { StockQuote } from './types';
+import type { StockMarketIndex, StockQuote } from './types';
 
 /**
  * @file shared/vpsParser.ts
@@ -106,5 +106,55 @@ export function parseVpsStockItem(item: VpsRawItem): StockQuote {
     foreignSell,
     foreignNet: foreignBuy - foreignSell,
     rsi14: meta?.rsi14 ?? 55.0,
+  };
+}
+
+/** @brief Raw VPS bgapidatafeed index record from /getlistindexdetail/10,11,02. */
+export interface VpsRawIndexItem {
+  mc?: string;
+  cIndex?: number;
+  oIndex?: number;
+  vol?: number;
+  value?: number;
+  time?: string;
+  ot?: string;
+}
+
+const INDEX_CODE_LABELS: Record<string, { code: string; name: string }> = {
+  '10': { code: 'VNINDEX', name: 'VN-Index' },
+  '11': { code: 'VN30', name: 'VN30' },
+  '02': { code: 'HNX', name: 'HNX-Index' },
+};
+
+/**
+ * @brief Converts a raw VPS index record (`mc: 10|11|02`) into a signed {@link StockMarketIndex}.
+ * @param item Raw VPS JSON record.
+ * @return Normalized StockMarketIndex or null if index values are absent.
+ */
+export function parseVpsIndexItem(item: VpsRawIndexItem): StockMarketIndex | null {
+  if (!item || !item.mc || typeof item.cIndex !== 'number') return null;
+  const meta = INDEX_CODE_LABELS[item.mc] ?? { code: item.mc, name: item.mc };
+  const refValue = typeof item.oIndex === 'number' && item.oIndex > 0 ? item.oIndex : item.cIndex;
+  const change = Math.round((item.cIndex - refValue) * 100) / 100;
+  const changePct = refValue > 0 ? Math.round((change / refValue) * 10000) / 100 : 0;
+
+  const otParts = (item.ot ?? '').split('|');
+  const advances = Number.parseInt(otParts[3] ?? '0', 10) || 0;
+  const declines = Number.parseInt(otParts[4] ?? '0', 10) || 0;
+  const unchanged = Number.parseInt(otParts[5] ?? '0', 10) || 0;
+
+  return {
+    code: meta.code,
+    name: meta.name,
+    value: Math.round(item.cIndex * 100) / 100,
+    refValue: Math.round(refValue * 100) / 100,
+    change,
+    changePct,
+    volumeM: Math.round(((item.vol ?? 0) / 1_000_000) * 10) / 10,
+    valueB: Math.round((item.value ?? 0) / 1000),
+    advances,
+    declines,
+    unchanged,
+    time: item.time ?? '',
   };
 }

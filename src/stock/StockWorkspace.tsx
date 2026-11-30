@@ -2,25 +2,35 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2 } from 'lucide-react';
 import {
   isValidStockTimeframe,
+  type AuthUser,
   type StockInspectResponse,
+  type StockMarketIndex,
   type StockQuote,
   type StockTimeframe,
 } from '../../shared/types';
+import type { IdeNotification } from '../components/NotificationCenter';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { PriceBoard, getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
 import { SectorTreemap } from './SectorTreemap';
+import { PaperTradePanel, StockAlertsBar, StockIndicesBar } from './StockExtras';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/stock/StockWorkspace.tsx
- * @brief Visual Studio 2026-native Vietnamese Stock Market workspace (Board, Chart, FireAnt, VOZ, Treemap, Watchlist).
+ * @brief Visual Studio 2026-native Vietnamese Stock Market workspace (Board, Chart, Live News, Community, Paper Trade, Alerts, Treemap).
  */
 
 export interface StockWorkspaceProps {
   /** Initial sub-view ('overview' | 'treemap' | 'chart' | 'feed'). */
   initialView?: 'overview' | 'treemap' | 'chart' | 'feed';
+  /** Signed-in user record if logged in (used for Paper Trading & Community Discussion). */
+  currentUser?: AuthUser | null;
+  /** Callback to open Auth modal when guest interacts with authenticated panels. */
+  onOpenAuthModal?: () => void;
+  /** Optional notification dispatcher emitting IDE notifications for price alerts or trades. */
+  onNotify?: (notif: Omit<IdeNotification, 'id' | 'read'>) => void;
 }
 
 const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
@@ -30,7 +40,12 @@ const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
  * @param props Component properties.
  * @return StockWorkspace JSX element.
  */
-export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps) {
+export function StockWorkspace({
+  initialView = 'overview',
+  currentUser,
+  onOpenAuthModal,
+  onNotify,
+}: StockWorkspaceProps) {
   const [subView, setSubView] = useState<'overview' | 'treemap' | 'chart' | 'feed'>(() => {
     if (initialView !== 'overview') return initialView;
     const val = getQueryParam('sview');
@@ -46,6 +61,7 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
       return [];
     }
   });
+  const [indices, setIndices] = useState<StockMarketIndex[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState(
     () => (getQueryParam('symbol') || 'FPT').toUpperCase(),
   );
@@ -99,6 +115,7 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
           : detailRes;
 
         setQuotes(boardRes.quotes);
+        setIndices(boardRes.indices ?? []);
         setInspectData(mergedDetail);
         setLastSyncedAt(
           new Date(boardRes.updatedAt || Date.now()).toLocaleTimeString('vi-VN', { hour12: false }),
@@ -285,6 +302,9 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
         </div>
       </div>
 
+      {/* Live VN-Index / VN30 / HNX-Index Strip */}
+      <StockIndicesBar indices={indices} />
+
       {/* Fixed Watchlist / Tracking Bar */}
       <div className="flex flex-wrap items-center gap-1.5 rounded-sm border border-base-300 bg-base-200/40 px-2.5 py-1.5">
         <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-75 mr-1">
@@ -400,6 +420,13 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
         </div>
       )}
 
+      <StockAlertsBar
+        selectedSymbol={selectedSymbol}
+        currentPrice={inspectedQuote?.price}
+        quotes={quotes}
+        onNotify={onNotify}
+      />
+
       {subView === 'treemap' ? (
         <SectorTreemap
           quotes={quotes}
@@ -423,10 +450,21 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
         <CommunityFeed
           feeds={inspectData?.feeds ?? []}
           symbol={selectedSymbol}
+          currentUser={currentUser}
+          onOpenAuthModal={onOpenAuthModal}
           className="flex-1 min-h-0"
         />
       ) : (
         <>
+          <PaperTradePanel
+            currentUser={currentUser}
+            onOpenAuthModal={onOpenAuthModal}
+            selectedSymbol={selectedSymbol}
+            quotes={quotes}
+            inspectedQuote={inspectedQuote}
+            onNotify={onNotify}
+          />
+
           {/* Bảng giá ở trên */}
           <PriceBoard
             quotes={quotes}
@@ -436,8 +474,13 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
             onToggleWatchlist={toggleWatchlist}
           />
 
-          {/* FireAnt/VOZ Feeds (Chart hidden from overview) */}
-          <CommunityFeed feeds={inspectData?.feeds ?? []} symbol={selectedSymbol} />
+          {/* Live News & Community Discussion */}
+          <CommunityFeed
+            feeds={inspectData?.feeds ?? []}
+            symbol={selectedSymbol}
+            currentUser={currentUser}
+            onOpenAuthModal={onOpenAuthModal}
+          />
         </>
       )}
     </div>

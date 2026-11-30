@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import {
+  CloudUpload,
+  Copy,
   Cpu,
   Download,
   Eye,
@@ -27,6 +29,8 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import type { AuthUser } from '../../shared/types';
+import { uploadDropboxFile } from '../services/workerApi';
 import { tryFastCanvasImageConvert, tryFastWebCodecsConvert } from '../converter/fastEngine';
 import {
   OUTPUT_FORMATS,
@@ -54,6 +58,14 @@ type EngineState = 'idle' | 'loading' | 'ready' | 'error';
 type JobStatus = 'pending' | 'processing' | 'done' | 'error';
 type AccelerationMode = 'turbo' | 'copy' | 'ffmpeg-balanced';
 
+/** @brief Props accepted by the pure-client Media Converter workspace. */
+export interface ConverterProps {
+  /** Signed-in user if authenticated (enables 1-click Save to 1h R2 Dropbox). */
+  readonly currentUser?: AuthUser | null;
+  /** Callback opening IDE Auth Modal if guest clicks Save to Dropbox. */
+  readonly onOpenAuthModal?: () => void;
+}
+
 /** @brief Represents a single file item queued for client-side transcoding. */
 interface QueueItem {
   readonly id: string;
@@ -69,6 +81,10 @@ interface QueueItem {
   readonly outputKind?: 'image' | 'video' | 'audio';
   readonly durationMs?: number;
   readonly engineTag?: string;
+  readonly dropboxUrl?: string;
+  readonly dropboxUploading?: boolean;
+  readonly dropboxCopied?: boolean;
+  readonly dropboxError?: string;
 }
 
 /**
@@ -120,9 +136,10 @@ function MediaKindIcon({ kind }: { readonly kind: MediaKind }) {
 /**
  * @brief Renders the pure frontend accelerated Media Converter workspace inside EditorWell.
  * @details Routes jobs through Canvas GPU (images), WebCodecs GPU / Remux (videos/audio), and Multi-Thread ffmpeg.wasm fallback.
+ * @param props Component properties.
  * @return Converter React JSX element.
  */
-export function Converter() {
+export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {}) {
   const isCrossOriginIsolated = typeof window !== 'undefined' && window.crossOriginIsolated === true;
   const hasWebCodecs = typeof VideoEncoder !== 'undefined';
 
@@ -188,6 +205,59 @@ export function Converter() {
       return next.length > 100 ? next.slice(next.length - 100) : next;
     });
   }, []);
+
+  /**
+   * @brief Uploads a completed local Blob output directly to the user's 1-hour Cloudflare R2 Dropbox.
+   * @param item Completed queue item with Blob URL and output filename.
+   */
+  const handleSaveToDropbox = useCallback(
+    async (item: QueueItem) => {
+      if (!currentUser) {
+        onOpenAuthModal?.();
+        return;
+      }
+      if (!item.outputUrl || !item.outputName) return;
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === item.id ? { ...q, dropboxUploading: true, dropboxError: undefined } : q,
+        ),
+      );
+      try {
+        const res = await fetch(item.outputUrl);
+        const blob = await res.blob();
+        const file = new File([blob], item.outputName, {
+          type: blob.type || 'application/octet-stream',
+        });
+        const uploaded = await uploadDropboxFile(file);
+        const absUrl = `${window.location.origin}${uploaded.downloadUrl}`;
+        try {
+          await navigator.clipboard.writeText(absUrl);
+        } catch {
+          // Ignore clipboard write failure in headless environments
+        }
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id
+              ? { ...q, dropboxUploading: false, dropboxUrl: absUrl, dropboxCopied: true }
+              : q,
+          ),
+        );
+      } catch (err) {
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id
+              ? {
+                  ...q,
+                  dropboxUploading: false,
+                  dropboxError: err instanceof Error ? err.message : 'Upload Dropbox thất bại',
+                }
+              : q,
+          ),
+        );
+      }
+    },
+    [currentUser, onOpenAuthModal],
+  );
 
   /**
    * @brief Lazily loads Multi-Thread (`@ffmpeg/core-mt`) when crossOriginIsolated, falling back seamlessly to Single-Thread `@ffmpeg/core`.
@@ -1125,6 +1195,36 @@ export function Converter() {
                             <Download className="h-3.5 w-3.5" />
                             Tải về
                           </button>
+                          {item.dropboxUrl ? (
+                            <a
+                              href={item.dropboxUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-[#4ec9b0]/60 bg-[#4ec9b0]/15 px-2.5 py-1 text-[11px] font-medium text-[#4ec9b0] hover:bg-[#4ec9b0]/25"
+                              title="Link Cloudflare R2 đã copy (tự hủy sau 1h)"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              Link 1h
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={item.dropboxUploading}
+                              onClick={() => void handleSaveToDropbox(item)}
+                              className="inline-flex items-center gap-1 rounded border border-[#c586c0]/50 bg-[#c586c0]/15 px-2.5 py-1 text-[11px] font-medium text-[#c586c0] hover:bg-[#c586c0]/25 disabled:opacity-45"
+                              title={
+                                item.dropboxError ||
+                                'Upload kết quả lên Cloudflare R2 Dropbox (hết hạn sau 1h)'
+                              }
+                            >
+                              {item.dropboxUploading ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CloudUpload className="h-3.5 w-3.5" />
+                              )}
+                              {item.dropboxUploading ? 'Đang lưu...' : 'Lưu Dropbox 1h'}
+                            </button>
+                          )}
                         </>
                       ) : (
                         <button

@@ -45,7 +45,92 @@ export function applyLivePriceToCandles(candles: StockCandle[], livePrice?: numb
 }
 
 /**
- * @brief Renders an interactive SVG chart defaulting to discreet IDE-native Stealth mode with live tick line.
+ * @brief Computes Simple Moving Average (SMA) series across OHLCV closing prices.
+ * @param candles Ordered input OHLCV bars.
+ * @param period Window length (e.g. 20 for MA20).
+ * @return Array aligned with candles containing the SMA value or null while insufficient bars exist.
+ */
+export function computeSmaSeries(candles: StockCandle[], period = 20): Array<number | null> {
+  if (period <= 0 || candles.length === 0) return [];
+  const out: Array<number | null> = [];
+  let rollingSum = 0;
+  for (let i = 0; i < candles.length; i += 1) {
+    rollingSum += candles[i].close;
+    if (i >= period) {
+      rollingSum -= candles[i - period].close;
+    }
+    if (i < period - 1) {
+      out.push(null);
+    } else {
+      out.push(Math.round((rollingSum / period) * 1000) / 1000);
+    }
+  }
+  return out;
+}
+
+/**
+ * @brief Computes Bollinger Bands (mid SMA, upper +k*stddev, lower -k*stddev).
+ * @param candles Ordered input OHLCV bars.
+ * @param period Rolling window period (default 20).
+ * @param k Standard deviation multiplier (default 2).
+ * @return Array aligned with candles holding band objects or null for warm-up indices.
+ */
+export function computeBollingerSeries(
+  candles: StockCandle[],
+  period = 20,
+  k = 2,
+): Array<{ mid: number; upper: number; lower: number } | null> {
+  const sma = computeSmaSeries(candles, period);
+  return candles.map((_, idx) => {
+    const mid = sma[idx];
+    if (mid === null) return null;
+    const window = candles.slice(idx - period + 1, idx + 1);
+    const variance =
+      window.reduce((acc, item) => acc + (item.close - mid) ** 2, 0) / window.length;
+    const std = Math.sqrt(variance);
+    return {
+      mid,
+      upper: Math.round((mid + k * std) * 1000) / 1000,
+      lower: Math.round((mid - k * std) * 1000) / 1000,
+    };
+  });
+}
+
+/**
+ * @brief Computes Wilder Relative Strength Index RSI(period) across closing prices.
+ * @param candles Ordered input OHLCV bars.
+ * @param period Lookback period (default 14).
+ * @return Array aligned with candles containing RSI values in [0, 100] or null for warm-up bars.
+ */
+export function computeRsiSeries(candles: StockCandle[], period = 14): Array<number | null> {
+  if (candles.length <= period || period <= 0) {
+    return candles.map(() => null);
+  }
+  const out: Array<number | null> = new Array(candles.length).fill(null);
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i += 1) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += -diff;
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  out[period] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+
+  for (let i = period + 1; i < candles.length; i += 1) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+    out[i] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+  }
+  return out;
+}
+
+/**
+ * @brief Renders an interactive SVG chart defaulting to discreet IDE-native Stealth mode with live tick line and optional MA20/BB/RSI overlays.
  * @param props Component properties.
  * @return StockChart JSX element.
  */
@@ -60,17 +145,24 @@ export function StockChart({
 }: StockChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [mode, setMode] = useState<'stealth' | 'candle'>('stealth');
+  const [showMa20, setShowMa20] = useState(false);
+  const [showBb, setShowBb] = useState(false);
+  const [showRsi, setShowRsi] = useState(false);
 
   const candles = applyLivePriceToCandles(rawCandles, livePrice);
 
   const width = 680;
-  const height = mode === 'stealth' ? 155 : 225;
+  const baseHeight = mode === 'stealth' ? 155 : 225;
+  const rsiBlockH = showRsi ? 56 : 0;
+  const height = baseHeight + rsiBlockH;
   const padLeft = 10;
   const padRight = 50;
   const padTop = 12;
   const priceHeight = mode === 'stealth' ? 98 : 148;
   const volTop = mode === 'stealth' ? 120 : 172;
   const volHeight = mode === 'stealth' ? 22 : 36;
+  const rsiTop = baseHeight + 6;
+  const rsiHeight = 42;
 
   if (candles.length === 0) {
     return (
@@ -90,6 +182,49 @@ export function StockChart({
   const candleW = Math.max(3, Math.min(12, stepX * 0.62));
 
   const yForPrice = (p: number) => padTop + ((maxHigh - p) / priceSpan) * priceHeight;
+  const yForRsi = (val: number) => rsiTop + ((100 - Math.max(0, Math.min(100, val))) / 100) * rsiHeight;
+
+  const ma20Series = showMa20 ? computeSmaSeries(candles, 20) : [];
+  const bbSeries = showBb ? computeBollingerSeries(candles, 20, 2) : [];
+  const rsiSeries = showRsi ? computeRsiSeries(candles, 14) : [];
+
+  const ma20Points = ma20Series
+    .map((val, i) => {
+      if (val === null) return null;
+      const cx = padLeft + i * stepX + stepX / 2;
+      return `${cx.toFixed(1)},${yForPrice(val).toFixed(1)}`;
+    })
+    .filter((v): v is string => v !== null)
+    .join(' ');
+
+  const bbUpperPoints = bbSeries
+    .map((b, i) => {
+      if (!b) return null;
+      const cx = padLeft + i * stepX + stepX / 2;
+      return `${cx.toFixed(1)},${yForPrice(b.upper).toFixed(1)}`;
+    })
+    .filter((v): v is string => v !== null)
+    .join(' ');
+
+  const bbLowerPoints = bbSeries
+    .map((b, i) => {
+      if (!b) return null;
+      const cx = padLeft + i * stepX + stepX / 2;
+      return `${cx.toFixed(1)},${yForPrice(b.lower).toFixed(1)}`;
+    })
+    .filter((v): v is string => v !== null)
+    .join(' ');
+
+  const rsiPoints = rsiSeries
+    .map((val, i) => {
+      if (val === null) return null;
+      const cx = padLeft + i * stepX + stepX / 2;
+      return `${cx.toFixed(1)},${yForRsi(val).toFixed(1)}`;
+    })
+    .filter((v): v is string => v !== null)
+    .join(' ');
+
+  const latestRsi = rsiSeries.length > 0 ? rsiSeries[rsiSeries.length - 1] : null;
 
   const closePoints = candles
     .map((c, i) => {
@@ -132,6 +267,38 @@ export function StockChart({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-0.5 border-r border-base-300 pr-1.5">
+            <button
+              type="button"
+              onClick={() => setShowMa20((v) => !v)}
+              className={`btn btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm ${
+                showMa20 ? 'btn-secondary' : 'btn-ghost opacity-70'
+              }`}
+              title="Toggle MA20 overlay"
+            >
+              MA20
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBb((v) => !v)}
+              className={`btn btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm ${
+                showBb ? 'btn-info' : 'btn-ghost opacity-70'
+              }`}
+              title="Toggle Bollinger Bands (20,2)"
+            >
+              BB
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRsi((v) => !v)}
+              className={`btn btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm ${
+                showRsi ? 'btn-accent' : 'btn-ghost opacity-70'
+              }`}
+              title="Toggle RSI(14) subplot"
+            >
+              RSI
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setMode((m) => (m === 'stealth' ? 'candle' : 'stealth'))}
@@ -172,7 +339,7 @@ export function StockChart({
       <div className="relative w-full overflow-hidden">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className={`${mode === 'stealth' ? 'h-40' : 'h-56'} w-full select-none`}
+          className={`${showRsi ? (mode === 'stealth' ? 'h-52' : 'h-72') : mode === 'stealth' ? 'h-40' : 'h-56'} w-full select-none`}
         >
           {/* Subtle IDE Profiler Gridlines */}
           {[0, 0.5, 1].map((ratio) => {
@@ -370,6 +537,108 @@ export function StockChart({
                 );
               })}
             </>
+          )}
+
+          {/* Bollinger Bands Overlay */}
+          {showBb && bbUpperPoints && (
+            <>
+              <polyline
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={1}
+                strokeOpacity={0.65}
+                strokeDasharray="3 2"
+                points={bbUpperPoints}
+              />
+              <polyline
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={1}
+                strokeOpacity={0.65}
+                strokeDasharray="3 2"
+                points={bbLowerPoints}
+              />
+            </>
+          )}
+
+          {/* MA20 Overlay */}
+          {showMa20 && ma20Points && (
+            <polyline
+              fill="none"
+              stroke="#c084fc"
+              strokeWidth={1.35}
+              strokeOpacity={0.9}
+              points={ma20Points}
+            />
+          )}
+
+          {/* Optional RSI(14) Subplot */}
+          {showRsi && (
+            <g>
+              <line
+                x1={padLeft}
+                y1={rsiTop - 2}
+                x2={width - padRight}
+                y2={rsiTop - 2}
+                stroke="currentColor"
+                strokeOpacity={0.18}
+              />
+              <line
+                x1={padLeft}
+                y1={yForRsi(70)}
+                x2={width - padRight}
+                y2={yForRsi(70)}
+                stroke="#f16a6a"
+                strokeOpacity={0.4}
+                strokeDasharray="2 2"
+              />
+              <line
+                x1={padLeft}
+                y1={yForRsi(30)}
+                x2={width - padRight}
+                y2={yForRsi(30)}
+                stroke="#4ec97b"
+                strokeOpacity={0.4}
+                strokeDasharray="2 2"
+              />
+              {rsiPoints && (
+                <polyline
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth={1.3}
+                  points={rsiPoints}
+                />
+              )}
+              <text
+                x={width - padRight + 4}
+                y={rsiTop + 10}
+                fontSize="8.5"
+                fill="#38bdf8"
+                className="font-mono font-semibold"
+              >
+                RSI {latestRsi !== null ? latestRsi.toFixed(1) : '--'}
+              </text>
+              <text
+                x={width - padRight + 4}
+                y={yForRsi(70) + 3}
+                fontSize="7.5"
+                fill="currentColor"
+                opacity={0.45}
+                className="font-mono"
+              >
+                70
+              </text>
+              <text
+                x={width - padRight + 4}
+                y={yForRsi(30) + 3}
+                fontSize="7.5"
+                fill="currentColor"
+                opacity={0.45}
+                className="font-mono"
+              >
+                30
+              </text>
+            </g>
           )}
         </svg>
       </div>

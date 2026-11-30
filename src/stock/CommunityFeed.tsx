@@ -3,20 +3,25 @@
  * @brief Displays real-time Vietnamese market feeds (Simplize, Vietstock, CafeF, VnEconomy) with sentiment & links.
  */
 
-import { useState } from 'react';
-import { ExternalLink, Flame, MessageSquare, Newspaper, ThumbsUp, TrendingUp } from 'lucide-react';
-import type { StockFeedItem } from '../../shared/types';
+import { useCallback, useEffect, useState } from 'react';
+import { ExternalLink, Flame, MessageSquare, Newspaper, Send, ThumbsUp, TrendingUp, Users } from 'lucide-react';
+import type { AuthUser, StockCommentItem, StockFeedItem } from '../../shared/types';
+import { fetchStockComments, postStockComment } from '../services/workerApi';
 
 export interface CommunityFeedProps {
   /** Combined live feed items aggregated from real market APIs and RSS feeds. */
   feeds: StockFeedItem[];
   /** Currently inspected ticker symbol. */
   symbol: string;
+  /** Signed-in user record if logged in (enables posting to D1 community discussion). */
+  currentUser?: AuthUser | null;
+  /** Callback to open Auth modal for guests wanting to comment. */
+  onOpenAuthModal?: () => void;
   /** Optional wrapper layout classes (e.g. `flex-1 min-h-0` to stretch with parent viewport). */
   className?: string;
 }
 
-type FeedSourceFilter = 'all' | 'simplize' | 'vietstock' | 'cafef' | 'vneconomy';
+type FeedSourceFilter = 'all' | 'simplize' | 'vietstock' | 'cafef' | 'vneconomy' | 'community';
 
 /**
  * @brief Resolves human-readable label and badge styling for each feed source platform.
@@ -41,12 +46,66 @@ function getSourceBadge(source: StockFeedItem['source']): { label: string; cls: 
 }
 
 /**
- * @brief Renders tabbed live news & sentiment feeds for the inspected Vietnamese stock ticker.
+ * @brief Renders tabbed live news feeds and per-ticker D1 community discussion for Vietnamese stocks.
  * @param props Component properties.
  * @return CommunityFeed JSX element.
  */
-export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedProps) {
+export function CommunityFeed({
+  feeds,
+  symbol,
+  currentUser,
+  onOpenAuthModal,
+  className = '',
+}: CommunityFeedProps) {
   const [sourceTab, setSourceTab] = useState<FeedSourceFilter>('all');
+  const [comments, setComments] = useState<StockCommentItem[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [commentBody, setCommentBody] = useState('');
+  const [commentSentiment, setCommentSentiment] = useState<'bullish' | 'bearish' | 'neutral'>('bullish');
+  const [posting, setPosting] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  const loadComments = useCallback(async () => {
+    setLoadingComments(true);
+    setCommentError(null);
+    try {
+      const list = await fetchStockComments(symbol);
+      setComments(list);
+    } catch (err) {
+      setCommentError(err instanceof Error ? err.message : 'Không tải được bình luận');
+    } finally {
+      setLoadingComments(false);
+    }
+  }, [symbol]);
+
+  useEffect(() => {
+    void loadComments();
+  }, [loadComments]);
+
+  /**
+   * @brief Submits a new D1 community comment for the active ticker symbol.
+   * @param e Form submit event.
+   */
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) {
+      onOpenAuthModal?.();
+      return;
+    }
+    const trimmed = commentBody.trim();
+    if (!trimmed) return;
+    setPosting(true);
+    setCommentError(null);
+    try {
+      const created = await postStockComment(symbol, commentSentiment, trimmed);
+      setComments((prev) => [created, ...prev]);
+      setCommentBody('');
+    } catch (err) {
+      setCommentError(err instanceof Error ? err.message : 'Gửi bình luận thất bại');
+    } finally {
+      setPosting(false);
+    }
+  };
 
   const filtered = feeds.filter((f) => {
     if (sourceTab === 'all') return true;
@@ -70,6 +129,16 @@ export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedPr
             }`}
           >
             All Live ({symbol})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceTab('community')}
+            className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${
+              sourceTab === 'community' ? 'bg-base-100 font-semibold text-secondary' : 'opacity-70 hover:opacity-100'
+            }`}
+          >
+            <Users className="h-3 w-3 text-secondary" />
+            <span>Cộng đồng ({comments.length})</span>
           </button>
           <button
             type="button"
@@ -114,15 +183,122 @@ export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedPr
         </div>
 
         <span className={`font-mono text-[10px] ${isLiveFeed ? 'text-success' : 'opacity-70'}`}>
-          {isLiveFeed
-            ? `● LIVE FILTER · ${symbol}`
-            : feeds.length === 0
-              ? `● LIVE FILTER · 0 tin khớp ${symbol}`
-              : 'Offline Fallback'}
+          {sourceTab === 'community'
+            ? `● D1 DISCUSSION · ${symbol}`
+            : isLiveFeed
+              ? `● LIVE FILTER · ${symbol}`
+              : feeds.length === 0
+                ? `● LIVE FILTER · 0 tin khớp ${symbol}`
+                : 'Offline Fallback'}
         </span>
       </div>
 
-      {/* Feed Items */}
+      {/* Feed Items or Community Discussion */}
+      {sourceTab === 'community' ? (
+        <div className="flex flex-1 min-h-0 flex-col">
+          <form
+            onSubmit={handlePostComment}
+            className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-base-300 bg-base-200/35 p-2 text-xs"
+          >
+            <select
+              value={commentSentiment}
+              onChange={(e) =>
+                setCommentSentiment(
+                  e.target.value === 'bearish'
+                    ? 'bearish'
+                    : e.target.value === 'neutral'
+                      ? 'neutral'
+                      : 'bullish',
+                )
+              }
+              className="select select-xs h-6 min-h-0 rounded-sm border-base-300 bg-base-100 text-[10px]"
+            >
+              <option value="bullish">Tích cực</option>
+              <option value="neutral">Trung lập</option>
+              <option value="bearish">Tiêu cực</option>
+            </select>
+            <input
+              type="text"
+              value={commentBody}
+              onChange={(e) => setCommentBody(e.target.value)}
+              placeholder={
+                currentUser
+                  ? `Nhận định của bạn về ${symbol}...`
+                  : `Đăng nhập để viết nhận định về ${symbol}...`
+              }
+              maxLength={600}
+              className="input input-xs h-6 flex-1 min-w-[160px] rounded-sm border-base-300 bg-base-100 text-xs"
+            />
+            {currentUser ? (
+              <button
+                type="submit"
+                disabled={posting || !commentBody.trim()}
+                className="btn btn-secondary btn-xs h-6 min-h-0 gap-1 rounded-sm px-2.5 text-[10px]"
+              >
+                <Send className="h-3 w-3" />
+                <span>Đăng</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuthModal?.()}
+                className="btn btn-primary btn-xs h-6 min-h-0 rounded-sm px-2.5 text-[10px]"
+              >
+                Đăng nhập
+              </button>
+            )}
+          </form>
+
+          {commentError && (
+            <div className="px-2.5 py-1 text-[11px] text-error bg-error/10 border-b border-error/20">
+              {commentError}
+            </div>
+          )}
+
+          <div className="divide-y divide-base-300/60 flex-1 min-h-0 overflow-y-auto">
+            {loadingComments && comments.length === 0 ? (
+              <div className="p-4 text-center text-[11px] opacity-60">Đang tải thảo luận {symbol}...</div>
+            ) : comments.length === 0 ? (
+              <div className="p-6 text-center text-[11px] opacity-65">
+                Chưa có bình luận nào cho <strong className="text-primary">{symbol}</strong>. Hãy là người đầu tiên mở kèo!
+              </div>
+            ) : (
+              comments.map((c) => {
+                const dt = new Date(c.createdAt);
+                const ts = Number.isFinite(dt.getTime())
+                  ? `${dt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })} ${dt.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`
+                  : c.createdAt;
+                return (
+                  <div key={c.id} className="p-2.5 text-xs hover:bg-base-200/40">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-primary">{c.authorName}</span>
+                        <span
+                          className={`badge badge-xs badge-outline rounded-sm ${
+                            c.sentiment === 'bullish'
+                              ? 'badge-success'
+                              : c.sentiment === 'bearish'
+                                ? 'badge-error'
+                                : 'badge-ghost'
+                          }`}
+                        >
+                          {c.sentiment === 'bullish'
+                            ? 'Tích cực'
+                            : c.sentiment === 'bearish'
+                              ? 'Tiêu cực'
+                              : 'Trung lập'}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[10px] opacity-60">{ts}</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed whitespace-pre-wrap">{c.body}</p>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="divide-y divide-base-300/60 flex-1 min-h-0 overflow-y-auto">
         {filtered.length === 0 ? (
           <div className="p-6 text-center text-[11px] opacity-70">
@@ -195,6 +371,7 @@ export function CommunityFeed({ feeds, symbol, className = '' }: CommunityFeedPr
           })
         )}
       </div>
+      )}
     </div>
   );
 }

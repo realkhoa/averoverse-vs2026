@@ -1,5 +1,11 @@
-import type { StockCandle, StockFeedItem, StockInspectResponse, StockQuote } from '../shared/types';
-import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../shared/vpsParser';
+import type { StockCandle, StockFeedItem, StockInspectResponse, StockMarketIndex, StockQuote } from '../shared/types';
+import {
+  DEFAULT_BOARD_SYMBOLS,
+  parseVpsIndexItem,
+  parseVpsStockItem,
+  type VpsRawIndexItem,
+  type VpsRawItem,
+} from '../shared/vpsParser';
 import {
   fetchCommunityFeedsLiveWithStatus,
   resetStockFeedCaches,
@@ -640,4 +646,112 @@ export function inspectStockSymbol(symbolRaw: string, timeframe = '1M'): StockIn
   const feeds = buildCommunityFeeds(quote);
 
   return { quote, candles, feeds };
+}
+
+let indicesCache: CacheEntry<StockMarketIndex[]> | null = null;
+let inFlightIndices: Promise<StockMarketIndex[]> | null = null;
+
+/**
+ * @brief Returns deterministic offline fallback index snapshots when VPS upstream is unavailable.
+ * @return Static VN-Index, VN30, and HNX-Index baseline snapshots.
+ */
+export function getFallbackMarketIndices(): StockMarketIndex[] {
+  return [
+    {
+      code: 'VNINDEX',
+      name: 'VN-Index',
+      value: 1643.02,
+      refValue: 1653.9,
+      change: -10.88,
+      changePct: -0.66,
+      volumeM: 285.6,
+      valueB: 5973,
+      advances: 137,
+      declines: 169,
+      unchanged: 53,
+      time: '--:--',
+    },
+    {
+      code: 'VN30',
+      name: 'VN30',
+      value: 1753.48,
+      refValue: 1753.53,
+      change: -0.05,
+      changePct: 0,
+      volumeM: 118.6,
+      valueB: 3515,
+      advances: 13,
+      declines: 16,
+      unchanged: 1,
+      time: '--:--',
+    },
+    {
+      code: 'HNX',
+      name: 'HNX-Index',
+      value: 225.65,
+      refValue: 228.11,
+      change: -2.46,
+      changePct: -1.08,
+      volumeM: 17.6,
+      valueB: 272,
+      advances: 41,
+      declines: 67,
+      unchanged: 46,
+      time: '--:--',
+    },
+  ];
+}
+
+/**
+ * @brief Fetches live VN-Index, VN30, and HNX-Index snapshots from VPS `/getlistindexdetail/10,11,02`.
+ * @param forceFresh Bypasses short 1.2s coalescing cache when true.
+ * @return Promise resolving to ordered StockMarketIndex array.
+ */
+export async function getStockIndicesLive(forceFresh = false): Promise<StockMarketIndex[]> {
+  const now = Date.now();
+  if (!forceFresh && indicesCache && now - indicesCache.fetchedAtMs < BOARD_CACHE_TTL_MS) {
+    return indicesCache.value;
+  }
+  if (!forceFresh && now < vpsCooldownUntilMs) {
+    return indicesCache?.value ?? getFallbackMarketIndices();
+  }
+  if (!forceFresh && inFlightIndices) {
+    return inFlightIndices;
+  }
+
+  const req = (async () => {
+    try {
+      const res = await fetch('https://bgapidatafeed.vps.com.vn/getlistindexdetail/10,11,02', {
+        cf: { cacheTtl: 0 },
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          'Cache-Control': 'no-cache, no-store',
+        },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as VpsRawIndexItem[];
+        if (Array.isArray(json)) {
+          const parsed = json
+            .map(parseVpsIndexItem)
+            .filter((idx): idx is StockMarketIndex => idx !== null);
+          if (parsed.length > 0) {
+            indicesCache = { value: parsed, fetchedAtMs: Date.now(), isLive: true };
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // Fallback safely below
+    }
+    return indicesCache?.value ?? getFallbackMarketIndices();
+  })();
+
+  if (!forceFresh) {
+    inFlightIndices = req.finally(() => {
+      inFlightIndices = null;
+    });
+    return inFlightIndices;
+  }
+  return req;
 }

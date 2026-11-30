@@ -2,20 +2,33 @@ import { useCallback, useEffect, useState } from 'react';
 import { Star, RefreshCw, Plus, X, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import {
   isValidStockTimeframe,
+  type AuthUser,
   type StockInspectResponse,
+  type StockMarketIndex,
   type StockQuote,
   type StockTimeframe,
 } from '../../shared/types';
+import type { IdeNotification } from '../components/NotificationCenter';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
+import { StockAlertsBar, StockIndicesBar } from './StockExtras';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/stock/QuickAccess.tsx
- * @brief QuickAccess cockpit for favorited tickers with left-pane order book, ceiling/floor, volume, and foreign flow.
+ * @brief QuickAccess cockpit for favorited tickers with left-pane order book, ceiling/floor, volume, foreign flow, live indices, and price alerts.
  */
+
+export interface QuickAccessProps {
+  /** Signed-in user if authenticated (used by community discussions). */
+  currentUser?: AuthUser | null;
+  /** Callback to open Auth modal when guest tries to comment. */
+  onOpenAuthModal?: () => void;
+  /** Optional notification dispatcher emitting IDE notifications on price alert triggers. */
+  onNotify?: (notif: Omit<IdeNotification, 'id' | 'read'>) => void;
+}
 
 const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
 
@@ -43,9 +56,10 @@ function buildOrderBook(q: StockQuote) {
 
 /**
  * @brief Renders the QuickAccess favorite-tracking and left-pane order book workspace.
+ * @param props Component properties.
  * @return QuickAccess JSX element.
  */
-export function QuickAccess() {
+export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAccessProps = {}) {
   const [watchlist, setWatchlist] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('averoverse_stock_watchlist');
@@ -62,6 +76,7 @@ export function QuickAccess() {
       return [];
     }
   });
+  const [indices, setIndices] = useState<StockMarketIndex[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(
     () => (getQueryParam('symbol') || watchlist[0] || 'FPT').toUpperCase(),
   );
@@ -104,6 +119,7 @@ export function QuickAccess() {
           : detailRes;
 
         setQuotes(boardRes.quotes);
+        setIndices(boardRes.indices ?? []);
         setInspectData(mergedDetail);
         setLastSyncedAt(
           new Date(boardRes.updatedAt || Date.now()).toLocaleTimeString('vi-VN', { hour12: false }),
@@ -295,6 +311,8 @@ export function QuickAccess() {
       </div>
 
       {/* Main Split: Left Pane (Trần/Sàn, Kê Mua/Kê Bán, Vol, Nước ngoài Mua/Bán) + Right Pane (Stealth Chart & Feeds) */}
+      <StockIndicesBar indices={indices} />
+
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Left Pane */}
         <aside className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-base-300 bg-base-200/40 p-2.5 gap-2.5">
@@ -400,12 +418,18 @@ export function QuickAccess() {
           )}
         </aside>
 
-        {/* Right Pane: Feeds (Chart hidden by default) */}
+        {/* Right Pane: Price Alerts, Stealth Chart & Feeds */}
         <div
           className={`flex-1 min-h-0 flex flex-col p-3 gap-3 ${
             showChart ? 'overflow-y-auto' : 'overflow-hidden'
           }`}
         >
+          <StockAlertsBar
+            selectedSymbol={selectedSymbol}
+            currentPrice={activeQuote?.price}
+            quotes={quotes}
+            onNotify={onNotify}
+          />
           {showChart && (
             <div className="shrink-0">
               <StockChart
@@ -422,6 +446,8 @@ export function QuickAccess() {
           <CommunityFeed
             feeds={inspectData?.feeds ?? []}
             symbol={selectedSymbol}
+            currentUser={currentUser}
+            onOpenAuthModal={onOpenAuthModal}
             className={showChart ? 'shrink-0' : 'flex-1 min-h-0'}
           />
         </div>

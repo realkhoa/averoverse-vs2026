@@ -32,7 +32,7 @@ export interface TopTitleAndMenuBarProps {
   onBuildAction: (action: 'Build' | 'Rebuild' | 'Clean') => void;
   /** Callback to focus or toggle a specific tool window. */
   onFocusToolWindow: (
-    target: 'solution' | 'output' | 'errors' | 'console' | 'toolbox' | 'toggle-bottom',
+    target: 'solution' | 'output' | 'errors' | 'console' | 'toolbox' | 'toggle-bottom' | 'quick-open',
   ) => void;
   /** Whether the bottom tool dock (Output / Error List / Console) is currently visible. */
   bottomDockOpen?: boolean;
@@ -134,6 +134,11 @@ export function TopTitleAndMenuBar({
               View
             </button>
             <ul tabIndex={0} className="dropdown-content menu z-50 w-64 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li>
+                <a onClick={() => { onFocusToolWindow('quick-open'); closeDropdown(); }}>
+                  Quick Open / Jump (Ctrl+P)
+                </a>
+              </li>
               <li>
                 <a onClick={() => { onFocusToolWindow('solution'); closeDropdown(); }}>
                   Solution Explorer (Ctrl+Alt+L)

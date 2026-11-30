@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import {
   Clock,
   Copy,
   Download,
   FileUp,
   HardDrive,
+  KeyRound,
   Lock,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { AuthUser, DropboxFileItem } from '../../shared/types';
 import { deleteDropboxFile, fetchDropboxFiles, uploadDropboxFile } from '../services/workerApi';
 
 /**
  * @file src/pages/Dropbox.tsx
- * @brief Authenticated 1-hour temporary file dropbox backed by Cloudflare R2 and D1 metadata.
+ * @brief Authenticated 1-hour temporary file dropbox backed by Cloudflare R2, D1 metadata, optional PIN guard, and QR code sharing.
+ * @note Uses `qrcode-generator` (MIT License, Kazuhiko Arase) to generate vector SVG QR codes offline.
  */
 
 export interface DropboxProps {
@@ -23,6 +28,22 @@ export interface DropboxProps {
   readonly currentUser?: AuthUser | null;
   /** @brief Callback opening the IDE login modal for unauthenticated visitors. */
   readonly onOpenAuthModal?: () => void;
+}
+
+/**
+ * @brief Generates a clean SVG markup string for a QR code encoding the given URL.
+ * @param payload Share URL or text payload to encode into the QR matrix.
+ * @return SVG string ready for sanitized inline rendering, or empty string on error.
+ */
+function buildQrSvgMarkup(payload: string): string {
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -51,6 +72,15 @@ function formatRemainingTtl(expiresAtMs: number, nowMs: number): string {
 }
 
 /**
+ * @brief Validates an optional 4-8 digit numeric share PIN.
+ * @param raw Raw PIN input string.
+ * @return Sanitized digits only (empty if cleared).
+ */
+function sanitizePinInput(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, 8);
+}
+
+/**
  * @brief Renders the authenticated 1-hour R2 Temporary Dropbox workspace inside EditorWell.
  * @param props Component properties.
  * @return Dropbox React JSX element.
@@ -60,6 +90,18 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  const [uploadPin, setUploadPin] = useState('');
+  const [filePins, setFilePins] = useState<Record<string, string>>({});
+  const [pinPrompt, setPinPrompt] = useState<{
+    file: DropboxFileItem;
+    action: 'download' | 'copy' | 'qr';
+    value: string;
+  } | null>(null);
+  const [qrModal, setQrModal] = useState<{
+    file: DropboxFileItem;
+    url: string;
+    includePin: boolean;
+  } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -101,22 +143,51 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
     return () => window.clearInterval(id);
   }, [currentUser, files.length]);
 
-  /** @brief Uploads a list of selected or dropped files sequentially with live progress tracking. */
+  /** @brief Builds an absolute download URL, optionally appending a verified share PIN. */
+  const buildAbsoluteUrl = useCallback(
+    (file: DropboxFileItem, pin?: string) => {
+      const base = `${window.location.origin}${file.downloadUrl}`;
+      if (file.hasPin && pin) {
+        const sep = base.includes('?') ? '&' : '?';
+        return `${base}${sep}pin=${encodeURIComponent(pin)}`;
+      }
+      return base;
+    },
+    [],
+  );
+
+  /** @brief Uploads a list of selected or dropped files sequentially with optional 4-8 digit PIN guard. */
   const handleUploadFiles = async (selectedList: FileList | null) => {
     if (!currentUser || !selectedList || selectedList.length === 0) return;
+    const cleanPin = sanitizePinInput(uploadPin);
+    if (cleanPin.length > 0 && cleanPin.length < 4) {
+      setNotice({
+        kind: 'err',
+        text: 'Mã PIN bảo vệ phải dài 4–8 chữ số (hoặc để trống nếu không đặt PIN).',
+      });
+      return;
+    }
+
     setUploading(true);
     setNotice(null);
     let uploadedCount = 0;
     try {
       for (const file of Array.from(selectedList)) {
         setUploadPct(0);
-        const created = await uploadDropboxFile(file, (pct) => setUploadPct(pct));
+        const created = await uploadDropboxFile(
+          file,
+          (pct) => setUploadPct(pct),
+          cleanPin || undefined,
+        );
+        if (cleanPin) {
+          setFilePins((prev) => ({ ...prev, [created.id]: cleanPin }));
+        }
         setFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
         uploadedCount += 1;
       }
       setNotice({
         kind: 'ok',
-        text: `Đã upload ${uploadedCount} file lên Cloudflare R2. File sẽ tự động bị xóa sau đúng 1 tiếng.`,
+        text: `Đã upload ${uploadedCount} file lên Cloudflare R2${cleanPin ? ' (đã khóa PIN)' : ''}. File tự động xóa sau đúng 1 tiếng.`,
       });
     } catch (err) {
       setNotice({
@@ -144,9 +215,38 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
     }
   };
 
-  /** @brief Copies the full signed 1-hour expiring share URL to clipboard. */
-  const handleCopyLink = async (file: DropboxFileItem) => {
-    const absUrl = `${window.location.origin}${file.downloadUrl}`;
+  /** @brief Executes download, clipboard copy, or QR display, prompting for PIN first if required. */
+  const handleFileAction = async (
+    file: DropboxFileItem,
+    action: 'download' | 'copy' | 'qr',
+    explicitPin?: string,
+  ) => {
+    const knownPin = explicitPin ?? filePins[file.id];
+    if (file.hasPin && !knownPin && action !== 'qr') {
+      setPinPrompt({ file, action, value: '' });
+      return;
+    }
+
+    const absUrl = buildAbsoluteUrl(file, knownPin);
+    if (action === 'download') {
+      const a = document.createElement('a');
+      a.href = absUrl;
+      a.download = file.fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+
+    if (action === 'qr') {
+      setQrModal({
+        file,
+        url: buildAbsoluteUrl(file, knownPin),
+        includePin: Boolean(file.hasPin && knownPin),
+      });
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(absUrl);
       setCopiedId(file.id);
@@ -155,6 +255,13 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
       setNotice({ kind: 'ok', text: `Link tải (1h): ${absUrl}` });
     }
   };
+
+  const qrSvg = useMemo(() => {
+    if (!qrModal) return '';
+    const knownPin = qrModal.includePin ? filePins[qrModal.file.id] : undefined;
+    const encodedUrl = buildAbsoluteUrl(qrModal.file, knownPin);
+    return buildQrSvgMarkup(encodedUrl);
+  }, [qrModal, filePins, buildAbsoluteUrl]);
 
   const totalUsedBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
 
@@ -173,7 +280,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
             </div>
             <p className="text-xs text-base-content/75">
               Lưu trữ tạm trên R2 bucket <code className="bg-base-300 px-1 rounded">averoverse-dropbox</code>.
-              Chỉ tài khoản đã đăng nhập mới được phép upload; link chia sẻ và file tự hủy hoàn toàn sau 60 phút.
+              Hỗ trợ đặt mã PIN 4–8 số bảo vệ link tải và xuất QR Code chia sẻ nhanh qua điện thoại.
             </p>
           </div>
 
@@ -256,16 +363,32 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                 Kéo thả file vào đây hoặc bấm để chọn từ máy tính
               </div>
               <div className="text-[11px] text-base-content/70 mb-3">
-                Giới hạn tối đa <strong>95 MB / file</strong> (Cloudflare Worker edge 100 MB cap) · Tự xóa sau <strong>60 phút</strong>
+                Giới hạn tối đa <strong>95 MB / file</strong> · Tự xóa sau <strong>60 phút</strong>
               </div>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="btn btn-sm btn-primary"
-              >
-                {uploading ? `Đang upload (${uploadPct}%)...` : 'Chọn file để Upload'}
-              </button>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+                <label className="inline-flex items-center gap-1.5 rounded-sm border border-base-300 bg-base-100 px-2.5 py-1 text-[11px]">
+                  <KeyRound className="h-3.5 w-3.5 text-warning" />
+                  <span className="opacity-75">Mã PIN (tuỳ chọn 4–8 số):</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={uploadPin}
+                    onChange={(e) => setUploadPin(sanitizePinInput(e.target.value))}
+                    placeholder="Trống = mở"
+                    className="w-24 bg-transparent font-mono outline-none"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="btn btn-sm btn-primary"
+                >
+                  {uploading ? `Đang upload (${uploadPct}%)...` : 'Chọn file để Upload'}
+                </button>
+              </div>
 
               {uploading && (
                 <div className="max-w-md mx-auto mt-3 space-y-1">
@@ -308,7 +431,17 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                       {files.map((file) => (
                         <tr key={file.id} className="hover:bg-base-200/40">
                           <td className="font-mono font-medium max-w-xs truncate" title={file.fileName}>
-                            {file.fileName}
+                            <span className="inline-flex items-center gap-1.5">
+                              {file.hasPin && (
+                                <span
+                                  className="badge badge-xs badge-warning badge-outline gap-0.5"
+                                  title="Được bảo vệ bằng mã PIN"
+                                >
+                                  <Lock className="h-2.5 w-2.5" /> PIN
+                                </span>
+                              )}
+                              <span className="truncate">{file.fileName}</span>
+                            </span>
                           </td>
                           <td className="text-right font-mono">{formatFileSize(file.sizeBytes)}</td>
                           <td className="font-mono text-[11px] opacity-75 max-w-[140px] truncate">
@@ -319,20 +452,28 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                           </td>
                           <td className="text-right">
                             <div className="inline-flex items-center gap-1">
-                              <a
-                                href={file.downloadUrl}
-                                download={file.fileName}
+                              <button
+                                type="button"
+                                onClick={() => void handleFileAction(file, 'download')}
                                 className="btn btn-xs btn-success btn-outline gap-1"
                               >
                                 <Download className="h-3 w-3" /> Tải
-                              </a>
+                              </button>
                               <button
                                 type="button"
-                                onClick={() => void handleCopyLink(file)}
+                                onClick={() => void handleFileAction(file, 'copy')}
                                 className="btn btn-xs btn-info btn-outline gap-1"
                               >
                                 <Copy className="h-3 w-3" />
                                 {copiedId === file.id ? 'Đã chép!' : 'Link 1h'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleFileAction(file, 'qr')}
+                                className="btn btn-xs btn-primary btn-outline gap-1"
+                                title="Tạo mã QR chia sẻ nhanh"
+                              >
+                                <QrCode className="h-3 w-3" /> QR
                               </button>
                               <button
                                 type="button"
@@ -354,16 +495,117 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
 
             {/* External API Reference */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm p-3 text-[11px] font-mono space-y-1">
-              <div className="font-bold text-primary">CLI / External Client Usage (Bearer Token):</div>
+              <div className="font-bold text-primary">CLI / External Client Usage (Bearer Token + Optional PIN):</div>
               <div className="opacity-85 break-all">
                 curl -X POST https://averoverse-vs2026.nbk2124-z.workers.dev/api/dropbox/upload -H
-                &quot;Authorization: Bearer &lt;TOKEN&gt;&quot; -H &quot;X-File-Name: demo.zip&quot; --data-binary
-                @demo.zip
+                &quot;Authorization: Bearer &lt;TOKEN&gt;&quot; -H &quot;X-File-Name: demo.zip&quot; -H
+                &quot;X-Dropbox-Pin: 1234&quot; --data-binary @demo.zip
               </div>
             </div>
           </>
         )}
       </div>
+
+      {/* PIN Prompt Modal */}
+      {pinPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-xs rounded-sm border border-base-300 bg-base-100 p-4 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 text-warning" /> Nhập PIN mở khóa file
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPinPrompt(null)}
+                className="btn btn-ghost btn-xs h-5 w-5 p-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] opacity-75 truncate">{pinPrompt.file.fileName}</p>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              autoFocus
+              value={pinPrompt.value}
+              onChange={(e) =>
+                setPinPrompt((prev) =>
+                  prev ? { ...prev, value: sanitizePinInput(e.target.value) } : null,
+                )
+              }
+              placeholder="PIN 4–8 số..."
+              className="input input-sm input-bordered w-full font-mono text-center"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPinPrompt(null)} className="btn btn-xs btn-ghost">
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={pinPrompt.value.length < 4}
+                onClick={() => {
+                  const { file, action, value } = pinPrompt;
+                  setFilePins((prev) => ({ ...prev, [file.id]: value }));
+                  setPinPrompt(null);
+                  void handleFileAction(file, action, value);
+                }}
+                className="btn btn-xs btn-primary"
+              >
+                Xác nhận
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* QR Code Modal */}
+      {qrModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+          <div className="w-full max-w-sm rounded-sm border border-base-300 bg-base-100 p-4 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-base-300 pb-2">
+              <span className="font-bold flex items-center gap-1.5">
+                <QrCode className="h-4 w-4 text-primary" /> QR Share (Hết hạn sau 1h)
+              </span>
+              <button
+                type="button"
+                onClick={() => setQrModal(null)}
+                className="btn btn-ghost btn-xs h-5 w-5 p-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="font-mono text-[11px] font-semibold truncate">{qrModal.file.fileName}</div>
+            {qrSvg && (
+              <div
+                className="mx-auto w-48 h-48 rounded-sm border border-base-300 bg-white p-2"
+                dangerouslySetInnerHTML={{ __html: qrSvg }}
+              />
+            )}
+            {qrModal.file.hasPin && filePins[qrModal.file.id] && (
+              <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={qrModal.includePin}
+                  onChange={(e) =>
+                    setQrModal((prev) =>
+                      prev ? { ...prev, includePin: e.target.checked } : null,
+                    )
+                  }
+                  className="checkbox checkbox-xs checkbox-warning"
+                />
+                <span>Nhúng sẵn PIN vào mã QR để quét tải 1 chạm</span>
+              </label>
+            )}
+            <div className="font-mono text-[10px] opacity-70 break-all bg-base-200 p-2 rounded-sm">
+              {buildAbsoluteUrl(
+                qrModal.file,
+                qrModal.includePin ? filePins[qrModal.file.id] : undefined,
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,7 +8,15 @@ import {
   parseSimplizeNewsItems,
   resetStockFeedCaches,
 } from '../worker/stockFeeds';
-import { applyLivePriceToCandles } from '../src/stock/StockChart';
+import {
+  applyLivePriceToCandles,
+  computeBollingerSeries,
+  computeRsiSeries,
+  computeSmaSeries,
+} from '../src/stock/StockChart';
+import { evaluateStockAlerts } from '../src/stock/StockExtras';
+import { collectFileNodes } from '../src/components/QuickOpenModal';
+import { parseVpsIndexItem } from '../shared/vpsParser';
 import {
   handleBuildRequest,
   handleConsoleCommand,
@@ -248,6 +256,38 @@ function createMockD1(): D1Database {
       r2_key: string;
       created_at_ms: number;
       expires_at_ms: number;
+      pin_code: string | null;
+    }
+  >();
+  const stockComments: Array<{
+    id: string;
+    symbol: string;
+    author_id: string;
+    author_name: string;
+    sentiment: string;
+    body: string;
+    created_at: string;
+  }> = [];
+  const stockPortfolios = new Map<
+    string,
+    {
+      owner_id: string;
+      cash_vnd: number;
+      positions_json: string;
+      orders_json: string;
+      updated_at: string;
+    }
+  >();
+  const mutantMarketListings = new Map<
+    string,
+    {
+      id: string;
+      seller_id: string;
+      seller_name: string;
+      seed_id: string;
+      qty: number;
+      price_coins: number;
+      created_at: string;
     }
   >();
   const serverLogs: Array<{
@@ -311,8 +351,10 @@ function createMockD1(): D1Database {
           if (query.includes('FROM users')) {
             return {
               results: rows.map((r) => ({
+                id: r.id,
                 username: r.username,
                 display_name: r.display_name,
+                is_authenticated: 1,
               })) as unknown as T[],
             };
           }
@@ -320,6 +362,15 @@ function createMockD1(): D1Database {
             const [selfId] = bound as [string];
             const list = Array.from(gardens.values()).filter((g) => g.owner_id !== selfId);
             return { results: list as unknown as T[] };
+          }
+          if (query.includes('FROM garden_states')) {
+            return { results: Array.from(gardens.values()) as unknown as T[] };
+          }
+          if (query.includes('FROM mutant_gardens')) {
+            return { results: Array.from(mutantGardens.values()) as unknown as T[] };
+          }
+          if (query.includes('FROM stock_portfolios')) {
+            return { results: Array.from(stockPortfolios.values()) as unknown as T[] };
           }
           if (query.includes('FROM garden_crops')) {
             const active = gardenCrops
@@ -349,6 +400,19 @@ function createMockD1(): D1Database {
               .sort((a, b) => b.created_at_ms - a.created_at_ms);
             return { results: owned as unknown as T[] };
           }
+          if (q.includes('FROM stock_comments WHERE symbol = ?1')) {
+            const [symbol] = bound as [string];
+            const matched = stockComments
+              .filter((c) => c.symbol === symbol)
+              .sort((a, b) => b.created_at.localeCompare(a.created_at));
+            return { results: matched as unknown as T[] };
+          }
+          if (q.includes('FROM mutant_market_listings')) {
+            const sorted = Array.from(mutantMarketListings.values()).sort((a, b) =>
+              b.created_at.localeCompare(a.created_at),
+            );
+            return { results: sorted as unknown as T[] };
+          }
           return { results: [] as T[] };
         },
         async first<T>() {
@@ -363,6 +427,14 @@ function createMockD1(): D1Database {
           if (query.includes('FROM mutant_gardens WHERE owner_id = ?1')) {
             const [ownerId] = bound as [string];
             return (mutantGardens.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM stock_portfolios WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            return (stockPortfolios.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
+            const [id] = bound as [string];
+            return (mutantMarketListings.get(id) ?? null) as unknown as T | null;
           }
           if (q.includes('FROM dropbox_files WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -495,8 +567,8 @@ function createMockD1(): D1Database {
               created_at,
             });
           } else if (query.startsWith('INSERT INTO dropbox_files')) {
-            const [id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms] =
-              bound as [string, string, string, string, string, number, string, number, number];
+            const [id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms, pin_code] =
+              bound as [string, string, string, string, string, number, string, number, number, string | null];
             dropboxFiles.set(id, {
               id,
               owner_id,
@@ -507,10 +579,26 @@ function createMockD1(): D1Database {
               r2_key,
               created_at_ms,
               expires_at_ms,
+              pin_code: pin_code ?? null,
             });
           } else if (query.startsWith('DELETE FROM dropbox_files WHERE id = ?1')) {
             const [id] = bound as [string];
             dropboxFiles.delete(id);
+          } else if (query.startsWith('INSERT INTO stock_comments')) {
+            const [id, symbol, author_id, author_name, sentiment, body, created_at] =
+              bound as [string, string, string, string, string, string, string];
+            stockComments.push({ id, symbol, author_id, author_name, sentiment, body, created_at });
+          } else if (query.includes('INSERT INTO stock_portfolios')) {
+            const [owner_id, cash_vnd, positions_json, orders_json, updated_at] =
+              bound as [string, number, string, string, string];
+            stockPortfolios.set(owner_id, { owner_id, cash_vnd, positions_json, orders_json, updated_at });
+          } else if (query.startsWith('INSERT INTO mutant_market_listings')) {
+            const [id, seller_id, seller_name, seed_id, qty, price_coins, created_at] =
+              bound as [string, string, string, string, number, number, string];
+            mutantMarketListings.set(id, { id, seller_id, seller_name, seed_id, qty, price_coins, created_at });
+          } else if (query.startsWith('DELETE FROM mutant_market_listings WHERE id = ?1')) {
+            const [id] = bound as [string];
+            mutantMarketListings.delete(id);
           }
           return { success: true };
         },
@@ -3582,7 +3670,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     ]);
     const gardenFolder = findNode(solJson.root, (n) => n.id === 'folder-garden');
     expect(gardenFolder?.name).toBe('Garden');
-    expect(gardenFolder?.children?.map((c) => c.id)).toEqual(['file-page-mutant']);
+    expect(gardenFolder?.children?.map((c) => c.id)).toEqual(['file-page-mutant', 'file-page-leaderboard']);
 
     // Unauthenticated requests MUST fail with 401
     const unauthList = await handleRequest(new Request('https://example.com/api/dropbox/files'), env);
@@ -3739,6 +3827,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       'file-page-chat',
       'file-page-dropbox',
       'file-page-converter',
+      'file-page-devtools',
     ]);
     expect(findNode(solJson.root, (n) => n.id === 'file-page-converter')?.name).toBe('Converter.tsx');
 
@@ -3880,5 +3969,272 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     });
     expect(webmArgs).toContain('libvpx');
     expect(webmArgs).toContain('libvorbis');
+  });
+
+  it('computes StockChart MA20/Bollinger/RSI indicators, VPS indices, Price Alerts, and QuickOpen file flattening cleanly', () => {
+    const idx = parseVpsIndexItem({
+      mc: '10',
+      cIndex: 1280.45,
+      oIndex: 1272.1,
+      vol: 540_000_000,
+      value: 14_250_000,
+      time: '14:45:00',
+      ot: 'a|b|c|215|140|52',
+    });
+    expect(idx).not.toBeNull();
+    expect(idx?.code).toBe('VNINDEX');
+    expect(idx?.change).toBeCloseTo(8.35, 2);
+    expect(idx?.advances).toBe(215);
+    expect(idx?.declines).toBe(140);
+    expect(idx?.valueB).toBe(14_250);
+
+    const candles = Array.from({ length: 30 }, (_, i) => ({
+      time: `10:${String(i).padStart(2, '0')}`,
+      open: 100 + i,
+      high: 101 + i,
+      low: 99 + i,
+      close: 100 + i,
+      volume: 10_000,
+    }));
+    const sma20 = computeSmaSeries(candles, 20);
+    expect(sma20[18]).toBeNull();
+    expect(sma20[19]).toBeCloseTo(109.5, 2);
+
+    const bb = computeBollingerSeries(candles, 20, 2);
+    expect(bb[18]).toBeNull();
+    expect(bb[19]!.upper).toBeGreaterThan(bb[19]!.mid);
+    expect(bb[19]!.lower).toBeLessThan(bb[19]!.mid);
+
+    const rsi = computeRsiSeries(candles, 14);
+    expect(rsi[13]).toBeNull();
+    expect(rsi[14]).toBe(100);
+
+    const alertEval1 = evaluateStockAlerts(
+      [
+        { id: 'a1', symbol: 'FPT', condition: 'above', targetPrice: 135, triggered: false, createdAt: '2026-11-30T00:00:00Z' },
+        { id: 'a2', symbol: 'VCB', condition: 'below', targetPrice: 90, triggered: false, createdAt: '2026-11-30T00:00:00Z' },
+      ],
+      [
+        {
+          symbol: 'FPT',
+          name: 'FPT Corp',
+          exchange: 'HOSE',
+          sector: 'Tech',
+          price: 136.5,
+          refPrice: 134,
+          ceilPrice: 143.3,
+          floorPrice: 124.7,
+          change: 2.5,
+          changePct: 1.87,
+          volume: 100_000,
+          bid1: 136.4,
+          ask1: 136.5,
+          pe: 22,
+          pb: 4.8,
+          eps: 2000,
+          roe: 27,
+          marketCapB: 65_000,
+          foreignBuy: 1000,
+          foreignSell: 500,
+          foreignNet: 500,
+          rsi14: 60,
+        },
+      ],
+    );
+    expect(alertEval1.fired).toHaveLength(1);
+    expect(alertEval1.fired[0].rule.id).toBe('a1');
+    const alertEval2 = evaluateStockAlerts(alertEval1.nextRules, [
+      { ...alertEval1.nextRules[0], symbol: 'FPT', name: 'FPT', exchange: 'HOSE', sector: 'Tech', price: 137, refPrice: 134, ceilPrice: 143, floorPrice: 124, change: 3, changePct: 2, volume: 1000, bid1: 137, ask1: 137.1, pe: 22, pb: 4, eps: 2000, roe: 27, marketCapB: 65000, foreignBuy: 0, foreignSell: 0, foreignNet: 0, rsi14: 60 },
+    ]);
+    expect(alertEval2.fired).toHaveLength(0);
+
+    const flattened = collectFileNodes({
+      id: 'root',
+      name: 'Root',
+      kind: 'solution',
+      path: '',
+      properties: {},
+      children: [
+        {
+          id: 'dir1',
+          name: 'Pages',
+          kind: 'folder',
+          path: 'Pages',
+          properties: {},
+          children: [
+            { id: 'f1', name: 'DevTools.tsx', kind: 'file', path: 'Pages/DevTools.tsx', properties: {} },
+            { id: 'f2', name: 'Dropbox.tsx', kind: 'file', path: 'Pages/Dropbox.tsx', properties: {} },
+          ],
+        },
+      ],
+    });
+    expect(flattened.map((n) => n.id)).toEqual(['f1', 'f2']);
+  });
+
+  it('persists stock comments, 100M VND paper trading, Dropbox PIN protection + inline preview, leaderboard, and P2P Mutant Seed Market', async () => {
+    const env = createMockEnv();
+    const secret = env.SESSION_SECRET!;
+    const alice = {
+      id: 'user-alice-4track',
+      username: 'alice4',
+      email: 'alice4@example.com',
+      displayName: 'Alice4',
+      createdAt: '2026-11-30T00:00:00Z',
+    };
+    const bob = {
+      id: 'user-bob-4track',
+      username: 'bob4',
+      email: 'bob4@example.com',
+      displayName: 'Bob4',
+      createdAt: '2026-11-30T00:00:00Z',
+    };
+    await env.DB.prepare(
+      'INSERT INTO users (id, username, email, display_name, password_hash, salt, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
+    ).bind(alice.id, alice.username, alice.email, alice.displayName, 'h', 's', alice.createdAt).run();
+    await env.DB.prepare(
+      'INSERT INTO users (id, username, email, display_name, password_hash, salt, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
+    ).bind(bob.id, bob.username, bob.email, bob.displayName, 'h', 's', bob.createdAt).run();
+
+    const aliceToken = await signSessionToken(alice, secret);
+    const bobToken = await signSessionToken(bob, secret);
+
+    // 1. Stock comments: unauthenticated POST blocked, authenticated POST persisted
+    const guestPost = await handleRequest(
+      new Request('https://example.com/api/stock/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol: 'FPT', sentiment: 'bullish', body: 'test' }),
+      }),
+      env,
+    );
+    expect(guestPost.status).toBe(401);
+
+    const postCommentRes = await handleRequest(
+      new Request('https://example.com/api/stock/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ symbol: 'FPT', sentiment: 'bullish', body: 'Breakout dep @136!' }),
+      }),
+      env,
+    );
+    expect(postCommentRes.status).toBe(201);
+
+    const listCommentsRes = await handleRequest(
+      new Request('https://example.com/api/stock/comments?symbol=FPT'),
+      env,
+    );
+    const commentsJson = (await listCommentsRes.json()) as { comments: Array<{ authorName: string; body: string }> };
+    expect(commentsJson.comments).toHaveLength(1);
+    expect(commentsJson.comments[0].authorName).toBe('Alice4');
+    expect(commentsJson.comments[0].body).toContain('Breakout dep');
+
+    // 2. Paper trading portfolio (starts at 100M VND, buy + sell updates cash & positions)
+    const buyOrderRes = await handleRequest(
+      new Request('https://example.com/api/stock/portfolio/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ side: 'buy', symbol: 'FPT', qty: 100, price: 130 }),
+      }),
+      env,
+    );
+    expect(buyOrderRes.status).toBe(200);
+    const buyJson = (await buyOrderRes.json()) as {
+      portfolio: { cashVnd: number; positions: Array<{ symbol: string; qty: number; avgCost: number }> };
+    };
+    expect(buyJson.portfolio.cashVnd).toBe(100_000_000 - 13_000_000);
+    expect(buyJson.portfolio.positions[0]).toEqual({ symbol: 'FPT', qty: 100, avgCost: 130 });
+
+    const sellOrderRes = await handleRequest(
+      new Request('https://example.com/api/stock/portfolio/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ side: 'sell', symbol: 'FPT', qty: 100, price: 135 }),
+      }),
+      env,
+    );
+    expect(sellOrderRes.status).toBe(200);
+    const sellJson = (await sellOrderRes.json()) as { portfolio: { cashVnd: number; positions: unknown[] } };
+    expect(sellJson.portfolio.cashVnd).toBe(100_500_000);
+    expect(sellJson.portfolio.positions).toHaveLength(0);
+
+    // 3. Dropbox optional PIN guard + inline preview disposition
+    const pinUpRes = await handleRequest(
+      new Request('https://example.com/api/dropbox/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${aliceToken}`,
+          'X-File-Name': 'secret-shot.png',
+          'Content-Type': 'image/png',
+          'X-Dropbox-Pin': '2468',
+        },
+        body: new Uint8Array([137, 80, 78, 71]),
+      }),
+      env,
+    );
+    expect(pinUpRes.status).toBe(201);
+    const pinUpJson = (await pinUpRes.json()) as { file: DropboxFileItem };
+    expect(pinUpJson.file.hasPin).toBe(true);
+
+    const noPinDl = await handleRequest(new Request(`https://example.com${pinUpJson.file.downloadUrl}`), env);
+    expect(noPinDl.status).toBe(403);
+
+    const badPinDl = await handleRequest(new Request(`https://example.com${pinUpJson.file.downloadUrl}&pin=9999`), env);
+    expect(badPinDl.status).toBe(403);
+
+    const goodPinInlineDl = await handleRequest(
+      new Request(`https://example.com${pinUpJson.file.downloadUrl}&pin=2468&inline=1`),
+      env,
+    );
+    expect(goodPinInlineDl.status).toBe(200);
+    expect(goodPinInlineDl.headers.get('Content-Disposition')).toContain('inline;');
+
+    // 4. Mutant Garden P2P Seed Market & Leaderboard
+    await handleRequest(
+      new Request('https://example.com/api/mutant/state', {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request('https://example.com/api/mutant/state', {
+        headers: { Authorization: `Bearer ${bobToken}` },
+      }),
+      env,
+    );
+
+    const listOfferRes = await handleRequest(
+      new Request('https://example.com/api/mutant/market/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ seedId: 'carrot', qty: 1, priceCoins: 20 }),
+      }),
+      env,
+    );
+    expect(listOfferRes.status).toBe(201);
+    const offerJson = (await listOfferRes.json()) as { listing: { id: string; seedId: string; priceCoins: number } };
+    expect(offerJson.listing.seedId).toBe('carrot');
+
+    const buyOfferRes = await handleRequest(
+      new Request('https://example.com/api/mutant/market/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+        body: JSON.stringify({ listingId: offerJson.listing.id }),
+      }),
+      env,
+    );
+    expect(buyOfferRes.status).toBe(200);
+    const buyOfferJson = (await buyOfferRes.json()) as {
+      ok: boolean;
+      state: { coins: number; bag: { seeds: Record<string, number> } };
+    };
+    expect(buyOfferJson.ok).toBe(true);
+    expect(buyOfferJson.state.coins).toBe(10);
+    expect(buyOfferJson.state.bag.seeds.carrot).toBe(4);
+
+    const lbRes = await handleRequest(new Request('https://example.com/api/leaderboard'), env);
+    expect(lbRes.status).toBe(200);
+    const lbJson = (await lbRes.json()) as { mutant: unknown[]; stock: unknown[] };
+    expect(lbJson.mutant.length).toBeGreaterThanOrEqual(2);
+    expect(lbJson.stock.length).toBeGreaterThanOrEqual(1);
   });
 });

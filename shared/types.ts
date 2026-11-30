@@ -596,4 +596,104 @@ export interface DropboxFileItem {
   readonly expiresAtMs: number;
   readonly remainingSeconds: number;
   readonly downloadUrl: string;
+  /** True when the file requires a 4-6 digit PIN query parameter or prompt before download. */
+  readonly hasPin?: boolean;
+}
+
+/**
+ * @brief Vietnamese equity market index snapshot (VN-Index, VN30, HNX-Index).
+ */
+export interface StockMarketIndex {
+  readonly code: string;
+  readonly name: string;
+  readonly value: number;
+  readonly refValue: number;
+  readonly change: number;
+  readonly changePct: number;
+  readonly volumeM: number;
+  readonly valueB: number;
+  readonly advances: number;
+  readonly declines: number;
+  readonly unchanged: number;
+  readonly time: string;
+}
+
+/**
+ * @brief Community stock discussion post persisted in Cloudflare D1.
+ */
+export interface StockCommentItem {
+  readonly id: string;
+  readonly symbol: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly sentiment: 'bullish' | 'bearish' | 'neutral';
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+/**
+ * @brief Single open equity position held inside a user's Paper Trading portfolio.
+ */
+export interface StockPortfolioPosition {
+  readonly symbol: string;
+  readonly qty: number;
+  readonly avgCost: number;
+}
+
+/**
+ * @brief Executed Paper Trading order log entry stored in D1.
+ */
+export interface StockPortfolioOrder {
+  readonly id: string;
+  readonly symbol: string;
+  readonly side: 'buy' | 'sell';
+  readonly qty: number;
+  readonly price: number;
+  readonly totalVnd: number;
+  readonly createdAt: string;
+}
+
+/**
+ * @brief User Paper Trading portfolio state backed by Cloudflare D1.
+ */
+export interface StockPortfolioState {
+  readonly ownerId: string;
+  readonly cashVnd: number;
+  readonly positions: StockPortfolioPosition[];
+  readonly orders: StockPortfolioOrder[];
+  readonly updatedAt: string;
+}
+
+/**
+ * @brief Single ranked row inside a server-wide Leaderboard category.
+ */
+export interface LeaderboardEntry {
+  readonly rank: number;
+  readonly username: string;
+  readonly displayName: string;
+  readonly score: number;
+  readonly detail: string;
+}
+
+/**
+ * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, and Stock Paper Trading.
+ */
+export interface LeaderboardSnapshot {
+  readonly mutant: LeaderboardEntry[];
+  readonly bistro: LeaderboardEntry[];
+  readonly stock: LeaderboardEntry[];
+  readonly generatedAt: string;
+}
+
+/**
+ * @brief Player-listed seed offer inside the P2P Mutant Seed Exchange (D1).
+ */
+export interface MutantMarketListing {
+  readonly id: string;
+  readonly sellerId: string;
+  readonly sellerName: string;
+  readonly seedId: string;
+  readonly qty: number;
+  readonly priceCoins: number;
+  readonly createdAt: string;
 }
