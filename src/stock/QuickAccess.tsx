@@ -413,8 +413,8 @@ export function QuickAccess() {
                 candles={inspectData?.candles ?? []}
                 timeframe={timeframe}
                 onChangeTimeframe={setTimeframe}
-                livePrice={activeQuote?.price}
-                isRealtime={(inspectData?.isRealtime ?? true) && livePolling}
+                livePrice={inspectData?.isRealtime ? activeQuote?.price : undefined}
+                isRealtime={(inspectData?.isRealtime ?? false) && livePolling}
                 lastSyncedAt={lastSyncedAt}
               />
             </div>

@@ -25,7 +25,7 @@ interface SeedTicker {
 }
 
 const SEED_TICKERS: SeedTicker[] = [
-  { symbol: 'FPT', exchange: 'HOSE', name: 'FPT Corp', sector: 'Công nghệ & Bán lẻ', refPrice: 136.5, basePrice: 139.2, volume: 4_820_500, pe: 25.4, pb: 6.1, eps: 5480, roe: 27.2, marketCapB: 203_400, foreignNet: 412_000, rsi14: 64.2 },
+  { symbol: 'FPT', exchange: 'HOSE', name: 'FPT Corp', sector: 'Công nghệ & Bán lẻ', refPrice: 46.8, basePrice: 47.1, volume: 4_820_500, pe: 22.1, pb: 4.8, eps: 2018, roe: 27.2, marketCapB: 65_800, foreignNet: 412_000, rsi14: 58.4 },
   { symbol: 'MWG', exchange: 'HOSE', name: 'Mobile World', sector: 'Công nghệ & Bán lẻ', refPrice: 61.8, basePrice: 61.2, volume: 5_310_000, pe: 23.1, pb: 3.3, eps: 2649, roe: 15.3, marketCapB: 89_500, foreignNet: -140_000, rsi14: 47.5 },
   { symbol: 'DGW', exchange: 'HOSE', name: 'Digiworld', sector: 'Công nghệ & Bán lẻ', refPrice: 44.2, basePrice: 45.1, volume: 1_850_000, pe: 18.4, pb: 3.1, eps: 2450, roe: 16.8, marketCapB: 9_800, foreignNet: 42_000, rsi14: 58.9 },
   { symbol: 'VCB', exchange: 'HOSE', name: 'Vietcombank', sector: 'Ngân hàng', refPrice: 92.4, basePrice: 93.1, volume: 1_940_200, pe: 15.2, pb: 2.8, eps: 6125, roe: 20.1, marketCapB: 520_300, foreignNet: 125_000, rsi14: 56.8 },
@@ -103,7 +103,7 @@ function buildQuote(item: SeedTicker, tickBucket: number): StockQuote {
   };
 }
 
-const UPSTREAM_TIMEOUT_MS = 1500;
+const UPSTREAM_TIMEOUT_MS = 2600;
 const BOARD_CACHE_TTL_MS = 1200;
 const CANDLES_SWING_CACHE_TTL_MS = 30_000;
 const NEGATIVE_COOLDOWN_MS = 8000;
@@ -458,9 +458,20 @@ export async function inspectStockSymbolLive(
     fetchCommunityFeedsLive(symbol, false),
   ]);
   const matched = board.find((q) => q.symbol === symbol);
-  const quote = matched ?? baseInspect.quote;
+  const isLiveQuote =
+    (boardCache?.isLive && DEFAULT_BOARD_SYMBOLS.includes(symbol)) ||
+    extraQuoteCache.get(symbol)?.isLive === true;
+  const hasLiveCandles = candlesCache.get(`${symbol}:${timeframe}`)?.isLive === true;
+  const rawQuote = matched ?? baseInspect.quote;
+  const quote =
+    !isLiveQuote && hasLiveCandles && rawCandles.length > 0
+      ? {
+          ...rawQuote,
+          price: rawCandles[rawCandles.length - 1].close,
+        }
+      : rawQuote;
   const candles =
-    rawCandles.length > 0 && matched
+    rawCandles.length > 0 && isLiveQuote
       ? [
           ...rawCandles.slice(0, -1),
           {
@@ -472,16 +483,13 @@ export async function inspectStockSymbolLive(
         ]
       : rawCandles;
   const feeds = liveFeeds.length > 0 ? liveFeeds : buildCommunityFeeds(quote);
-  const isLiveQuote =
-    (boardCache?.isLive && DEFAULT_BOARD_SYMBOLS.includes(symbol)) ||
-    extraQuoteCache.get(symbol)?.isLive === true;
   return {
     quote,
     candles,
     feeds,
     isRealtime: Boolean(matched && isLiveQuote),
     updatedAt: new Date().toISOString(),
-    source: isLiveQuote ? 'VPS Worker Live' : 'Seed Fallback',
+    source: isLiveQuote ? 'VPS Worker Live' : hasLiveCandles ? 'DNSE Candles Live' : 'Seed Fallback',
   };
 }
 

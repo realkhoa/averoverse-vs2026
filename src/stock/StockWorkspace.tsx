@@ -415,8 +415,8 @@ export function StockWorkspace({ initialView = 'overview' }: StockWorkspaceProps
           candles={inspectData?.candles ?? []}
           timeframe={timeframe}
           onChangeTimeframe={setTimeframe}
-          livePrice={inspectedQuote?.price}
-          isRealtime={(inspectData?.isRealtime ?? true) && livePolling}
+          livePrice={inspectData?.isRealtime ? inspectedQuote?.price : undefined}
+          isRealtime={(inspectData?.isRealtime ?? false) && livePolling}
           lastSyncedAt={lastSyncedAt}
         />
       ) : subView === 'feed' ? (

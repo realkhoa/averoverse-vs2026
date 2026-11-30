@@ -823,6 +823,23 @@ describe('Stock Market API', () => {
       expect(res1m.candles[res1m.candles.length - 1]?.close).toBe(47.25);
       expect(res5m.candles[res5m.candles.length - 1]?.high).toBe(47.25);
       expect(res30m.candles.length).toBe(2);
+
+      // When VPS times out while DNSE returns live candles, never corrupt candle close/low with seed price
+      resetStockLiveCaches();
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('services.entrade.com.vn')) {
+          return new Response(
+            JSON.stringify({ t: [1_796_018_400], o: [230], h: [232], l: [229], c: [231], v: [500] }),
+            { status: 200 },
+          );
+        }
+        return new Response('', { status: 500 });
+      });
+      const vicNoSpike = await inspectStockSymbolLive('VIC', '1m', true);
+      expect(vicNoSpike.candles[0]?.low).toBe(229);
+      expect(vicNoSpike.candles[0]?.close).toBe(231);
+      expect(vicNoSpike.quote.price).toBe(231);
     } finally {
       vi.restoreAllMocks();
       resetStockLiveCaches();
