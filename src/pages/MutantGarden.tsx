@@ -1377,21 +1377,25 @@ export function MutantGarden() {
                 {`| Ủ cây thu hoạch trong 24h ngoài đời thực -> Trích xuất +${SEED_MAKER_YIELD} hạt GIỮ NGUYÊN toàn bộ Đột biến! |`}
               </pre>
 
-              {seedMakerJobs.length > 0 && (
-                <div className="border border-info/50 bg-base-100 p-2 space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-info">
-                      KHAY ĐANG ÉP ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} · xong {readySeedJobsCount})
-                    </span>
-                    {readySeedJobsCount > 0 && (
-                      <AsciiBtn
-                        label={`Nhận tất cả đã xong (${readySeedJobsCount} khay)`}
-                        tone="success"
-                        disabled={busy}
-                        onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
-                      />
-                    )}
+              <div className="border border-info/50 bg-base-100 p-2 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-info">
+                    HÀNG ĐỢI MÁY TẠO HẠT ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} khay · xong {readySeedJobsCount})
+                  </span>
+                  {readySeedJobsCount > 0 && (
+                    <AsciiBtn
+                      label={`Nhận tất cả đã xong (${readySeedJobsCount} khay)`}
+                      tone="success"
+                      disabled={busy}
+                      onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
+                    />
+                  )}
+                </div>
+                {seedMakerJobs.length === 0 ? (
+                  <div className="border border-dashed border-base-300 bg-base-200/30 p-2 text-[11px] text-base-content/65">
+                    [ Hàng đợi trống (0/{SEED_MAKER_MAX_JOBS} khay). Chọn nông sản bên dưới hoặc ở Tab 5 để đưa vào ủ 24h IRL! ]
                   </div>
+                ) : (
                   <div className="overflow-x-auto border border-base-300">
                     <table className="table table-xs font-mono w-full">
                       <thead>
@@ -1439,8 +1443,8 @@ export function MutantGarden() {
                       </tbody>
                     </table>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {seedMakerStacks.length === 0 ? (
                 <div className="border border-base-300 bg-base-100 p-2 text-base-content/60">
@@ -1769,6 +1773,19 @@ export function MutantGarden() {
                 disabled={busy || state.bag.crops.filter((c) => c.pest).reduce((s, c) => s + c.qty, 0) < 2}
                 onClick={() => void dispatchAction({ kind: 'compostCrops' })}
               />
+              <AsciiBtn
+                label={`Hàng đợi Máy Tạo Hạt (${seedMakerJobs.length}/${SEED_MAKER_MAX_JOBS}${readySeedJobsCount > 0 ? ` · xong ${readySeedJobsCount}` : ''})`}
+                tone="info"
+                onClick={() => setSubTab('nursery')}
+              />
+              {readySeedJobsCount > 0 && (
+                <AsciiBtn
+                  label={`Nhận ${readySeedJobsCount} khay hạt đã xong`}
+                  tone="success"
+                  disabled={busy}
+                  onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
+                />
+              )}
             </div>
 
             {state.bag.crops.length === 0 ? (
