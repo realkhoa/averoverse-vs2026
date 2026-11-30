@@ -21,6 +21,7 @@ import { AuthModal } from './components/AuthModal';
 import { NotificationCenter, type IdeNotification } from './components/NotificationCenter';
 import { QuickOpenModal } from './components/QuickOpenModal';
 import { getQueryParam, setQueryParams } from './utils/urlState';
+import { registerAveroWebMcpTools } from './utils/webmcp';
 
 const OPEN_TABS_STORAGE_KEY = 'averoverse_open_tabs_v1';
 
@@ -428,6 +429,50 @@ export default function App() {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  useEffect(() => {
+    const cleanup = registerAveroWebMcpTools({
+      onOpenWorkspaceTab: (pageId) => {
+        const pageMap: Record<string, { name: string; path: string }> = {
+          stock: { name: 'Stock.tsx', path: 'src/pages/Stock.tsx' },
+          garden: { name: 'Garden.tsx', path: 'src/pages/Garden.tsx' },
+          'flower-backyard': { name: 'FlowerBackyard.tsx', path: 'src/pages/FlowerBackyard.tsx' },
+          mutant: { name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx' },
+          restaurant: { name: 'Restaurant.tsx', path: 'src/pages/Restaurant.tsx' },
+          market: { name: 'Market.tsx', path: 'src/pages/Market.tsx' },
+          wiki: { name: 'Wiki.tsx', path: 'src/pages/Wiki.tsx' },
+          converter: { name: 'Converter.tsx', path: 'src/pages/Converter.tsx' },
+          dropbox: { name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx' },
+          chat: { name: 'Chat.tsx', path: 'src/pages/Chat.tsx' },
+        };
+        const target = pageMap[pageId];
+        if (!target) return;
+        const tabId = `nav-${pageId}`;
+        setTabs((prev) => {
+          const existing = prev.find(
+            (t) => t.id === tabId || t.name.toLowerCase() === target.name.toLowerCase(),
+          );
+          if (existing) {
+            setActiveTabId(existing.id);
+            return prev;
+          }
+          setActiveTabId(tabId);
+          return [
+            ...prev,
+            {
+              id: tabId,
+              name: target.name,
+              path: target.path,
+              language: 'typescript',
+              content: '',
+              dirty: false,
+            },
+          ];
+        });
+      },
+    });
+    return cleanup;
+  }, []);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
   return (
@@ -487,6 +532,7 @@ export default function App() {
         <div className="hidden lg:flex w-6 shrink-0 flex-col items-center gap-3 border-r border-base-300 bg-base-200 py-2 text-[11px]">
           <button
             type="button"
+            aria-pressed={leftDockOpen && leftTab === 'toolbox'}
             onClick={() => {
               if (leftDockOpen && leftTab === 'toolbox') setLeftDockOpen(false);
               else {
@@ -504,6 +550,7 @@ export default function App() {
           </button>
           <button
             type="button"
+            aria-pressed={leftDockOpen && leftTab === 'server'}
             onClick={() => {
               if (leftDockOpen && leftTab === 'server') setLeftDockOpen(false);
               else {
@@ -521,6 +568,7 @@ export default function App() {
           </button>
           <button
             type="button"
+            aria-pressed={leftDockOpen && leftTab === 'git'}
             onClick={() => {
               if (leftDockOpen && leftTab === 'git') setLeftDockOpen(false);
               else {
@@ -547,7 +595,7 @@ export default function App() {
           />
         )}
 
-        <div className="flex flex-1 flex-col min-w-0 min-h-0">
+        <main aria-label="Workspace Editor" className="flex flex-1 flex-col min-w-0 min-h-0">
           <EditorWell
             tabs={tabs}
             activeTabId={activeTabId}
@@ -588,6 +636,7 @@ export default function App() {
               <button
                 type="button"
                 tabIndex={0}
+                aria-label="Open Bistro hub menu"
                 className={`flex flex-col items-center justify-center rounded-sm px-2 py-0.5 text-[10px] leading-tight transition-colors ${
                   [
                     'nav-garden',
@@ -700,11 +749,11 @@ export default function App() {
               );
             })}
           </nav>
-        </div>
+        </main>
 
         {/* Classic Visual Studio Right Dock: Solution Explorer + Properties */}
         {rightDockOpen && (
-          <aside className="hidden md:flex w-72 shrink-0 flex-col border-l border-base-300 bg-base-200 min-h-0">
+          <aside aria-label="Solution Explorer and Properties" className="hidden md:flex w-72 shrink-0 flex-col border-l border-base-300 bg-base-200 min-h-0">
             <SolutionExplorer
               root={solutionRoot}
               selectedNodeId={selectedNode?.id ?? null}

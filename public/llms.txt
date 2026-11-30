@@ -1,0 +1,18 @@
+# AveroVerse
+
+> AveroVerse is an interactive Visual Studio 2026 themed web IDE and simulation workspace featuring real-time VN30 stock analytics, Garden & Bistro simulation, Mutant Garden genetics, Flower Backyard & Apiary, and built-in media/developer utilities.
+
+This document provides AI agents and LLMs with a structured map of AveroVerse's workspaces, URL query navigation parameters, and public service endpoints.
+
+## Workspaces & Navigation
+- [AveroVerse Workspace Home](https://avero.khoav4.com/): Main Visual Studio 2026 web IDE shell with multi-tab workspace navigation.
+- [VN30 Stock Analytics](https://avero.khoav4.com/?tab=file-page-stock&sview=treemap&symbol=FPT&tf=1M): Real-time stock treemap, candlestick charts, technical indicators, and portfolio alerts.
+- [Garden Farm](https://avero.khoav4.com/?tab=file-page-garden&gtab=garden&gzone=annual&gplot=annual-1): Interactive crop farming with weather, zones, soil nutrients, and autonomous farm workers.
+- [Flower Backyard & Apiary](https://avero.khoav4.com/?tab=file-page-flower-backyard): Flower cultivation, beehives, honey harvesting, and automated garden worker care.
+- [Mutant Garden](https://avero.khoav4.com/?tab=file-page-mutant): 24h seed maker, daily seed catalyst, and P2P mutant seed marketplace.
+- [Bistro Restaurant](https://avero.khoav4.com/?tab=file-page-restaurant): Culinary crafting and dining simulation integrated with Garden harvests.
+- [Media Converter & DevTools](https://avero.khoav4.com/?tab=file-page-converter): Client-side media conversion and developer utilities.
+
+## Machine-Readable Discovery
+- [ARD AI Catalog](https://avero.khoav4.com/.well-known/ai-catalog.json): Agentic Resource Discovery (ARD) JSON catalog describing AveroVerse capabilities and navigation schemas.
+- [Robots Directives](https://avero.khoav4.com/robots.txt): Crawler rules and Agentmap pointer.

@@ -8,11 +8,14 @@
       content="AveroVerse — Visual Studio 2026 web IDE workspace with real-time VN30 stock analytics, Garden & Bistro simulation, Mutant Garden, Flower Backyard, and developer tools."
     />
     <meta name="theme-color" content="#1e1e1e" />
+    <link rel="ard" type="application/json" href="/.well-known/ai-catalog.json" />
+    <link rel="alternate" type="text/markdown" title="LLMs Context" href="/llms.txt" />
     <title>AveroVerse - Microsoft Visual Studio 2026</title>
   </head>
   <body class="overflow-hidden select-none antialiased">
     <div id="root">
-      <div
+      <main
+        aria-label="AveroVerse Workspace"
         style="height:100vh;width:100vw;display:flex;flex-direction:column;background:#1e1e1e;color:#cccccc;font-family:system-ui,-apple-system,sans-serif;font-size:12px"
       >
         <div style="height:36px;display:flex;align-items:center;padding:0 12px;border-bottom:1px solid #333337;background:#252526;font-weight:600">
@@ -21,7 +24,7 @@
         <div style="flex:1;display:flex;align-items:center;justify-content:center;opacity:0.7">
           Đang khởi tạo workspace...
         </div>
-      </div>
+      </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

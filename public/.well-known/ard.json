@@ -1,0 +1,37 @@
+{
+  "version": "1.0",
+  "name": "AveroVerse",
+  "description": "Visual Studio 2026 themed web IDE workspace with real-time VN30 stock analytics, Garden & Bistro simulation, Mutant Garden, Flower Backyard & Apiary, and developer utilities.",
+  "url": "https://avero.khoav4.com/",
+  "documentation": "https://avero.khoav4.com/llms.txt",
+  "resources": [
+    {
+      "id": "urn:averoverse:workspace:stock",
+      "name": "VN30 Stock Analytics",
+      "description": "Inspect VN30 stock quotes, treemap overview, and technical charts.",
+      "url": "https://avero.khoav4.com/?tab=file-page-stock&sview=treemap&symbol=FPT&tf=1M",
+      "type": "webpage"
+    },
+    {
+      "id": "urn:averoverse:workspace:garden",
+      "name": "Garden & Bistro Simulation",
+      "description": "Manage crop plots, flower backyard, apiary beehives, mutant seed lab, and bistro restaurant.",
+      "url": "https://avero.khoav4.com/?tab=file-page-garden&gtab=garden",
+      "type": "webpage"
+    },
+    {
+      "id": "urn:averoverse:workspace:converter",
+      "name": "Media Converter & DevTools",
+      "description": "Client-side media converter and developer utilities.",
+      "url": "https://avero.khoav4.com/?tab=file-page-converter",
+      "type": "webpage"
+    },
+    {
+      "id": "urn:averoverse:api:health",
+      "name": "Worker Health Endpoint",
+      "description": "Returns backend Cloudflare Worker and D1 health telemetry.",
+      "url": "https://avero.khoav4.com/api/health",
+      "type": "api"
+    }
+  ]
+}
