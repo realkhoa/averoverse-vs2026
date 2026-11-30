@@ -3,10 +3,11 @@
  * @brief Pure client-side Visual Studio Developer Toolbox (JSON formatter, JWT inspector, Base64/SHA-256/Color, Regex tester).
  */
 
-import { useMemo, useState } from 'react';
-import { Braces, Check, Copy, Hash, KeyRound, Palette, Regex, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, Braces, Check, Copy, Hash, KeyRound, Palette, Regex, RefreshCw, Wrench } from 'lucide-react';
+import { fetchSystemStatus, type SystemStatusResponse } from '../services/workerApi';
 
-type DevToolTab = 'json' | 'jwt' | 'encode' | 'regex';
+type DevToolTab = 'json' | 'jwt' | 'encode' | 'regex' | 'system';
 
 /**
  * @brief Decodes a Base64Url segment cleanly into UTF-8 text.
@@ -93,6 +94,31 @@ export function DevTools() {
   const [regexPattern, setRegexPattern] = useState('\\b[A-Z0-9]{3,4}\\b');
   const [regexFlags, setRegexFlags] = useState('g');
   const [regexSample, setRegexSample] = useState('Track VN30 stocks: FPT, VCB, HPG, MWG and SSI today.');
+
+  // Live Worker & D1 System Monitor
+  const [sysStatus, setSysStatus] = useState<SystemStatusResponse | null>(null);
+  const [sysLoading, setSysLoading] = useState(false);
+  const [sysErr, setSysErr] = useState<string | null>(null);
+
+  /** @brief Refreshes live Worker & D1 telemetry from GET /api/system/status. */
+  const loadSystemStatus = useCallback(async () => {
+    setSysLoading(true);
+    setSysErr(null);
+    try {
+      const data = await fetchSystemStatus();
+      setSysStatus(data);
+    } catch (err) {
+      setSysErr(err instanceof Error ? err.message : 'Failed to load system status');
+    } finally {
+      setSysLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'system' && !sysStatus) {
+      void loadSystemStatus();
+    }
+  }, [tab, sysStatus, loadSystemStatus]);
 
   /**
    * @brief Copies text to clipboard and flashes brief feedback badge.
@@ -246,6 +272,13 @@ export function DevTools() {
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'regex' ? 'btn-primary' : 'btn-ghost'}`}
             >
               <Regex className="h-3 w-3" /> Regex
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('system')}
+              className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'system' ? 'btn-primary' : 'btn-ghost'}`}
+            >
+              <Activity className="h-3 w-3" /> Worker / D1
             </button>
           </div>
         </div>
@@ -452,6 +485,48 @@ export function DevTools() {
                 {regexEval.matches.length === 0 && <span className="opacity-60">No matches</span>}
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === 'system' && (
+          <div className="space-y-3 border border-base-300 bg-base-200/30 p-3 rounded-sm font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-xs flex items-center gap-2">
+                <Activity className="h-4 w-4 text-success" />
+                <span>Cloudflare Worker &amp; D1 Monitor</span>
+                {sysStatus?.ok && <span className="badge badge-xs badge-success">ONLINE</span>}
+              </div>
+              <button
+                type="button"
+                disabled={sysLoading}
+                onClick={() => void loadSystemStatus()}
+                className="btn btn-xs btn-primary gap-1"
+              >
+                <RefreshCw className={`h-3 w-3 ${sysLoading ? 'animate-spin' : ''}`} /> Refresh
+              </button>
+            </div>
+
+            {sysErr && <div className="text-error text-[11px]">{sysErr}</div>}
+
+            {sysStatus && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                <div className="border border-base-300 bg-base-100 p-2.5 space-y-1 rounded-sm">
+                  <div className="font-bold text-primary">Runtime Metadata</div>
+                  <div>Service: <span className="text-info">{sysStatus.service}</span></div>
+                  <div>Host: <span className="text-success">{sysStatus.host}</span></div>
+                  <div>Colo: <span className="text-warning">{sysStatus.colo}</span> · Env: {sysStatus.environment}</div>
+                  <div>Cron: <code>{sysStatus.cronSchedule}</code></div>
+                  <div>Server Time: {new Date(sysStatus.serverTimeMs).toISOString()}</div>
+                </div>
+                <div className="border border-base-300 bg-base-100 p-2.5 space-y-1 rounded-sm">
+                  <div className="font-bold text-secondary">D1 Database Counts</div>
+                  <div>Registered Users: <span className="font-bold">{sysStatus.dbCounts.users}</span></div>
+                  <div>Mutant Gardens: <span className="font-bold">{sysStatus.dbCounts.mutantGardens}</span></div>
+                  <div>Open P2P Seed Listings: <span className="font-bold text-secondary">{sysStatus.dbCounts.openMutantListings}</span></div>
+                  <div>Server Logs: <span className="font-bold">{sysStatus.dbCounts.serverLogs}</span></div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

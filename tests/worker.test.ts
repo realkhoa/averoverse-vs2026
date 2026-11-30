@@ -180,6 +180,7 @@ import {
   MAX_EFFECT_STACK,
   NURSERY_BASE_COST,
   PLANT_THIRST_MS,
+  SEED_CATALYST_PRICE,
   SEED_MAKER_DURATION_MS,
   SEED_MAKER_MAX_JOBS,
   SEED_MAKER_YIELD,
@@ -4448,5 +4449,71 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       ]).length;
     }
     expect(weatherRichCount).toBeLessThanOrEqual(weatherPlainCount);
+  });
+
+  it('supports Seed Maker Catalyst (-50% remaining time) and UTC-daily Mutant Garden quests', () => {
+    const t0 = 1_767_225_600_000;
+    const base = createInitialMutantGarden('quest-tester', t0);
+    const rich = {
+      ...base,
+      coins: 5_000_000,
+      bag: {
+        ...base.bag,
+        crops: [
+          { item: 'strawberry' as const, effects: ['golden' as const], qty: 3, pest: false, star: 2 },
+        ],
+      },
+    };
+
+    // Buy 1 Seed Catalyst
+    const bought = applyMutantGardenAction(rich, { kind: 'buySupply', supply: 'seedCatalyst', qty: 1 }, t0 + 1000);
+    expect(bought.ok).toBe(true);
+    expect(bought.state.coins).toBe(5_000_000 - SEED_CATALYST_PRICE);
+    expect(bought.state.bag.supplies.seedCatalyst).toBe(1);
+
+    // Enqueue 2 Seed Maker batches to satisfy seed_maker_2 daily quest
+    const q1 = applyMutantGardenAction(
+      bought.state,
+      { kind: 'makeSeeds', item: 'strawberry', star: 2, effects: ['golden'], qty: 1 },
+      t0 + 2000,
+    );
+    expect(q1.ok).toBe(true);
+    const q2 = applyMutantGardenAction(
+      q1.state,
+      { kind: 'makeSeeds', item: 'strawberry', star: 2, effects: ['golden'], qty: 1 },
+      t0 + 3000,
+    );
+    expect(q2.ok).toBe(true);
+    expect(q2.state.dailyQuests?.seedMakerQueued).toBe(2);
+
+    // Accelerate first job by 50% (24h -> ~12h)
+    const job1 = q2.state.seedMakerJobs![0]!;
+    const accel = applyMutantGardenAction(
+      q2.state,
+      { kind: 'accelerateSeedMaker', jobId: job1.id },
+      t0 + 4000,
+    );
+    expect(accel.ok).toBe(true);
+    expect(accel.state.bag.supplies.seedCatalyst).toBe(0);
+    const updatedJob1 = accel.state.seedMakerJobs!.find((j) => j.id === job1.id)!;
+    expect(updatedJob1.readyAt - (t0 + 4000)).toBe(Math.floor((job1.readyAt - (t0 + 4000)) * 0.5));
+
+    // Claim seed_maker_2 daily quest (+250,000c and +1 seedCatalyst)
+    const claimed = applyMutantGardenAction(
+      accel.state,
+      { kind: 'claimMutantQuest', questId: 'seed_maker_2' },
+      t0 + 5000,
+    );
+    expect(claimed.ok).toBe(true);
+    expect(claimed.state.coins).toBe(accel.state.coins + 250_000);
+    expect(claimed.state.bag.supplies.seedCatalyst).toBe(1);
+
+    // Duplicate claim same UTC day is rejected
+    const dup = applyMutantGardenAction(
+      claimed.state,
+      { kind: 'claimMutantQuest', questId: 'seed_maker_2' },
+      t0 + 6000,
+    );
+    expect(dup.ok).toBe(false);
   });
 });

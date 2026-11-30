@@ -180,6 +180,53 @@ export const SEED_MAKER_DURATION_MS = DAY_MS;
 /** @brief Maximum concurrent Seed Maker processing jobs queued at the same time. */
 export const SEED_MAKER_MAX_JOBS = 12;
 
+/** @brief Price in coins for one Seed Maker Catalyst (cuts remaining 24h job time by 50%). */
+export const SEED_CATALYST_PRICE = 250_000;
+
+/** @brief Remaining-time reduction ratio applied by one Seed Maker Catalyst. */
+export const SEED_CATALYST_CUT_RATIO = 0.5;
+
+/** @brief Daily quest identifiers for Mutant Garden. */
+export type MutantDailyQuestId = 'harvest_10' | 'seed_maker_2' | 'mutate_5';
+
+/** @brief Definition of a repeatable UTC-daily Mutant Garden quest. */
+export interface MutantDailyQuestDef {
+  readonly id: MutantDailyQuestId;
+  readonly titleVi: string;
+  readonly target: number;
+  readonly rewardCoins: number;
+  readonly rewardSupply?: SupplyId;
+  readonly rewardQty?: number;
+}
+
+/** @brief Fixed set of 3 UTC-daily quests available in Mutant Garden. */
+export const MUTANT_DAILY_QUESTS: readonly MutantDailyQuestDef[] = [
+  {
+    id: 'harvest_10',
+    titleVi: 'Thu hoạch 10 cây bất kỳ',
+    target: 10,
+    rewardCoins: 500_000,
+    rewardSupply: 'compost',
+    rewardQty: 2,
+  },
+  {
+    id: 'seed_maker_2',
+    titleVi: 'Đưa 2 khay vào Máy Tạo Hạt 24h',
+    target: 2,
+    rewardCoins: 250_000,
+    rewardSupply: 'seedCatalyst',
+    rewardQty: 1,
+  },
+  {
+    id: 'mutate_5',
+    titleVi: 'Thu hoạch nông sản có đột biến 5 lần',
+    target: 5,
+    rewardCoins: 1_000_000,
+    rewardSupply: 'seedCatalyst',
+    rewardQty: 1,
+  },
+];
+
 /** @brief Phases within the 20-minute day/night rotation. */
 export type DayPhaseId = 'day' | 'dusk' | 'night' | 'dawn';
 
@@ -397,7 +444,7 @@ export type SprayId =
   | 'prismSpray';
 
 /** @brief Supply item identifier stored in bag supplies. */
-export type SupplyId = FertilizerId | SprayId;
+export type SupplyId = FertilizerId | SprayId | 'seedCatalyst';
 
 /** @brief Rare hand tool identifiers. */
 export type ToolId = 'autoWater' | 'reclaimer' | 'shovel' | 'favoriteLock';
@@ -1055,6 +1102,14 @@ export interface MutantGardenState {
   readonly bag: MutantBagState;
   /** @brief Queued 24h IRL Seed Maker batches awaiting completion or collection. */
   readonly seedMakerJobs?: readonly SeedMakerJob[];
+  /** @brief UTC-daily quest counters and claimed reward IDs. */
+  readonly dailyQuests?: {
+    readonly dayKey: string;
+    readonly harvested: number;
+    readonly seedMakerQueued: number;
+    readonly mutationsGained: number;
+    readonly claimed: readonly MutantDailyQuestId[];
+  };
   readonly shopWave: number;
   readonly shopStock: Readonly<Partial<Record<string, number>>>;
   readonly stats: MutantStats;
@@ -1110,6 +1165,8 @@ export type MutantGardenAction =
       readonly qty: number;
     }
   | { readonly kind: 'collectSeedMaker'; readonly jobId?: string }
+  | { readonly kind: 'accelerateSeedMaker'; readonly jobId: string }
+  | { readonly kind: 'claimMutantQuest'; readonly questId: MutantDailyQuestId }
   | { readonly kind: 'buyGreenhouse' }
   | { readonly kind: 'plantGreenhouse'; readonly slot: number; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
   | { readonly kind: 'plantAllGreenhouse'; readonly seed: AnySeedId; readonly seedEffects?: readonly EffectId[] }
@@ -1324,6 +1381,7 @@ export const EVENT_NAMES_VI: Readonly<Record<EventId, string>> = {
 /** @brief Vietnamese labels for fertilizers and sprays. */
 export const SUPPLY_NAMES_VI: Readonly<Record<SupplyId, string>> = {
   compost: 'Phân hữu cơ',
+  seedCatalyst: 'Xúc tác 24h',
   speedGrow: 'Phân tăng trưởng',
   superGrow: 'Phân siêu tốc',
   bioBoost: 'Phân vi sinh',

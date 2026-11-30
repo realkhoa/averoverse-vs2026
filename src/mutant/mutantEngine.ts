@@ -54,6 +54,9 @@ import {
   PLOTS_PER_PATCH,
   PRESTIGE_SHOP,
   PRESTIGE_UPGRADE_COSTS,
+  MUTANT_DAILY_QUESTS,
+  SEED_CATALYST_CUT_RATIO,
+  SEED_CATALYST_PRICE,
   SEED_MAKER_DURATION_MS,
   SEED_MAKER_MAX_JOBS,
   SEED_MAKER_YIELD,
@@ -1461,6 +1464,45 @@ function creditSeedMakerJobToBag(bag: MutantBagState, job: SeedMakerJob): Mutant
 }
 
 /**
+ * @brief Returns the normalized UTC-daily quest snapshot for the given state and timestamp.
+ * @param state Current MutantGardenState.
+ * @param now Epoch milliseconds.
+ * @return Current day's quest counters and claimed quest IDs.
+ */
+export function dailyQuestsForState(
+  state: MutantGardenState,
+  now: number,
+): NonNullable<MutantGardenState['dailyQuests']> {
+  const dayKey = new Date(now).toISOString().slice(0, 10);
+  if (state.dailyQuests && state.dailyQuests.dayKey === dayKey) {
+    return state.dailyQuests;
+  }
+  return { dayKey, harvested: 0, seedMakerQueued: 0, mutationsGained: 0, claimed: [] };
+}
+
+/**
+ * @brief Increments UTC-daily quest counters cleanly on the current day snapshot.
+ * @param state Current MutantGardenState.
+ * @param now Epoch milliseconds.
+ * @param delta Counter increments to apply.
+ * @return Updated dailyQuests object.
+ */
+function bumpDailyQuests(
+  state: MutantGardenState,
+  now: number,
+  delta: { readonly harvested?: number; readonly seedMakerQueued?: number; readonly mutationsGained?: number },
+): NonNullable<MutantGardenState['dailyQuests']> {
+  const base = dailyQuestsForState(state, now);
+  return {
+    dayKey: base.dayKey,
+    harvested: base.harvested + (delta.harvested ?? 0),
+    seedMakerQueued: base.seedMakerQueued + (delta.seedMakerQueued ?? 0),
+    mutationsGained: base.mutationsGained + (delta.mutationsGained ?? 0),
+    claimed: base.claimed,
+  };
+}
+
+/**
  * @brief Resolves and consumes up to `maxCount` seeds from either normal `bag.seeds` or `bag.mutatedSeeds`.
  * @param bag Current player bag state.
  * @param seed Seed identifier.
@@ -1875,6 +1917,10 @@ export function applyMutantGardenAction(
             discoveredEffects: recordDiscoveredEffects(settled.discoveredEffects, effects),
             bag: { ...settled.bag, crops: nextCrops },
             stats: { ...settled.stats, harvested: settled.stats.harvested + 1 },
+            dailyQuests: bumpDailyQuests(settled, now, {
+              harvested: 1,
+              mutationsGained: effects.length > 0 ? 1 : 0,
+            }),
           },
           `Hái ${itemNameVi(tree.tree)} ${'★'.repeat(star)} (${effects.length} đột biến).`,
           now,
@@ -1958,6 +2004,10 @@ export function applyMutantGardenAction(
           discoveredEffects: recordDiscoveredEffects(settled.discoveredEffects, effects),
           bag: { ...settled.bag, crops: nextCrops },
           stats: { ...settled.stats, harvested: settled.stats.harvested + 1 },
+          dailyQuests: bumpDailyQuests(settled, now, {
+            harvested: 1,
+            mutationsGained: effects.length > 0 ? 1 : 0,
+          }),
         },
         `Thu hoạch ${itemNameVi(plot.seed, settled.hybrids)} ${'★'.repeat(star)} (${effects.map((e) => EFFECT_NAMES_VI[e]).join(', ') || 'Thường'}).`,
         now,
@@ -2385,7 +2435,10 @@ export function applyMutantGardenAction(
       const qty = Math.max(1, Math.min(MAX_BUY_QTY, Math.floor(action.qty)));
       const fert = fertilizerById(action.supply);
       const spray = sprayById(action.supply);
-      const price = fert?.price ?? spray?.price;
+      const price =
+        action.supply === 'seedCatalyst'
+          ? SEED_CATALYST_PRICE
+          : (fert?.price ?? spray?.price);
       if (price === undefined) return failResult(settled, 'Vật phẩm không tồn tại.', 'BAD_REQUEST');
       const cost = price * qty;
       if (settled.coins < cost) return failResult(settled, `Cần ${cost}c.`, 'NOT_ENOUGH_COINS');
@@ -2615,6 +2668,7 @@ export function applyMutantGardenAction(
           ...settled,
           bag: { ...settled.bag, crops: nextCrops },
           seedMakerJobs: [...existingJobs, job],
+          dailyQuests: bumpDailyQuests(settled, now, { seedMakerQueued: 1 }),
         },
         `Máy tạo hạt: đưa ${reqQty} ${itemNameVi(action.item, settled.hybrids)} vào ủ 24h IRL -> chờ nhận +${gained} hạt${mutLabel}.`,
         now,
@@ -2669,6 +2723,79 @@ export function applyMutantGardenAction(
       return okResult(
         { ...settled, bag: nextBag, seedMakerJobs: pendingJobs },
         `Thu hoạch ${readyJobs.length} khay Máy tạo hạt (+${totalSeeds} hạt giống)!`,
+        now,
+      );
+    }
+
+    case 'accelerateSeedMaker': {
+      const ownedCatalysts = settled.bag.supplies.seedCatalyst ?? 0;
+      if (ownedCatalysts < 1) {
+        return failResult(settled, `Cần Xúc tác 24h (${SEED_CATALYST_PRICE}c/lọ) để tăng tốc khay.`, 'NO_SUPPLY');
+      }
+      const jobs = settled.seedMakerJobs ?? [];
+      const idx = jobs.findIndex((entry) => entry.id === action.jobId);
+      if (idx < 0) {
+        return failResult(settled, 'Không tìm thấy khay hạt cần tăng tốc.', 'NOT_FOUND');
+      }
+      const job = jobs[idx]!;
+      if (now >= job.readyAt) {
+        return failResult(settled, 'Khay hạt đã xong 24h rồi, hãy bấm Nhận hạt!', 'NOTHING_TO_DO');
+      }
+      const remaining = job.readyAt - now;
+      const nextRemaining = remaining <= 60_000 ? 0 : Math.floor(remaining * (1 - SEED_CATALYST_CUT_RATIO));
+      const nextReadyAt = now + nextRemaining;
+      const nextJobs = jobs.map((entry, i) => (i === idx ? { ...entry, readyAt: nextReadyAt } : entry));
+      return okResult(
+        {
+          ...settled,
+          seedMakerJobs: nextJobs,
+          bag: {
+            ...settled.bag,
+            supplies: { ...settled.bag.supplies, seedCatalyst: ownedCatalysts - 1 },
+          },
+        },
+        nextRemaining === 0
+          ? `Đã dùng 1 Xúc tác 24h -> Khay ${itemNameVi(job.seed, settled.hybrids)} đã xong, nhận hạt ngay!`
+          : `Đã dùng 1 Xúc tác 24h (-50% TG còn lại) cho khay ${itemNameVi(job.seed, settled.hybrids)}!`,
+        now,
+      );
+    }
+
+    case 'claimMutantQuest': {
+      const def = MUTANT_DAILY_QUESTS.find((q) => q.id === action.questId);
+      if (!def) return failResult(settled, 'Nhiệm vụ không tồn tại.', 'BAD_REQUEST');
+      const dq = dailyQuestsForState(settled, now);
+      if (dq.claimed.includes(def.id)) {
+        return failResult(settled, 'Bạn đã nhận thưởng nhiệm vụ này hôm nay rồi.', 'ALREADY_CLAIMED');
+      }
+      const progress =
+        def.id === 'harvest_10'
+          ? dq.harvested
+          : def.id === 'seed_maker_2'
+            ? dq.seedMakerQueued
+            : dq.mutationsGained;
+      if (progress < def.target) {
+        return failResult(settled, `Chưa đủ tiến độ (${progress}/${def.target}).`, 'NOT_READY');
+      }
+      const nextSupplies =
+        def.rewardSupply && def.rewardQty
+          ? {
+              ...settled.bag.supplies,
+              [def.rewardSupply]: (settled.bag.supplies[def.rewardSupply] ?? 0) + def.rewardQty,
+            }
+          : settled.bag.supplies;
+      const rewardLabel =
+        def.rewardSupply && def.rewardQty
+          ? ` + ${def.rewardQty} ${SUPPLY_NAMES_VI[def.rewardSupply]}`
+          : '';
+      return okResult(
+        {
+          ...settled,
+          coins: settled.coins + def.rewardCoins,
+          bag: { ...settled.bag, supplies: nextSupplies },
+          dailyQuests: { ...dq, claimed: [...dq.claimed, def.id] },
+        },
+        `Hoàn thành nhiệm vụ "${def.titleVi}": +${def.rewardCoins}c${rewardLabel}!`,
         now,
       );
     }
@@ -2830,6 +2957,10 @@ export function applyMutantGardenAction(
           discoveredEffects: recordDiscoveredEffects(settled.discoveredEffects, effects),
           bag: { ...settled.bag, crops: nextCrops },
           stats: { ...settled.stats, harvested: settled.stats.harvested + 1 },
+          dailyQuests: bumpDailyQuests(settled, now, {
+            harvested: 1,
+            mutationsGained: effects.length > 0 ? 1 : 0,
+          }),
         },
         `Thu Nhà kính #${action.slot + 1}: ${itemNameVi(plot.seed, settled.hybrids)} ${'★'.repeat(star)} (+Thượng hạng H).`,
         now,

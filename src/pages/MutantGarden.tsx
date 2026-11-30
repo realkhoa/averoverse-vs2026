@@ -14,10 +14,13 @@ import {
   MAX_HYBRIDS,
   MAX_TABS,
   MIN_BREED_PARENTS,
+  MUTANT_DAILY_QUESTS,
   PHASE_NAMES_VI,
+  PLANT_THIRST_MS,
   PLOTS_PER_PATCH,
   PRESTIGE_SHOP,
   PRESTIGE_UPGRADE_COSTS,
+  SEED_CATALYST_PRICE,
   SEED_MAKER_MAX_JOBS,
   SEED_MAKER_YIELD,
   SEED_NAMES_VI,
@@ -47,6 +50,7 @@ import {
   bagValue,
   createInitialMutantGarden,
   cropSellPrice,
+  dailyQuestsForState,
   effectsMultiplier,
   farmingXpThreshold,
   gardenCounts,
@@ -79,8 +83,13 @@ import {
 import {
   AUTH_CHANGED_EVENT,
   buildGameWebSocketUrl,
+  buyMutantSeedFromMarket,
+  cancelMutantSeedListing,
   fetchMutantGardenState,
+  fetchMutantSeedMarket,
+  listMutantSeedOnMarket,
   postMutantGardenAction,
+  type MutantSeedMarketListing,
 } from '../services/workerApi';
 
 /**
@@ -179,10 +188,22 @@ export function MutantGarden() {
   );
   const [statusOk, setStatusOk] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
+  const [marketListings, setMarketListings] = useState<readonly MutantSeedMarketListing[]>([]);
+  const [p2pUnitPrice, setP2pUnitPrice] = useState<string>('50000');
   const wsRef = useRef<WebSocket | null>(null);
 
   const now = clockMs + serverOffsetMs;
   const liveSeason = useMemo(() => serverSeason ?? seasonAt(now), [serverSeason, now]);
+
+  /** @brief Refreshes open P2P mutated seed listings from D1. */
+  const refreshMarket = useCallback(async () => {
+    try {
+      const res = await fetchMutantSeedMarket();
+      setMarketListings(res.listings);
+    } catch {
+      // Non-fatal background market refresh
+    }
+  }, []);
 
   /** @brief Synchronizes local Mutant Garden clock delta from server timestamps. */
   const applyServerSnapshot = useCallback(
@@ -217,7 +238,14 @@ export function MutantGarden() {
 
   useEffect(() => {
     void refreshFromHttp();
-  }, [refreshFromHttp, authRevision]);
+    void refreshMarket();
+  }, [refreshFromHttp, refreshMarket, authRevision]);
+
+  useEffect(() => {
+    if (subTab === 'shop') {
+      void refreshMarket();
+    }
+  }, [subTab, refreshMarket]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClockMs(Date.now()), 1000);
@@ -330,6 +358,74 @@ export function MutantGarden() {
   const readySeedJobsCount = useMemo(
     () => seedMakerJobs.filter((job) => now >= job.readyAt).length,
     [seedMakerJobs, now],
+  );
+  const urgentThirstyCount = useMemo(
+    () =>
+      state.plots.filter(
+        (p) =>
+          p !== null &&
+          !p.dead &&
+          !p.watered &&
+          now - p.plantedAt >= PLANT_THIRST_MS - 2 * 60 * 60_000,
+      ).length,
+    [state.plots, now],
+  );
+  const dailyQuests = useMemo(() => dailyQuestsForState(state, now), [state, now]);
+
+  /** @brief Lists mutated seed packets on the Mutant Garden P2P market. */
+  const handleListMutatedSeed = useCallback(
+    async (seed: AnySeedId, effects: readonly EffectId[], qty: number) => {
+      const unitPrice = Math.max(100, Math.floor(Number(p2pUnitPrice) || 50_000));
+      setBusy(true);
+      try {
+        const res = await listMutantSeedOnMarket(guestId, { seed, effects, qty, unitPrice });
+        applyServerSnapshot(res.state, res.season);
+        setMarketListings(res.listings);
+        setStatusOk(res.ok);
+        setStatusLog(
+          res.ok
+            ? `> Đã rao bán ${qty} hạt ${itemNameVi(seed, state.hybrids, true)} giá ${formatCompactCoins(unitPrice)}c/hạt lên Chợ P2P!`
+            : `! ${res.error ?? 'Rao bán thất bại'}`,
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyServerSnapshot, guestId, p2pUnitPrice, state.hybrids],
+  );
+
+  /** @brief Buys `qty` mutated seed packets from a P2P listing. */
+  const handleBuyMutatedListing = useCallback(
+    async (listingId: string, qty: number) => {
+      setBusy(true);
+      try {
+        const res = await buyMutantSeedFromMarket(guestId, listingId, qty);
+        applyServerSnapshot(res.state, res.season);
+        setMarketListings(res.listings);
+        setStatusOk(res.ok);
+        setStatusLog(res.ok ? `> Đã mua ${qty} hạt đột biến từ Chợ P2P!` : `! ${res.error ?? 'Mua thất bại'}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyServerSnapshot, guestId],
+  );
+
+  /** @brief Cancels seller's own P2P mutated seed listing. */
+  const handleCancelMutatedListing = useCallback(
+    async (listingId: string) => {
+      setBusy(true);
+      try {
+        const res = await cancelMutantSeedListing(guestId, listingId);
+        applyServerSnapshot(res.state, res.season);
+        setMarketListings(res.listings);
+        setStatusOk(res.ok);
+        setStatusLog(res.ok ? '> Đã hủy đơn bán P2P và thu hồi hạt về túi.' : `! ${res.error ?? 'Hủy thất bại'}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyServerSnapshot, guestId],
   );
   const seedMakerStacks = useMemo(
     () =>
@@ -522,6 +618,47 @@ export function MutantGarden() {
               .join(' -> ')}
           </span>
         </div>
+
+        {(urgentThirstyCount > 0 || readySeedJobsCount > 0 || counts.pest > 0) && (
+          <div className="border border-warning/60 bg-warning/10 px-2 py-1 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-warning">
+              [CẢNH BÁO]{' '}
+              {[
+                urgentThirstyCount > 0 ? `${urgentThirstyCount} ô sắp héo (<2h chưa tưới!)` : null,
+                readySeedJobsCount > 0 ? `${readySeedJobsCount} khay Máy Tạo Hạt đã xong 24h` : null,
+                counts.pest > 0 ? `${counts.pest} cây bị sâu (-50% giá)` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {urgentThirstyCount > 0 && (
+                <AsciiBtn
+                  label="Tưới ngay"
+                  tone="info"
+                  disabled={busy}
+                  onClick={() => void dispatchAction({ kind: 'waterAll' })}
+                />
+              )}
+              {readySeedJobsCount > 0 && (
+                <AsciiBtn
+                  label={`Nhận ${readySeedJobsCount} khay hạt`}
+                  tone="success"
+                  disabled={busy}
+                  onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
+                />
+              )}
+              {counts.pest > 0 && (
+                <AsciiBtn
+                  label="Trị sâu hết"
+                  tone="warning"
+                  disabled={busy}
+                  onClick={() => void dispatchAction({ kind: 'sprayPestAll' })}
+                />
+              )}
+            </div>
+          </div>
+        )}
 
         {/* ==================== TAB 1: MAIN 3x3 GARDEN + FRUIT TREES ==================== */}
         {subTab === 'garden' && (
@@ -1380,16 +1517,24 @@ export function MutantGarden() {
               <div className="border border-info/50 bg-base-100 p-2 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-info">
-                    HÀNG ĐỢI MÁY TẠO HẠT ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} khay · xong {readySeedJobsCount})
+                    HÀNG ĐỢI MÁY TẠO HẠT ({seedMakerJobs.length}/{SEED_MAKER_MAX_JOBS} khay · xong {readySeedJobsCount}) · Xúc tác 24h: {state.bag.supplies.seedCatalyst ?? 0}
                   </span>
-                  {readySeedJobsCount > 0 && (
+                  <div className="flex flex-wrap gap-1">
                     <AsciiBtn
-                      label={`Nhận tất cả đã xong (${readySeedJobsCount} khay)`}
-                      tone="success"
-                      disabled={busy}
-                      onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
+                      label={`+1 Xúc tác (${formatCompactCoins(SEED_CATALYST_PRICE)}c)`}
+                      tone="warning"
+                      disabled={busy || state.coins < SEED_CATALYST_PRICE}
+                      onClick={() => void dispatchAction({ kind: 'buySupply', supply: 'seedCatalyst', qty: 1 })}
                     />
-                  )}
+                    {readySeedJobsCount > 0 && (
+                      <AsciiBtn
+                        label={`Nhận tất cả đã xong (${readySeedJobsCount} khay)`}
+                        tone="success"
+                        disabled={busy}
+                        onClick={() => void dispatchAction({ kind: 'collectSeedMaker' })}
+                      />
+                    )}
+                  </div>
                 </div>
                 {seedMakerJobs.length === 0 ? (
                   <div className="border border-dashed border-base-300 bg-base-200/30 p-2 text-[11px] text-base-content/65">
@@ -1428,14 +1573,26 @@ export function MutantGarden() {
                                 </span>
                               </td>
                               <td className="text-right">
-                                <AsciiBtn
-                                  label={ready ? 'Nhận hạt' : 'Đang ủ'}
-                                  tone={ready ? 'success' : 'default'}
-                                  disabled={busy || !ready}
-                                  onClick={() =>
-                                    void dispatchAction({ kind: 'collectSeedMaker', jobId: job.id })
-                                  }
-                                />
+                                <div className="inline-flex gap-1">
+                                  {!ready && (
+                                    <AsciiBtn
+                                      label="Tăng tốc -50%"
+                                      tone="warning"
+                                      disabled={busy || (state.bag.supplies.seedCatalyst ?? 0) < 1}
+                                      onClick={() =>
+                                        void dispatchAction({ kind: 'accelerateSeedMaker', jobId: job.id })
+                                      }
+                                    />
+                                  )}
+                                  <AsciiBtn
+                                    label={ready ? 'Nhận hạt' : 'Đang ủ'}
+                                    tone={ready ? 'success' : 'default'}
+                                    disabled={busy || !ready}
+                                    onClick={() =>
+                                      void dispatchAction({ kind: 'collectSeedMaker', jobId: job.id })
+                                    }
+                                  />
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1655,6 +1812,98 @@ export function MutantGarden() {
                   ))}
                 </div>
               </div>
+            </div>
+
+            {/* P2P Mutated Seed Market (Chợ Hạt Đột Biến P2P) */}
+            <div className="border border-secondary/50 bg-base-200/30 p-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-secondary">
+                  +--- CHỢ HẠT ĐỘT BIẾN P2P (PHÍ SÀN 5% · TỪ MÁY TẠO HẠT) ---+
+                </span>
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span>Giá rao (c/hạt):</span>
+                  <input
+                    type="number"
+                    min={100}
+                    step={1000}
+                    value={p2pUnitPrice}
+                    onChange={(e) => setP2pUnitPrice(e.target.value)}
+                    className="input input-xs input-bordered font-mono w-28 bg-base-100"
+                  />
+                  <AsciiBtn label="Làm mới" tone="info" disabled={busy} onClick={() => void refreshMarket()} />
+                </div>
+              </div>
+
+              {ownedMutatedSeeds.length > 0 && (
+                <div className="border border-base-300 bg-base-100 p-2 space-y-1">
+                  <div className="text-[10px] font-bold text-secondary">HẠT ĐỘT BIẾN TRONG TÚI (CHỌN RAO BÁN):</div>
+                  <div className="flex flex-wrap gap-1">
+                    {ownedMutatedSeeds.map((ms, idx) => (
+                      <AsciiBtn
+                        key={`p2p-sell-${ms.seed}-${ms.effects.join(',')}-${idx}`}
+                        label={`Rao 1 ${itemNameVi(ms.seed, state.hybrids, true)} [${ms.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}] (còn ${ms.qty})`}
+                        tone="secondary"
+                        disabled={busy}
+                        onClick={() => void handleListMutatedSeed(ms.seed, ms.effects, 1)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {marketListings.length === 0 ? (
+                <div className="border border-base-300 bg-base-100 p-2 text-[11px] text-base-content/60">
+                  [ Chưa có hạt đột biến nào đang rao bán trên Chợ P2P. Ép hạt từ Máy Tạo Hạt rồi rao bán tại đây! ]
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-base-300 bg-base-100">
+                  <table className="table table-xs font-mono w-full">
+                    <thead>
+                      <tr className="border-b border-base-300 bg-base-200/50 text-[10px]">
+                        <th>Giống hạt</th>
+                        <th>Đột biến</th>
+                        <th>Người bán</th>
+                        <th className="text-right">SL</th>
+                        <th className="text-right">Giá/hạt</th>
+                        <th className="text-right">Giao dịch</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {marketListings.map((item) => {
+                        const isMine = item.sellerOwnerId === state.ownerId;
+                        return (
+                          <tr key={item.id} className="border-b border-base-300/40">
+                            <td className="font-semibold">{itemNameVi(item.seed, state.hybrids)}</td>
+                            <td className="text-[10px] text-secondary">
+                              {item.effects.map((e) => EFFECT_NAMES_VI[e]).join(', ')}
+                            </td>
+                            <td className="text-[10px]">@{item.sellerUsername}</td>
+                            <td className="text-right">{item.qty}</td>
+                            <td className="text-right text-warning">{formatCompactCoins(item.unitPrice)}c</td>
+                            <td className="text-right">
+                              {isMine ? (
+                                <AsciiBtn
+                                  label="Hủy đơn"
+                                  tone="error"
+                                  disabled={busy}
+                                  onClick={() => void handleCancelMutatedListing(item.id)}
+                                />
+                              ) : (
+                                <AsciiBtn
+                                  label={`Mua 1 (-${formatCompactCoins(item.unitPrice)}c)`}
+                                  tone="success"
+                                  disabled={busy || state.coins < item.unitPrice}
+                                  onClick={() => void handleBuyMutatedListing(item.id, 1)}
+                                />
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Seeds Table */}
@@ -1961,6 +2210,46 @@ export function MutantGarden() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            {/* Daily Quests (Nhiệm Vụ Ngày UTC) */}
+            <div className="border border-success/50 bg-base-200/30 p-2.5 space-y-2">
+              <div className="font-bold text-success">
+                +=== NHIỆM VỤ NGÀY MUTANT GARDEN ({dailyQuests.dayKey} UTC) ===+
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px]">
+                {MUTANT_DAILY_QUESTS.map((q) => {
+                  const progress =
+                    q.id === 'harvest_10'
+                      ? dailyQuests.harvested
+                      : q.id === 'seed_maker_2'
+                        ? dailyQuests.seedMakerQueued
+                        : dailyQuests.mutationsGained;
+                  const claimed = dailyQuests.claimed.includes(q.id);
+                  const done = progress >= q.target;
+                  const pct = Math.min(1, progress / q.target);
+                  return (
+                    <div key={q.id} className="border border-base-300 bg-base-100 p-2 space-y-1.5">
+                      <div className="font-bold">{q.titleVi}</div>
+                      <div className="text-[10px] text-info">
+                        {renderAsciiProgressBar(pct, 10)} {Math.min(progress, q.target)}/{q.target}
+                      </div>
+                      <div className="text-[10px] text-warning">
+                        Thưởng: +{formatCompactCoins(q.rewardCoins)}c
+                        {q.rewardSupply && q.rewardQty
+                          ? ` + ${q.rewardQty} ${SUPPLY_NAMES_VI[q.rewardSupply]}`
+                          : ''}
+                      </div>
+                      <AsciiBtn
+                        label={claimed ? 'Đã nhận thưởng' : done ? 'Nhận thưởng' : 'Chưa xong'}
+                        tone={claimed ? 'default' : done ? 'success' : 'default'}
+                        disabled={busy || claimed || !done}
+                        onClick={() => void dispatchAction({ kind: 'claimMutantQuest', questId: q.id })}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

@@ -55,8 +55,12 @@ import {
   saveDropboxFile,
 } from './dropbox';
 import {
+  buyMutantMarketListing as buyMutantSeedMarketListing,
+  cancelMutantMarketListing as cancelMutantSeedMarketListing,
+  createMutantMarketListing as createMutantSeedMarketListing,
   executeMutantGardenAction,
   getMutantGardenCatalog,
+  listMutantMarketListings as listMutantSeedMarketListings,
   loadOrCreateMutantGarden,
 } from './mutantGarden';
 import type {
@@ -782,6 +786,38 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       runtime: 'Cloudflare Workers',
     };
     return jsonResponse(payload, 200, request);
+  }
+
+  if (url.pathname === '/api/system/status' && request.method === 'GET') {
+    const safeCount = async (sql: string): Promise<number> => {
+      try {
+        const row = await env.DB.prepare(sql).first<{ total: number }>();
+        return row?.total ?? 0;
+      } catch {
+        return 0;
+      }
+    };
+    const [users, mutantGardens, openMutantListings, serverLogs] = await Promise.all([
+      safeCount('SELECT COUNT(*) AS total FROM users'),
+      safeCount('SELECT COUNT(*) AS total FROM mutant_gardens'),
+      safeCount("SELECT COUNT(*) AS total FROM mutant_seed_market WHERE status = 'OPEN' AND qty > 0"),
+      safeCount('SELECT COUNT(*) AS total FROM server_logs'),
+    ]);
+    return jsonResponse(
+      {
+        ok: true,
+        service: 'averoverse-vs2026-worker',
+        environment: env.ENVIRONMENT ?? 'production',
+        ideVersion: env.IDE_VERSION ?? 'Visual Studio 2026 (18.0)',
+        colo,
+        host: url.host,
+        cronSchedule: '*/5 * * * *',
+        serverTimeMs: Date.now(),
+        dbCounts: { users, mutantGardens, openMutantListings, serverLogs },
+      },
+      200,
+      request,
+    );
   }
 
   const sessionSecret = env.SESSION_SECRET ?? 'averoverse-dev-session-secret-change-in-prod';
@@ -1708,6 +1744,135 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         errorCode: result.errorCode,
       },
       result.ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/mutant-garden/market' && request.method === 'GET') {
+    const listings = await listMutantSeedMarketListings(env.DB);
+    return jsonResponse({ listings, serverTimeMs: Date.now() }, 200, request);
+  }
+
+  if (url.pathname === '/api/mutant-garden/market/list' && request.method === 'POST') {
+    let body: {
+      guestId?: string;
+      seed?: string;
+      effects?: readonly string[];
+      qty?: number;
+      unitPrice?: number;
+    };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await createMutantSeedMarketListing(env.DB, player.ownerId, player.username, player.displayName, {
+      seed: (body.seed ?? '') as never,
+      effects: (body.effects ?? []) as never,
+      qty: Number(body.qty ?? 1),
+      unitPrice: Number(body.unitPrice ?? 0),
+    });
+    if (res.ok) {
+      await pushGameSessionUpdate(env, player.ownerId, {
+        type: 'mutant_sync',
+        mutantState: res.state,
+        mutantSeason: res.season,
+        reason: 'mutant:market_list',
+      });
+    }
+    const listings = await listMutantSeedMarketListings(env.DB);
+    return jsonResponse(
+      {
+        ok: res.ok,
+        state: res.state,
+        season: res.season,
+        listingId: res.listingId,
+        listings,
+        error: res.error,
+      },
+      res.ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/mutant-garden/market/buy' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string; qty?: number };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await buyMutantSeedMarketListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+      Number(body.qty ?? 1),
+    );
+    if (res.ok) {
+      await pushGameSessionUpdate(env, player.ownerId, {
+        type: 'mutant_sync',
+        mutantState: res.state,
+        mutantSeason: res.season,
+        reason: 'mutant:market_buy',
+      });
+    }
+    const listings = await listMutantSeedMarketListings(env.DB);
+    return jsonResponse(
+      {
+        ok: res.ok,
+        state: res.state,
+        season: res.season,
+        listings,
+        error: res.error,
+      },
+      res.ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/mutant-garden/market/cancel' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await cancelMutantSeedMarketListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+    );
+    if (res.ok) {
+      await pushGameSessionUpdate(env, player.ownerId, {
+        type: 'mutant_sync',
+        mutantState: res.state,
+        mutantSeason: res.season,
+        reason: 'mutant:market_cancel',
+      });
+    }
+    const listings = await listMutantSeedMarketListings(env.DB);
+    return jsonResponse(
+      {
+        ok: res.ok,
+        state: res.state,
+        season: res.season,
+        listings,
+        error: res.error,
+      },
+      res.ok ? 200 : 400,
       request,
     );
   }

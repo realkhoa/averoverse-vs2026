@@ -25,6 +25,7 @@ import type {
 import type { CropSpec, GardenState } from '../garden/gardenEngine';
 import type { WorldItemSpec } from '../garden/worldEngine';
 import type { MarketHistoryPoint, MarketItemSnapshot } from '../market/marketEngine';
+import type { AnySeedId, EffectId } from '../mutant/mutantCatalog';
 import {
   DEFAULT_BOARD_SYMBOLS,
   parseVpsIndexItem,
@@ -747,6 +748,156 @@ export async function postMutantGardenAction(
     actionLog: data.actionLog ?? data.error ?? '',
     error: data.error,
   };
+}
+
+/** @brief Public P2P mutated seed listing returned by `/api/mutant-garden/market`. */
+export interface MutantSeedMarketListing {
+  readonly id: string;
+  readonly sellerOwnerId: string;
+  readonly sellerUsername: string;
+  readonly sellerDisplayName: string;
+  readonly seed: AnySeedId;
+  readonly effects: readonly EffectId[];
+  readonly qty: number;
+  readonly unitPrice: number;
+  readonly createdAt: string;
+}
+
+/**
+ * @brief Fetches open P2P mutated seed listings from `GET /api/mutant-garden/market`.
+ * @return Active listings and server clock.
+ */
+export async function fetchMutantSeedMarket(): Promise<{
+  listings: MutantSeedMarketListing[];
+  serverTimeMs: number;
+}> {
+  const response = await fetch('/api/mutant-garden/market', { headers: buildApiHeaders() });
+  if (!response.ok) {
+    throw new Error(`Mutant seed market fetch failed (${response.status})`);
+  }
+  return (await response.json()) as { listings: MutantSeedMarketListing[]; serverTimeMs: number };
+}
+
+/**
+ * @brief Lists mutated seed packets from player's bag onto the P2P market.
+ * @param guestId Fallback guest identifier.
+ * @param input Seed ID, canonical effects, quantity, and unit coin price.
+ * @return Updated state, season, and refreshed P2P listings.
+ */
+export async function listMutantSeedOnMarket(
+  guestId: string,
+  input: { seed: AnySeedId; effects: readonly EffectId[]; qty: number; unitPrice: number },
+): Promise<{
+  ok: boolean;
+  state: MutantGardenState;
+  season: SeasonSnapshot;
+  listings: MutantSeedMarketListing[];
+  error?: string;
+}> {
+  const response = await fetch('/api/mutant-garden/market/list', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, ...input }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    state: MutantGardenState;
+    season: SeasonSnapshot;
+    listings: MutantSeedMarketListing[];
+    error?: string;
+  };
+}
+
+/**
+ * @brief Purchases mutated seed packets from a P2P listing.
+ * @param guestId Fallback guest identifier.
+ * @param listingId Target P2P listing ID.
+ * @param qty Packet quantity to purchase.
+ * @return Updated buyer state, season, and refreshed P2P listings.
+ */
+export async function buyMutantSeedFromMarket(
+  guestId: string,
+  listingId: string,
+  qty: number,
+): Promise<{
+  ok: boolean;
+  state: MutantGardenState;
+  season: SeasonSnapshot;
+  listings: MutantSeedMarketListing[];
+  error?: string;
+}> {
+  const response = await fetch('/api/mutant-garden/market/buy', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, listingId, qty }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    state: MutantGardenState;
+    season: SeasonSnapshot;
+    listings: MutantSeedMarketListing[];
+    error?: string;
+  };
+}
+
+/**
+ * @brief Cancels seller's open P2P listing and returns remaining mutated seeds to bag.
+ * @param guestId Fallback guest identifier.
+ * @param listingId Target P2P listing ID.
+ * @return Updated seller state, season, and refreshed P2P listings.
+ */
+export async function cancelMutantSeedListing(
+  guestId: string,
+  listingId: string,
+): Promise<{
+  ok: boolean;
+  state: MutantGardenState;
+  season: SeasonSnapshot;
+  listings: MutantSeedMarketListing[];
+  error?: string;
+}> {
+  const response = await fetch('/api/mutant-garden/market/cancel', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, listingId }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    state: MutantGardenState;
+    season: SeasonSnapshot;
+    listings: MutantSeedMarketListing[];
+    error?: string;
+  };
+}
+
+/** @brief Live Cloudflare Worker and D1 telemetry returned by `GET /api/system/status`. */
+export interface SystemStatusResponse {
+  readonly ok: boolean;
+  readonly service: string;
+  readonly environment: string;
+  readonly ideVersion: string;
+  readonly colo: string;
+  readonly host: string;
+  readonly cronSchedule: string;
+  readonly serverTimeMs: number;
+  readonly dbCounts: {
+    readonly users: number;
+    readonly mutantGardens: number;
+    readonly openMutantListings: number;
+    readonly serverLogs: number;
+  };
+}
+
+/**
+ * @brief Fetches live Cloudflare Worker & D1 telemetry from `GET /api/system/status`.
+ * @return Live system status snapshot.
+ */
+export async function fetchSystemStatus(): Promise<SystemStatusResponse> {
+  const response = await fetch('/api/system/status', { headers: buildApiHeaders() });
+  if (!response.ok) {
+    throw new Error(`System status fetch failed (${response.status})`);
+  }
+  return (await response.json()) as SystemStatusResponse;
 }
 
 /**
