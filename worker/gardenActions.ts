@@ -41,7 +41,7 @@ export async function executeGardenAction(
   displayName: string,
   action: GardenActionPayload,
 ): Promise<GardenActionResult> {
-  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName);
+  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName, false);
   const market = await getMarketOverview(
     db,
     loaded.world.cycle,

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Droplets, Flower2, RefreshCw, ShoppingBag, Sparkles, UtensilsCrossed } from 'lucide-react';
 import type { GardenActionPayload, GardenWorldInfo, GameSocketClientMessage, GameSocketServerEvent } from '../../shared/types';
 import {
+  applyGardenActionPure,
   CYCLE_DURATION_MS,
   createInitialGardenState,
   type GardenState,
@@ -125,7 +126,15 @@ export function FlowerBackyard() {
 
   const dispatchAction = useCallback(
     async (action: GardenActionPayload) => {
-      setBusy(true);
+      const optimistic = applyGardenActionPure(state, action);
+      if (optimistic.ok) {
+        setState(optimistic.state);
+        setStatusOk(true);
+        setStatusLog(optimistic.actionLog);
+      } else {
+        setStatusOk(false);
+        setStatusLog(optimistic.actionLog);
+      }
       try {
         const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -136,6 +145,7 @@ export function FlowerBackyard() {
           };
           ws.send(JSON.stringify(frame));
         } else {
+          setBusy(true);
           const res = await postGardenAction(guestId, action);
           setState(res.state);
           setWorld(res.world);
@@ -150,7 +160,7 @@ export function FlowerBackyard() {
         setBusy(false);
       }
     },
-    [guestId],
+    [guestId, state],
   );
 
   const fb = useMemo(() => normalizeFlowerBackyardState(state.flowerBackyard), [state.flowerBackyard]);

@@ -47,6 +47,7 @@ import {
   type TreeId,
 } from '../mutant/mutantCatalog';
 import {
+  applyMutantGardenAction,
   bagValue,
   createInitialMutantGarden,
   cropSellPrice,
@@ -312,7 +313,15 @@ export function MutantGarden() {
    */
   const dispatchAction = useCallback(
     async (action: MutantGardenAction) => {
-      setBusy(true);
+      const optimistic = applyMutantGardenAction(state, action, now);
+      if (optimistic.ok) {
+        setState(optimistic.state);
+        setStatusOk(true);
+        setStatusLog(`> ${optimistic.actionLog}`);
+      } else {
+        setStatusOk(false);
+        setStatusLog(`! ${optimistic.actionLog}`);
+      }
       try {
         const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -323,6 +332,7 @@ export function MutantGarden() {
           };
           ws.send(JSON.stringify(frame));
         } else {
+          setBusy(true);
           const res = await postMutantGardenAction(guestId, action);
           applyServerSnapshot(res.state, res.season, res.serverTimeMs);
           setStatusOk(res.ok);
@@ -335,7 +345,7 @@ export function MutantGarden() {
         setBusy(false);
       }
     },
-    [applyServerSnapshot, guestId],
+    [applyServerSnapshot, guestId, now, state],
   );
 
   const counts = useMemo(() => gardenCounts(state, now), [state, now]);

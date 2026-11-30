@@ -1640,13 +1640,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       body.action,
     );
     if (body.action.type !== 'set_plot_worker_config') {
-      await recordServerLog(env.DB, {
+      void recordServerLog(env.DB, {
         actor: player.actor,
         category: 'garden',
         action: body.action.type.toUpperCase(),
         detail: result.actionLog,
         colo,
-      });
+      }).catch(() => {});
     }
     await pushGameSessionUpdate(env, player.ownerId, {
       world: result.world,
@@ -1733,13 +1733,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       body.action,
     );
     if (result.ok) {
-      await recordServerLog(env.DB, {
+      void recordServerLog(env.DB, {
         actor: player.actor,
         category: 'mutant-garden',
         action: body.action.kind.toUpperCase(),
         detail: result.actionLog,
         colo,
-      });
+      }).catch(() => {});
       await pushGameSessionUpdate(env, player.ownerId, {
         type: 'mutant_sync',
         mutantState: result.state,

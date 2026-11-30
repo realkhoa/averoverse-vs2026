@@ -282,6 +282,7 @@ function syncStateToWorldCycle(
  * @param ownerId Unique player ID (user ID or guest ID).
  * @param username Player handle.
  * @param displayName Player display name.
+ * @param includeNeighbors When false, skips fetching & parsing 30 neighbor rows for fast action execution.
  * @return World info, synced GardenState, neighbor list, and active crop catalog.
  */
 export async function loadOrCreatePlayerGarden(
@@ -289,6 +290,7 @@ export async function loadOrCreatePlayerGarden(
   ownerId: string,
   username: string,
   displayName: string,
+  includeNeighbors = true,
 ): Promise<{
   world: GardenWorldInfo;
   state: GardenState;
@@ -342,6 +344,10 @@ export async function loadOrCreatePlayerGarden(
         )
         .run();
     }
+  }
+
+  if (!includeNeighbors) {
+    return { world, state, neighbors: [], crops, worldItems };
   }
 
   const neighborRows = await db

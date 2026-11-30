@@ -22,6 +22,7 @@ import wetThemeUrl from '../../music/Afternoon_at_the_Dock_Wet Theme.mp3';
 import dryThemeUrl from '../../music/Noon_at_the_Orchard_Dry Theme.mp3';
 import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
 import {
+  applyGardenActionPure,
   CHICKEN_SPECIES,
   computeExpandCoopSlotPrice,
   computeExpandCowSlotPrice,
@@ -392,6 +393,10 @@ export function Garden() {
   const dispatchGardenAction = useCallback(
     async (action: GardenActionPayload) => {
       if (isVisiting) return;
+      const optimistic = applyGardenActionPure(state, action, crops, worldItems, marketMultipliers);
+      if (optimistic.ok) {
+        setState(optimistic.state);
+      }
       mutatingRef.current = true;
       try {
         const res = await postGardenAction(guestId, action);
@@ -404,7 +409,7 @@ export function Garden() {
         mutatingRef.current = false;
       }
     },
-    [guestId, isVisiting, applyMarketItems],
+    [guestId, isVisiting, applyMarketItems, state, crops, worldItems, marketMultipliers],
   );
 
   /**
