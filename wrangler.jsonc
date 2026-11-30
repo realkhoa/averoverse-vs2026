@@ -6,7 +6,8 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
     {
@@ -15,11 +16,24 @@
       "database_id": "2f398a07-a6f4-402b-90dc-d1e24fa3ccb5"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "DROPBOX_BUCKET",
+      "bucket_name": "averoverse-dropbox"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "durable_objects": {
     "bindings": [
       {
         "name": "CHAT_ROOMS",
         "class_name": "ChatRoomDO"
+      },
+      {
+        "name": "GAME_SESSIONS",
+        "class_name": "GameSessionDO"
       }
     ]
   },
@@ -27,6 +41,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["ChatRoomDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["GameSessionDO"]
     }
   ],
   "vars": {

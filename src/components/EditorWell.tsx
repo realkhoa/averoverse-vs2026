@@ -14,6 +14,9 @@ import {
 import type { AuthUser, SolutionNode } from '../../shared/types';
 import { Chat } from '../pages/Chat';
 import { Garden } from '../pages/Garden';
+import { MutantGarden } from '../pages/MutantGarden';
+import { Dropbox } from '../pages/Dropbox';
+import { Converter } from '../pages/Converter';
 import { Restaurant } from '../pages/Restaurant';
 import { Market } from '../pages/Market';
 import { Wiki } from '../pages/Wiki';
@@ -61,6 +64,8 @@ export interface EditorWellProps {
   soundEnabled?: boolean;
   /** Callback to toggle notification sound. */
   onToggleSound?: () => void;
+  /** Callback to open sign-in modal from guarded pages like Dropbox. */
+  onOpenAuthModal?: () => void;
   /** Callback to push an IDE notification. */
   onNotify?: (notification: Omit<IdeNotification, 'id' | 'read'>) => void;
   /** Root solution node for empty-state quick links. */
@@ -188,6 +193,7 @@ export function EditorWell({
   currentUser,
   soundEnabled,
   onToggleSound,
+  onOpenAuthModal,
   onNotify,
 }: EditorWellProps) {
   const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set([4]));
@@ -200,10 +206,22 @@ export function EditorWell({
   useEffect(() => {
     if (
       activeTabId === 'file-page-chat' ||
+      activeTabId === 'nav-chat' ||
       activeTabId === 'file-page-garden' ||
+      activeTabId === 'nav-garden' ||
+      activeTabId === 'file-page-mutant' ||
+      activeTabId === 'nav-mutant' ||
+      activeTabId === 'file-page-dropbox' ||
+      activeTabId === 'nav-dropbox' ||
+      activeTabId === 'file-page-converter' ||
+      activeTabId === 'nav-converter' ||
       activeTabId === 'file-page-restaurant' ||
+      activeTabId === 'nav-restaurant' ||
       activeTabId === 'file-page-market' ||
+      activeTabId === 'nav-market' ||
       activeTabId === 'file-page-wiki' ||
+      activeTabId === 'nav-wiki' ||
+      activeTabId === 'nav-stock' ||
       activeTabId === 'file-stock-workspace' ||
       activeTabId === 'file-stock-board' ||
       activeTabId === 'file-stock-chart' ||
@@ -223,10 +241,22 @@ export function EditorWell({
   const navCtx = activeTab ? getNavBarContext(activeTab) : null;
   const isDesignablePage =
     activeTab?.id === 'file-page-chat' ||
+    activeTab?.id === 'nav-chat' ||
     activeTab?.id === 'file-page-garden' ||
+    activeTab?.id === 'nav-garden' ||
+    activeTab?.id === 'file-page-mutant' ||
+    activeTab?.id === 'nav-mutant' ||
+    activeTab?.id === 'file-page-dropbox' ||
+    activeTab?.id === 'nav-dropbox' ||
+    activeTab?.id === 'file-page-converter' ||
+    activeTab?.id === 'nav-converter' ||
     activeTab?.id === 'file-page-restaurant' ||
+    activeTab?.id === 'nav-restaurant' ||
     activeTab?.id === 'file-page-market' ||
+    activeTab?.id === 'nav-market' ||
     activeTab?.id === 'file-page-wiki' ||
+    activeTab?.id === 'nav-wiki' ||
+    activeTab?.id === 'nav-stock' ||
     activeTab?.id === 'file-stock-workspace' ||
     activeTab?.id === 'file-stock-board' ||
     activeTab?.id === 'file-stock-chart' ||
@@ -279,7 +309,7 @@ export function EditorWell({
               role="tab"
               aria-selected={isActive}
               onClick={() => onSelectTab(tab.id)}
-              className={`group flex h-7 max-w-52 cursor-pointer items-center gap-1.5 rounded-t-md border-x border-t px-2.5 text-xs transition-colors ${
+              className={`group flex h-7 max-w-44 md:max-w-52 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-x border-t px-2.5 text-xs transition-colors ${
                 isActive
                   ? 'border-base-300 bg-base-100 text-base-content font-medium border-t-primary border-t-2'
                   : 'border-transparent bg-base-200/60 text-base-content/70 hover:bg-base-300/60'
@@ -385,7 +415,7 @@ export function EditorWell({
 
           {isDesignablePage && viewMode === 'design' ? (
             <div className="flex-1 min-h-0 overflow-hidden bg-base-100">
-              {activeTab.id === 'file-page-chat' && (
+              {(activeTab.id === 'file-page-chat' || activeTab.id === 'nav-chat') && (
                 <Chat
                   currentUser={currentUser}
                   soundEnabled={soundEnabled}
@@ -393,11 +423,18 @@ export function EditorWell({
                   onNotify={onNotify}
                 />
               )}
-              {activeTab.id === 'file-page-garden' && <Garden />}
-              {activeTab.id === 'file-page-restaurant' && <Restaurant />}
-              {activeTab.id === 'file-page-market' && <Market />}
-              {activeTab.id === 'file-page-wiki' && <Wiki />}
-              {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board') && (
+              {(activeTab.id === 'file-page-garden' || activeTab.id === 'nav-garden') && <Garden />}
+              {(activeTab.id === 'file-page-mutant' || activeTab.id === 'nav-mutant') && <MutantGarden />}
+              {(activeTab.id === 'file-page-dropbox' || activeTab.id === 'nav-dropbox') && (
+                <Dropbox currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
+              )}
+              {(activeTab.id === 'file-page-converter' || activeTab.id === 'nav-converter') && (
+                <Converter />
+              )}
+              {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
+              {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
+              {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}
+              {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board' || activeTab.id === 'nav-stock') && (
                 <StockWorkspace initialView="overview" />
               )}
               {activeTab.id === 'file-stock-chart' && <StockWorkspace initialView="chart" />}

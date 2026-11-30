@@ -92,7 +92,18 @@ export function SolutionExplorer({
 }: SolutionExplorerProps) {
   const [filter, setFilter] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
-    () => new Set(['sln-averoverse', 'proj-web', 'proj-worker', 'proj-tests', 'folder-pages', 'folder-stock', 'folder-shell']),
+    () =>
+      new Set([
+        'sln-averoverse',
+        'proj-web',
+        'proj-worker',
+        'proj-tests',
+        'folder-pages',
+        'folder-bistro',
+        'folder-garden',
+        'folder-stock',
+        'folder-shell',
+      ]),
   );
 
   /**

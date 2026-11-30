@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sprout,
   Droplets,
@@ -22,27 +22,32 @@ import wetThemeUrl from '../../music/Afternoon_at_the_Dock_Wet Theme.mp3';
 import dryThemeUrl from '../../music/Noon_at_the_Orchard_Dry Theme.mp3';
 import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
 import {
-  buyMissingCoopMaterials,
-  buyMissingDuckMaterials,
   CHICKEN_SPECIES,
-  cleanChickenCoopBedding,
-  cleanDuckCoopBedding,
-  clearCropFromPlot,
   computeExpandCoopSlotPrice,
+  computeExpandCowSlotPrice,
   computeExpandDuckSlotPrice,
   computeExpandFishCagePrice,
   computeExpandPlotPrice,
   computeHarvestUnitPrice,
   computeMissingCoopMaterialsCost,
+  computeMissingCowMaterialsCost,
   computeMissingDuckMaterialsCost,
   computePlotPlantCapacity,
+  computeSoilSensorTelemetry,
   COOP_BUILD_CYCLES,
   COOP_INCUBATE_COST,
   COOP_INCUBATE_CYCLES,
   COOP_INCUBATE_EGGS,
   COOP_LABOR_AND_EXTRAS_COST,
   COOP_MATERIALS,
-  createEmptyPlot,
+  COW_BARN_AREA_M2,
+  COW_BARN_MATERIALS,
+  COW_BUILD_CYCLES,
+  COW_CHEESE_MILK_KG,
+  COW_CHEESE_RECIPES,
+  COW_CLEAN_COST,
+  COW_LABOR_AND_EXTRAS_COST,
+  COW_SPECIES,
   createInitialGardenState,
   CROPS,
   CYCLE_DURATION_MS,
@@ -55,18 +60,15 @@ import {
   DUCK_SPECIES,
   estimateHarvestWeightKg,
   estimateSeedHarvestCount,
-  expandChickenCoopSlot,
-  expandDuckCoopSlot,
-  expandFishPondCage,
-  feedChickenSlot,
-  feedDuckSlot,
-  feedFishCage,
   FISH_POND_BUILD_CYCLES,
   FISH_POND_PUMP_CYCLES,
   FISH_SPECIES,
   formatCropHarvestStages,
+  getAvailableFreshMilkKg,
   getChickenCoopState,
   getCoopSlots,
+  getCowBarnState,
+  getCowSlots,
   getCropStageMilestones,
   getDuckCoopState,
   getDuckSlots,
@@ -76,51 +78,32 @@ import {
   getOwnedCoopMaterialQty,
   getPlotPlantCount,
   getSeedsPerPlant,
-  harvestChickenSlot,
-  harvestDuckSlot,
-  harvestFishCage,
-  hireFarmWorker,
   MAX_ANNUAL_PLOTS,
   MAX_COOP_SLOTS,
+  MAX_COW_SLOTS,
   MAX_DUCK_SLOTS,
   MAX_FISH_CAGES,
   MAX_PERENNIAL_PLOTS,
   MAX_WETLAND_PLOTS,
-  setPlotWorkerConfig,
+  PLOT_ATTACHMENTS,
+  resolveMatureCheeseKind,
   SHOP_PRICES,
-  startChickenCoopConstruction,
-  startChickenIncubation,
-  startDuckCoopConstruction,
-  startDuckIncubation,
-  startFishPondConstruction,
-  startFishPondPumping,
-  stockChickenSlot,
-  stockDuckSlot,
-  stockFishCage,
-  toggleFarmWorkerAutoRenew,
-  toggleFarmWorkerTask,
-  transferShippingBinToFridge,
-  treatFishPondSeasonWater,
-  treatNewFishPond,
   type AttachmentKind,
   type ChickenFlockType,
+  type CowCheeseKind,
+  type CowFlockType,
   type CropSpec,
   type DuckFlockType,
-  type GardenPlot,
   type GardenState,
   type PlotZone,
   type StarterTool,
 } from '../garden/gardenEngine';
 import {
   activityRequiresFishingRod,
-  collectWorldTrap,
   DEFAULT_WORLD_ITEMS,
-  deployWorldTrap,
   getActivityStaminaCost,
   getWorldActivityLabel,
   getWorldState,
-  performWorldActivity,
-  shipWorldBagToBin,
   WORLD_LOCATIONS,
   WORLD_MAX_NETS,
   WORLD_MAX_TRAPS,
@@ -132,13 +115,18 @@ import {
 } from '../garden/worldEngine';
 import { CropIcon } from '../garden/CropIcon';
 import {
+  AUTH_CHANGED_EVENT,
+  buildGameWebSocketUrl,
   fetchMarketOverview,
   fetchMyGarden,
-  recordMarketTrade,
-  saveMyGarden,
+  postGardenAction,
   visitNeighborGarden,
 } from '../services/workerApi';
-import type { GardenNeighborSummary } from '../../shared/types';
+import type {
+  GameSocketServerEvent,
+  GardenActionPayload,
+  GardenNeighborSummary,
+} from '../../shared/types';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
@@ -202,45 +190,102 @@ function formatWeatherLabel(weather: GardenState['weather']): string {
   }
 }
 
+const ATTACHMENT_BADGE_CLASSES: Record<AttachmentKind, string> = {
+  net: 'border-accent/50 bg-accent/15 text-accent',
+  sprinkler: 'border-info/50 bg-info/15 text-info',
+  trellis: 'border-warning/50 bg-warning/15 text-warning',
+  drip_line: 'border-cyan-500/50 bg-cyan-500/15 text-cyan-400',
+  mulch: 'border-amber-500/50 bg-amber-500/15 text-amber-400',
+  greenhouse: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400',
+  wind_stake: 'border-slate-400/50 bg-slate-400/15 text-slate-300',
+  grow_light: 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-400',
+  bee_box: 'border-yellow-500/50 bg-yellow-500/15 text-yellow-400',
+  compost_bin: 'border-lime-500/50 bg-lime-500/15 text-lime-400',
+  pheromone_trap: 'border-teal-500/50 bg-teal-500/15 text-teal-400',
+  soil_sensor: 'border-sky-500/50 bg-sky-500/15 text-sky-400',
+};
+
+const ATTACHMENT_SVG_PATHS: Record<AttachmentKind, React.ReactNode> = {
+  net: (
+    <>
+      <rect x="2" y="2" width="12" height="12" rx="1" />
+      <path d="M6 2v12M10 2v12M2 6h12M2 10h12" />
+    </>
+  ),
+  sprinkler: (
+    <>
+      <path d="M8 14V8M5 8h6" />
+      <path d="M5 5L3 3M8 5V2M11 5l2-2" />
+    </>
+  ),
+  trellis: <path d="M4 2v12M12 2v12M4 5h8M4 9h8M4 13h8" />,
+  drip_line: (
+    <>
+      <path d="M2 5h12M5 5v2M11 5v2" />
+      <path d="M5 10c0 1.4-1 2.2-1 2.2S3 11.4 3 10a1 1 0 0 1 2 0zM11 10c0 1.4-1 2.2-1 2.2S9 11.4 9 10a1 1 0 0 1 2 0z" />
+    </>
+  ),
+  mulch: (
+    <>
+      <path d="M2 12h12M3 9h10M4 6l3 3M9 6l3 3" />
+    </>
+  ),
+  greenhouse: (
+    <>
+      <path d="M2 13V7a6 6 0 0 1 12 0v6z" />
+      <path d="M8 1v12M2 8h12" />
+    </>
+  ),
+  wind_stake: (
+    <>
+      <path d="M8 2v12M4 14h8M8 5l4-2M8 7L4 5" />
+    </>
+  ),
+  grow_light: (
+    <>
+      <path d="M3 4h10M5 4l1 4h4l1-4" />
+      <path d="M5 11l-1 3M8 10v4M11 11l1 3" />
+    </>
+  ),
+  bee_box: (
+    <>
+      <rect x="3" y="4" width="10" height="9" rx="1.5" />
+      <path d="M3 7h10M3 10h10M7 4V2M9 4V2" />
+    </>
+  ),
+  compost_bin: (
+    <>
+      <path d="M4 4h8l-1 9H5L4 4z" />
+      <path d="M3 4h10M6 8c1-1.5 3-1.5 4 0" />
+    </>
+  ),
+  pheromone_trap: (
+    <>
+      <path d="M8 2v2M5 4h6l-1 7H6L5 4zM7 11v3M9 11v3" />
+    </>
+  ),
+  soil_sensor: (
+    <>
+      <path d="M8 7v7M5 14h6M6 5a3 3 0 0 1 4 0M4 3a6 6 0 0 1 8 0" />
+    </>
+  ),
+};
+
 /**
- * @brief Renders a crisp Visual Studio-style icon badge for a plot attachment (net, sprinkler, trellis).
- * @param kind AttachmentKind ('net' | 'trellis' | 'sprinkler').
- * @return Styled icon span element with descriptive tooltip.
+ * @brief Renders a crisp Visual Studio-style icon badge for any plot attachment.
+ * @param kind AttachmentKind identifier.
+ * @return Styled icon span element with descriptive tooltip from PLOT_ATTACHMENTS.
  */
 function AttachmentIcon({ kind }: { kind: AttachmentKind }) {
-  if (kind === 'net') {
-    return (
-      <span
-        title="Lưới che (+10% mọc, chống sâu & châu chấu)"
-        className="inline-flex h-4 w-4 items-center justify-center rounded-sm border border-accent/50 bg-accent/15 text-accent"
-      >
-        <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.3">
-          <rect x="2" y="2" width="12" height="12" rx="1" />
-          <path d="M6 2v12M10 2v12M2 6h12M2 10h12" />
-        </svg>
-      </span>
-    );
-  }
-  if (kind === 'sprinkler') {
-    return (
-      <span
-        title="Máy phun nước tự động"
-        className="inline-flex h-4 w-4 items-center justify-center rounded-sm border border-info/50 bg-info/15 text-info"
-      >
-        <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-          <path d="M8 14V8M5 8h6" />
-          <path d="M5 5L3 3M8 5V2M11 5l2-2" />
-        </svg>
-      </span>
-    );
-  }
+  const spec = PLOT_ATTACHMENTS[kind];
+  const colorClass = ATTACHMENT_BADGE_CLASSES[kind] ?? 'border-base-300 bg-base-200 text-base-content';
   return (
     <span
-      title="Giàn leo"
-      className="inline-flex h-4 w-4 items-center justify-center rounded-sm border border-warning/50 bg-warning/15 text-warning"
+      title={`${spec.name}: ${spec.description}`}
+      className={`inline-flex h-4 w-4 items-center justify-center rounded-sm border ${colorClass}`}
     >
       <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-        <path d="M4 2v12M12 2v12M4 5h8M4 9h8M4 13h8" />
+        {ATTACHMENT_SVG_PATHS[kind]}
       </svg>
     </span>
   );
@@ -267,14 +312,15 @@ export function Garden() {
       ? val
       : 'garden';
   });
-  const [zoneTab, setZoneTab] = useState<PlotZone | 'pond' | 'coop' | 'duck'>(() => {
+  const [zoneTab, setZoneTab] = useState<PlotZone | 'pond' | 'coop' | 'duck' | 'cow'>(() => {
     const val = getQueryParam('gzone');
     return val === 'annual' ||
       val === 'perennial' ||
       val === 'wetland' ||
       val === 'pond' ||
       val === 'coop' ||
-      val === 'duck'
+      val === 'duck' ||
+      val === 'cow'
       ? val
       : 'annual';
   });
@@ -310,8 +356,10 @@ export function Garden() {
   } | null>(null);
   const [worldNextTickAt, setWorldNextTickAt] = useState<number>(() => Date.now() + CYCLE_DURATION_MS);
   const [guestId] = useState<string>(() => getOrCreateGuestId());
+  const [authRevision, setAuthRevision] = useState(0);
   const [hydratedFromServer, setHydratedFromServer] = useState(false);
   const [marketMultipliers, setMarketMultipliers] = useState<Record<string, number>>({});
+  const mutatingRef = useRef(false);
   const {
     muted: musicMuted,
     setMuted: setMusicMuted,
@@ -324,6 +372,40 @@ export function Garden() {
   });
 
   const isVisiting = visitingOwner !== null;
+
+  /**
+   * @brief Applies live Market item multipliers returned from /api/market, /api/garden/action, or /api/game/ws.
+   */
+  const applyMarketItems = useCallback((items?: Array<{ itemId: string; multiplier: number }>) => {
+    if (!items || items.length === 0) return;
+    const map: Record<string, number> = {};
+    for (const it of items) {
+      map[it.itemId] = it.multiplier;
+    }
+    setMarketMultipliers(map);
+  }, []);
+
+  /**
+   * @brief Dispatches any Garden gameplay action to POST /api/garden/action (100% backend-authoritative).
+   * @param action Discriminated GardenActionPayload.
+   */
+  const dispatchGardenAction = useCallback(
+    async (action: GardenActionPayload) => {
+      if (isVisiting) return;
+      mutatingRef.current = true;
+      try {
+        const res = await postGardenAction(guestId, action);
+        setState(res.state);
+        setWorldNextTickAt(Date.now() + res.world.remainingMs);
+        applyMarketItems(res.market?.items);
+      } catch {
+        // Ignore transient network errors
+      } finally {
+        mutatingRef.current = false;
+      }
+    },
+    [guestId, isVisiting, applyMarketItems],
+  );
 
   /**
    * @brief Loads player garden, D1 crop catalog, D1 world items, and shared server world clock from Cloudflare D1.
@@ -343,17 +425,19 @@ export function Garden() {
       setHydratedFromServer(true);
       void fetchMarketOverview()
         .then((mkt) => {
-          const map: Record<string, number> = {};
-          for (const it of mkt.items) {
-            map[it.itemId] = it.multiplier;
-          }
-          setMarketMultipliers(map);
+          applyMarketItems(mkt.items);
         })
         .catch(() => {});
     } catch {
       setHydratedFromServer(true);
     }
   };
+
+  useEffect(() => {
+    const onAuthChanged = () => setAuthRevision((n) => n + 1);
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+  }, []);
 
   useEffect(() => {
     const visitId = getQueryParam('visit');
@@ -384,7 +468,7 @@ export function Garden() {
     } else {
       void syncWithServer();
     }
-  }, []);
+  }, [authRevision]);
 
   /**
    * @brief Syncs Garden sub-tab, zone, Town category tab, World location, selected plot, and visiting neighbor ID to URL query parameters.
@@ -401,7 +485,7 @@ export function Garden() {
   }, [subTab, zoneTab, worldLoc, townTab, selectedPlotId, visitingOwner]);
 
   /**
-   * @brief Persists local fallback and syncs changes to Cloudflare D1 when not visiting.
+   * @brief Persists read-only local cache and connects to /api/game/ws for real-time backend state pushes.
    */
   useEffect(() => {
     if (isVisiting) return;
@@ -410,14 +494,55 @@ export function Garden() {
     } catch {
       // Ignore storage quota errors
     }
-    if (!hydratedFromServer) return;
-    const handle = window.setTimeout(() => {
-      void saveMyGarden(guestId, state, state.logs[0]).catch(() => {
-        // Ignore transient network errors
-      });
-    }, 400);
-    return () => window.clearTimeout(handle);
-  }, [state, isVisiting, hydratedFromServer, guestId]);
+  }, [state, isVisiting]);
+
+  useEffect(() => {
+    if (!hydratedFromServer || isVisiting) return;
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(buildGameWebSocketUrl(guestId));
+        ws.onmessage = (evt) => {
+          if (mutatingRef.current) return;
+          try {
+            const msg = JSON.parse(String(evt.data)) as GameSocketServerEvent;
+            if (msg.type === 'welcome' || msg.type === 'state_sync') {
+              if (msg.state) {
+                setState(msg.state as GardenState);
+              }
+              setWorldNextTickAt(Date.now() + msg.world.remainingMs);
+              const mkt = msg.market as { items?: Array<{ itemId: string; multiplier: number }> } | undefined;
+              applyMarketItems(mkt?.items);
+            }
+          } catch {
+            // Ignore malformed socket frames
+          }
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connect, 5000);
+          }
+        };
+      } catch {
+        // Ignore transient socket creation failure
+      }
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      try {
+        ws?.close();
+      } catch {
+        // Ignore close error
+      }
+    };
+  }, [hydratedFromServer, isVisiting, guestId, applyMarketItems, authRevision]);
 
   /**
    * @brief Tracks the shared server 12-minute cycle countdown and re-syncs when a new cycle begins.
@@ -450,276 +575,72 @@ export function Garden() {
   const selectedPlot = state.plots.find((p) => p.id === selectedPlotId) ?? state.plots[0];
 
   /**
-   * @brief Appends a log line and updates a specific plot immutably.
-   * @param plotId Target plot ID.
-   * @param updater Plot transform function.
-   * @param logMessage Optional activity log entry.
-   * @param statePatch Optional top-level state changes.
-   */
-  const updatePlot = (
-    plotId: string,
-    updater: (plot: GardenPlot) => GardenPlot,
-    logMessage?: string,
-    statePatch?: Partial<GardenState>,
-  ) => {
-    setState((prev) => ({
-      ...prev,
-      ...statePatch,
-      plots: prev.plots.map((p) => (p.id === plotId ? updater(p) : p)),
-      logs: logMessage ? [logMessage, ...prev.logs].slice(0, 30) : prev.logs,
-    }));
-  };
-
-  /**
-   * @brief Refills the watering can using clean water (paid) or well water (free).
+   * @brief Refills the watering can using clean water (paid) or well water (free) on the backend.
    */
   const handleRefillWater = () => {
-    if (state.waterSource === 'clean' && state.balanceVnd < SHOP_PRICES.cleanWaterRefill) {
-      setState((prev) => ({ ...prev, logs: ['Không đủ tiền mua nước sạch!', ...prev.logs].slice(0, 30) }));
-      return;
-    }
-    setState((prev) => ({
-      ...prev,
-      balanceVnd: prev.waterSource === 'clean' ? prev.balanceVnd - SHOP_PRICES.cleanWaterRefill : prev.balanceVnd,
-      waterLevel: prev.maxWater,
-      logs: [
-        prev.waterSource === 'well'
-          ? 'Đã múc đầy bình từ giếng (Miễn phí).'
-          : `Đã nạp nước sạch (-${formatVnd(SHOP_PRICES.cleanWaterRefill)}).`,
-        ...prev.logs,
-      ].slice(0, 30),
-    }));
+    void dispatchGardenAction({ type: 'refill_water' });
   };
 
   /**
-   * @brief Waters the currently selected plot.
+   * @brief Waters the currently selected plot on the backend.
    */
   const handleWaterPlot = () => {
     if (!selectedPlot || !selectedPlot.cropId) return;
-    if (state.waterSource === 'clean' && state.waterLevel <= 0) {
-      setState((prev) => ({ ...prev, logs: ['Bình hết nước! Hãy nạp nước sạch hoặc đào giếng.', ...prev.logs].slice(0, 30) }));
-      return;
-    }
-    updatePlot(
-      selectedPlot.id,
-      (p) => ({ ...p, wateredThisCycle: true, dryCycles: 0 }),
-      `Đã tưới nước Plot #${selectedPlot.index}.`,
-      state.waterSource === 'clean' ? { waterLevel: Math.max(0, state.waterLevel - 1) } : undefined,
-    );
+    void dispatchGardenAction({ type: 'water_plot', plotId: selectedPlot.id });
   };
 
   /**
-   * @brief Plants a crop or perennial tree on the selected plot.
+   * @brief Plants a crop or perennial tree on the selected plot via backend D1 validation.
    */
   const handlePlant = () => {
     if (!selectedPlot || selectedPlot.cropId) return;
-    const spec = crops[selectedCropToPlant];
-    if (!spec || spec.zone !== selectedPlot.zone) return;
-    if (!selectedPlot.tilled && selectedPlot.zone === 'annual') {
-      setState((prev) => ({ ...prev, logs: ['Hãy dùng Cuốc để cuốc đất trước khi gieo!', ...prev.logs].slice(0, 30) }));
-      return;
-    }
-    if (spec.needsTrellis && !selectedPlot.attachments.includes('trellis')) {
-      setState((prev) => ({ ...prev, logs: [`${spec.name} cần gắn Giàn leo trước khi trồng!`, ...prev.logs].slice(0, 30) }));
-      return;
-    }
-
-    const invKey = `seed_${spec.id}`;
-    const availableSeeds = state.inventory[invKey] ?? 0;
-    if (availableSeeds <= 0) {
-      setState((prev) => ({ ...prev, logs: [`Hết giống ${spec.name}! Hãy vào Thị trấn mua thêm.`, ...prev.logs].slice(0, 30) }));
-      return;
-    }
-
-    const capacity = spec.isPerennial ? 1 : computePlotPlantCapacity(spec.spacingCm);
-    const usedSeeds = Math.min(availableSeeds, capacity);
-    const trays = state.inventory.nurseryTray ?? 0;
-    const actuallyUsedTray = !spec.isPerennial && useNurseryTray && trays > 0;
-    const survivalFactor = spec.isPerennial ? 1 : actuallyUsedTray ? 1 : 0.72;
-    const plantCount = Math.max(1, Math.round(usedSeeds * survivalFactor));
-    const densityPct = Math.max(1, Math.round((plantCount / capacity) * 100));
-    const remainingSeeds = availableSeeds - usedSeeds;
-
-    const nextInv = { ...state.inventory, [invKey]: remainingSeeds };
-    if (actuallyUsedTray) {
-      nextInv.nurseryTray = trays - 1;
-    }
-
-    updatePlot(
-      selectedPlot.id,
-      (p) => ({
-        ...p,
-        cropId: spec.id,
-        stage: spec.isPerennial ? 1 : 0,
-        usedTray: actuallyUsedTray,
-        densityPct,
-        plantCount,
-        fruitCount: spec.isPerennial ? 12 : 0,
-        appearancePct: 100,
-        dryCycles: 0,
-        hasPest: false,
-        wasPestBitten: false,
-        hasFruit: Boolean(spec.isPerennial),
-        fruitTimer: 0,
-        harvestCount: 0,
-      }),
-      `Đã gieo ${usedSeeds.toLocaleString()} hạt ${spec.name} trên Plot #${selectedPlot.index} → Mọc ${plantCount.toLocaleString()}/${capacity.toLocaleString()} cây (${densityPct}%). Còn lại: ${remainingSeeds.toLocaleString()} hạt.`,
-      { inventory: nextInv },
-    );
+    void dispatchGardenAction({
+      type: 'plant_plot',
+      plotId: selectedPlot.id,
+      cropId: selectedCropToPlant,
+      useNurseryTray,
+    });
   };
 
   /**
-   * @brief Harvests mature crops (normal or overripe for seeds) into the Shipping Bin.
+   * @brief Harvests mature crops (normal or overripe for seeds) into Shipping Bin via backend.
    * @param forSeeds Whether to harvest at seed stage (1/10 base price + bonus seed packet).
    */
   const handleHarvest = (forSeeds = false) => {
     if (!selectedPlot || !selectedPlot.cropId) return;
-    const spec = crops[selectedPlot.cropId];
-    if (!spec) return;
-
-    if (spec.isPerennial) {
-      if (!selectedPlot.hasFruit) return;
-      const weightKg = estimateHarvestWeightKg(spec, selectedPlot);
-      const unitPrice = computeHarvestUnitPrice(spec, selectedPlot, false);
-      const item = {
-        id: `harv-${Date.now()}`,
-        cropId: spec.id,
-        name: spec.name,
-        weightKg,
-        appearancePct: selectedPlot.appearancePct,
-        isOverripe: false,
-        unitPriceVnd: unitPrice,
-      };
-      updatePlot(
-        selectedPlot.id,
-        (p) => ({ ...p, hasFruit: false, fruitCount: 0, fruitTimer: 0 }),
-        `Thu hoạch ${selectedPlot.fruitCount || 12} quả (${weightKg}kg) ${spec.name} vào Shipping Bin.`,
-        { shippingBin: [...state.shippingBin, item] },
-      );
-      return;
-    }
-
-    const readyHarvest = selectedPlot.stage >= spec.harvestCycles;
-    const readySeed = spec.seedCycles !== null && selectedPlot.stage >= spec.seedCycles;
-    if (!readyHarvest && !forSeeds) return;
-    if (forSeeds && !readySeed) return;
-
-    const weightKg = estimateHarvestWeightKg(spec, selectedPlot);
-    const harvestedSeeds = forSeeds ? estimateSeedHarvestCount(spec, selectedPlot) : 0;
-
-    const pricePerKg = computeHarvestUnitPrice(spec, selectedPlot, forSeeds);
-
-    const item = {
-      id: `harv-${Date.now()}`,
-      cropId: spec.id,
-      name: forSeeds ? `${spec.name} (Lấy hạt)` : spec.name,
-      weightKg,
-      appearancePct: selectedPlot.appearancePct,
-      isOverripe: forSeeds,
-      unitPriceVnd: pricePerKg,
-    };
-
-    const nextInv = { ...state.inventory };
-    if (forSeeds && harvestedSeeds > 0) {
-      nextInv[`seed_${spec.id}`] = (nextInv[`seed_${spec.id}`] ?? 0) + harvestedSeeds;
-    }
-
-    const nextHarvestCount = selectedPlot.harvestCount + 1;
-    const dies = forSeeds || nextHarvestCount >= spec.maxHarvests;
-
-    updatePlot(
-      selectedPlot.id,
-      (p) =>
-        dies
-          ? clearCropFromPlot(p)
-          : { ...p, stage: Math.max(1, spec.harvestCycles - 6), harvestCount: nextHarvestCount },
-      forSeeds
-        ? `Thu hạt ${spec.name} (+${harvestedSeeds.toLocaleString()} hạt từ ${getPlotPlantCount(spec, selectedPlot).toLocaleString()} cây) & chuyển thân cây vào Shipping Bin (giá 1/10).`
-        : `Thu hoạch ${weightKg}kg ${spec.name} (Ngoại hình ${selectedPlot.appearancePct}%${!spec.isPerennial && selectedPlot.wasPestBitten ? ', từng bị sâu cắn -10% giá' : ''}) vào Shipping Bin.`,
-      { shippingBin: [...state.shippingBin, item], inventory: nextInv },
-    );
+    void dispatchGardenAction({ type: 'harvest_plot', plotId: selectedPlot.id, forSeeds });
   };
 
   /**
-   * @brief Purchases an item or service from Town and deducts VND.
+   * @brief Purchases a supply or equipment item from Town via backend validation.
    * @param itemKey Inventory key or special action.
-   * @param cost Price in VND.
-   * @param label Display name for activity log.
-   * @param qty Quantity added to inventory.
    */
-  const buyItem = (itemKey: string, cost: number, label: string, qty = 1) => {
-    if (state.balanceVnd < cost) {
-      setState((prev) => ({ ...prev, logs: [`Không đủ tiền mua ${label} (cần ${formatVnd(cost)}).`, ...prev.logs].slice(0, 30) }));
+  const buyItem = (itemKey: string, _cost?: number, _label?: string, qty = 1) => {
+    if (itemKey.startsWith('seed_')) {
+      const cropId = itemKey.slice('seed_'.length);
+      const spec = crops[cropId];
+      const large = Boolean(spec && !spec.isPerennial && qty >= spec.packetSize * 5);
+      void dispatchGardenAction({ type: 'buy_seed_packet', cropId, large });
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      balanceVnd: prev.balanceVnd - cost,
-      inventory: {
-        ...prev.inventory,
-        [itemKey]: (prev.inventory[itemKey] ?? 0) + qty,
-      },
-      logs: [`Đã mua ${qty}x ${label} (-${formatVnd(cost)}).`, ...prev.logs].slice(0, 30),
-    }));
+    void dispatchGardenAction({ type: 'buy_shop_item', itemKey, qty });
   };
 
   /**
-   * @brief Attaches a plot accessory (net, trellis, sprinkler) from inventory onto the selected plot.
+   * @brief Attaches any plot accessory from inventory onto the selected plot via backend.
    * @param kind AttachmentKind.
    */
   const attachToPlot = (kind: AttachmentKind) => {
     if (!selectedPlot || selectedPlot.attachments.includes(kind)) return;
-    const invCount = state.inventory[kind] ?? 0;
-    if (invCount <= 0) {
-      setState((prev) => ({ ...prev, logs: [`Chưa có phụ kiện ${kind} trong túi. Hãy mua ở Thị trấn!`, ...prev.logs].slice(0, 30) }));
-      return;
-    }
-    const canAutoWater =
-      kind === 'sprinkler' && (state.waterSource === 'well' || state.waterLevel > 0);
-    updatePlot(
-      selectedPlot.id,
-      (p) => ({
-        ...p,
-        attachments: [...p.attachments, kind],
-        ...(kind === 'net' ? { hasPest: false } : {}),
-        ...(canAutoWater ? { wateredThisCycle: true, dryCycles: 0 } : {}),
-      }),
-      `Đã gắn ${kind} lên Plot #${selectedPlot.index}.`,
-      { inventory: { ...state.inventory, [kind]: invCount - 1 } },
-    );
+    void dispatchGardenAction({ type: 'attach_plot', plotId: selectedPlot.id, kind });
   };
 
   /**
-   * @brief Sells all items inside the Shipping Bin using live market multipliers and credits VND to balance.
+   * @brief Sells all items inside Shipping Bin atomically via backend Market & credits VND.
    */
   const handleShipAll = () => {
     if (state.shippingBin.length === 0) return;
-    const totalEarned = state.shippingBin.reduce((sum, item) => {
-      const mult = marketMultipliers[item.cropId] ?? 1;
-      return sum + Math.round(item.weightKg * item.unitPriceVnd * mult);
-    }, 0);
-    const aggregated = new Map<string, number>();
-    for (const item of state.shippingBin) {
-      aggregated.set(item.cropId, (aggregated.get(item.cropId) ?? 0) + item.weightKg);
-    }
-    const tradeLines = Array.from(aggregated.entries()).map(([itemId, qty]) => ({ itemId, qty }));
-    if (tradeLines.length > 0) {
-      void recordMarketTrade('sell', tradeLines)
-        .then((mkt) => {
-          const map: Record<string, number> = {};
-          for (const it of mkt.items) {
-            map[it.itemId] = it.multiplier;
-          }
-          setMarketMultipliers(map);
-        })
-        .catch(() => {});
-    }
-    setState((prev) => ({
-      ...prev,
-      balanceVnd: prev.balanceVnd + totalEarned,
-      shippingBin: [],
-      logs: [`Shipping Bin đã bán xong (theo giá Market): +${formatVnd(totalEarned)}!`, ...prev.logs].slice(0, 30),
-    }));
+    void dispatchGardenAction({ type: 'sell_shipping_bin' });
   };
 
   const zonePlots = state.plots.filter((p) => p.zone === zoneTab);
@@ -728,6 +649,7 @@ export function Garden() {
   const fishPond = getFishPondState(state);
   const chickenCoop = getChickenCoopState(state);
   const duckCoop = getDuckCoopState(state);
+  const cowBarn = getCowBarnState(state);
   const farmWorker = getFarmWorkerState(state);
   const availableCropsForZone = Object.values(crops).filter((c) => c.zone === selectedPlot?.zone);
 
@@ -867,7 +789,7 @@ export function Garden() {
           {!isVisiting && (
             <button
               type="button"
-              onClick={() => setState(createInitialGardenState())}
+              onClick={() => void dispatchGardenAction({ type: 'reset_garden' })}
               className="btn btn-ghost btn-xs h-6 w-6 p-0"
               title="Reset Garden"
             >
@@ -1046,16 +968,7 @@ export function Garden() {
                         {!selectedPlot.topFertilized && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const cnt = state.inventory.topFertilizer ?? 0;
-                              if (cnt <= 0) return;
-                              updatePlot(
-                                selectedPlot.id,
-                                (p) => ({ ...p, topFertilized: true }),
-                                `Đã bón thúc Plot #${selectedPlot.index}.`,
-                                { inventory: { ...state.inventory, topFertilizer: cnt - 1 } },
-                              );
-                            }}
+                            onClick={() => void dispatchGardenAction({ type: 'top_fertilize', plotId: selectedPlot.id })}
                             disabled={(state.inventory.topFertilizer ?? 0) <= 0}
                             className="btn btn-xs btn-outline h-6 min-h-0 rounded-sm"
                           >
@@ -1070,13 +983,7 @@ export function Garden() {
                       {selectedPlot.hasPest && (
                           <button
                             type="button"
-                            onClick={() =>
-                              updatePlot(
-                                selectedPlot.id,
-                                (p) => ({ ...p, hasPest: false }),
-                                `Đã bắt sâu trên Plot #${selectedPlot.index}.`,
-                              )
-                            }
+                            onClick={() => void dispatchGardenAction({ type: 'clear_pest', plotId: selectedPlot.id })}
                             className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm"
                           >
                             Bắt sâu
@@ -1104,11 +1011,7 @@ export function Garden() {
                           <button
                             type="button"
                             onClick={() =>
-                              updatePlot(
-                                selectedPlot.id,
-                                (p) => ({ ...p, hasFruit: false, stage: Math.min(100, p.stage + 1) }),
-                                `Đã vặt quả dưỡng cây ${spec.name} (+1 Stage).`,
-                              )
+                              void dispatchGardenAction({ type: 'thin_perennial_fruit', plotId: selectedPlot.id })
                             }
                             className="btn btn-xs btn-ghost border border-base-300 h-6 min-h-0 rounded-sm"
                           >
@@ -1129,9 +1032,7 @@ export function Garden() {
                     {!selectedPlot.tilled && selectedPlot.zone === 'annual' && (
                       <button
                         type="button"
-                        onClick={() =>
-                          updatePlot(selectedPlot.id, (p) => ({ ...p, tilled: true }), `Đã cuốc đất Plot #${selectedPlot.index}.`)
-                        }
+                        onClick={() => void dispatchGardenAction({ type: 'till_plot', plotId: selectedPlot.id })}
                         className="btn btn-xs btn-primary h-6 min-h-0 rounded-sm"
                       >
                         Cuốc đất
@@ -1141,16 +1042,7 @@ export function Garden() {
                       <button
                         type="button"
                         disabled={(state.inventory.baseFertilizer ?? 0) <= 0}
-                        onClick={() => {
-                          const cnt = state.inventory.baseFertilizer ?? 0;
-                          if (cnt <= 0) return;
-                          updatePlot(
-                            selectedPlot.id,
-                            (p) => ({ ...p, baseFertilized: true, fertility: Math.round((p.fertility + 0.1) * 100) / 100 }),
-                            `Đã bón lót cải tạo đất Plot #${selectedPlot.index}.`,
-                            { inventory: { ...state.inventory, baseFertilizer: cnt - 1 } },
-                          );
-                        }}
+                        onClick={() => void dispatchGardenAction({ type: 'base_fertilize', plotId: selectedPlot.id })}
                         className="btn btn-xs btn-outline h-6 min-h-0 rounded-sm"
                       >
                         Bón lót ({state.inventory.baseFertilizer ?? 0})
@@ -1227,11 +1119,11 @@ export function Garden() {
                   disabled={isVisiting}
                   value={selectedPlot.workerCropId ?? ''}
                   onChange={(e) =>
-                    setState((prev) =>
-                      setPlotWorkerConfig(prev, selectedPlot.id, {
-                        workerCropId: e.target.value || null,
-                      }),
-                    )
+                    void dispatchGardenAction({
+                      type: 'set_plot_worker_config',
+                      plotId: selectedPlot.id,
+                      workerCropId: e.target.value || null,
+                    })
                   }
                   className="select select-xs h-6 min-h-0 w-full rounded-sm border-base-300 bg-base-200 text-[10px]"
                 >
@@ -1247,9 +1139,11 @@ export function Garden() {
                     type="button"
                     disabled={isVisiting}
                     onClick={() =>
-                      setState((prev) =>
-                        setPlotWorkerConfig(prev, selectedPlot.id, { workerHarvestMode: 'sell' }),
-                      )
+                      void dispatchGardenAction({
+                        type: 'set_plot_worker_config',
+                        plotId: selectedPlot.id,
+                        workerHarvestMode: 'sell',
+                      })
                     }
                     className={`btn btn-xs h-6 min-h-0 join-item flex-1 text-[10px] ${
                       (selectedPlot.workerHarvestMode ?? 'sell') === 'sell'
@@ -1263,9 +1157,11 @@ export function Garden() {
                     type="button"
                     disabled={isVisiting || selectedPlot.zone === 'perennial'}
                     onClick={() =>
-                      setState((prev) =>
-                        setPlotWorkerConfig(prev, selectedPlot.id, { workerHarvestMode: 'seed' }),
-                      )
+                      void dispatchGardenAction({
+                        type: 'set_plot_worker_config',
+                        plotId: selectedPlot.id,
+                        workerHarvestMode: 'seed',
+                      })
                     }
                     className={`btn btn-xs h-6 min-h-0 join-item flex-1 text-[10px] ${
                       selectedPlot.workerHarvestMode === 'seed'
@@ -1278,26 +1174,82 @@ export function Garden() {
                 </div>
               </div>
 
-              {/* Plot Attachments */}
-              <div className="border-t border-base-300 pt-2 space-y-1">
-                <div className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-                  Phụ kiện Plot ({selectedPlot.attachments.join(', ') || 'Không có'})
+              {/* Plot Attachments & IoT Telemetry */}
+              <div className="border-t border-base-300 pt-2 space-y-1.5">
+                {selectedPlot.cropId &&
+                  selectedPlot.attachments.includes('soil_sensor') &&
+                  crops[selectedPlot.cropId] &&
+                  (() => {
+                    const spec = crops[selectedPlot.cropId!];
+                    const telem = computeSoilSensorTelemetry(
+                      selectedPlot,
+                      spec,
+                      state.season,
+                      marketMultipliers[spec.id] ?? 1,
+                    );
+                    return (
+                      <div className="rounded-sm border border-sky-500/40 bg-sky-500/10 px-2 py-1.5 text-[10px] space-y-0.5 font-mono">
+                        <div className="font-semibold text-sky-400">
+                          📡 Cảm biến IoT · Tốc độ: +{telem.growthPerCycle}/cycle
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1 opacity-90">
+                          <span>
+                            {telem.cyclesToHarvest === 0
+                              ? '✅ Đủ độ chín thu hoạch'
+                              : `⏱ Còn ~${telem.cyclesToHarvest}c thu hoạch`}
+                            {telem.cyclesToSeed !== null
+                              ? telem.cyclesToSeed === 0
+                                ? ' · Đủ hạt'
+                                : ` · ${telem.cyclesToSeed}c lấy hạt`
+                              : ''}
+                          </span>
+                          <span className="text-warning font-semibold">
+                            ~{formatVnd(telem.estimatedValueVnd)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                    Phụ kiện Plot ({selectedPlot.attachments.length}/{Object.keys(PLOT_ATTACHMENTS).length})
+                  </span>
+                  {(state.inventory.mat_rice_husk ?? 0) > 0 && !isVisiting && (
+                    <button
+                      type="button"
+                      onClick={() => void dispatchGardenAction({ type: 'craft_mulch' })}
+                      title="Dùng 1 Trấu lót nền (mat_rice_husk) ép thành 1 Màng phủ rơm rạ miễn phí"
+                      className="btn btn-xs btn-outline btn-warning h-5 min-h-0 px-1.5 text-[9px] rounded-sm"
+                    >
+                      Ép Màng phủ từ Trấu ({state.inventory.mat_rice_husk})
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {(['net', 'trellis', 'sprinkler'] as AttachmentKind[]).map((att) => (
-                    <button
-                      key={att}
-                      type="button"
-                      disabled={isVisiting || selectedPlot.attachments.includes(att) || (state.inventory[att] ?? 0) <= 0}
-                      onClick={() => attachToPlot(att)}
-                      className="btn btn-xs btn-ghost border border-base-300 h-6 min-h-0 gap-1 px-1.5 text-[10px] rounded-sm"
-                    >
-                      <AttachmentIcon kind={att} />
-                      <span>
-                        {att === 'net' ? 'Lưới che' : att === 'sprinkler' ? 'Máy phun' : 'Giàn leo'} ({state.inventory[att] ?? 0})
-                      </span>
-                    </button>
-                  ))}
+                  {(Object.keys(PLOT_ATTACHMENTS) as AttachmentKind[]).map((att) => {
+                    const installed = selectedPlot.attachments.includes(att);
+                    const spec = PLOT_ATTACHMENTS[att];
+                    const count = state.inventory[att] ?? 0;
+                    return (
+                      <button
+                        key={att}
+                        type="button"
+                        title={`${spec.name} (${formatVnd(spec.price)}): ${spec.description}`}
+                        disabled={isVisiting || installed || count <= 0}
+                        onClick={() => attachToPlot(att)}
+                        className={`btn btn-xs h-6 min-h-0 gap-1 px-1.5 text-[10px] rounded-sm ${
+                          installed
+                            ? 'btn-success btn-outline opacity-90'
+                            : 'btn-ghost border border-base-300'
+                        }`}
+                      >
+                        <AttachmentIcon kind={att} />
+                        <span>
+                          {spec.shortLabel} {installed ? '✓' : `(${count})`}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1329,6 +1281,7 @@ export function Garden() {
                   { key: 'fishPond', label: 'Chăm sóc Hồ cá' },
                   { key: 'chickenCoop', label: 'Chăm sóc Chuồng gà' },
                   { key: 'duckCoop', label: 'Chăm sóc Chuồng vịt' },
+                  { key: 'cowBarn', label: 'Chăm sóc Chuồng bò' },
                   { key: 'worldExplore', label: 'Khai phá Thế giới' },
                   { key: 'prioritizeRestaurant', label: 'Ưu tiên món Nhà hàng' },
                 ] as const
@@ -1338,7 +1291,7 @@ export function Garden() {
                     type="checkbox"
                     disabled={isVisiting}
                     checked={farmWorker.tasks[item.key]}
-                    onChange={() => setState((prev) => toggleFarmWorkerTask(prev, item.key))}
+                    onChange={() => void dispatchGardenAction({ type: 'toggle_worker_task', task: item.key })}
                     className="checkbox checkbox-xs"
                   />
                   <span>{item.label}</span>
@@ -1350,7 +1303,7 @@ export function Garden() {
                 type="checkbox"
                 disabled={isVisiting}
                 checked={farmWorker.autoRenew}
-                onChange={() => setState((prev) => toggleFarmWorkerAutoRenew(prev))}
+                onChange={() => void dispatchGardenAction({ type: 'toggle_worker_auto_renew' })}
                 className="checkbox checkbox-xs"
               />
               <span>Tự gia hạn mỗi mùa ({formatVnd(SHOP_PRICES.hireWorker)})</span>
@@ -1358,7 +1311,7 @@ export function Garden() {
             <button
               type="button"
               disabled={isVisiting || state.balanceVnd < SHOP_PRICES.hireWorker}
-              onClick={() => setState((prev) => hireFarmWorker(prev))}
+              onClick={() => void dispatchGardenAction({ type: 'hire_worker' })}
               className="btn btn-xs btn-primary w-full h-6 min-h-0 rounded-sm text-[10px]"
             >
               {farmWorker.hired ? '+ Gia hạn 1 mùa (10c)' : 'Thuê 1 mùa (10c)'} · {formatVnd(SHOP_PRICES.hireWorker)}
@@ -1468,6 +1421,24 @@ export function Garden() {
                       <span className="font-mono text-[9px] text-warning">(Rửa rãnh)</span>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoneTab('cow')}
+                    className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm ${zoneTab === 'cow' ? 'btn-primary' : 'btn-ghost border border-base-300'}`}
+                  >
+                    {cowBarn.status === 'locked' ? (
+                      <Lock className="h-3 w-3" />
+                    ) : (
+                      <Wrench className="h-3 w-3 text-warning" />
+                    )}
+                    <span>Chuồng bò {COW_BARN_AREA_M2}m²</span>
+                    {cowBarn.status === 'building' && (
+                      <span className="font-mono text-[9px] text-warning">({cowBarn.cyclesRemaining}c)</span>
+                    )}
+                    {cowBarn.needsCleaning && (
+                      <span className="font-mono text-[9px] text-warning">(Rửa nền)</span>
+                    )}
+                  </button>
                 </div>
 
                 {zoneTab === 'annual' && state.unlockedAnnualPlots < MAX_ANNUAL_PLOTS && (() => {
@@ -1476,17 +1447,7 @@ export function Garden() {
                     <button
                       type="button"
                       disabled={isVisiting || state.balanceVnd < expandPrice}
-                      onClick={() => {
-                        if (isVisiting || state.balanceVnd < expandPrice) return;
-                        const nextIdx = state.unlockedAnnualPlots + 1;
-                        setState((prev) => ({
-                          ...prev,
-                          balanceVnd: prev.balanceVnd - expandPrice,
-                          unlockedAnnualPlots: nextIdx,
-                          plots: [...prev.plots, createEmptyPlot('annual', nextIdx)],
-                          logs: [`Đã mở rộng thêm Plot #${nextIdx} (-${formatVnd(expandPrice)}).`, ...prev.logs].slice(0, 30),
-                        }));
-                      }}
+                      onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'annual' })}
                       className="btn btn-xs btn-outline btn-primary h-6 min-h-0 rounded-sm"
                     >
                       + Mở rộng Plot ({formatVnd(expandPrice)})
@@ -1499,16 +1460,7 @@ export function Garden() {
                     <button
                       type="button"
                       disabled={isVisiting || state.balanceVnd < expandPrice}
-                      onClick={() => {
-                        if (isVisiting || state.balanceVnd < expandPrice) return;
-                        const nextIdx = perennialPlotCount + 1;
-                        setState((prev) => ({
-                          ...prev,
-                          balanceVnd: prev.balanceVnd - expandPrice,
-                          plots: [...prev.plots, createEmptyPlot('perennial', nextIdx)],
-                          logs: [`Đã mở rộng thêm Bãi lâu năm Plot #${nextIdx} (-${formatVnd(expandPrice)}).`, ...prev.logs].slice(0, 30),
-                        }));
-                      }}
+                      onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'perennial' })}
                       className="btn btn-xs btn-outline btn-primary h-6 min-h-0 rounded-sm"
                     >
                       + Mở rộng Bãi lâu năm ({formatVnd(expandPrice)})
@@ -1521,16 +1473,7 @@ export function Garden() {
                     <button
                       type="button"
                       disabled={isVisiting || state.balanceVnd < expandPrice}
-                      onClick={() => {
-                        if (isVisiting || state.balanceVnd < expandPrice) return;
-                        const nextIdx = wetlandPlotCount + 1;
-                        setState((prev) => ({
-                          ...prev,
-                          balanceVnd: prev.balanceVnd - expandPrice,
-                          plots: [...prev.plots, createEmptyPlot('wetland', nextIdx)],
-                          logs: [`Đã mở rộng thêm Bãi ngập nước Plot #${nextIdx} (-${formatVnd(expandPrice)}).`, ...prev.logs].slice(0, 30),
-                        }));
-                      }}
+                      onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'wetland' })}
                       className="btn btn-xs btn-outline btn-primary h-6 min-h-0 rounded-sm"
                     >
                       + Mở rộng Bãi ngập nước ({formatVnd(expandPrice)})
@@ -1553,7 +1496,361 @@ export function Garden() {
                 </div>
               )}
 
-              {zoneTab === 'duck' ? (
+              {zoneTab === 'cow' ? (
+                <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
+                    <div className="flex items-center gap-2">
+                      <Wrench className="h-4 w-4 text-warning" />
+                      <div>
+                        <div className="font-semibold text-xs">
+                          Chuồng Bò {COW_BARN_AREA_M2} m² (Mái tôn 2 dốc · Khung thép · Nền bê tông 10 cm)
+                        </div>
+                        <div className="text-[10px] opacity-70">
+                          Dự toán 12 hạng mục vật tư kỹ thuật + {COW_BUILD_CYCLES} cycle thi công. Nuôi Bò sữa (Sữa tươi) & Bò thịt (Thịt bò 3B).
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`badge badge-sm font-mono ${
+                        cowBarn.status === 'ready'
+                          ? cowBarn.needsCleaning
+                            ? 'badge-warning'
+                            : 'badge-success'
+                          : 'badge-info badge-outline'
+                      }`}
+                    >
+                      {cowBarn.status === 'locked' && 'Chưa xây'}
+                      {cowBarn.status === 'building' && `Đang xây (${cowBarn.cyclesRemaining}/${COW_BUILD_CYCLES}c)`}
+                      {cowBarn.status === 'ready' && (cowBarn.needsCleaning ? 'Cần rửa chuồng' : 'Hoạt động tốt')}
+                    </span>
+                  </div>
+
+                  {cowBarn.status === 'locked' && (() => {
+                    const missingCost = computeMissingCowMaterialsCost(state);
+                    const allReady = COW_BARN_MATERIALS.every(
+                      (mat) => getOwnedCoopMaterialQty(state, mat.key) >= mat.requiredQty,
+                    );
+                    return (
+                      <div className="space-y-3">
+                        <div className="overflow-x-auto rounded-sm border border-base-300 bg-base-100">
+                          <table className="table table-xs w-full">
+                            <thead>
+                              <tr className="bg-base-200 text-[10px]">
+                                <th>Hạng mục vật tư (90 m²)</th>
+                                <th className="text-right">Đã có / Cần</th>
+                                <th className="text-right">Đơn giá</th>
+                                <th className="text-right">Thành tiền (thiếu)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {COW_BARN_MATERIALS.map((mat) => {
+                                const owned = getOwnedCoopMaterialQty(state, mat.key);
+                                const ok = owned >= mat.requiredQty;
+                                const missQty = Math.max(0, mat.requiredQty - owned);
+                                return (
+                                  <tr key={mat.key} className="hover:bg-base-200/40">
+                                    <td className="font-medium">{mat.name}</td>
+                                    <td className={`text-right font-mono ${ok ? 'text-success font-semibold' : 'text-warning'}`}>
+                                      {owned}/{mat.requiredQty} {mat.unit}
+                                    </td>
+                                    <td className="text-right font-mono opacity-75">
+                                      {formatVnd(mat.unitPriceVnd)}/{mat.unit}
+                                    </td>
+                                    <td className="text-right font-mono">
+                                      {missQty > 0 ? formatVnd(missQty * mat.unitPriceVnd) : <span className="text-success">Đủ</span>}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 p-2.5">
+                          <div className="text-[11px] space-y-0.5">
+                            <div>
+                              Vật tư còn thiếu: <strong className="font-mono text-warning">{formatVnd(missingCost)}</strong> · Nhân công dựng khung & nền 10cm:{' '}
+                              <strong className="font-mono">{formatVnd(COW_LABOR_AND_EXTRAS_COST)}</strong>
+                            </div>
+                            <div className="text-[10px] opacity-70">
+                              Chuồng hoàn thiện gồm 2 ô nuôi bò (mở rộng tối đa {MAX_COW_SLOTS} ô) + thu hồi Phân lót hữu cơ mỗi lần rửa chuồng.
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {missingCost > 0 && (
+                              <button
+                                type="button"
+                                disabled={isVisiting || state.balanceVnd < missingCost}
+                                onClick={() => void dispatchGardenAction({ type: 'cow_buy_materials' })}
+                                className="btn btn-xs btn-warning h-7 min-h-0 rounded-sm"
+                              >
+                                Mua đủ vật tư · {formatVnd(missingCost)}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={
+                                isVisiting ||
+                                !allReady ||
+                                state.balanceVnd < COW_LABOR_AND_EXTRAS_COST
+                              }
+                              onClick={() => void dispatchGardenAction({ type: 'cow_build' })}
+                              className="btn btn-xs btn-primary h-7 min-h-0 rounded-sm"
+                            >
+                              Khởi công ({COW_BUILD_CYCLES}c) · {formatVnd(COW_LABOR_AND_EXTRAS_COST)}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {cowBarn.status === 'building' && (
+                    <div className="rounded-sm border border-info/40 bg-base-100 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span>Đang thi công Chuồng bò 90m² (đổ nền bê tông 10cm, khung thép, mái tôn 2 dốc)...</span>
+                        <span className="font-mono text-info">
+                          {COW_BUILD_CYCLES - cowBarn.cyclesRemaining}/{COW_BUILD_CYCLES} cycle (Còn {cowBarn.cyclesRemaining}c)
+                        </span>
+                      </div>
+                      <progress
+                        className="progress progress-warning w-full h-2"
+                        value={COW_BUILD_CYCLES - cowBarn.cyclesRemaining}
+                        max={COW_BUILD_CYCLES}
+                      />
+                    </div>
+                  )}
+
+                  {cowBarn.status === 'ready' && (() => {
+                    const slots = getCowSlots(cowBarn);
+                    const nextSlotPrice = computeExpandCowSlotPrice(slots.length);
+                    return (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 px-3 py-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-3 font-mono">
+                            <span className={cowBarn.cleanlinessPct >= 70 ? 'text-success font-semibold' : 'text-warning font-semibold'}>
+                              Độ sạch nền bê tông: {cowBarn.cleanlinessPct}%
+                            </span>
+                            <span className="opacity-70">Rửa chuồng tặng +1 Phân lót hữu cơ</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isVisiting || state.balanceVnd < COW_CLEAN_COST}
+                              onClick={() => void dispatchGardenAction({ type: 'cow_clean' })}
+                              className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm"
+                            >
+                              Rửa chuồng & Ủ phân · {formatVnd(COW_CLEAN_COST)}
+                            </button>
+                            {slots.length < MAX_COW_SLOTS && (
+                              <button
+                                type="button"
+                                disabled={isVisiting || state.balanceVnd < nextSlotPrice}
+                                onClick={() => void dispatchGardenAction({ type: 'cow_expand' })}
+                                className="btn btn-xs btn-outline btn-primary h-6 min-h-0 rounded-sm"
+                              >
+                                + Mở Ô bò #{slots.length + 1} ({formatVnd(nextSlotPrice)})
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {slots.map((slot) => {
+                            const spec = slot.flockType ? COW_SPECIES[slot.flockType] : null;
+                            const beefReady =
+                              slot.flockType === 'beef_cattle' &&
+                              spec !== null &&
+                              slot.stage >= spec.harvestCycles;
+                            return (
+                              <div
+                                key={slot.id}
+                                className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="font-mono font-semibold">Ô bò #{slot.index}</span>
+                                  {slot.flockType ? (
+                                    <span
+                                      className={`badge badge-xs font-mono ${
+                                        beefReady
+                                          ? 'badge-success'
+                                          : slot.fedThisCycle
+                                            ? 'badge-info'
+                                            : 'badge-warning'
+                                      }`}
+                                    >
+                                      {beefReady
+                                        ? 'Xuất chuồng'
+                                        : slot.fedThisCycle
+                                          ? 'Đã ăn'
+                                          : `Đói (${slot.hungryCycles}/3c)`}
+                                    </span>
+                                  ) : (
+                                    <span className="badge badge-xs badge-ghost">Trống</span>
+                                  )}
+                                </div>
+
+                                {spec ? (
+                                  <>
+                                    <div className="font-semibold text-warning truncate">{spec.name}</div>
+                                    <div className="font-mono text-[10px] opacity-80">
+                                      Đàn: {slot.cowCount} con · {slot.stage}/{spec.harvestCycles}c
+                                      {slot.flockType === 'dairy_cow'
+                                        ? ` · Vắt ${slot.batchesDone}/${spec.maxBatches} lứa`
+                                        : ''}
+                                    </div>
+                                    <div className="flex gap-1 pt-0.5">
+                                      {!slot.fedThisCycle && !beefReady && (
+                                        <button
+                                          type="button"
+                                          disabled={isVisiting || state.balanceVnd < spec.feedCostPerCycle}
+                                          onClick={() => void dispatchGardenAction({ type: 'cow_feed', slotId: slot.id })}
+                                          className="btn btn-xs btn-info flex-1 h-6 min-h-0 rounded-sm text-[10px]"
+                                        >
+                                          Cho ăn · {formatVnd(spec.feedCostPerCycle)}
+                                        </button>
+                                      )}
+                                      {beefReady && (
+                                        <button
+                                          type="button"
+                                          disabled={isVisiting}
+                                          onClick={() => void dispatchGardenAction({ type: 'cow_harvest', slotId: slot.id })}
+                                          className="btn btn-xs btn-success flex-1 h-6 min-h-0 rounded-sm text-[10px]"
+                                        >
+                                          Xuất chuồng Thịt bò
+                                        </button>
+                                      )}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="flex gap-1 pt-1">
+                                    {(['dairy_cow', 'beef_cattle'] as CowFlockType[]).map((ft) => {
+                                      const cSpec = COW_SPECIES[ft];
+                                      return (
+                                        <button
+                                          key={ft}
+                                          type="button"
+                                          disabled={isVisiting || state.balanceVnd < cSpec.stockPrice}
+                                          onClick={() => void dispatchGardenAction({ type: 'cow_stock', slotId: slot.id, flockType: ft })}
+                                          className="btn btn-xs btn-outline btn-warning flex-1 h-6 min-h-0 rounded-sm text-[9px]"
+                                        >
+                                          {ft === 'dairy_cow' ? 'Bò sữa' : 'Bò thịt'} ({formatVnd(cSpec.stockPrice)})
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Cow Cheese Vat & Butter Churn */}
+                        {(() => {
+                          const vat = cowBarn.cheeseVat ?? {
+                            active: false,
+                            targetKind: 'mozzarella_cheese' as CowCheeseKind,
+                            cyclesElapsed: 0,
+                            milkUsedKg: 0,
+                          };
+                          const availMilk = getAvailableFreshMilkKg(state);
+                          const matureKind = resolveMatureCheeseKind(vat);
+                          const goalSpec = COW_CHEESE_RECIPES[vat.targetKind];
+                          const matureSpec = matureKind ? COW_CHEESE_RECIPES[matureKind] : null;
+                          return (
+                            <div className="rounded-sm border border-warning/40 bg-warning/5 p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 pb-1.5">
+                                <div>
+                                  <div className="font-semibold text-xs text-warning">
+                                    🧀 Bể Ủ Phô Mai & Ép Bơ Sữa Bò ({COW_CHEESE_MILK_KG} kg Sữa tươi / mẻ)
+                                  </div>
+                                  <div className="text-[10px] opacity-80">
+                                    Sữa bò tươi sẵn dùng (Bin + Tủ lạnh Bistro): <strong>{availMilk} kg</strong> · Có thể thu sớm mốc Mozzarella (2c) hoặc ủ tiếp lên Cheddar (4c) / Lâu năm (7c).
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[10px]">
+                                  <span className="opacity-75">NV tự ủ:</span>
+                                  <select
+                                    disabled={isVisiting}
+                                    value={cowBarn.autoCheeseTarget ?? ''}
+                                    onChange={(e) =>
+                                      void dispatchGardenAction({
+                                        type: 'cow_cheese_auto',
+                                        targetKind: (e.target.value || null) as CowCheeseKind | null,
+                                      })
+                                    }
+                                    className="select select-xs h-6 min-h-0 rounded-sm border-base-300 bg-base-100 text-[10px]"
+                                  >
+                                    <option value="">Tắt (Giữ sữa tươi)</option>
+                                    {(Object.keys(COW_CHEESE_RECIPES) as CowCheeseKind[]).map((ck) => (
+                                      <option key={ck} value={ck}>
+                                        Tự làm: {COW_CHEESE_RECIPES[ck].name} ({COW_CHEESE_RECIPES[ck].ageCycles}c)
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              {vat.active ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 px-3 py-2 text-[11px]">
+                                  <div className="space-y-0.5">
+                                    <div className="font-semibold">
+                                      Đang ủ {vat.milkUsedKg} kg sữa → Mục tiêu:{' '}
+                                      <span className="text-warning">{goalSpec.name}</span>
+                                    </div>
+                                    <div className="font-mono text-[10px] opacity-80">
+                                      Tiến độ: {vat.cyclesElapsed}/{goalSpec.ageCycles} cycle
+                                      {matureSpec ? ` · Đã đạt mốc: ${matureSpec.name} (${matureSpec.outputKg} kg)` : ' · Đang lên men...'}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isVisiting || !matureSpec}
+                                    onClick={() => void dispatchGardenAction({ type: 'cow_cheese_harvest' })}
+                                    className="btn btn-xs btn-success h-7 min-h-0 rounded-sm"
+                                  >
+                                    {matureSpec
+                                      ? `Thu ${matureSpec.outputKg}kg ${matureSpec.name}`
+                                      : `Chờ đủ ${vat.targetKind === 'cow_butter' ? 1 : 2} cycle`}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                  {(Object.keys(COW_CHEESE_RECIPES) as CowCheeseKind[]).map((ck) => {
+                                    const r = COW_CHEESE_RECIPES[ck];
+                                    return (
+                                      <button
+                                        key={ck}
+                                        type="button"
+                                        disabled={isVisiting || availMilk < r.milkInputKg}
+                                        onClick={() => void dispatchGardenAction({ type: 'cow_cheese_start', targetKind: ck })}
+                                        title={r.desc}
+                                        className="flex flex-col items-start rounded-sm border border-base-300 bg-base-100 hover:border-warning p-2 text-left transition-colors disabled:opacity-50"
+                                      >
+                                        <div className="flex items-center justify-between w-full gap-1">
+                                          <span className="font-semibold text-[11px] text-warning truncate">
+                                            {r.name}
+                                          </span>
+                                          <span className="badge badge-xs badge-ghost font-mono">
+                                            {r.ageCycles}c
+                                          </span>
+                                        </div>
+                                        <div className="font-mono text-[10px] opacity-80 mt-0.5">
+                                          {r.milkInputKg}kg sữa → {r.outputKg}kg · {formatVnd(r.basePricePerKg)}/kg
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : zoneTab === 'duck' ? (
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
                     <div className="flex items-center gap-2">
@@ -1645,7 +1942,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting || state.balanceVnd < missingCost}
-                                onClick={() => setState((prev) => buyMissingDuckMaterials(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'duck_buy_materials' })}
                                 className="btn btn-xs btn-warning h-7 min-h-0 rounded-sm"
                               >
                                 Mua nhanh đủ 4 nhóm · {formatVnd(missingCost)}
@@ -1658,7 +1955,7 @@ export function Garden() {
                                 !allReady ||
                                 state.balanceVnd < DUCK_LABOR_AND_EXTRAS_COST
                               }
-                              onClick={() => setState((prev) => startDuckCoopConstruction(prev))}
+                              onClick={() => void dispatchGardenAction({ type: 'duck_build' })}
                               className="btn btn-xs btn-primary h-7 min-h-0 rounded-sm"
                             >
                               Khởi công ({DUCK_BUILD_CYCLES}c) · {formatVnd(DUCK_LABOR_AND_EXTRAS_COST)}
@@ -1708,7 +2005,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting}
-                                onClick={() => setState((prev) => cleanDuckCoopBedding(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'duck_clean' })}
                                 className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm text-[10px]"
                               >
                                 Rửa rãnh & thay trấu ({(state.inventory.mat_rice_husk ?? 0) >= 1 ? '1 m³ trấu' : '350,000 đ'})
@@ -1718,7 +2015,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting || state.balanceVnd < nextSlotPrice}
-                                onClick={() => setState((prev) => expandDuckCoopSlot(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'duck_expand' })}
                                 className="btn btn-xs btn-outline btn-info h-6 min-h-0 rounded-sm text-[10px]"
                               >
                                 + Mở ô vịt #{slots.length + 1} · {formatVnd(nextSlotPrice)}
@@ -1744,7 +2041,7 @@ export function Garden() {
                                 eggsInStock < DUCK_INCUBATE_EGGS ||
                                 state.balanceVnd < DUCK_INCUBATE_COST
                               }
-                              onClick={() => setState((prev) => startDuckIncubation(prev))}
+                              onClick={() => void dispatchGardenAction({ type: 'duck_incubate' })}
                               className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm text-[10px]"
                             >
                               Ấp {DUCK_INCUBATE_EGGS} trứng vịt · {formatVnd(DUCK_INCUBATE_COST)}
@@ -1801,7 +2098,7 @@ export function Garden() {
                                         <button
                                           type="button"
                                           disabled={isVisiting || state.balanceVnd < spec.feedCostPerCycle}
-                                          onClick={() => setState((prev) => feedDuckSlot(prev, slot.id))}
+                                          onClick={() => void dispatchGardenAction({ type: 'duck_feed', slotId: slot.id })}
                                           className="btn btn-xs btn-info flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                         >
                                           Cho ăn · {formatVnd(spec.feedCostPerCycle)}
@@ -1811,7 +2108,7 @@ export function Garden() {
                                         <button
                                           type="button"
                                           disabled={isVisiting}
-                                          onClick={() => setState((prev) => harvestDuckSlot(prev, slot.id))}
+                                          onClick={() => void dispatchGardenAction({ type: 'duck_harvest', slotId: slot.id })}
                                           className="btn btn-xs btn-success flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                         >
                                           Xuất chuồng
@@ -1831,7 +2128,7 @@ export function Garden() {
                                           disabled={
                                             isVisiting || (!useHatched && state.balanceVnd < fSpec.stockPrice)
                                           }
-                                          onClick={() => setState((prev) => stockDuckSlot(prev, slot.id, ft))}
+                                          onClick={() => void dispatchGardenAction({ type: 'duck_stock', slotId: slot.id, flockType: ft, useDucklings: useHatched })}
                                           className="btn btn-xs btn-outline btn-primary flex-1 h-6 min-h-0 rounded-sm text-[9px]"
                                         >
                                           {ft === 'layer_duck' ? 'Vịt đẻ' : 'Vịt thịt'} (
@@ -1933,7 +2230,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting || state.balanceVnd < missingCost}
-                                onClick={() => setState((prev) => buyMissingCoopMaterials(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'chicken_buy_materials' })}
                                 className="btn btn-xs btn-warning h-7 min-h-0 rounded-sm"
                               >
                                 Mua nhanh đủ vật liệu · {formatVnd(missingCost)}
@@ -1946,7 +2243,7 @@ export function Garden() {
                                 !allMaterialsReady ||
                                 state.balanceVnd < COOP_LABOR_AND_EXTRAS_COST
                               }
-                              onClick={() => setState((prev) => startChickenCoopConstruction(prev))}
+                              onClick={() => void dispatchGardenAction({ type: 'chicken_build' })}
                               className="btn btn-xs btn-primary h-7 min-h-0 rounded-sm"
                             >
                               Khởi công ({COOP_BUILD_CYCLES}c) · {formatVnd(COOP_LABOR_AND_EXTRAS_COST)}
@@ -1995,7 +2292,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting}
-                                onClick={() => setState((prev) => cleanChickenCoopBedding(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'chicken_clean' })}
                                 className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm text-[10px]"
                               >
                                 Thay trấu ({(state.inventory.mat_rice_husk ?? 0) >= 1 ? 'Dùng 1 m³ trấu' : '300,000 đ'})
@@ -2005,7 +2302,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting || state.balanceVnd < nextSlotPrice}
-                                onClick={() => setState((prev) => expandChickenCoopSlot(prev))}
+                                onClick={() => void dispatchGardenAction({ type: 'chicken_expand' })}
                                 className="btn btn-xs btn-outline btn-info h-6 min-h-0 rounded-sm text-[10px]"
                               >
                                 + Mở ô #{slots.length + 1} · {formatVnd(nextSlotPrice)}
@@ -2032,7 +2329,7 @@ export function Garden() {
                                 eggsInStock < COOP_INCUBATE_EGGS ||
                                 state.balanceVnd < COOP_INCUBATE_COST
                               }
-                              onClick={() => setState((prev) => startChickenIncubation(prev))}
+                              onClick={() => void dispatchGardenAction({ type: 'chicken_incubate' })}
                               className="btn btn-xs btn-warning h-6 min-h-0 rounded-sm text-[10px]"
                             >
                               Ấp {COOP_INCUBATE_EGGS} trứng · {formatVnd(COOP_INCUBATE_COST)}
@@ -2090,7 +2387,7 @@ export function Garden() {
                                         <button
                                           type="button"
                                           disabled={isVisiting || state.balanceVnd < spec.feedCostPerCycle}
-                                          onClick={() => setState((prev) => feedChickenSlot(prev, slot.id))}
+                                          onClick={() => void dispatchGardenAction({ type: 'chicken_feed', slotId: slot.id })}
                                           className="btn btn-xs btn-info flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                         >
                                           Cho ăn · {formatVnd(spec.feedCostPerCycle)}
@@ -2100,7 +2397,7 @@ export function Garden() {
                                         <button
                                           type="button"
                                           disabled={isVisiting}
-                                          onClick={() => setState((prev) => harvestChickenSlot(prev, slot.id))}
+                                          onClick={() => void dispatchGardenAction({ type: 'chicken_harvest', slotId: slot.id })}
                                           className="btn btn-xs btn-success flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                         >
                                           Xuất chuồng
@@ -2120,7 +2417,7 @@ export function Garden() {
                                           disabled={
                                             isVisiting || (!useChicks && state.balanceVnd < fSpec.stockPrice)
                                           }
-                                          onClick={() => setState((prev) => stockChickenSlot(prev, slot.id, ft))}
+                                          onClick={() => void dispatchGardenAction({ type: 'chicken_stock', slotId: slot.id, flockType: ft, useChicks })}
                                           className="btn btn-xs btn-outline btn-primary flex-1 h-6 min-h-0 rounded-sm text-[9px]"
                                         >
                                           {ft === 'layer_hen' ? 'Gà đẻ' : 'Gà thịt'} (
@@ -2227,7 +2524,7 @@ export function Garden() {
                       <button
                         type="button"
                         disabled={isVisiting || state.balanceVnd < SHOP_PRICES.fishPondUnlock}
-                        onClick={() => setState((prev) => startFishPondConstruction(prev))}
+                        onClick={() => void dispatchGardenAction({ type: 'fish_pond_build' })}
                         className="btn btn-xs btn-primary h-7 min-h-0 rounded-sm shrink-0"
                       >
                         Mở &amp; Xây Hồ cá · {formatVnd(SHOP_PRICES.fishPondUnlock)}
@@ -2265,7 +2562,7 @@ export function Garden() {
                       <button
                         type="button"
                         disabled={isVisiting || state.balanceVnd < SHOP_PRICES.fishPondTreatment}
-                        onClick={() => setState((prev) => treatNewFishPond(prev))}
+                        onClick={() => void dispatchGardenAction({ type: 'fish_pond_treat' })}
                         className="btn btn-xs btn-warning h-7 min-h-0 rounded-sm shrink-0"
                       >
                         Xử lí hồ · {formatVnd(SHOP_PRICES.fishPondTreatment)}
@@ -2284,7 +2581,7 @@ export function Garden() {
                       <button
                         type="button"
                         disabled={isVisiting || state.balanceVnd < SHOP_PRICES.fishPondPump}
-                        onClick={() => setState((prev) => startFishPondPumping(prev))}
+                        onClick={() => void dispatchGardenAction({ type: 'fish_pond_pump' })}
                         className="btn btn-xs btn-info h-7 min-h-0 rounded-sm shrink-0"
                       >
                         Bơm nước ({FISH_POND_PUMP_CYCLES} cycle) · {formatVnd(SHOP_PRICES.fishPondPump)}
@@ -2337,7 +2634,7 @@ export function Garden() {
                           <button
                             type="button"
                             disabled={isVisiting || state.balanceVnd < SHOP_PRICES.fishPondSeasonMaintenance}
-                            onClick={() => setState((prev) => treatFishPondSeasonWater(prev))}
+                            onClick={() => void dispatchGardenAction({ type: 'fish_pond_season_water' })}
                             className="btn btn-xs btn-warning h-7 min-h-0 rounded-sm shrink-0"
                           >
                             Xử lý nước mùa mới · {formatVnd(SHOP_PRICES.fishPondSeasonMaintenance)}
@@ -2376,7 +2673,7 @@ export function Garden() {
                                   <button
                                     type="button"
                                     disabled={isVisiting || state.balanceVnd < nextCagePrice}
-                                    onClick={() => setState((prev) => expandFishPondCage(prev))}
+                                    onClick={() => void dispatchGardenAction({ type: 'fish_pond_expand' })}
                                     className="btn btn-xs btn-outline btn-info h-6 min-h-0 rounded-sm text-[10px]"
                                   >
                                     + Mở lồng #{cages.length + 1} · {formatVnd(nextCagePrice)}
@@ -2442,7 +2739,7 @@ export function Garden() {
                                             <button
                                               type="button"
                                               disabled={isVisiting || state.balanceVnd < spec.feedCostPerCycle}
-                                              onClick={() => setState((prev) => feedFishCage(prev, cage.id))}
+                                              onClick={() => void dispatchGardenAction({ type: 'fish_pond_feed', cageId: cage.id })}
                                               className="btn btn-xs btn-info flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                             >
                                               Cho ăn · {formatVnd(spec.feedCostPerCycle)}
@@ -2452,7 +2749,7 @@ export function Garden() {
                                             <button
                                               type="button"
                                               disabled={isVisiting}
-                                              onClick={() => setState((prev) => harvestFishCage(prev, cage.id))}
+                                              onClick={() => void dispatchGardenAction({ type: 'fish_pond_harvest', cageId: cage.id })}
                                               className="btn btn-xs btn-success flex-1 h-6 min-h-0 rounded-sm text-[10px]"
                                             >
                                               Thu hoạch (~{formatVnd(Math.round(estKg * spec.basePricePerKg * (marketMultipliers[spec.id] ?? 1)))})
@@ -2469,7 +2766,11 @@ export function Garden() {
                                           type="button"
                                           disabled={isVisiting || state.balanceVnd < chosenFish.fryPrice}
                                           onClick={() =>
-                                            setState((prev) => stockFishCage(prev, cage.id, chosenFish.id))
+                                            void dispatchGardenAction({
+                                              type: 'fish_pond_stock',
+                                              cageId: cage.id,
+                                              speciesId: chosenFish.id,
+                                            })
                                           }
                                           className="btn btn-xs btn-primary w-full h-6 min-h-0 rounded-sm text-[10px]"
                                         >
@@ -2507,9 +2808,9 @@ export function Garden() {
                             : 'border-base-300 bg-base-200/40 hover:bg-base-200'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-[10px] font-mono opacity-85">
-                          <span>#{plot.index}</span>
-                          <div className="flex items-center gap-0.5">
+                        <div className="flex items-start justify-between gap-1 text-[10px] font-mono opacity-85">
+                          <span className="shrink-0">#{plot.index}</span>
+                          <div className="flex flex-wrap items-center justify-end gap-0.5">
                             {plot.attachments.length > 0 ? (
                               plot.attachments.map((att) => <AttachmentIcon key={att} kind={att} />)
                             ) : (
@@ -2546,6 +2847,18 @@ export function Garden() {
                                 </div>
                                 <div className="font-mono text-[9.5px] text-primary/90 truncate">
                                   ~{estKg.toLocaleString()}kg{estSeeds > 0 ? ` · ${estSeeds.toLocaleString()} hạt` : ''}
+                                  {plot.attachments.includes('soil_sensor') &&
+                                    (() => {
+                                      const telem = computeSoilSensorTelemetry(
+                                        plot,
+                                        spec,
+                                        state.season,
+                                        marketMultipliers[spec.id] ?? 1,
+                                      );
+                                      return telem.cyclesToHarvest === 0
+                                        ? ' · 📡 Sẵn'
+                                        : ` · 📡 ${telem.cyclesToHarvest}c`;
+                                    })()}
                                 </div>
                               </div>
                             );
@@ -2609,12 +2922,13 @@ export function Garden() {
               },
               {
                 title: 'Máy móc & Phụ kiện Plot',
-                subtitle: 'Gắn trực tiếp lên từng ô đất và được giữ lại vĩnh viễn sau khi thu hoạch.',
-                items: [
-                  { key: 'net', name: 'Lưới che côn trùng', desc: '+10% tốc độ mọc, chống 100% sâu & dịch châu chấu.', price: SHOP_PRICES.net },
-                  { key: 'trellis', name: 'Giàn leo', desc: 'Bắt buộc cho cây leo giàn (Đậu que, Cà chua, Dưa leo, Khổ qua).', price: SHOP_PRICES.trellis },
-                  { key: 'sprinkler', name: 'Máy tưới tự động', desc: 'Tự động tưới nước mỗi cycle khi còn nước sạch hoặc có giếng.', price: SHOP_PRICES.sprinkler },
-                ],
+                subtitle: 'Gắn trực tiếp lên từng ô đất và được giữ lại vĩnh viễn sau khi thu hoạch (12 loại).',
+                items: (Object.keys(PLOT_ATTACHMENTS) as AttachmentKind[]).map((att) => ({
+                  key: att,
+                  name: PLOT_ATTACHMENTS[att].name,
+                  desc: PLOT_ATTACHMENTS[att].description,
+                  price: PLOT_ATTACHMENTS[att].price,
+                })),
               },
               {
                 title: 'Dụng cụ Khám phá (Thế giới)',
@@ -2664,7 +2978,7 @@ export function Garden() {
                       [
                         { id: 'seeds', label: `Hạt giống (${seedCrops.length})` },
                         { id: 'nursery', label: `Vườn ươm lâu năm (${perennialCrops.length})` },
-                        { id: 'supplies', label: 'Vật tư & Máy móc (11)' },
+                        { id: 'supplies', label: 'Vật tư & Máy móc (20)' },
                         { id: 'upgrades', label: 'Hạ tầng & Mở rộng (5)' },
                       ] as const
                     ).map((t) => (
@@ -2896,13 +3210,26 @@ export function Garden() {
                   <div className="space-y-3">
                     {supplySections.map((sec) => (
                       <div key={sec.title} className="rounded-sm border border-base-300 bg-base-200/40 p-3 space-y-2.5">
-                        <div className="border-b border-base-300 pb-1.5">
-                          <div className="font-semibold text-xs">{sec.title}</div>
-                          <div className="text-[10px] opacity-70">{sec.subtitle}</div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                          <div>
+                            <div className="font-semibold text-xs">{sec.title}</div>
+                            <div className="text-[10px] opacity-70">{sec.subtitle}</div>
+                          </div>
+                          {sec.title === 'Máy móc & Phụ kiện Plot' && (
+                            <button
+                              type="button"
+                              disabled={isVisiting || (state.inventory.mat_rice_husk ?? 0) < 1}
+                              onClick={() => void dispatchGardenAction({ type: 'craft_mulch' })}
+                              className="btn btn-xs btn-outline btn-warning h-6 min-h-0 rounded-sm text-[10px]"
+                            >
+                              Ép 1 Trấu lót nền → 1 Màng phủ ({state.inventory.mat_rice_husk ?? 0} Trấu)
+                            </button>
+                          )}
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           {sec.items.map((item) => {
                             const owned = state.inventory[item.key] ?? 0;
+                            const isAttachment = item.key in PLOT_ATTACHMENTS;
                             return (
                               <div
                                 key={item.key}
@@ -2910,6 +3237,7 @@ export function Garden() {
                               >
                                 <div className="space-y-0.5 min-w-0">
                                   <div className="flex items-center gap-2">
+                                    {isAttachment && <AttachmentIcon kind={item.key as AttachmentKind} />}
                                     <span className="font-semibold text-xs">{item.name}</span>
                                     <span className="badge badge-xs badge-ghost border border-base-300 font-mono text-[10px]">
                                       Kho: {owned.toLocaleString()}
@@ -2956,16 +3284,7 @@ export function Garden() {
                             <button
                               type="button"
                               disabled={isVisiting || state.balanceVnd < SHOP_PRICES.digWell}
-                              onClick={() => {
-                                if (isVisiting || state.balanceVnd < SHOP_PRICES.digWell) return;
-                                setState((prev) => ({
-                                  ...prev,
-                                  balanceVnd: prev.balanceVnd - SHOP_PRICES.digWell,
-                                  waterSource: 'well',
-                                  waterLevel: prev.maxWater,
-                                  logs: [`Đã đào giếng thành công (-${formatVnd(SHOP_PRICES.digWell)})!`, ...prev.logs].slice(0, 30),
-                                }));
-                              }}
+                              onClick={() => void dispatchGardenAction({ type: 'dig_well' })}
                               className="btn btn-xs btn-info flex-1 h-7 min-h-0 rounded-sm text-[10px]"
                             >
                               Đào giếng · {formatVnd(SHOP_PRICES.digWell)}
@@ -3005,17 +3324,7 @@ export function Garden() {
                           <button
                             type="button"
                             disabled={isVisiting || state.balanceVnd < annualExpandPrice}
-                            onClick={() => {
-                              if (isVisiting || state.balanceVnd < annualExpandPrice) return;
-                              const nextIdx = state.unlockedAnnualPlots + 1;
-                              setState((prev) => ({
-                                ...prev,
-                                balanceVnd: prev.balanceVnd - annualExpandPrice,
-                                unlockedAnnualPlots: nextIdx,
-                                plots: [...prev.plots, createEmptyPlot('annual', nextIdx)],
-                                logs: [`Đã mở rộng thêm Plot #${nextIdx} (-${formatVnd(annualExpandPrice)}).`, ...prev.logs].slice(0, 30),
-                              }));
-                            }}
+                            onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'annual' })}
                             className="btn btn-xs btn-primary w-full h-7 min-h-0 rounded-sm text-[10px]"
                           >
                             + Mở Plot #{state.unlockedAnnualPlots + 1} · {formatVnd(annualExpandPrice)}
@@ -3044,16 +3353,7 @@ export function Garden() {
                           <button
                             type="button"
                             disabled={isVisiting || state.balanceVnd < perennialExpandPrice}
-                            onClick={() => {
-                              if (isVisiting || state.balanceVnd < perennialExpandPrice) return;
-                              const nextIdx = perennialPlotCount + 1;
-                              setState((prev) => ({
-                                ...prev,
-                                balanceVnd: prev.balanceVnd - perennialExpandPrice,
-                                plots: [...prev.plots, createEmptyPlot('perennial', nextIdx)],
-                                logs: [`Đã mở rộng thêm Bãi lâu năm Plot #${nextIdx} (-${formatVnd(perennialExpandPrice)}).`, ...prev.logs].slice(0, 30),
-                              }));
-                            }}
+                            onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'perennial' })}
                             className="btn btn-xs btn-primary w-full h-7 min-h-0 rounded-sm text-[10px]"
                           >
                             + Mở Bãi lâu năm #{perennialPlotCount + 1} · {formatVnd(perennialExpandPrice)}
@@ -3082,16 +3382,7 @@ export function Garden() {
                           <button
                             type="button"
                             disabled={isVisiting || state.balanceVnd < wetlandExpandPrice}
-                            onClick={() => {
-                              if (isVisiting || state.balanceVnd < wetlandExpandPrice) return;
-                              const nextIdx = wetlandPlotCount + 1;
-                              setState((prev) => ({
-                                ...prev,
-                                balanceVnd: prev.balanceVnd - wetlandExpandPrice,
-                                plots: [...prev.plots, createEmptyPlot('wetland', nextIdx)],
-                                logs: [`Đã mở rộng thêm Bãi ngập nước Plot #${nextIdx} (-${formatVnd(wetlandExpandPrice)}).`, ...prev.logs].slice(0, 30),
-                              }));
-                            }}
+                            onClick={() => void dispatchGardenAction({ type: 'expand_plot', zone: 'wetland' })}
                             className="btn btn-xs btn-primary w-full h-7 min-h-0 rounded-sm text-[10px]"
                           >
                             + Mở Bãi ngập nước #{wetlandPlotCount + 1} · {formatVnd(wetlandExpandPrice)}
@@ -3142,7 +3433,7 @@ export function Garden() {
                             disabled={isVisiting || state.balanceVnd < SHOP_PRICES.fishPondUnlock}
                             onClick={() => {
                               if (isVisiting || state.balanceVnd < SHOP_PRICES.fishPondUnlock) return;
-                              setState((prev) => startFishPondConstruction(prev));
+                              void dispatchGardenAction({ type: 'fish_pond_build' });
                               setSubTab('garden');
                               setZoneTab('pond');
                             }}
@@ -3189,7 +3480,7 @@ export function Garden() {
                         <button
                           type="button"
                           disabled={isVisiting || state.balanceVnd < SHOP_PRICES.hireWorker}
-                          onClick={() => setState((prev) => hireFarmWorker(prev))}
+                          onClick={() => void dispatchGardenAction({ type: 'hire_worker' })}
                           className="btn btn-xs btn-primary w-full h-7 min-h-0 rounded-sm text-[10px]"
                         >
                           {farmWorker.hired ? '+ Gia hạn 1 mùa (10c)' : 'Thuê 1 mùa (10c)'} · {formatVnd(SHOP_PRICES.hireWorker)}
@@ -3349,7 +3640,11 @@ export function Garden() {
                             type="button"
                             disabled={isVisiting || worldState.stamina < cost || !hasRod}
                             onClick={() =>
-                              setState((prev) => performWorldActivity(prev, activeLocation.id, act, worldItems))
+                              void dispatchGardenAction({
+                                type: 'world_activity',
+                                locationId: activeLocation.id,
+                                activityId: act,
+                              })
                             }
                             className="btn btn-xs btn-primary w-full h-7 min-h-0 rounded-sm text-[11px]"
                           >
@@ -3410,7 +3705,7 @@ export function Garden() {
                             <button
                               type="button"
                               disabled={isVisiting || trapOpt.owned <= 0 || trapOpt.full}
-                              onClick={() => setState((prev) => deployWorldTrap(prev, trapOpt.kind))}
+                              onClick={() => void dispatchGardenAction({ type: 'world_deploy_trap', trapKind: trapOpt.kind })}
                               className="btn btn-xs btn-outline btn-info w-full h-6 min-h-0 rounded-sm text-[10px]"
                             >
                               {trapOpt.owned <= 0 ? 'Chưa có (Mua ở Thị trấn)' : trapOpt.full ? 'Đầy chỗ' : 'Đặt ngay'}
@@ -3445,7 +3740,7 @@ export function Garden() {
                                   type="button"
                                   disabled={isVisiting || !isReady}
                                   onClick={() =>
-                                    setState((prev) => collectWorldTrap(prev, trap.id, worldItems))
+                                    void dispatchGardenAction({ type: 'world_collect_trap', trapId: trap.id })
                                   }
                                   className={`btn btn-xs w-full h-6 min-h-0 rounded-sm text-[10px] ${
                                     isReady ? 'btn-success' : 'btn-ghost border border-base-300'
@@ -3474,7 +3769,7 @@ export function Garden() {
                     <button
                       type="button"
                       disabled={isVisiting || worldState.bag.length === 0}
-                      onClick={() => setState((prev) => shipWorldBagToBin(prev))}
+                      onClick={() => void dispatchGardenAction({ type: 'world_ship_bag' })}
                       className="btn btn-xs btn-success h-6 min-h-0 rounded-sm text-[10px]"
                     >
                       Đẩy tất cả vào Shipping Bin
@@ -3517,7 +3812,7 @@ export function Garden() {
                               <button
                                 type="button"
                                 disabled={isVisiting}
-                                onClick={() => setState((prev) => shipWorldBagToBin(prev, entry.itemId))}
+                                onClick={() => void dispatchGardenAction({ type: 'world_ship_bag', itemId: entry.itemId })}
                                 className="btn btn-xs btn-outline btn-success h-5 min-h-0 rounded-sm text-[9px]"
                               >
                                 → Shipping Bin
@@ -3544,7 +3839,7 @@ export function Garden() {
                   <button
                     type="button"
                     disabled={isVisiting || state.shippingBin.length === 0}
-                    onClick={() => setState((prev) => transferShippingBinToFridge(prev))}
+                    onClick={() => void dispatchGardenAction({ type: 'transfer_to_fridge' })}
                     className="btn btn-xs btn-warning btn-outline h-6 min-h-0 rounded-sm"
                   >
                     → Tủ lạnh Nhà hàng (0 đ)

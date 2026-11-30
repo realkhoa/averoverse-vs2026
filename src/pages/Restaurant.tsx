@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
+  BarChart3,
   ChefHat,
   Clock,
   Pause,
@@ -9,47 +11,51 @@ import {
   Sparkles,
   Sprout,
   Star,
+  TrendingDown,
+  TrendingUp,
   Users,
   UtensilsCrossed,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type {
+  GameSocketServerEvent,
+  GardenNeighborSummary,
+  RestaurantActionPayload,
+} from '../../shared/types';
 import restaurantThemeUrl from '../../music/Amber_Hour_Restaurant.mp3';
 import {
   createInitialGardenState,
   CYCLE_DURATION_MS,
-  transferShippingBinToFridge,
   type GardenState,
 } from '../garden/gardenEngine';
 import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
 import type { MarketItemSnapshot } from '../market/marketEngine';
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
-  buyIngredientIntoFridge,
-  claimRestaurantQuest,
+  computeRestaurantRoiDashboard,
   computeStaffWorkSpeed,
+  formatIngredientPortion,
   GACHA_PITY_LIMIT,
   GACHA_SINGLE_COST_VND,
   GACHA_TEN_COST_VND,
   getFridgeUsedCount,
+  getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
   getRestaurantState,
-  MAX_ACTIVE_MENU,
   MAX_TABLES,
-  pullStaffGacha,
   RESTAURANT_DISHES,
+  RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
   stepRestaurantSimulation,
-  toggleMenuDish,
-  toggleStaffShift,
-  unlockRestaurantDish,
-  upgradeRestaurantFacility,
 } from '../restaurant/restaurantEngine';
 import {
+  AUTH_CHANGED_EVENT,
+  buildGameWebSocketUrl,
   fetchMarketOverview,
   fetchMyGarden,
-  recordMarketTrade,
-  saveMyGarden,
+  postRestaurantAction,
+  visitNeighborRestaurant,
 } from '../services/workerApi';
 
 /**
@@ -60,7 +66,7 @@ import {
 const STORAGE_KEY = 'averoverse_garden_state_v1';
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type RestaurantTab = 'ops' | 'menu' | 'fridge' | 'gacha' | 'upgrades';
+type RestaurantTab = 'ops' | 'dashboard' | 'menu' | 'fridge' | 'gacha' | 'upgrades' | 'reviews' | 'friends';
 
 /**
  * @brief Returns or creates the shared guest ID matching Garden.tsx.
@@ -104,12 +110,27 @@ export function Restaurant() {
 
   const [tab, setTab] = useState<RestaurantTab>('ops');
   const [running, setRunning] = useState(true);
-  const [speed, setSpeed] = useState<1 | 2>(1);
   const [guestId] = useState<string>(() => getOrCreateGuestId());
   const [hydrated, setHydrated] = useState(false);
   const [countdownText, setCountdownText] = useState('12:00');
+  const [isRushHourNow, setIsRushHourNow] = useState(false);
   const [nextTickAt, setNextTickAt] = useState<number>(() => Date.now() + CYCLE_DURATION_MS);
   const [marketByItem, setMarketByItem] = useState<Record<string, MarketItemSnapshot>>({});
+  const [selectedChartIdx, setSelectedChartIdx] = useState<number | null>(null);
+  const [mobileOpsCol, setMobileOpsCol] = useState<'all' | 'tables' | 'orders' | 'staff'>('all');
+  const [neighbors, setNeighbors] = useState<GardenNeighborSummary[]>([]);
+  const [visitingOwner, setVisitingOwner] = useState<{
+    ownerId: string;
+    username: string;
+    displayName: string;
+  } | null>(null);
+  const [visitingState, setVisitingState] = useState<GardenState | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [authRevision, setAuthRevision] = useState(0);
+
+  const latestGardenStateRef = useRef<GardenState>(gardenState);
+  latestGardenStateRef.current = gardenState;
+  const mutatingRef = useRef(false);
 
   const {
     muted: musicMuted,
@@ -123,12 +144,17 @@ export function Restaurant() {
   });
 
   const syncWithServer = useCallback(async () => {
+    if (mutatingRef.current) return;
     try {
       const [gardenRes, marketRes] = await Promise.all([
         fetchMyGarden(guestId),
         fetchMarketOverview().catch(() => null),
       ]);
-      setGardenState(gardenRes.state);
+      if (!mutatingRef.current) {
+        setGardenState(gardenRes.state);
+        latestGardenStateRef.current = gardenRes.state;
+      }
+      setNeighbors(gardenRes.neighbors ?? []);
       setNextTickAt(Date.now() + gardenRes.world.remainingMs);
       if (marketRes) {
         const map: Record<string, MarketItemSnapshot> = {};
@@ -144,22 +170,80 @@ export function Restaurant() {
   }, [guestId]);
 
   useEffect(() => {
-    void syncWithServer();
-  }, [syncWithServer]);
+    const onAuthChanged = () => setAuthRevision((n) => n + 1);
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+  }, []);
 
-  // Persist shared Garden + Restaurant state locally & to D1
+  useEffect(() => {
+    void syncWithServer();
+  }, [syncWithServer, authRevision]);
+
+  // Persist local cache immediately on state updates
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(gardenState));
     } catch {
       // Ignore storage error
     }
-    if (!hydrated) return;
-    const timer = window.setTimeout(() => {
-      void saveMyGarden(guestId, gardenState).catch(() => {});
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [gardenState, guestId, hydrated]);
+  }, [gardenState]);
+
+  // Real-time backend WebSocket sync (/api/game/ws powered by GameSessionDO 2.5s ticks & mutations)
+  useEffect(() => {
+    if (!hydrated || !running || visitingOwner) return;
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(buildGameWebSocketUrl(guestId));
+        ws.onmessage = (evt) => {
+          if (mutatingRef.current) return;
+          try {
+            const msg = JSON.parse(String(evt.data)) as GameSocketServerEvent;
+            if (msg.type === 'welcome' || msg.type === 'state_sync') {
+              const nextState = msg.state as GardenState;
+              if (nextState) {
+                setGardenState(nextState);
+                latestGardenStateRef.current = nextState;
+              }
+              setNextTickAt(Date.now() + msg.world.remainingMs);
+              const mkt = msg.market as { items?: MarketItemSnapshot[] } | undefined;
+              if (mkt?.items) {
+                const map: Record<string, MarketItemSnapshot> = {};
+                for (const it of mkt.items) {
+                  map[it.itemId] = it;
+                }
+                setMarketByItem(map);
+              }
+            }
+          } catch {
+            // Ignore malformed socket frames
+          }
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connect, 5000);
+          }
+        };
+      } catch {
+        // Ignore transient WS setup error
+      }
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      try {
+        ws?.close();
+      } catch {
+        // Ignore close errors
+      }
+    };
+  }, [guestId, hydrated, running, visitingOwner, authRevision]);
 
   // Shared 12-minute server cycle countdown
   useEffect(() => {
@@ -168,6 +252,7 @@ export function Restaurant() {
       const mins = Math.floor(rem / 60000);
       const secs = Math.floor((rem % 60000) / 1000);
       setCountdownText(`${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
+      setIsRushHourNow(rem > 0 && rem <= RUSH_HOUR_WINDOW_MS);
       if (rem <= 0) {
         void syncWithServer();
       }
@@ -175,65 +260,125 @@ export function Restaurant() {
     return () => window.clearInterval(timer);
   }, [nextTickAt, syncWithServer]);
 
-  // Live 3-column simulation loop (250ms tick)
+  // Fair 1x live simulation loop (250ms tick)
   useEffect(() => {
-    if (!running) return;
+    if (!running || visitingOwner) return;
     const timer = window.setInterval(() => {
+      if (mutatingRef.current) return;
       const rem = Math.max(0, nextTickAt - Date.now());
-      const isRush = rem <= CYCLE_DURATION_MS * 0.25;
+      const isRush = rem <= RUSH_HOUR_WINDOW_MS;
       setGardenState((prev) => {
         const currentRest = getRestaurantState(prev.restaurant);
-        const res = stepRestaurantSimulation(currentRest, 0.25 * speed, prev.balanceVnd, isRush);
-        return {
+        const res = stepRestaurantSimulation(currentRest, 0.25, prev.balanceVnd, isRush);
+        const next = {
           ...prev,
           balanceVnd: res.nextBalanceVnd,
           restaurant: res.state,
         };
+        latestGardenStateRef.current = next;
+        return next;
       });
     }, 250);
     return () => window.clearInterval(timer);
-  }, [running, speed, nextTickAt]);
+  }, [running, nextTickAt, visitingOwner]);
 
-  const restaurant = useMemo(() => getRestaurantState(gardenState.restaurant), [gardenState.restaurant]);
+  const runBackendAction = useCallback(
+    async (action: RestaurantActionPayload) => {
+      if (visitingOwner) return;
+      mutatingRef.current = true;
+      setActionBusy(true);
+      try {
+        const res = await postRestaurantAction(guestId, action);
+        setGardenState(res.state);
+        latestGardenStateRef.current = res.state;
+        setNextTickAt(Date.now() + res.world.remainingMs);
+        if (res.market) {
+          const map: Record<string, MarketItemSnapshot> = {};
+          for (const it of res.market.items) {
+            map[it.itemId] = it;
+          }
+          setMarketByItem(map);
+        }
+      } catch {
+        // Ignore transient network errors
+      } finally {
+        mutatingRef.current = false;
+        setActionBusy(false);
+      }
+    },
+    [guestId, visitingOwner],
+  );
+
+  const handleVisitNeighbor = async (ownerId: string) => {
+    try {
+      const res = await visitNeighborRestaurant(ownerId);
+      setVisitingOwner(res.owner);
+      setVisitingState(res.state);
+      setTab('ops');
+    } catch {
+      // Ignore transient visit error
+    }
+  };
+
+  const activeState = visitingState ?? gardenState;
+  const isReadOnly = Boolean(visitingOwner);
+
+  const restaurant = useMemo(() => getRestaurantState(activeState.restaurant), [activeState.restaurant]);
+  const baselineSummary = useMemo(() => getRestaurantBaselineSummary(restaurant), [restaurant]);
   const ingredientCatalog = useMemo(() => getRestaurantIngredientCatalog(restaurant), [restaurant]);
+  const totalBaselineTargetQty = useMemo(
+    () => ingredientCatalog.reduce((sum, e) => sum + (e.inActiveMenu ? e.targetQty : 0), 0),
+    [ingredientCatalog],
+  );
+  const marketBuyPrices = useMemo(() => {
+    const prices: Record<string, number> = {};
+    for (const [id, snap] of Object.entries(marketByItem)) {
+      prices[id] = snap.buyPriceVnd;
+    }
+    return prices;
+  }, [marketByItem]);
+  const roiDashboard = useMemo(
+    () => computeRestaurantRoiDashboard(restaurant, marketBuyPrices),
+    [restaurant, marketBuyPrices],
+  );
+  const cycleChartPoints = useMemo(() => {
+    const settled = (restaurant.cycleHistory ?? []).map((pt) => ({ ...pt, isLive: false }));
+    const liveServed = Object.values(restaurant.cycleDishSales ?? {}).reduce((s, n) => s + n, 0);
+    const livePoint = {
+      cycle: activeState.cycle,
+      revenueVnd: roiDashboard.summary.cycleRevenueVnd,
+      ingredientSpendVnd: roiDashboard.summary.cycleIngredientSpendVnd,
+      payrollVnd: roiDashboard.summary.cycleEstimatedPayrollVnd,
+      netProfitVnd: roiDashboard.summary.cycleNetProfitVnd,
+      roiPct: roiDashboard.summary.cycleRoiPct,
+      servedCount: liveServed,
+      isLive: true,
+    };
+    return [...settled.filter((p) => p.cycle !== activeState.cycle), livePoint].slice(-14);
+  }, [restaurant.cycleHistory, restaurant.cycleDishSales, activeState.cycle, roiDashboard]);
   const fridgeUsed = useMemo(() => getFridgeUsedCount(restaurant.fridge), [restaurant.fridge]);
   const cookableBinItems = useMemo(
-    () => gardenState.shippingBin.filter((it) => ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId)),
-    [gardenState.shippingBin],
+    () => activeState.shippingBin.filter((it) => ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId)),
+    [activeState.shippingBin],
   );
 
   const handleBuyFromMarket = async (itemId: string, qty: number) => {
-    const marketItem = marketByItem[itemId];
-    const buyPrice = marketItem?.buyPriceVnd ?? 50_000;
-    let boughtQty = 0;
-
-    setGardenState((prev) => {
-      const currRest = getRestaurantState(prev.restaurant);
-      const res = buyIngredientIntoFridge(currRest, prev.balanceVnd, itemId, qty, buyPrice);
-      boughtQty = res.boughtQty;
-      return {
-        ...prev,
-        balanceVnd: res.nextBalanceVnd,
-        restaurant: res.state,
-      };
-    });
-
-    if (boughtQty > 0) {
-      try {
-        const updatedMkt = await recordMarketTrade('buy', [{ itemId, qty: boughtQty }]);
-        const map: Record<string, MarketItemSnapshot> = {};
-        for (const it of updatedMkt.items) {
-          map[it.itemId] = it;
-        }
-        setMarketByItem(map);
-      } catch {
-        // Ignore transient market network error
-      }
-    }
+    await runBackendAction({ type: 'buy_ingredient', itemId, qty });
   };
 
   const chefs = restaurant.staffRoster.filter((s) => s.role === 'chef' && s.assigned);
   const waiters = restaurant.staffRoster.filter((s) => s.role === 'waiter' && s.assigned);
+  const cookableMenuCount = useMemo(
+    () =>
+      restaurant.activeMenu.filter((dishId) => {
+        const spec = RESTAURANT_DISHES[dishId];
+        if (!spec) return false;
+        return Object.entries(spec.ingredients).every(
+          ([k, req]) => (restaurant.fridge[k] ?? 0) >= req,
+        );
+      }).length,
+    [restaurant.activeMenu, restaurant.fridge],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-base-100 text-xs">
@@ -245,38 +390,54 @@ export function Restaurant() {
             <span>AveroVerse Bistro</span>
           </span>
           <span className="badge badge-sm badge-neutral font-mono text-warning font-bold">
-            {formatVnd(gardenState.balanceVnd)}
+            {formatVnd(activeState.balanceVnd)}
           </span>
           <span className="flex items-center gap-1 font-mono text-[11px]">
             <Clock className="h-3 w-3 opacity-70" />
-            <span>Cycle #{gardenState.cycle}</span>
+            <span>Cycle #{activeState.cycle}</span>
             <span className="opacity-60">({countdownText})</span>
           </span>
-          <span className="badge badge-sm badge-ghost border border-base-300 font-mono">
+          {isRushHourNow && (
+            <span className="badge badge-sm badge-error animate-pulse font-mono font-bold">
+              🔥 RUSH HOUR (3p cuối)
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setTab('reviews')}
+            className="badge badge-sm badge-ghost border border-base-300 font-mono cursor-pointer hover:border-warning"
+            title="Xem đánh giá & nhận xét từ khách hàng"
+          >
             <Star className="mr-1 h-3 w-3 text-warning" />
             {restaurant.rating.toFixed(2)} · Lv.{restaurant.level}
-          </span>
+          </button>
           <span className="badge badge-sm badge-ghost border border-base-300 font-mono">
             Doanh thu cycle: {formatVnd(restaurant.cycleRevenueVnd)}
           </span>
+          {roiDashboard.lossMenuDishes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setTab('dashboard')}
+              className="badge badge-sm badge-error gap-1 font-mono cursor-pointer"
+              title="Có món trong thực đơn đang bán lỗ nếu nhập nguyên liệu từ Market"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>Bán lỗ ({roiDashboard.lossMenuDishes.length})</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setRunning((r) => !r)}
-            className={`btn btn-xs h-6 min-h-0 gap-1 ${running ? 'btn-success' : 'btn-warning'}`}
-          >
-            {running ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            <span>{running ? 'Đang mở' : 'Tạm dừng'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpeed((s) => (s === 1 ? 2 : 1))}
-            className="btn btn-xs btn-outline h-6 min-h-0 font-mono"
-          >
-            {speed}x
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => setRunning((r) => !r)}
+              className={`btn btn-xs h-6 min-h-0 gap-1 ${running ? 'btn-success' : 'btn-warning'}`}
+            >
+              {running ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              <span>{running ? 'Đang mở (1x)' : 'Tạm dừng'}</span>
+            </button>
+          )}
 
           <div className="flex items-center gap-1 rounded-sm border border-base-300 bg-base-100/70 px-1.5 py-0.5">
             <button
@@ -309,23 +470,51 @@ export function Restaurant() {
         </div>
       </div>
 
+      {/* Visiting Banner */}
+      {visitingOwner && (
+        <div className="flex items-center justify-between gap-2 border-b border-info/40 bg-info/15 px-3 py-1.5 text-info">
+          <span className="font-semibold">
+            Đang ghé thăm Bistro của {visitingOwner.displayName} (@{visitingOwner.username}) — Chế độ chỉ xem
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setVisitingOwner(null);
+              setVisitingState(null);
+            }}
+            className="btn btn-xs btn-info h-6 min-h-0"
+          >
+            Về quán của tôi
+          </button>
+        </div>
+      )}
+
       {/* Sub-Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-100 px-3 py-1.5">
-        <div className="join">
+      <div className="flex items-center border-b border-base-300 bg-base-100 px-2 md:px-3 py-1.5 overflow-x-auto">
+        <div className="join flex-nowrap shrink-0">
           {(
             [
               { id: 'ops', label: 'Vận hành (3 cột)' },
-              { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length}/${MAX_ACTIVE_MENU})` },
-              { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed}/${restaurant.fridgeCapacity})` },
+              {
+                id: 'dashboard',
+                label:
+                  roiDashboard.lossMenuDishes.length > 0
+                    ? `ROI & Tài chính (⚠️ ${roiDashboard.lossMenuDishes.length} lỗ)`
+                    : 'ROI & Tài chính',
+              },
+              { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length} món)` },
+              { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed}/${restaurant.fridgeCapacity} kg)` },
               { id: 'gacha', label: `Nhân sự & Gacha (${restaurant.gachaTickets} vé)` },
               { id: 'upgrades', label: 'Nhiệm vụ & Nâng cấp' },
+              { id: 'reviews', label: `Đánh giá ⭐ (${(restaurant.reviews ?? []).length})` },
+              { id: 'friends', label: `Bạn bè (${neighbors.length})` },
             ] as Array<{ id: RestaurantTab; label: string }>
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`btn btn-xs h-6 min-h-0 join-item px-2.5 text-[11px] ${
+              className={`btn btn-xs h-7 md:h-6 min-h-0 join-item px-2.5 text-[11px] shrink-0 whitespace-nowrap ${
                 tab === t.id ? 'btn-primary' : 'btn-ghost'
               }`}
             >
@@ -336,17 +525,78 @@ export function Restaurant() {
       </div>
 
       {/* Main Workspace */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2 md:p-3">
         {tab === 'ops' && (
-          <div className="flex h-full min-h-0 flex-col gap-3">
+          <div className="flex lg:h-full min-h-0 flex-col gap-2.5 md:gap-3">
+            {cookableMenuCount === 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-error bg-error/10 px-3 py-2 text-error">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span className="text-[11px] font-medium">
+                    Tủ lạnh đang hết nguyên liệu cho toàn bộ món trên Menu nên khách không thể gọi món!
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {!restaurant.autoRestockFromMarket && !isReadOnly && (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void runBackendAction({ type: 'toggle_auto_restock' })}
+                      className="btn btn-xs btn-warning h-6 min-h-0"
+                    >
+                      Bật Tự nhập Market
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTab('fridge')}
+                    className="btn btn-xs btn-error h-6 min-h-0"
+                  >
+                    Vào Tủ lạnh & Market
+                  </button>
+                </div>
+              </div>
+            )}
+            {/* Mobile Column Filter */}
+            <div className="flex lg:hidden items-center gap-1 overflow-x-auto pb-0.5">
+              {(
+                [
+                  { id: 'all', label: 'Tất cả (3 cột)' },
+                  { id: 'tables', label: `Bàn (${restaurant.tables.length})` },
+                  { id: 'orders', label: `Order (${restaurant.orders.length})` },
+                  { id: 'staff', label: `Nhân sự (${chefs.length + waiters.length})` },
+                ] as const
+              ).map((col) => (
+                <button
+                  key={col.id}
+                  type="button"
+                  onClick={() => setMobileOpsCol(col.id)}
+                  className={`btn btn-xs h-6 min-h-0 shrink-0 ${
+                    mobileOpsCol === col.id ? 'btn-primary' : 'btn-outline'
+                  }`}
+                >
+                  {col.label}
+                </button>
+              ))}
+            </div>
+
             {/* 3-Column Live Operations */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 flex-1 min-h-0">
               {/* Column 1: Customers & Tables */}
-              <div className="flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 overflow-y-auto">
+              <div
+                className={`${
+                  mobileOpsCol === 'all' || mobileOpsCol === 'tables' ? 'flex' : 'hidden'
+                } lg:flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 lg:overflow-y-auto`}
+              >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-primary">
                     <Users className="h-3.5 w-3.5" />
                     <span>Khách hàng & Bàn ({restaurant.tables.length})</span>
+                  </span>
+                  <span className="font-mono text-[10px] opacity-65">
+                    {cookableMenuCount > 0
+                      ? `Khách kế: ~${Math.max(1, Math.ceil(restaurant.spawnCooldownSec))}s`
+                      : 'Hết nguyên liệu'}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -403,7 +653,11 @@ export function Restaurant() {
               </div>
 
               {/* Column 2: Active Orders */}
-              <div className="flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 overflow-y-auto">
+              <div
+                className={`${
+                  mobileOpsCol === 'all' || mobileOpsCol === 'orders' ? 'flex' : 'hidden'
+                } lg:flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 lg:overflow-y-auto`}
+              >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-warning">
                     <UtensilsCrossed className="h-3.5 w-3.5" />
@@ -457,7 +711,11 @@ export function Restaurant() {
               </div>
 
               {/* Column 3: Chefs & Waiters */}
-              <div className="flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 overflow-y-auto">
+              <div
+                className={`${
+                  mobileOpsCol === 'all' || mobileOpsCol === 'staff' ? 'flex' : 'hidden'
+                } lg:flex flex-col rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2 lg:overflow-y-auto`}
+              >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-success">
                     <ChefHat className="h-3.5 w-3.5" />
@@ -500,13 +758,451 @@ export function Restaurant() {
               </div>
             </div>
 
-            {/* Bottom Logs */}
-            <div className="h-24 shrink-0 overflow-y-auto rounded-sm border border-base-300 bg-base-200/40 p-2 font-mono text-[10px] space-y-0.5">
-              {restaurant.logs.map((line, i) => (
-                <div key={i} className="opacity-85">
-                  {line}
+            {/* Bottom Logs & Live Customer Reviews */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 shrink-0">
+              <div className="h-24 overflow-y-auto rounded-sm border border-base-300 bg-base-200/40 p-2 font-mono text-[10px] space-y-0.5">
+                {restaurant.logs.map((line, i) => (
+                  <div key={i} className="opacity-85">
+                    {line}
+                  </div>
+                ))}
+              </div>
+              <div className="h-24 overflow-y-auto rounded-sm border border-base-300 bg-base-200/40 p-2 text-[10px] space-y-1">
+                <div className="flex items-center justify-between font-semibold text-warning">
+                  <span>Đánh giá khách mới nhất</span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('reviews')}
+                    className="link link-hover text-[10px]"
+                  >
+                    Xem tất cả →
+                  </button>
                 </div>
-              ))}
+                {(restaurant.reviews ?? []).length === 0 ? (
+                  <div className="opacity-60">Chưa có đánh giá nào. Đón khách để nhận feedback!</div>
+                ) : (
+                  (restaurant.reviews ?? []).slice(0, 4).map((rev) => (
+                    <div key={rev.id} className="flex items-center justify-between gap-2 border-b border-base-300/40 pb-0.5">
+                      <span className="truncate">
+                        <strong className="text-warning">{'★'.repeat(rev.stars)}</strong>{' '}
+                        <span className="font-medium">{rev.customerName}:</span> {rev.comment}
+                      </span>
+                      {rev.tipVnd > 0 && (
+                        <span className="font-mono text-success shrink-0">+{formatVnd(rev.tipVnd)}</span>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'dashboard' && (
+          <div className="space-y-3">
+            {/* Live Loss Alert Banner */}
+            {roiDashboard.lossMenuDishes.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-error bg-error/10 p-2.5 text-error">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold">
+                      Cảnh báo bán lỗ: {roiDashboard.lossMenuDishes.map((d) => d.name).join(', ')}
+                    </div>
+                    <div className="text-[11px] opacity-90">
+                      Giá vốn nhập 100% từ Market đang cao hơn giá bán món. Hãy chuyển nguyên liệu 0 đ từ Vườn sang Tủ lạnh hoặc tắt bớt món lỗ khỏi Thực đơn!
+                    </div>
+                  </div>
+                </div>
+                {restaurant.activeMenu.length > 1 && !isReadOnly && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      void (async () => {
+                        for (const lossDish of roiDashboard.lossMenuDishes) {
+                          await runBackendAction({ type: 'toggle_menu', dishId: lossDish.dishId });
+                        }
+                      })();
+                    }}
+                    className="btn btn-xs btn-error h-6 min-h-0"
+                  >
+                    Tắt món lỗ khỏi Menu
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 rounded-sm border border-success/40 bg-success/10 p-2 text-success">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <TrendingUp className="h-4 w-4" />
+                  <span>Tất cả món đang bán đều có biên lợi nhuận dương theo giá Market hiện tại.</span>
+                </span>
+                {roiDashboard.bestRoiDish && (
+                  <span className="font-mono text-[11px]">
+                    ROI cao nhất: {roiDashboard.bestRoiDish.name} (+{roiDashboard.bestRoiDish.roiPct}%)
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
+                <div className="flex items-center justify-between text-[11px] opacity-75">
+                  <span>Lãi ròng Cycle #{gardenState.cycle}</span>
+                  <BarChart3 className="h-3.5 w-3.5 text-primary" />
+                </div>
+                <div
+                  className={`font-mono text-base font-bold ${
+                    roiDashboard.summary.cycleNetProfitVnd >= 0 ? 'text-success' : 'text-error'
+                  }`}
+                >
+                  {roiDashboard.summary.cycleNetProfitVnd >= 0 ? '+' : ''}
+                  {formatVnd(roiDashboard.summary.cycleNetProfitVnd)}
+                </div>
+                <div className="font-mono text-[10px] opacity-75">
+                  ROI Cycle: {roiDashboard.summary.cycleRoiPct >= 0 ? '+' : ''}
+                  {roiDashboard.summary.cycleRoiPct}%
+                </div>
+              </div>
+
+              <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
+                <div className="flex items-center justify-between text-[11px] opacity-75">
+                  <span>Tổng Lãi ròng & ROI Tích lũy</span>
+                  {roiDashboard.summary.totalNetProfitVnd >= 0 ? (
+                    <TrendingUp className="h-3.5 w-3.5 text-success" />
+                  ) : (
+                    <TrendingDown className="h-3.5 w-3.5 text-error" />
+                  )}
+                </div>
+                <div
+                  className={`font-mono text-base font-bold ${
+                    roiDashboard.summary.totalNetProfitVnd >= 0 ? 'text-success' : 'text-error'
+                  }`}
+                >
+                  {roiDashboard.summary.totalNetProfitVnd >= 0 ? '+' : ''}
+                  {formatVnd(roiDashboard.summary.totalNetProfitVnd)}
+                </div>
+                <div className="font-mono text-[10px] opacity-75">
+                  ROI Tổng: {roiDashboard.summary.totalRoiPct >= 0 ? '+' : ''}
+                  {roiDashboard.summary.totalRoiPct}% (Đã phục vụ {restaurant.totalServed} lượt)
+                </div>
+              </div>
+
+              <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
+                <div className="text-[11px] opacity-75">Điểm hòa vốn Quỹ lương / Cycle</div>
+                <div className="font-mono text-base font-bold text-warning">
+                  {roiDashboard.summary.breakEvenDishesPerCycle} món / cycle
+                </div>
+                <div className="font-mono text-[10px] opacity-75">
+                  Quỹ lương dự kiến: {formatVnd(roiDashboard.summary.cycleEstimatedPayrollVnd)}
+                </div>
+              </div>
+
+              <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
+                <div className="text-[11px] opacity-75">Cơ cấu Chi phí Tích lũy</div>
+                <div className="font-mono text-base font-bold">
+                  {formatVnd(roiDashboard.summary.totalCostVnd)}
+                </div>
+                <div className="font-mono text-[10px] opacity-75">
+                  Market: {formatVnd(roiDashboard.summary.totalIngredientSpendVnd)} · Lương: {formatVnd(roiDashboard.summary.totalPayrollPaidVnd)} · Nâng cấp: {formatVnd(roiDashboard.summary.totalUpgradeSpendVnd)}
+                </div>
+              </div>
+            </div>
+
+            {/* Per-Cycle ROI & P&L Charts */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* Chart 1: ROI % per Cycle */}
+              <div className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <TrendingUp className="h-3.5 w-3.5 text-primary" />
+                    <span>Biểu đồ ROI % theo Cycle</span>
+                  </span>
+                  <span className="font-mono text-[10px] opacity-70">
+                    {cycleChartPoints.length} cycle gần nhất (gồm Cycle #{gardenState.cycle} live)
+                  </span>
+                </div>
+                {(() => {
+                  const W = 520;
+                  const H = 170;
+                  const padL = 44;
+                  const padR = 16;
+                  const padT = 16;
+                  const padB = 26;
+                  const plotW = W - padL - padR;
+                  const plotH = H - padT - padB;
+                  const rois = cycleChartPoints.map((p) => p.roiPct);
+                  const minRoi = Math.min(-20, ...rois);
+                  const maxRoi = Math.max(40, ...rois);
+                  const span = Math.max(10, maxRoi - minRoi);
+                  const yFor = (v: number) => padT + ((maxRoi - v) / span) * plotH;
+                  const xFor = (i: number) =>
+                    cycleChartPoints.length <= 1
+                      ? padL + plotW / 2
+                      : padL + (i / (cycleChartPoints.length - 1)) * plotW;
+                  const zeroY = yFor(0);
+                  const linePts = cycleChartPoints.map((p, i) => `${xFor(i)},${yFor(p.roiPct)}`).join(' ');
+                  const activeIdx =
+                    selectedChartIdx !== null && selectedChartIdx < cycleChartPoints.length
+                      ? selectedChartIdx
+                      : cycleChartPoints.length - 1;
+                  const activePt = cycleChartPoints[activeIdx];
+                  return (
+                    <>
+                      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44 select-none">
+                        <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="currentColor" strokeOpacity="0.3" strokeDasharray="3 3" />
+                        <text x={4} y={zeroY + 3} fontSize="10" fill="currentColor" opacity="0.65" className="font-mono">
+                          0%
+                        </text>
+                        <text x={4} y={padT + 8} fontSize="9" fill="currentColor" opacity="0.55" className="font-mono">
+                          +{Math.round(maxRoi)}%
+                        </text>
+                        <text x={4} y={H - padB} fontSize="9" fill="currentColor" opacity="0.55" className="font-mono">
+                          {Math.round(minRoi)}%
+                        </text>
+                        {cycleChartPoints.length > 1 && (
+                          <polyline
+                            fill="none"
+                            stroke="#38bdf8"
+                            strokeWidth="2.2"
+                            strokeLinejoin="round"
+                            points={linePts}
+                          />
+                        )}
+                        {cycleChartPoints.map((pt, idx) => {
+                          const cx = xFor(idx);
+                          const cy = yFor(pt.roiPct);
+                          const isSelected = idx === activeIdx;
+                          const color = pt.roiPct >= 0 ? '#22c55e' : '#ef4444';
+                          return (
+                            <g
+                              key={`roi-${pt.cycle}`}
+                              onMouseEnter={() => setSelectedChartIdx(idx)}
+                              onClick={() => setSelectedChartIdx(idx)}
+                              className="cursor-pointer"
+                            >
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={isSelected ? 5.5 : 4}
+                                fill={color}
+                                stroke={pt.isLive ? '#facc15' : '#0f172a'}
+                                strokeWidth={pt.isLive ? 2 : 1.2}
+                              />
+                              <text
+                                x={cx}
+                                y={H - 8}
+                                textAnchor="middle"
+                                fontSize="9"
+                                fill="currentColor"
+                                opacity={isSelected ? 1 : 0.6}
+                                className="font-mono"
+                              >
+                                C{pt.cycle}{pt.isLive ? '*' : ''}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                      {activePt && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-base-200/60 px-2 py-1 font-mono text-[10px]">
+                          <span>
+                            Cycle #{activePt.cycle} {activePt.isLive ? '(Đang chạy)' : '(Đã chốt)'} · {activePt.servedCount} suất
+                          </span>
+                          <span className={activePt.roiPct >= 0 ? 'text-success font-bold' : 'text-error font-bold'}>
+                            ROI {activePt.roiPct >= 0 ? '+' : ''}{activePt.roiPct}% · Lãi ròng {activePt.netProfitVnd >= 0 ? '+' : ''}{formatVnd(activePt.netProfitVnd)}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+
+              {/* Chart 2: Revenue vs Total Cost per Cycle */}
+              <div className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <BarChart3 className="h-3.5 w-3.5 text-warning" />
+                    <span>Doanh thu vs Chi phí theo Cycle</span>
+                  </span>
+                  <span className="flex items-center gap-2 font-mono text-[10px]">
+                    <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-xs bg-success" />Doanh thu</span>
+                    <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-xs bg-error" />Chi phí (Market+Lương)</span>
+                  </span>
+                </div>
+                {(() => {
+                  const W = 520;
+                  const H = 170;
+                  const padL = 56;
+                  const padR = 12;
+                  const padT = 14;
+                  const padB = 26;
+                  const plotW = W - padL - padR;
+                  const plotH = H - padT - padB;
+                  const maxVal = Math.max(
+                    100_000,
+                    ...cycleChartPoints.map((p) => Math.max(p.revenueVnd, p.ingredientSpendVnd + p.payrollVnd)),
+                  );
+                  const slotW = plotW / Math.max(1, cycleChartPoints.length);
+                  const barW = Math.min(18, Math.max(6, slotW * 0.32));
+                  const activeIdx =
+                    selectedChartIdx !== null && selectedChartIdx < cycleChartPoints.length
+                      ? selectedChartIdx
+                      : cycleChartPoints.length - 1;
+                  const activePt = cycleChartPoints[activeIdx];
+                  return (
+                    <>
+                      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44 select-none">
+                        <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="currentColor" strokeOpacity="0.25" />
+                        <text x={4} y={padT + 8} fontSize="9" fill="currentColor" opacity="0.6" className="font-mono">
+                          {Math.round(maxVal / 1000)}k
+                        </text>
+                        <text x={4} y={H - padB} fontSize="9" fill="currentColor" opacity="0.6" className="font-mono">
+                          0đ
+                        </text>
+                        {cycleChartPoints.map((pt, idx) => {
+                          const cx = padL + idx * slotW + slotW / 2;
+                          const revH = (pt.revenueVnd / maxVal) * plotH;
+                          const costVal = pt.ingredientSpendVnd + pt.payrollVnd;
+                          const costH = (costVal / maxVal) * plotH;
+                          const isSelected = idx === activeIdx;
+                          return (
+                            <g
+                              key={`pnl-${pt.cycle}`}
+                              onMouseEnter={() => setSelectedChartIdx(idx)}
+                              onClick={() => setSelectedChartIdx(idx)}
+                              className="cursor-pointer"
+                            >
+                              <rect
+                                x={cx - barW - 1}
+                                y={H - padB - revH}
+                                width={barW}
+                                height={Math.max(1, revH)}
+                                fill="#22c55e"
+                                opacity={isSelected ? 1 : 0.78}
+                                rx="1.5"
+                              />
+                              <rect
+                                x={cx + 1}
+                                y={H - padB - costH}
+                                width={barW}
+                                height={Math.max(1, costH)}
+                                fill="#ef4444"
+                                opacity={isSelected ? 1 : 0.78}
+                                rx="1.5"
+                              />
+                              <text
+                                x={cx}
+                                y={H - 8}
+                                textAnchor="middle"
+                                fontSize="9"
+                                fill="currentColor"
+                                opacity={isSelected ? 1 : 0.6}
+                                className="font-mono"
+                              >
+                                C{pt.cycle}{pt.isLive ? '*' : ''}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                      {activePt && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-base-200/60 px-2 py-1 font-mono text-[10px]">
+                          <span>Thu: <strong className="text-success">{formatVnd(activePt.revenueVnd)}</strong></span>
+                          <span>Market: <strong>{formatVnd(activePt.ingredientSpendVnd)}</strong> · Lương: <strong>{formatVnd(activePt.payrollVnd)}</strong></span>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Per-Dish Margin & ROI Table */}
+            <div className="rounded-sm border border-base-300 bg-base-100 overflow-x-auto">
+              <div className="border-b border-base-300 bg-base-200/50 px-2.5 py-1.5 font-semibold flex items-center justify-between">
+                <span>Phân tích Biên Lợi Nhuận & ROI từng món (so với giá mua Market hiện tại)</span>
+                <span className="font-mono text-[10px] opacity-70">
+                  Mẹo: Hàng lấy từ Vườn / Ao / Chuồng vào Tủ lạnh tính giá vốn 0 đ
+                </span>
+              </div>
+              <table className="table table-xs w-full">
+                <thead>
+                  <tr className="bg-base-200/30">
+                    <th>Món ăn / Đồ uống</th>
+                    <th>Menu</th>
+                    <th className="text-right">Giá bán</th>
+                    <th className="text-right">Giá vốn Market</th>
+                    <th className="text-right">Lãi/món</th>
+                    <th className="text-right">ROI %</th>
+                    <th className="text-right">Lãi/giây</th>
+                    <th className="text-right">Đã bán</th>
+                    <th className="text-right">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roiDashboard.dishes.map((d) => (
+                    <tr
+                      key={d.dishId}
+                      className={
+                        d.isSellingAtLoss && d.inActiveMenu
+                          ? 'bg-error/10'
+                          : d.inActiveMenu
+                            ? 'bg-primary/5'
+                            : ''
+                      }
+                    >
+                      <td className="font-medium">{d.name}</td>
+                      <td>
+                        {d.inActiveMenu ? (
+                          <span className="badge badge-xs badge-primary">Đang bán</span>
+                        ) : d.unlocked ? (
+                          <span className="badge badge-xs badge-ghost">Đã mở</span>
+                        ) : (
+                          <span className="badge badge-xs badge-outline opacity-60">Chưa mở</span>
+                        )}
+                      </td>
+                      <td className="text-right font-mono">{formatVnd(d.sellPriceVnd)}</td>
+                      <td className="text-right font-mono opacity-80">{formatVnd(d.marketIngredientCostVnd)}</td>
+                      <td
+                        className={`text-right font-mono font-semibold ${
+                          d.grossProfitVnd < 0 ? 'text-error' : 'text-success'
+                        }`}
+                      >
+                        {d.grossProfitVnd >= 0 ? '+' : ''}
+                        {formatVnd(d.grossProfitVnd)}
+                      </td>
+                      <td
+                        className={`text-right font-mono font-bold ${
+                          d.isSellingAtLoss
+                            ? 'text-error'
+                            : d.isLowMargin
+                              ? 'text-warning'
+                              : 'text-success'
+                        }`}
+                      >
+                        {d.roiPct >= 0 ? '+' : ''}
+                        {d.roiPct}%
+                      </td>
+                      <td className="text-right font-mono opacity-80">{formatVnd(d.profitPerSecondVnd)}/s</td>
+                      <td className="text-right font-mono">
+                        {d.servedTotal} <span className="opacity-60">({d.servedCycle})</span>
+                      </td>
+                      <td className="text-right">
+                        {d.isSellingAtLoss ? (
+                          <span className="badge badge-xs badge-error">BÁN LỖ</span>
+                        ) : d.isLowMargin ? (
+                          <span className="badge badge-xs badge-warning">Lãi mỏng</span>
+                        ) : (
+                          <span className="badge badge-xs badge-success">Lãi tốt</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -516,35 +1212,53 @@ export function Restaurant() {
             {Object.values(RESTAURANT_DISHES).map((dish) => {
               const unlocked = restaurant.unlockedDishes.includes(dish.id);
               const active = restaurant.activeMenu.includes(dish.id);
+              const dishRoi = roiDashboard.dishes.find((d) => d.dishId === dish.id);
               return (
                 <div
                   key={dish.id}
                   className={`rounded-sm border p-2.5 space-y-1.5 ${
-                    active ? 'border-primary bg-primary/5' : 'border-base-300 bg-base-100'
+                    dishRoi?.isSellingAtLoss && active
+                      ? 'border-error bg-error/10'
+                      : active
+                        ? 'border-primary bg-primary/5'
+                        : 'border-base-300 bg-base-100'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{dish.name}</span>
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <span>{dish.name}</span>
+                      {dishRoi?.isSellingAtLoss && (
+                        <span className="badge badge-xs badge-error">BÁN LỖ</span>
+                      )}
+                    </span>
                     <span className="font-mono text-success font-bold">{formatVnd(dish.sellPriceVnd)}</span>
                   </div>
-                  <div className="font-mono text-[10px] opacity-75">
-                    {dish.itemKind === 'food' ? `Bếp Tier ${dish.requiredTier}+` : `Quầy Nước Tier ${dish.requiredTier}+`} · Nấu {dish.cookSeconds}s
+                  <div className="font-mono text-[10px] opacity-75 flex flex-wrap items-center justify-between gap-1">
+                    <span>
+                      {dish.itemKind === 'food' ? `Bếp Tier ${dish.requiredTier}+` : `Quầy Nước Tier ${dish.requiredTier}+`} · Nấu {dish.cookSeconds}s
+                    </span>
+                    {dishRoi && (
+                      <span className={dishRoi.isSellingAtLoss ? 'text-error font-bold' : 'text-success'}>
+                        Vốn Mkt {formatVnd(dishRoi.marketIngredientCostVnd)} · ROI {dishRoi.roiPct >= 0 ? '+' : ''}{dishRoi.roiPct}%
+                      </span>
+                    )}
                   </div>
-                  <div className="text-[10px] opacity-85">
-                    Nguyên liệu:{' '}
-                    {Object.entries(dish.ingredients)
-                      .map(([k, qty]) => `${marketByItem[k]?.itemName ?? k} ×${qty}`)
-                      .join(', ')}
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <span className="opacity-75">Định lượng/suất:</span>
+                    {Object.entries(dish.ingredients).map(([k, qty]) => (
+                      <span
+                        key={k}
+                        className="badge badge-xs badge-ghost border border-base-300 font-mono text-[9px]"
+                      >
+                        {marketByItem[k]?.itemName ?? k}: {formatIngredientPortion(k, qty)}
+                      </span>
+                    ))}
                   </div>
                   {unlocked ? (
                     <button
                       type="button"
-                      onClick={() =>
-                        setGardenState((prev) => ({
-                          ...prev,
-                          restaurant: toggleMenuDish(getRestaurantState(prev.restaurant), dish.id),
-                        }))
-                      }
+                      disabled={isReadOnly || actionBusy}
+                      onClick={() => void runBackendAction({ type: 'toggle_menu', dishId: dish.id })}
                       className={`btn btn-xs w-full h-6 min-h-0 ${
                         active ? 'btn-primary' : 'btn-outline'
                       }`}
@@ -552,23 +1266,23 @@ export function Restaurant() {
                       {active ? 'Đang bán trên Menu' : 'Đưa lên Menu'}
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={gardenState.balanceVnd < dish.unlockCostVnd}
-                      onClick={() =>
-                        setGardenState((prev) => {
-                          const res = unlockRestaurantDish(
-                            getRestaurantState(prev.restaurant),
-                            prev.balanceVnd,
-                            dish.id,
-                          );
-                          return { ...prev, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
-                        })
-                      }
-                      className="btn btn-xs btn-warning w-full h-6 min-h-0"
-                    >
-                      Nghiên cứu mở món · {formatVnd(dish.unlockCostVnd)}
-                    </button>
+                    (() => {
+                      const currentTier = dish.itemKind === 'food' ? restaurant.stoveTier : restaurant.drinkBarTier;
+                      const tierOk = currentTier >= dish.requiredTier;
+                      const canAfford = activeState.balanceVnd >= dish.unlockCostVnd;
+                      return (
+                        <button
+                          type="button"
+                          disabled={isReadOnly || actionBusy || !tierOk || !canAfford}
+                          onClick={() => void runBackendAction({ type: 'unlock_dish', dishId: dish.id })}
+                          className="btn btn-xs btn-warning w-full h-6 min-h-0"
+                        >
+                          {!tierOk
+                            ? `Cần ${dish.itemKind === 'food' ? 'Bếp' : 'Quầy Nước'} Tier ${dish.requiredTier}`
+                            : `Nghiên cứu mở món · ${formatVnd(dish.unlockCostVnd)}`}
+                        </button>
+                      );
+                    })()
                   )}
                 </div>
               );
@@ -589,14 +1303,53 @@ export function Restaurant() {
                   Hiện có <strong>{cookableBinItems.length}</strong> lô nguyên liệu nấu ăn được trong Shipping Bin (chuyển miễn phí 0 đ).
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={cookableBinItems.length === 0}
-                onClick={() => setGardenState((prev) => transferShippingBinToFridge(prev))}
-                className="btn btn-xs btn-success h-7 min-h-0"
-              >
-                Chuyển tất cả từ Vườn (0 đ)
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 cursor-pointer rounded-sm border border-warning/40 bg-warning/10 px-2 py-1 text-[11px]">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-xs checkbox-warning"
+                    disabled={isReadOnly || actionBusy}
+                    checked={Boolean(restaurant.autoRestockFromMarket)}
+                    onChange={() => void runBackendAction({ type: 'toggle_auto_restock' })}
+                  />
+                  <span>Tự nhập Market khi sắp hết (tính Dư mua)</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={isReadOnly || actionBusy || cookableBinItems.length === 0}
+                  onClick={() => void runBackendAction({ type: 'transfer_from_garden' })}
+                  className="btn btn-xs btn-success h-7 min-h-0"
+                >
+                  Chuyển tất cả từ Vườn (0 đ)
+                </button>
+              </div>
+            </div>
+
+            {/* Dynamic All-Cycle Baseline Summary */}
+            <div className="rounded-sm border border-info/40 bg-info/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div>
+                <span className="font-semibold text-info">📊 Baseline Tủ lạnh (AVG toàn bộ cycle):</span>{' '}
+                <span>
+                  {baselineSummary.settledCycles > 0 || baselineSummary.avgServedPerCycle > 0
+                    ? `Trung bình ${baselineSummary.avgServedPerCycle} món/cycle (qua ${Math.max(1, baselineSummary.settledCycles)} cycle) · Mục tiêu tự co giãn ×1.25 dự phòng Rush Hour`
+                    : 'Chưa có lịch sử cycle — dùng mức khởi điểm 10 suất/món, tự tăng theo AVG khi bán'}
+                </span>
+              </div>
+              <div className="font-mono text-[10px]">
+                Tổng mục tiêu Menu: <strong>{Math.round(totalBaselineTargetQty * 10) / 10}</strong> / Sức chứa:{' '}
+                <strong className={totalBaselineTargetQty > restaurant.fridgeCapacity ? 'text-warning' : 'text-success'}>
+                  {restaurant.fridgeCapacity}
+                </strong>
+                {totalBaselineTargetQty > restaurant.fridgeCapacity && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('upgrades')}
+                    className="ml-2 link link-warning"
+                  >
+                    Nâng cấp Tủ lạnh →
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Restaurant Ingredient Catalog & Market Buying */}
@@ -606,9 +1359,10 @@ export function Restaurant() {
                   <tr className="bg-base-200 text-[10px]">
                     <th>Nguyên liệu (Catalog Nhà hàng)</th>
                     <th>Dùng cho món</th>
-                    <th className="text-right">Tồn Tủ lạnh / Mục tiêu</th>
+                    <th className="text-right">Tồn Tủ lạnh / Baseline (kg)</th>
                     <th className="text-right">Thiếu cycle trước</th>
-                    <th className="text-right">Giá mua Market</th>
+                    <th className="text-right">Dư mua / Dư bán</th>
+                    <th className="text-right">Giá mua Market (/kg)</th>
                     <th className="text-right">Mua từ Market</th>
                   </tr>
                 </thead>
@@ -629,18 +1383,25 @@ export function Restaurant() {
                         </td>
                         <td className="text-right font-mono">
                           <span className={entry.isShortage ? 'text-error font-bold' : 'text-success'}>
-                            {entry.inFridge}
+                            {entry.inFridge} {entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả' : 'kg'}
                           </span>
-                          {entry.targetQty > 0 ? ` / ${entry.targetQty}` : ''}
+                          {entry.targetQty > 0
+                            ? ` / ${entry.targetQty} ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả' : 'kg'}`
+                            : ''}
                         </td>
                         <td className="text-right font-mono">
                           {entry.shortageLastCycle > 0 ? (
                             <span className="badge badge-xs badge-warning">
-                              Thiếu {entry.shortageLastCycle} (Vườn ưu tiên)
+                              Thiếu {entry.shortageLastCycle} {entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả' : 'kg'} (Vườn ưu tiên)
                             </span>
                           ) : (
                             <span className="opacity-50">0</span>
                           )}
+                        </td>
+                        <td className="text-right font-mono text-[10px]">
+                          <span className="text-info">{Math.round(mkt?.boughtCurrentCycle ?? 0)}</span>
+                          <span className="opacity-40"> / </span>
+                          <span className="text-success">{Math.round(mkt?.soldCurrentCycle ?? 0)}</span>
                         </td>
                         <td className="text-right font-mono text-warning font-semibold">
                           {formatVnd(buyPrice)}
@@ -649,7 +1410,15 @@ export function Restaurant() {
                           <div className="inline-flex gap-1">
                             <button
                               type="button"
-                              disabled={gardenState.balanceVnd < buyPrice * 5}
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice}
+                              onClick={() => void handleBuyFromMarket(entry.itemId, 1)}
+                              className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 5}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 5)}
                               className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -657,7 +1426,7 @@ export function Restaurant() {
                             </button>
                             <button
                               type="button"
-                              disabled={gardenState.balanceVnd < buyPrice * 10}
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 10}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 10)}
                               className="btn btn-xs btn-warning h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -689,11 +1458,16 @@ export function Restaurant() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={restaurant.gachaTickets <= 0 && gardenState.balanceVnd < GACHA_SINGLE_COST_VND}
+                  disabled={
+                    isReadOnly ||
+                    actionBusy ||
+                    (restaurant.gachaTickets <= 0 && activeState.balanceVnd < GACHA_SINGLE_COST_VND)
+                  }
                   onClick={() =>
-                    setGardenState((prev) => {
-                      const res = pullStaffGacha(getRestaurantState(prev.restaurant), prev.balanceVnd, 1);
-                      return { ...prev, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+                    void runBackendAction({
+                      type: 'gacha_pull',
+                      count: 1,
+                      useTicket: restaurant.gachaTickets > 0,
                     })
                   }
                   className="btn btn-xs btn-primary h-7 min-h-0"
@@ -702,13 +1476,8 @@ export function Restaurant() {
                 </button>
                 <button
                   type="button"
-                  disabled={gardenState.balanceVnd < GACHA_TEN_COST_VND}
-                  onClick={() =>
-                    setGardenState((prev) => {
-                      const res = pullStaffGacha(getRestaurantState(prev.restaurant), prev.balanceVnd, 10);
-                      return { ...prev, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
-                    })
-                  }
+                  disabled={isReadOnly || actionBusy || activeState.balanceVnd < GACHA_TEN_COST_VND}
+                  onClick={() => void runBackendAction({ type: 'gacha_pull', count: 10 })}
                   className="btn btn-xs btn-warning h-7 min-h-0"
                 >
                   Quay 10x · {formatVnd(GACHA_TEN_COST_VND)}
@@ -739,12 +1508,8 @@ export function Restaurant() {
                       <span>Lương: {formatVnd(tpl?.cycleSalaryVnd ?? 90_000)}/cycle</span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setGardenState((prev) => ({
-                            ...prev,
-                            restaurant: toggleStaffShift(getRestaurantState(prev.restaurant), member.id),
-                          }))
-                        }
+                        disabled={isReadOnly || actionBusy}
+                        onClick={() => void runBackendAction({ type: 'toggle_shift', staffId: member.id })}
                         className={`btn btn-xs h-5 min-h-0 ${
                           member.assigned ? 'btn-success' : 'btn-outline'
                         }`}
@@ -781,17 +1546,8 @@ export function Restaurant() {
                     </div>
                     <button
                       type="button"
-                      disabled={q.claimed || q.progress < q.target}
-                      onClick={() =>
-                        setGardenState((prev) => {
-                          const res = claimRestaurantQuest(
-                            getRestaurantState(prev.restaurant),
-                            prev.balanceVnd,
-                            q.id,
-                          );
-                          return { ...prev, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
-                        })
-                      }
+                      disabled={isReadOnly || actionBusy || q.claimed || q.progress < q.target}
+                      onClick={() => void runBackendAction({ type: 'claim_quest', questId: q.id })}
                       className="btn btn-xs btn-success h-6 min-h-0"
                     >
                       {q.claimed ? 'Đã nhận' : 'Nhận'}
@@ -830,7 +1586,7 @@ export function Restaurant() {
                     },
                     {
                       kind: 'fridge',
-                      label: `Mở rộng Tủ lạnh (${restaurant.fridgeCapacity}/260 món)`,
+                      label: `Mở rộng Tủ lạnh (${restaurant.fridgeCapacity}/260 kg)`,
                       cost: 800_000 + Math.floor((restaurant.fridgeCapacity - 60) / 40) * 500_000,
                       maxed: restaurant.fridgeCapacity >= 260,
                     },
@@ -843,17 +1599,8 @@ export function Restaurant() {
                     <span className="font-medium">{upg.label}</span>
                     <button
                       type="button"
-                      disabled={upg.maxed || gardenState.balanceVnd < upg.cost}
-                      onClick={() =>
-                        setGardenState((prev) => {
-                          const res = upgradeRestaurantFacility(
-                            getRestaurantState(prev.restaurant),
-                            prev.balanceVnd,
-                            upg.kind,
-                          );
-                          return { ...prev, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
-                        })
-                      }
+                      disabled={isReadOnly || actionBusy || upg.maxed || activeState.balanceVnd < upg.cost}
+                      onClick={() => void runBackendAction({ type: 'upgrade_facility', kind: upg.kind })}
                       className="btn btn-xs btn-primary h-6 min-h-0"
                     >
                       {upg.maxed ? 'Tối đa' : formatVnd(upg.cost)}
@@ -862,6 +1609,135 @@ export function Restaurant() {
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === 'reviews' && (
+          <div className="space-y-3">
+            {(() => {
+              const allReviews = restaurant.reviews ?? [];
+              const counts = [5, 4, 3, 2, 1].map((s) => ({
+                stars: s,
+                count: allReviews.filter((r) => r.stars === s).length,
+              }));
+              return (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="rounded-sm border border-warning/40 bg-warning/5 p-3 space-y-1">
+                      <div className="text-[11px] opacity-75">Điểm Đánh giá Bistro</div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-mono text-2xl font-bold text-warning">
+                          {restaurant.rating.toFixed(2)}
+                        </span>
+                        <span className="text-xs opacity-75">/ 5.00 ⭐</span>
+                      </div>
+                      <div className="text-[10px] opacity-80">
+                        {restaurant.rating >= 4.5
+                          ? 'Đạt chuẩn 4.5⭐+: Khách thưởng +12% tiền Tip mỗi món!'
+                          : 'Dưới 4.5⭐: Tip hiện tại +5%. Phục vụ nhanh để tăng lên 4.5⭐+ (+12% Tip).'}
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-2 rounded-sm border border-base-300 bg-base-100 p-3 space-y-1">
+                      <div className="font-semibold text-[11px] mb-1">
+                        Phân bổ đánh giá gần nhất ({allReviews.length} lượt)
+                      </div>
+                      {counts.map((c) => {
+                        const pct = allReviews.length > 0 ? Math.round((c.count / allReviews.length) * 100) : 0;
+                        return (
+                          <div key={c.stars} className="flex items-center gap-2 font-mono text-[10px]">
+                            <span className="w-10 text-warning">{c.stars} ★</span>
+                            <progress
+                              className={`progress h-2 flex-1 ${c.stars >= 4 ? 'progress-success' : c.stars === 3 ? 'progress-warning' : 'progress-error'}`}
+                              value={pct}
+                              max={100}
+                            />
+                            <span className="w-14 text-right opacity-75">
+                              {c.count} ({pct}%)
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rounded-sm border border-base-300 bg-base-100 divide-y divide-base-300">
+                    {allReviews.length === 0 ? (
+                      <div className="p-4 text-center opacity-65">
+                        Chưa có đánh giá nào từ khách hàng. Hãy mở quán và phục vụ khách!
+                      </div>
+                    ) : (
+                      allReviews.map((rev) => (
+                        <div key={rev.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className={`font-mono font-bold ${rev.stars >= 4 ? 'text-warning' : rev.stars === 3 ? 'text-info' : 'text-error'}`}>
+                                {'★'.repeat(rev.stars)}{'☆'.repeat(5 - rev.stars)}
+                              </span>
+                              <span className="font-semibold">{rev.customerName}</span>
+                              <span className="badge badge-xs badge-ghost">{rev.dishName}</span>
+                            </div>
+                            <div className="text-[11px] opacity-85">{rev.comment}</div>
+                          </div>
+                          <div className="text-right font-mono text-[10px]">
+                            {rev.tipVnd > 0 ? (
+                              <span className="badge badge-xs badge-success">Tip +{formatVnd(rev.tipVnd)}</span>
+                            ) : (
+                              <span className="badge badge-xs badge-error">Không tip</span>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {tab === 'friends' && (
+          <div className="space-y-3">
+            <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 flex items-center justify-between">
+              <span className="font-semibold flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-primary" />
+                <span>Danh sách Nhà hàng Bạn bè ({neighbors.length})</span>
+              </span>
+              <span className="font-mono text-[10px] opacity-70">
+                Đồng bộ qua Cloudflare D1 (dùng chung cho cả 2D & 3D UI)
+              </span>
+            </div>
+            {neighbors.length === 0 ? (
+              <div className="rounded-sm border border-base-300 bg-base-100 p-4 text-center opacity-70">
+                Chưa có người chơi khác. Hãy mời bạn bè mở Vườn/Bistro để ghé thăm!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {neighbors.map((n) => (
+                  <div
+                    key={n.ownerId}
+                    className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold truncate">{n.displayName}</span>
+                      <span className="badge badge-xs badge-ghost font-mono">
+                        Lv.{n.restaurantLevel ?? 1} · ⭐ {(n.restaurantRating ?? 4.5).toFixed(1)}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] opacity-75">
+                      @{n.username} · Đã phục vụ {n.restaurantTotalServed ?? 0} lượt · {n.restaurantMenuCount ?? 2} món
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleVisitNeighbor(n.ownerId)}
+                      className="btn btn-xs btn-info w-full h-6 min-h-0"
+                    >
+                      Ghé thăm Bistro
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

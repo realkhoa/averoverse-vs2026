@@ -1,17 +1,22 @@
 import {
   activityRequiresFishingRod,
   advanceWorldOneCycle,
+  collectWorldTrap,
   createInitialWorldState,
   DEFAULT_WORLD_ITEMS,
+  deployWorldTrap,
   getActivityStaminaCost,
   getWorldState,
   performWorldActivity,
   shipWorldBagToBin,
   WORLD_LOCATIONS,
+  WORLD_TOOL_PRICES,
   type WorldActivityId,
   type WorldExplorationState,
+  type WorldItemSpec,
   type WorldLocationId,
 } from './worldEngine';
+import type { GardenActionPayload } from '../../shared/types';
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
   createInitialRestaurantState,
@@ -29,7 +34,35 @@ import {
 export type SeasonKind = 'rainy' | 'dry';
 export type WeatherEvent = 'sunny' | 'rain' | 'hail' | 'tornado' | 'locust';
 export type PlotZone = 'annual' | 'perennial' | 'wetland';
-export type AttachmentKind = 'net' | 'trellis' | 'sprinkler';
+export type AttachmentKind =
+  | 'net'
+  | 'trellis'
+  | 'sprinkler'
+  | 'drip_line'
+  | 'mulch'
+  | 'greenhouse'
+  | 'wind_stake'
+  | 'grow_light'
+  | 'bee_box'
+  | 'compost_bin'
+  | 'pheromone_trap'
+  | 'soil_sensor';
+
+export interface PlotAttachmentSpec {
+  /** Unique attachment identifier stored in plot.attachments and inventory. */
+  id: AttachmentKind;
+  /** Vietnamese display name. */
+  name: string;
+  /** Short badge label for compact cards. */
+  shortLabel: string;
+  /** Functional grouping for Shop and tooltips. */
+  category: 'protection' | 'irrigation' | 'boost';
+  /** Purchase price in VND at Town Shop. */
+  price: number;
+  /** Clear Vietnamese explanation of mechanical effects. */
+  description: string;
+}
+
 export type StarterTool = 'hoe' | 'shovel' | 'pickaxe' | 'axe' | 'watering_can';
 
 export interface CropSpec {
@@ -313,6 +346,85 @@ export interface DuckCoopState {
   incubator?: DuckIncubatorState;
 }
 
+export type CowBarnStatus = 'locked' | 'building' | 'ready';
+export type CowFlockType = 'dairy_cow' | 'beef_cattle';
+export type CowCheeseKind = 'cow_butter' | 'mozzarella_cheese' | 'cheddar_cheese' | 'aged_cheese';
+
+export interface CowCheeseRecipeSpec {
+  /** Dairy product ID matching COW_MARKET_PRODUCTS & Bistro recipes. */
+  id: CowCheeseKind;
+  /** Vietnamese display name. */
+  name: string;
+  /** Cycles required to mature in the Cheese Vat / Butter Churn. */
+  ageCycles: number;
+  /** Fresh milk consumed per batch (kg). */
+  milkInputKg: number;
+  /** Dairy output yielded per batch (kg). */
+  outputKg: number;
+  /** Base Market price per kg (VND). */
+  basePricePerKg: number;
+  /** Short badge hint. */
+  desc: string;
+}
+
+export interface CowCheeseVatState {
+  /** Whether a dairy batch is actively aging/churning. */
+  active: boolean;
+  /** Selected target dairy product ('cow_butter' 1c, 'mozzarella_cheese' 2c, 'cheddar_cheese' 4c, 'aged_cheese' 7c). */
+  targetKind: CowCheeseKind;
+  /** Cycles progressed since loading milk. */
+  cyclesElapsed: number;
+  /** Fresh milk kg loaded into this batch. */
+  milkUsedKg: number;
+}
+
+export interface CowMaterialSpec {
+  /** Inventory key matching Garden inventory / World bag. */
+  key: string;
+  /** Vietnamese display name for 90m² Cattle Barn BOM. */
+  name: string;
+  /** Quantity required to construct the 90m² Cattle Barn. */
+  requiredQty: number;
+  /** Measurement unit. */
+  unit: string;
+  /** Shop unit price in VND. */
+  unitPriceVnd: number;
+}
+
+export interface CowSpeciesSpec {
+  id: CowFlockType;
+  name: string;
+  cowCount: number;
+  stockPrice: number;
+  feedCostPerCycle: number;
+  harvestCycles: number;
+  maxBatches: number;
+  yieldPerBatch: number;
+  baseUnitPriceVnd: number;
+}
+
+export interface CowHerdSlot {
+  id: string;
+  index: number;
+  flockType: CowFlockType | null;
+  cowCount: number;
+  stage: number;
+  batchesDone: number;
+  fedThisCycle: boolean;
+  hungryCycles: number;
+}
+
+export interface CowBarnState {
+  status: CowBarnStatus;
+  cyclesRemaining: number;
+  totalCycles: number;
+  cleanlinessPct: number;
+  needsCleaning: boolean;
+  slots?: CowHerdSlot[];
+  cheeseVat?: CowCheeseVatState;
+  autoCheeseTarget?: CowCheeseKind | null;
+}
+
 export interface FishPondState {
   status: FishPondStatus;
   cyclesRemaining: number;
@@ -345,6 +457,7 @@ export interface FarmWorkerTasks {
   fishPond: boolean;
   chickenCoop: boolean;
   duckCoop: boolean;
+  cowBarn: boolean;
   worldExplore: boolean;
   prioritizeRestaurant: boolean;
 }
@@ -370,6 +483,7 @@ export interface GardenState {
   farmWorker?: FarmWorkerState;
   chickenCoop?: ChickenCoopState;
   duckCoop?: DuckCoopState;
+  cowBarn?: CowBarnState;
   worldExploration?: WorldExplorationState;
   restaurant?: RestaurantState;
   hasBirds: boolean;
@@ -411,6 +525,13 @@ export const DUCK_INCUBATE_COST = 90_000;
 export const INITIAL_DUCK_SLOTS = 3;
 export const MAX_DUCK_SLOTS = 10;
 export const DUCK_SLOT_EXPAND_BASE_PRICE = 1_800_000;
+export const COW_BARN_AREA_M2 = 90;
+export const COW_BUILD_CYCLES = 10;
+export const COW_LABOR_AND_EXTRAS_COST = 6_500_000;
+export const COW_CLEAN_COST = 420_000;
+export const INITIAL_COW_SLOTS = 2;
+export const MAX_COW_SLOTS = 6;
+export const COW_SLOT_EXPAND_BASE_PRICE = 4_500_000;
 export const PLOT_AREA_M2 = 10; // 2m x 5m
 
 export const SHOP_PRICES = {
@@ -421,6 +542,15 @@ export const SHOP_PRICES = {
   net: 250_000,
   trellis: 320_000,
   sprinkler: 650_000,
+  drip_line: 780_000,
+  mulch: 140_000,
+  greenhouse: 950_000,
+  wind_stake: 180_000,
+  grow_light: 850_000,
+  bee_box: 520_000,
+  compost_bin: 420_000,
+  pheromone_trap: 120_000,
+  soil_sensor: 480_000,
   cleanWaterRefill: 15_000,
   digWell: 1_800_000,
   expandPlot: 450_000,
@@ -430,6 +560,105 @@ export const SHOP_PRICES = {
   fishPondPump: 20_000_000,
   fishPondSeasonMaintenance: 1_000_000,
 } as const;
+
+export const PLOT_ATTACHMENTS: Record<AttachmentKind, PlotAttachmentSpec> = {
+  net: {
+    id: 'net',
+    name: 'Lưới che côn trùng',
+    shortLabel: 'Lưới che',
+    category: 'protection',
+    price: SHOP_PRICES.net,
+    description: '+10% tốc độ mọc, chặn 100% sâu bệnh & dịch châu chấu.',
+  },
+  trellis: {
+    id: 'trellis',
+    name: 'Giàn leo',
+    shortLabel: 'Giàn leo',
+    category: 'protection',
+    price: SHOP_PRICES.trellis,
+    description: 'Bắt buộc cho cây leo giàn (Đậu que, Cà chua, Dưa leo, Khổ qua).',
+  },
+  sprinkler: {
+    id: 'sprinkler',
+    name: 'Máy tưới tự động',
+    shortLabel: 'Máy phun',
+    category: 'irrigation',
+    price: SHOP_PRICES.sprinkler,
+    description: 'Tự động tưới nước mỗi cycle khi còn nước sạch hoặc đã đào giếng.',
+  },
+  drip_line: {
+    id: 'drip_line',
+    name: 'Hệ thống tưới nhỏ giọt',
+    shortLabel: 'Nhỏ giọt',
+    category: 'irrigation',
+    price: SHOP_PRICES.drip_line,
+    description: 'Tự tưới tiết kiệm 50% nước sạch & tăng hiệu quả phân thúc lên +25%.',
+  },
+  mulch: {
+    id: 'mulch',
+    name: 'Màng phủ rơm rạ',
+    shortLabel: 'Phủ rơm',
+    category: 'irrigation',
+    price: SHOP_PRICES.mulch,
+    description: 'Chịu hạn +1 cycle, vẫn mọc khi thiếu 1 cycle nước, hồi độ phì về 1.00x (chế tạo được từ Trấu).',
+  },
+  greenhouse: {
+    id: 'greenhouse',
+    name: 'Nhà màng mini',
+    shortLabel: 'Nhà màng',
+    category: 'protection',
+    price: SHOP_PRICES.greenhouse,
+    description: 'Chống 100% mưa đá, giảm 75% thiệt hại lốc xoáy & bỏ phạt tốc độ mùa khô.',
+  },
+  wind_stake: {
+    id: 'wind_stake',
+    name: 'Cọc chống gió',
+    shortLabel: 'Chống gió',
+    category: 'protection',
+    price: SHOP_PRICES.wind_stake,
+    description: 'Giảm 80% thiệt hại lốc xoáy (100% với cây lâu năm hoặc khi kết hợp Nhà màng).',
+  },
+  grow_light: {
+    id: 'grow_light',
+    name: 'Đèn quang hợp LED',
+    shortLabel: 'Đèn LED',
+    category: 'boost',
+    price: SHOP_PRICES.grow_light,
+    description: '+20% tốc độ mọc, cây lâu năm ra trái nhanh ~1.5x & hồi ngoại quan nhanh hơn.',
+  },
+  bee_box: {
+    id: 'bee_box',
+    name: 'Tổ ong thụ phấn',
+    shortLabel: 'Tổ ong',
+    category: 'boost',
+    price: SHOP_PRICES.bee_box,
+    description: '+20% sản lượng thu hoạch (kg & quả) và +30% lượng hạt giống khi lấy hạt.',
+  },
+  compost_bin: {
+    id: 'compost_bin',
+    name: 'Hộp ủ phân trùn quế',
+    shortLabel: 'Ủ phân',
+    category: 'boost',
+    price: SHOP_PRICES.compost_bin,
+    description: 'Tự động bồi bổ +0.03x độ phì đất mỗi cycle (tối đa 1.25x).',
+  },
+  pheromone_trap: {
+    id: 'pheromone_trap',
+    name: 'Bẫy đèn sinh học',
+    shortLabel: 'Bẫy đèn',
+    category: 'protection',
+    price: SHOP_PRICES.pheromone_trap,
+    description: 'Phòng sâu giá rẻ: giảm xác suất phát sinh sâu bệnh mỗi cycle từ 14% xuống 3%.',
+  },
+  soil_sensor: {
+    id: 'soil_sensor',
+    name: 'Cảm biến đất IoT',
+    shortLabel: 'IoT Sensor',
+    category: 'boost',
+    price: SHOP_PRICES.soil_sensor,
+    description: 'Dự báo cycle thu & giá trị Market trực tiếp; hồi ngoại quan tới 100% & tránh bán lúc giá đáy (<85%).',
+  },
+};
 
 export const FISH_SPECIES: Record<string, FishSpeciesSpec> = {
   tilapia: {
@@ -586,6 +815,96 @@ export const DUCK_SPECIES: Record<DuckFlockType, DuckSpeciesSpec> = {
 export const DUCK_MARKET_PRODUCTS = [
   { id: 'duck_egg', name: 'Trứng vịt', unit: 'quả', basePriceVnd: 5_500 },
   { id: 'duck_meat', name: 'Thịt vịt xiêm', unit: 'kg', basePriceVnd: 90_000 },
+] as const;
+
+export const COW_BARN_MATERIALS: CowMaterialSpec[] = [
+  { key: 'mat_cement', name: 'Xi măng PCB40', requiredQty: 110, unit: 'bao', unitPriceVnd: 95_000 },
+  { key: 'cat_song', name: 'Cát xây dựng', requiredQty: 11, unit: 'm³', unitPriceVnd: 320_000 },
+  { key: 'mat_stone', name: 'Đá 1×2', requiredQty: 10, unit: 'm³', unitPriceVnd: 380_000 },
+  { key: 'mat_crushed_stone', name: 'Đá cấp phối làm nền', requiredQty: 9, unit: 'm³', unitPriceVnd: 290_000 },
+  { key: 'mat_brick', name: 'Gạch xây', requiredQty: 1750, unit: 'viên', unitPriceVnd: 1_400 },
+  { key: 'mat_rebar_kg', name: 'Thép xây dựng (móng, nền)', requiredQty: 600, unit: 'kg', unitPriceVnd: 20_000 },
+  { key: 'mat_truss_steel_kg', name: 'Thép hộp làm khung mái', requiredQty: 1350, unit: 'kg', unitPriceVnd: 24_000 },
+  { key: 'mat_roof_sheet', name: 'Tôn lợp mái', requiredQty: 110, unit: 'm²', unitPriceVnd: 115_000 },
+  { key: 'mat_purlin_kg', name: 'Xà gồ mái', requiredQty: 275, unit: 'kg', unitPriceVnd: 23_000 },
+  { key: 'mat_wall_mesh', name: 'Tôn hoặc lưới làm vách', requiredQty: 25, unit: 'm²', unitPriceVnd: 65_000 },
+  { key: 'mat_pvc_d90', name: 'Ống PVC thoát nước', requiredQty: 35, unit: 'm', unitPriceVnd: 65_000 },
+  { key: 'mat_barn_gate', name: 'Cửa, cổng chuồng', requiredQty: 2, unit: 'bộ', unitPriceVnd: 1_850_000 },
+];
+
+export const COW_SPECIES: Record<CowFlockType, CowSpeciesSpec> = {
+  dairy_cow: {
+    id: 'dairy_cow',
+    name: 'Bò sữa Holstein',
+    cowCount: 3,
+    stockPrice: 8_500_000,
+    feedCostPerCycle: 180_000,
+    harvestCycles: 3,
+    maxBatches: 25,
+    yieldPerBatch: 45,
+    baseUnitPriceVnd: 28_000,
+  },
+  beef_cattle: {
+    id: 'beef_cattle',
+    name: 'Bò thịt 3B vỗ béo',
+    cowCount: 4,
+    stockPrice: 12_000_000,
+    feedCostPerCycle: 240_000,
+    harvestCycles: 18,
+    maxBatches: 1,
+    yieldPerBatch: 55,
+    baseUnitPriceVnd: 240_000,
+  },
+};
+
+export const COW_CHEESE_MILK_KG = 10;
+
+export const COW_CHEESE_RECIPES: Record<CowCheeseKind, CowCheeseRecipeSpec> = {
+  cow_butter: {
+    id: 'cow_butter',
+    name: 'Bơ Sữa Bò',
+    ageCycles: 1,
+    milkInputKg: COW_CHEESE_MILK_KG,
+    outputKg: 3.5,
+    basePricePerKg: 115_000,
+    desc: 'Ép nhanh 1 cycle: 10kg sữa -> 3.5kg Bơ Sữa Bò (~402.5k đ).',
+  },
+  mozzarella_cheese: {
+    id: 'mozzarella_cheese',
+    name: 'Phô Mai Mozzarella Tươi',
+    ageCycles: 2,
+    milkInputKg: COW_CHEESE_MILK_KG,
+    outputKg: 5.0,
+    basePricePerKg: 95_000,
+    desc: 'Ủ 2 cycle: 10kg sữa -> 5.0kg Mozzarella kéo sợi (~475k đ).',
+  },
+  cheddar_cheese: {
+    id: 'cheddar_cheese',
+    name: 'Phô Mai Cheddar Ủ',
+    ageCycles: 4,
+    milkInputKg: COW_CHEESE_MILK_KG,
+    outputKg: 3.5,
+    basePricePerKg: 195_000,
+    desc: 'Ủ 4 cycle: 10kg sữa -> 3.5kg Cheddar đậm vị (~682.5k đ).',
+  },
+  aged_cheese: {
+    id: 'aged_cheese',
+    name: 'Phô Mai Ủ Lâu Năm',
+    ageCycles: 7,
+    milkInputKg: COW_CHEESE_MILK_KG,
+    outputKg: 2.5,
+    basePricePerKg: 360_000,
+    desc: 'Ủ 7 cycle: 10kg sữa -> 2.5kg Phô mai thượng hạng (~900k đ).',
+  },
+};
+
+export const COW_MARKET_PRODUCTS = [
+  { id: 'fresh_milk', name: 'Sữa bò tươi', unit: 'kg', basePriceVnd: 28_000 },
+  { id: 'beef_meat', name: 'Thịt bò', unit: 'kg', basePriceVnd: 240_000 },
+  { id: 'cow_butter', name: 'Bơ Sữa Bò', unit: 'kg', basePriceVnd: 115_000 },
+  { id: 'mozzarella_cheese', name: 'Phô Mai Mozzarella Tươi', unit: 'kg', basePriceVnd: 95_000 },
+  { id: 'cheddar_cheese', name: 'Phô Mai Cheddar Ủ', unit: 'kg', basePriceVnd: 195_000 },
+  { id: 'aged_cheese', name: 'Phô Mai Ủ Lâu Năm', unit: 'kg', basePriceVnd: 360_000 },
 ] as const;
 
 export const CROPS: Record<string, CropSpec> = {
@@ -1425,28 +1744,142 @@ export function getSeedsPerPlant(spec: CropSpec): number {
  */
 export function estimateHarvestWeightKg(
   spec: CropSpec,
-  plot: Pick<GardenPlot, 'stage' | 'fertility' | 'densityPct' | 'plantCount' | 'harvestCount'>,
+  plot: Pick<GardenPlot, 'stage' | 'fertility' | 'densityPct' | 'plantCount' | 'harvestCount'> & {
+    attachments?: AttachmentKind[];
+  },
 ): number {
+  const beeMult = plot.attachments?.includes('bee_box') ? 1.2 : 1;
   if (spec.isPerennial) {
-    return Math.round(spec.kgPerPlant * (0.7 + plot.stage * 0.01) * plot.fertility * 10) / 10;
+    return Math.round(spec.kgPerPlant * (0.7 + plot.stage * 0.01) * plot.fertility * beeMult * 10) / 10;
   }
   const plants = getPlotPlantCount(spec, plot);
   const decayFactor = Math.max(0.45, 1 - plot.harvestCount * 0.15);
-  return Math.round(plants * spec.kgPerPlant * plot.fertility * decayFactor * 10) / 10;
+  return Math.round(plants * spec.kgPerPlant * plot.fertility * decayFactor * beeMult * 10) / 10;
 }
 
 /**
  * @brief Estimates total seeds harvested from all surviving plants on a plot at seed stage.
  * @param spec Crop specification from CROPS or D1.
- * @param plot Plot plantCount, densityPct, and fertility fields.
+ * @param plot Plot plantCount, densityPct, fertility, and optional attachments fields.
  * @return Total seed count (0 when crop does not support seed harvesting).
  */
 export function estimateSeedHarvestCount(
   spec: CropSpec,
-  plot: Pick<GardenPlot, 'plantCount' | 'densityPct' | 'fertility'>,
+  plot: Pick<GardenPlot, 'plantCount' | 'densityPct' | 'fertility'> & {
+    attachments?: AttachmentKind[];
+  },
 ): number {
   if (spec.isPerennial || spec.seedCycles === null) return 0;
-  return Math.max(1, Math.round(getPlotPlantCount(spec, plot) * getSeedsPerPlant(spec) * plot.fertility));
+  const beeSeedMult = plot.attachments?.includes('bee_box') ? 1.3 : 1;
+  return Math.max(1, Math.round(getPlotPlantCount(spec, plot) * getSeedsPerPlant(spec) * plot.fertility * beeSeedMult));
+}
+
+/**
+ * @brief Computes effective per-cycle growth step for annual/wetland crops factoring season, weather, fertilizer, and plot attachments.
+ * @param plot Target GardenPlot with attachments and topFertilized flags.
+ * @param season Current world season ('rainy' | 'dry').
+ * @param weather Current cycle weather event (defaults to 'sunny').
+ * @return Numeric stage growth increment per watered cycle.
+ */
+export function estimatePlotCycleSpeed(
+  plot: Pick<GardenPlot, 'attachments' | 'topFertilized'>,
+  season: SeasonKind,
+  weather: WeatherEvent = 'sunny',
+): number {
+  let step = 1;
+  if (weather === 'rain') step += 1;
+  if (season === 'rainy') step *= 1.25;
+  if (season === 'dry' && !plot.attachments.includes('greenhouse')) step *= 0.9;
+  if (plot.attachments.includes('net')) step *= 1.1;
+  if (plot.attachments.includes('grow_light')) step *= 1.2;
+  if (plot.topFertilized) {
+    step *= plot.attachments.includes('drip_line') ? 1.25 : 1.15;
+  }
+  return step;
+}
+
+export interface SoilSensorTelemetry {
+  /** Effective stage progression per cycle under current season & attachments. */
+  growthPerCycle: number;
+  /** Estimated cycles remaining to reach produce harvest (0 when already mature). */
+  cyclesToHarvest: number;
+  /** Estimated cycles remaining to reach seed harvest (null when crop has no seed stage). */
+  cyclesToSeed: number | null;
+  /** Estimated harvest sale revenue in VND using live Market multiplier. */
+  estimatedValueVnd: number;
+}
+
+/**
+ * @brief Computes IoT Soil Sensor forecast metrics (growth speed, ETA cycles, live VND value) for a planted plot.
+ * @param plot Planted GardenPlot equipped with soil_sensor.
+ * @param spec CropSpec of the planted crop.
+ * @param season Current Garden season.
+ * @param marketMult Live market price multiplier (defaults to 1).
+ * @return SoilSensorTelemetry summary object.
+ */
+export function computeSoilSensorTelemetry(
+  plot: GardenPlot,
+  spec: CropSpec,
+  season: SeasonKind,
+  marketMult = 1,
+): SoilSensorTelemetry {
+  const estKg = estimateHarvestWeightKg(spec, plot);
+  const unitPrice = computeHarvestUnitPrice(spec, plot, false);
+  const estimatedValueVnd = Math.round(estKg * unitPrice * marketMult);
+
+  if (spec.isPerennial) {
+    const fruitStep = plot.attachments.includes('grow_light') ? 1.5 : 1;
+    const cyclesToHarvest = plot.hasFruit ? 0 : Math.max(1, Math.ceil((10 - plot.fruitTimer) / fruitStep));
+    return {
+      growthPerCycle: fruitStep,
+      cyclesToHarvest,
+      cyclesToSeed: null,
+      estimatedValueVnd,
+    };
+  }
+
+  const growthPerCycle = Math.round(estimatePlotCycleSpeed(plot, season, 'sunny') * 100) / 100;
+  const cyclesToHarvest =
+    plot.stage >= spec.harvestCycles
+      ? 0
+      : Math.max(1, Math.ceil((spec.harvestCycles - plot.stage) / Math.max(0.1, growthPerCycle)));
+  const cyclesToSeed =
+    spec.seedCycles === null
+      ? null
+      : plot.stage >= spec.seedCycles
+        ? 0
+        : Math.max(1, Math.ceil((spec.seedCycles - plot.stage) / Math.max(0.1, growthPerCycle)));
+
+  return {
+    growthPerCycle,
+    cyclesToHarvest,
+    cyclesToSeed,
+    estimatedValueVnd,
+  };
+}
+
+/**
+ * @brief Crafts 1 Mulch plot attachment from 1 Rice Husk Bedding unit (mat_rice_husk) in inventory.
+ * @param state Current GardenState.
+ * @return Updated GardenState with decremented mat_rice_husk and +1 mulch, or logged message if insufficient.
+ */
+export function craftMulchFromRiceHusk(state: GardenState): GardenState {
+  const huskQty = state.inventory.mat_rice_husk ?? 0;
+  if (huskQty < 1) {
+    return {
+      ...state,
+      logs: ['Không đủ Trấu lót nền (cần 1 m³) để ép Màng phủ rơm rạ!', ...state.logs].slice(0, 30),
+    };
+  }
+  return {
+    ...state,
+    inventory: {
+      ...state.inventory,
+      mat_rice_husk: huskQty - 1,
+      mulch: (state.inventory.mulch ?? 0) + 1,
+    },
+    logs: ['Đã tận dụng 1 Trấu lót nền chế tạo +1 Màng phủ rơm rạ (0 đ).', ...state.logs].slice(0, 30),
+  };
 }
 
 /**
@@ -2617,6 +3050,571 @@ export function harvestDuckSlot(state: GardenState, slotId: string): GardenState
 }
 
 /**
+ * @brief Creates a fresh empty CowHerdSlot.
+ * @param index 1-based slot number.
+ * @return Initialized empty CowHerdSlot.
+ */
+export function createEmptyCowSlot(index: number): CowHerdSlot {
+  return {
+    id: `cow-${index}`,
+    index,
+    flockType: null,
+    cowCount: 0,
+    stage: 0,
+    batchesDone: 0,
+    fedThisCycle: false,
+    hungryCycles: 0,
+  };
+}
+
+/**
+ * @brief Creates the default locked 90m² Cattle Barn state.
+ * @return Initialized locked CowBarnState.
+ */
+export function createInitialCowBarnState(): CowBarnState {
+  return {
+    status: 'locked',
+    cyclesRemaining: 0,
+    totalCycles: 0,
+    cleanlinessPct: 100,
+    needsCleaning: false,
+    slots: Array.from({ length: INITIAL_COW_SLOTS }, (_, i) => createEmptyCowSlot(i + 1)),
+    cheeseVat: { active: false, targetKind: 'mozzarella_cheese', cyclesElapsed: 0, milkUsedKg: 0 },
+    autoCheeseTarget: null,
+  };
+}
+
+/**
+ * @brief Safely resolves CowBarnState from a GardenState (backward compatible with legacy saves).
+ * @param state Partial GardenState containing optional cowBarn.
+ * @return Normalized CowBarnState.
+ */
+export function getCowBarnState(state: Pick<GardenState, 'cowBarn'>): CowBarnState {
+  const base = createInitialCowBarnState();
+  if (!state.cowBarn) return base;
+  return {
+    ...base,
+    ...state.cowBarn,
+    slots:
+      state.cowBarn.slots && state.cowBarn.slots.length > 0
+        ? state.cowBarn.slots.map((s) => ({ ...s }))
+        : base.slots,
+    cheeseVat: state.cowBarn.cheeseVat ? { ...state.cowBarn.cheeseVat } : base.cheeseVat,
+    autoCheeseTarget: state.cowBarn.autoCheeseTarget ?? null,
+  };
+}
+
+/**
+ * @brief Returns normalized CowHerdSlot list from a CowBarnState.
+ * @param barn CowBarnState.
+ * @return Array of CowHerdSlot items.
+ */
+export function getCowSlots(barn: CowBarnState): CowHerdSlot[] {
+  return barn.slots && barn.slots.length > 0
+    ? barn.slots
+    : Array.from({ length: INITIAL_COW_SLOTS }, (_, i) => createEmptyCowSlot(i + 1));
+}
+
+/**
+ * @brief Computes expansion price for adding the next Cow Barn slot.
+ * @param currentSlotCount Current number of cow slots.
+ * @return VND price to unlock +1 slot.
+ */
+export function computeExpandCowSlotPrice(currentSlotCount: number): number {
+  const extra = Math.max(0, currentSlotCount - INITIAL_COW_SLOTS);
+  return COW_SLOT_EXPAND_BASE_PRICE + extra * 2_000_000;
+}
+
+/**
+ * @brief Computes total VND needed to buy all missing 90m² Cattle Barn construction materials.
+ * @param state Current GardenState.
+ * @return Total VND cost for missing materials.
+ */
+export function computeMissingCowMaterialsCost(state: GardenState): number {
+  return COW_BARN_MATERIALS.reduce((sum, mat) => {
+    const owned = getOwnedCoopMaterialQty(state, mat.key);
+    const missing = Math.max(0, mat.requiredQty - owned);
+    return sum + missing * mat.unitPriceVnd;
+  }, 0);
+}
+
+/**
+ * @brief Purchases all missing 90m² Cattle Barn materials into inventory.
+ * @param state Current GardenState.
+ * @return Updated GardenState with purchased materials, or unchanged with log if balance is insufficient.
+ */
+export function buyMissingCowMaterials(state: GardenState): GardenState {
+  const cost = computeMissingCowMaterialsCost(state);
+  if (cost <= 0) return state;
+  if (state.balanceVnd < cost) {
+    return {
+      ...state,
+      logs: [`Không đủ tiền mua đủ vật tư Chuồng bò 90m² (cần ${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+    };
+  }
+  const nextInv = { ...state.inventory };
+  for (const mat of COW_BARN_MATERIALS) {
+    const owned = getOwnedCoopMaterialQty(state, mat.key);
+    const missing = Math.max(0, mat.requiredQty - owned);
+    if (missing > 0) {
+      nextInv[mat.key] = (nextInv[mat.key] ?? 0) + missing;
+    }
+  }
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - cost,
+    inventory: nextInv,
+    logs: [
+      `Đã mua đủ vật tư xây Chuồng bò 90m² (-${cost.toLocaleString('en-US')} đ). Sẵn sàng khởi công!`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Starts 90m² Cattle Barn construction (10 cycles) after consuming the 12 BOM items and 6.5M labor cost.
+ * @param state Current GardenState.
+ * @return Updated GardenState in 'building' status, or unchanged with log if requirements are unmet.
+ */
+export function startCowBarnConstruction(state: GardenState): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'locked') return state;
+
+  for (const mat of COW_BARN_MATERIALS) {
+    if (getOwnedCoopMaterialQty(state, mat.key) < mat.requiredQty) {
+      return {
+        ...state,
+        logs: [`Chưa đủ ${mat.name} (cần ${mat.requiredQty} ${mat.unit}) để khởi công Chuồng bò.`, ...state.logs].slice(0, 30),
+      };
+    }
+  }
+  if (state.balanceVnd < COW_LABOR_AND_EXTRAS_COST) {
+    return {
+      ...state,
+      logs: [
+        `Không đủ ${COW_LABOR_AND_EXTRAS_COST.toLocaleString('en-US')} đ chi phí nhân công dựng khung thép & đổ nền 10cm.`,
+        ...state.logs,
+      ].slice(0, 30),
+    };
+  }
+
+  const nextInv = { ...state.inventory };
+  let nextWorld = state.worldExploration ? { ...state.worldExploration, bag: [...state.worldExploration.bag] } : undefined;
+  for (const mat of COW_BARN_MATERIALS) {
+    let rem = mat.requiredQty;
+    const fromInv = Math.min(rem, nextInv[mat.key] ?? 0);
+    nextInv[mat.key] = (nextInv[mat.key] ?? 0) - fromInv;
+    rem -= fromInv;
+    if (rem > 0 && mat.key === 'cat_song' && nextWorld) {
+      nextWorld = {
+        ...nextWorld,
+        bag: nextWorld.bag
+          .map((b) => {
+            if (b.itemId !== 'river_sand' || rem <= 0) return b;
+            const take = Math.min(rem, b.qty);
+            rem -= take;
+            return { ...b, qty: b.qty - take };
+          })
+          .filter((b) => b.qty > 0),
+      };
+    }
+  }
+
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - COW_LABOR_AND_EXTRAS_COST,
+    inventory: nextInv,
+    worldExploration: nextWorld ?? state.worldExploration,
+    cowBarn: {
+      ...barn,
+      status: 'building',
+      cyclesRemaining: COW_BUILD_CYCLES,
+      totalCycles: COW_BUILD_CYCLES,
+    },
+    logs: [
+      `Đã khởi công Chuồng bò 90m² (-${COW_LABOR_AND_EXTRAS_COST.toLocaleString('en-US')} đ nhân công & nền bê tông). Hoàn thành sau ${COW_BUILD_CYCLES} cycle.`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Washes the concrete floor & PVC drainage of the ready Cow Barn, recovering +1 organic base fertilizer.
+ * @param state Current GardenState.
+ * @return Updated GardenState with 100% cleanliness and +1 baseFertilizer.
+ */
+export function cleanCowBarn(state: GardenState): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  if (state.balanceVnd < COW_CLEAN_COST) {
+    return {
+      ...state,
+      logs: [`Không đủ tiền rửa Chuồng bò (${COW_CLEAN_COST.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+    };
+  }
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - COW_CLEAN_COST,
+    inventory: {
+      ...state.inventory,
+      baseFertilizer: (state.inventory.baseFertilizer ?? 0) + 1,
+    },
+    cowBarn: {
+      ...barn,
+      cleanlinessPct: 100,
+      needsCleaning: false,
+    },
+    logs: [
+      `Đã xịt rửa nền bê tông Chuồng bò 90m² (-${COW_CLEAN_COST.toLocaleString('en-US')} đ), ủ được +1 Phân bón lót hữu cơ!`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Expands the ready Cattle Barn by +1 slot up to MAX_COW_SLOTS (6).
+ * @param state Current GardenState.
+ * @return Updated GardenState with the new cow slot unlocked.
+ */
+export function expandCowBarnSlot(state: GardenState): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  const slots = getCowSlots(barn);
+  if (slots.length >= MAX_COW_SLOTS) return state;
+  const cost = computeExpandCowSlotPrice(slots.length);
+  if (state.balanceVnd < cost) {
+    return {
+      ...state,
+      logs: [`Không đủ tiền mở rộng Ô Chuồng bò #${slots.length + 1} (cần ${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+    };
+  }
+  const nextIdx = slots.length + 1;
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - cost,
+    cowBarn: {
+      ...barn,
+      slots: [...slots, createEmptyCowSlot(nextIdx)],
+    },
+    logs: [`Đã mở rộng Ô Chuồng bò #${nextIdx} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Stocks an empty Cattle Barn slot with dairy cows or beef cattle.
+ * @param state Current GardenState.
+ * @param slotId Target slot ID.
+ * @param flockType Target CowFlockType ('dairy_cow' | 'beef_cattle').
+ * @return Updated GardenState with stocked herd.
+ */
+export function stockCowSlot(
+  state: GardenState,
+  slotId: string,
+  flockType: CowFlockType,
+): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  const spec = COW_SPECIES[flockType];
+  const slots = getCowSlots(barn);
+  const target = slots.find((s) => s.id === slotId);
+  if (!target || target.flockType !== null) return state;
+
+  if (state.balanceVnd < spec.stockPrice) {
+    return {
+      ...state,
+      logs: [`Không đủ tiền mua giống ${spec.name} (cần ${spec.stockPrice.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+    };
+  }
+
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - spec.stockPrice,
+    cowBarn: {
+      ...barn,
+      slots: slots.map((s) =>
+        s.id === slotId
+          ? {
+              ...s,
+              flockType,
+              cowCount: spec.cowCount,
+              stage: 0,
+              batchesDone: 0,
+              fedThisCycle: true,
+              hungryCycles: 0,
+            }
+          : s,
+      ),
+    },
+    logs: [
+      `Đã nhập ${spec.cowCount} con ${spec.name} vào Ô bò #${target.index} (-${spec.stockPrice.toLocaleString('en-US')} đ).`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Feeds a stocked Cattle Barn slot for the current cycle.
+ * @param state Current GardenState.
+ * @param slotId Target slot ID.
+ * @return Updated GardenState with fed status and deducted feed cost.
+ */
+export function feedCowSlot(state: GardenState, slotId: string): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  const slots = getCowSlots(barn);
+  const target = slots.find((s) => s.id === slotId);
+  if (!target || !target.flockType || target.fedThisCycle) return state;
+  const spec = COW_SPECIES[target.flockType];
+  if (state.balanceVnd < spec.feedCostPerCycle) {
+    return {
+      ...state,
+      logs: [`Không đủ tiền mua cỏ & cám cho Ô bò #${target.index} (${spec.feedCostPerCycle.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+    };
+  }
+  return {
+    ...state,
+    balanceVnd: state.balanceVnd - spec.feedCostPerCycle,
+    cowBarn: {
+      ...barn,
+      slots: slots.map((s) => (s.id === slotId ? { ...s, fedThisCycle: true, hungryCycles: 0 } : s)),
+    },
+    logs: [`Đã cho Ô bò #${target.index} ăn (-${spec.feedCostPerCycle.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Harvests mature beef cattle from a Cattle Barn slot into the Shipping Bin.
+ * @param state Current GardenState.
+ * @param slotId Target slot ID.
+ * @return Updated GardenState with beef_meat added to shippingBin and slot cleared.
+ */
+export function harvestCowSlot(state: GardenState, slotId: string): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  const slots = getCowSlots(barn);
+  const target = slots.find((s) => s.id === slotId);
+  if (!target || target.flockType !== 'beef_cattle') return state;
+  const spec = COW_SPECIES.beef_cattle;
+  if (target.stage < spec.harvestCycles) return state;
+
+  const cleanFactor = barn.cleanlinessPct >= 70 ? 1 : 0.8;
+  const weightKg = Math.round(target.cowCount * spec.yieldPerBatch * cleanFactor * 10) / 10;
+  const item: HarvestItem = {
+    id: `cow-meat-${Date.now()}-${target.id}`,
+    cropId: 'beef_meat',
+    name: 'Thịt bò',
+    weightKg,
+    appearancePct: Math.round(barn.cleanlinessPct),
+    isOverripe: false,
+    unitPriceVnd: spec.baseUnitPriceVnd,
+  };
+
+  return {
+    ...state,
+    shippingBin: [...state.shippingBin, item],
+    cowBarn: {
+      ...barn,
+      slots: slots.map((s) => (s.id === slotId ? createEmptyCowSlot(s.index) : s)),
+    },
+    logs: [
+      `Xuất chuồng Ô bò #${target.index}: ${weightKg}kg Thịt bò vào Shipping Bin!`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Computes total available Fresh Milk (kg) across Garden Shipping Bin and Restaurant Fridge.
+ * @param state Current GardenState.
+ * @return Total fresh_milk kg available for Cheese Vat loading.
+ */
+export function getAvailableFreshMilkKg(state: Pick<GardenState, 'shippingBin' | 'restaurant'>): number {
+  const binKg = state.shippingBin
+    .filter((i) => i.cropId === 'fresh_milk')
+    .reduce((sum, i) => sum + i.weightKg, 0);
+  const fridgeKg = state.restaurant?.fridge?.fresh_milk ?? 0;
+  return Math.round((binKg + fridgeKg) * 1000) / 1000;
+}
+
+/**
+ * @brief Consumes required fresh_milk kg from Shipping Bin first, falling back to Restaurant Fridge if needed.
+ * @param shippingBin Mutable or source shippingBin array.
+ * @param fridge Optional restaurant fridge map.
+ * @param neededKg Exact milk kg required.
+ * @return Updated shippingBin and fridge, or null when total fresh milk is insufficient.
+ */
+function consumeFreshMilkFromStocks(
+  shippingBin: HarvestItem[],
+  fridge: Record<string, number> | undefined,
+  neededKg: number,
+): { nextBin: HarvestItem[]; nextFridge: Record<string, number> | undefined } | null {
+  const binTotal = shippingBin
+    .filter((i) => i.cropId === 'fresh_milk')
+    .reduce((sum, i) => sum + i.weightKg, 0);
+  const fridgeTotal = fridge?.fresh_milk ?? 0;
+  if (binTotal + fridgeTotal + 1e-6 < neededKg) {
+    return null;
+  }
+
+  let rem = neededKg;
+  const nextBin: HarvestItem[] = [];
+  for (const item of shippingBin) {
+    if (item.cropId !== 'fresh_milk' || rem <= 0) {
+      nextBin.push(item);
+      continue;
+    }
+    const take = Math.min(item.weightKg, rem);
+    const left = Math.round((item.weightKg - take) * 1000) / 1000;
+    rem = Math.round((rem - take) * 1000) / 1000;
+    if (left > 0.001) {
+      nextBin.push({ ...item, weightKg: left });
+    }
+  }
+
+  let nextFridge = fridge;
+  if (rem > 0 && fridge) {
+    const newFridgeMilk = Math.max(0, Math.round(((fridge.fresh_milk ?? 0) - rem) * 1000) / 1000);
+    nextFridge = { ...fridge, fresh_milk: newFridgeMilk };
+  }
+
+  return { nextBin, nextFridge };
+}
+
+/**
+ * @brief Resolves the highest mature CowCheeseKind currently unlocked in the Cheese Vat.
+ * @param vat Active CowCheeseVatState.
+ * @return Mature CowCheeseKind or null if still fermenting before earliest harvest stage.
+ */
+export function resolveMatureCheeseKind(vat?: CowCheeseVatState | null): CowCheeseKind | null {
+  if (!vat || !vat.active) return null;
+  if (vat.targetKind === 'cow_butter') {
+    return vat.cyclesElapsed >= COW_CHEESE_RECIPES.cow_butter.ageCycles ? 'cow_butter' : null;
+  }
+  if (vat.cyclesElapsed >= COW_CHEESE_RECIPES.aged_cheese.ageCycles) return 'aged_cheese';
+  if (vat.cyclesElapsed >= COW_CHEESE_RECIPES.cheddar_cheese.ageCycles) return 'cheddar_cheese';
+  if (vat.cyclesElapsed >= COW_CHEESE_RECIPES.mozzarella_cheese.ageCycles) return 'mozzarella_cheese';
+  return null;
+}
+
+/**
+ * @brief Loads 10kg fresh milk into the 90m² Cow Barn Cheese Vat / Butter Churn for fermentation.
+ * @param state Current GardenState.
+ * @param targetKind Selected CowCheeseKind recipe goal.
+ * @return Updated GardenState with active Cheese Vat, or logged error if busy or low on milk.
+ */
+export function startCowCheeseBatch(state: GardenState, targetKind: CowCheeseKind): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready') return state;
+  if (barn.cheeseVat?.active) {
+    return {
+      ...state,
+      logs: ['Bể ủ Phô Mai đang hoạt động! Hãy đợi xong mẻ hiện tại hoặc thu hoạch trước.', ...state.logs].slice(0, 30),
+    };
+  }
+  const spec = COW_CHEESE_RECIPES[targetKind];
+  const consumed = consumeFreshMilkFromStocks(
+    state.shippingBin,
+    state.restaurant?.fridge,
+    spec.milkInputKg,
+  );
+  if (!consumed) {
+    const avail = getAvailableFreshMilkKg(state);
+    return {
+      ...state,
+      logs: [
+        `Cần ${spec.milkInputKg}kg Sữa bò tươi (Shipping Bin hoặc Tủ lạnh) để làm ${spec.name} (hiện có ${avail}kg).`,
+        ...state.logs,
+      ].slice(0, 30),
+    };
+  }
+
+  return {
+    ...state,
+    shippingBin: consumed.nextBin,
+    restaurant:
+      consumed.nextFridge && state.restaurant
+        ? { ...state.restaurant, fridge: consumed.nextFridge }
+        : state.restaurant,
+    cowBarn: {
+      ...barn,
+      cheeseVat: {
+        active: true,
+        targetKind,
+        cyclesElapsed: 0,
+        milkUsedKg: spec.milkInputKg,
+      },
+    },
+    logs: [
+      `Đã đổ ${spec.milkInputKg}kg Sữa bò tươi vào Bể ủ mục tiêu ${spec.name} (${spec.ageCycles} cycle).`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Harvests mature cheese or butter from the Cow Barn Cheese Vat into the Shipping Bin.
+ * @param state Current GardenState.
+ * @return Updated GardenState with finished dairy product added to shippingBin.
+ */
+export function harvestCowCheeseBatch(state: GardenState): GardenState {
+  const barn = getCowBarnState(state);
+  if (barn.status !== 'ready' || !barn.cheeseVat?.active) return state;
+  const matureKind = resolveMatureCheeseKind(barn.cheeseVat);
+  if (!matureKind) return state;
+
+  const spec = COW_CHEESE_RECIPES[matureKind];
+  const cleanFactor = barn.cleanlinessPct >= 70 ? 1 : 0.9;
+  const weightKg = Math.round(spec.outputKg * cleanFactor * 10) / 10;
+  const item: HarvestItem = {
+    id: `cow-cheese-${Date.now()}`,
+    cropId: spec.id,
+    name: spec.name,
+    weightKg,
+    appearancePct: Math.round(barn.cleanlinessPct),
+    isOverripe: false,
+    unitPriceVnd: spec.basePricePerKg,
+  };
+
+  return {
+    ...state,
+    shippingBin: [...state.shippingBin, item],
+    cowBarn: {
+      ...barn,
+      cheeseVat: {
+        active: false,
+        targetKind: barn.cheeseVat.targetKind,
+        cyclesElapsed: 0,
+        milkUsedKg: 0,
+      },
+    },
+    logs: [
+      `Thu hoạch Bể ủ Phô Mai: +${weightKg}kg ${spec.name} vào Shipping Bin!`,
+      ...state.logs,
+    ].slice(0, 30),
+  };
+}
+
+/**
+ * @brief Sets the Farm Worker's automatic cheese-making target for the Cow Barn.
+ * @param state Current GardenState.
+ * @param targetKind Desired CowCheeseKind or null to leave fresh milk un-churned.
+ * @return Updated GardenState.
+ */
+export function setCowAutoCheeseTarget(
+  state: GardenState,
+  targetKind: CowCheeseKind | null,
+): GardenState {
+  const barn = getCowBarnState(state);
+  return {
+    ...state,
+    cowBarn: {
+      ...barn,
+      autoCheeseTarget: targetKind,
+    },
+  };
+}
+
+/**
  * @brief Starts a 6-cycle duckling incubation batch using 35 duck eggs from inventory (90,000 VND heating fee).
  * @param state Current GardenState.
  * @return Updated GardenState with active duck incubator.
@@ -2807,6 +3805,7 @@ export function createInitialFarmWorkerState(): FarmWorkerState {
       fishPond: false,
       chickenCoop: false,
       duckCoop: false,
+      cowBarn: false,
       worldExplore: false,
       prioritizeRestaurant: true,
     },
@@ -2839,6 +3838,7 @@ export function getFarmWorkerState(state: Pick<GardenState, 'farmWorker'>): Farm
       fishPond: raw.tasks?.fishPond ?? false,
       chickenCoop: raw.tasks?.chickenCoop ?? false,
       duckCoop: raw.tasks?.duckCoop ?? false,
+      cowBarn: raw.tasks?.cowBarn ?? false,
       worldExplore: raw.tasks?.worldExplore ?? false,
       prioritizeRestaurant: raw.tasks?.prioritizeRestaurant ?? true,
     },
@@ -2867,14 +3867,14 @@ export function transferShippingBinToFridge(state: GardenState, targetCropId?: s
       remainingBin.push(item);
       continue;
     }
-    const rawWeight = Number.isFinite(item.weightKg) ? item.weightKg : 1;
-    const units = Math.max(1, Math.round(rawWeight));
+    const rawWeight = Number.isFinite(item.weightKg) && item.weightKg > 0 ? item.weightKg : 1;
+    const units = Math.round(rawWeight * 1000) / 1000;
     const take = Math.min(units, spaceLeft);
-    fridge[item.cropId] = (fridge[item.cropId] ?? 0) + take;
-    spaceLeft -= take;
-    transferredUnits += take;
+    fridge[item.cropId] = Math.round(((fridge[item.cropId] ?? 0) + take) * 1000) / 1000;
+    spaceLeft = Math.max(0, Math.round((spaceLeft - take) * 1000) / 1000);
+    transferredUnits = Math.round((transferredUnits + take) * 1000) / 1000;
     if (take < units) {
-      remainingBin.push({ ...item, weightKg: units - take });
+      remainingBin.push({ ...item, weightKg: Math.round((units - take) * 1000) / 1000 });
     }
   }
 
@@ -3057,6 +4057,7 @@ export function createInitialGardenState(cropsCatalog: Record<string, CropSpec> 
     fishPond: createInitialFishPondState(),
     chickenCoop: createInitialChickenCoopState(),
     duckCoop: createInitialDuckCoopState(),
+    cowBarn: createInitialCowBarnState(),
     farmWorker: createInitialFarmWorkerState(),
     worldExploration: createInitialWorldState(),
     restaurant: createInitialRestaurantState(),
@@ -3158,6 +4159,17 @@ export function advanceOneCycle(
   }
 
   if (workerActive && worker.tasks.equipAttachments) {
+    const optionalFromInventory: AttachmentKind[] = [
+      'greenhouse',
+      'wind_stake',
+      'mulch',
+      'drip_line',
+      'grow_light',
+      'bee_box',
+      'compost_bin',
+      'pheromone_trap',
+      'soil_sensor',
+    ];
     workingPlots = workingPlots.map((plot) => {
       const desiredAttachments: AttachmentKind[] =
         plot.zone === 'annual' ? ['net', 'trellis', 'sprinkler'] : ['net', 'sprinkler'];
@@ -3174,6 +4186,14 @@ export function advanceOneCycle(
           workerEquippedCount += 1;
         }
       }
+      for (const att of optionalFromInventory) {
+        if (nextAttachments.includes(att)) continue;
+        if ((inventory[att] ?? 0) > 0) {
+          inventory[att] -= 1;
+          nextAttachments.push(att);
+          workerEquippedCount += 1;
+        }
+      }
       return nextAttachments.length === plot.attachments.length
         ? plot
         : { ...plot, attachments: nextAttachments };
@@ -3182,128 +4202,146 @@ export function advanceOneCycle(
 
   const shortages = prev.restaurant?.lastCycleShortages ?? {};
 
-  const plots = workingPlots.map((plot) => {
-    if (!plot.cropId) {
-      if (workerActive && worker.tasks.plant) {
-        const roiCandidates = Object.values(cropsCatalog)
-          .filter((c) => c.zone === plot.zone && (!c.needsTrellis || plot.attachments.includes('trellis')))
-          .sort((a, b) => {
-            if (worker.tasks.prioritizeRestaurant) {
-              const shortA = shortages[a.id] ?? 0;
-              const shortB = shortages[b.id] ?? 0;
-              if ((shortA > 0) !== (shortB > 0)) return shortB - shortA;
-              if (shortA !== shortB) return shortB - shortA;
-            }
-            return (
-              computeCropPlotRoi(b, plot, marketMultipliers) -
-              computeCropPlotRoi(a, plot, marketMultipliers)
-            );
-          });
-        const preferred =
-          plot.workerCropId && cropsCatalog[plot.workerCropId]
-            ? cropsCatalog[plot.workerCropId]
-            : null;
-        const preferredEligible =
-          preferred &&
-          preferred.zone === plot.zone &&
-          (!preferred.needsTrellis || plot.attachments.includes('trellis'))
-            ? preferred
-            : null;
-        const candidates = preferredEligible
-          ? [preferredEligible, ...roiCandidates.filter((c) => c.id !== preferredEligible.id)]
-          : roiCandidates;
+  const tryWorkerPlantOnEmptyPlot = (emptyPlot: GardenPlot): GardenPlot => {
+    const roiCandidates = Object.values(cropsCatalog)
+      .filter((c) => c.zone === emptyPlot.zone && (!c.needsTrellis || emptyPlot.attachments.includes('trellis')))
+      .sort((a, b) => {
+        if (worker.tasks.prioritizeRestaurant) {
+          const shortA = shortages[a.id] ?? 0;
+          const shortB = shortages[b.id] ?? 0;
+          if ((shortA > 0) !== (shortB > 0)) return shortB - shortA;
+          if (shortA !== shortB) return shortB - shortA;
+        }
+        return (
+          computeCropPlotRoi(b, emptyPlot, marketMultipliers) -
+          computeCropPlotRoi(a, emptyPlot, marketMultipliers)
+        );
+      });
+    const preferred =
+      emptyPlot.workerCropId && cropsCatalog[emptyPlot.workerCropId]
+        ? cropsCatalog[emptyPlot.workerCropId]
+        : null;
+    const preferredEligible =
+      preferred &&
+      preferred.zone === emptyPlot.zone &&
+      (!preferred.needsTrellis || emptyPlot.attachments.includes('trellis'))
+        ? preferred
+        : null;
+    const candidates = preferredEligible
+      ? [preferredEligible, ...roiCandidates.filter((c) => c.id !== preferredEligible.id)]
+      : roiCandidates;
 
-        for (const best of candidates) {
-          const neededSeeds = best.isPerennial ? 1 : computePlotPlantCapacity(best.spacingCm);
-          const seedKey = `seed_${best.id}`;
-          const inStock = inventory[seedKey] ?? 0;
-          if (inStock < neededSeeds && balanceVnd < best.packetPrice) {
-            continue;
+    for (const best of candidates) {
+      const neededSeeds = best.isPerennial ? 1 : computePlotPlantCapacity(best.spacingCm);
+      const seedKey = `seed_${best.id}`;
+      const inStock = inventory[seedKey] ?? 0;
+      if (inStock < neededSeeds && balanceVnd < best.packetPrice) {
+        continue;
+      }
+      if (inStock < neededSeeds) {
+        balanceVnd -= best.packetPrice;
+        inventory[seedKey] = inStock + best.packetSize;
+      }
+      inventory[seedKey] = Math.max(0, (inventory[seedKey] ?? 0) - neededSeeds);
+      workerPlantedCount += 1;
+
+      let planted: GardenPlot = {
+        ...emptyPlot,
+        tilled: true,
+        cropId: best.id,
+        stage: 1,
+        dryCycles: 0,
+        wateredThisCycle: weather === 'rain',
+        densityPct: 100,
+        plantCount: neededSeeds,
+        appearancePct: 100,
+        harvestCount: 0,
+        hasFruit: false,
+        fruitCount: 0,
+        fruitTimer: 0,
+        hasPest: false,
+        wasPestBitten: false,
+      };
+
+      if (worker.tasks.fertilize) {
+        if (!planted.baseFertilized) {
+          if ((inventory.baseFertilizer ?? 0) > 0) {
+            inventory.baseFertilizer -= 1;
+            planted = {
+              ...planted,
+              baseFertilized: true,
+              fertility: Math.round((planted.fertility + 0.1) * 100) / 100,
+            };
+            workerBaseFertCount += 1;
+          } else if (balanceVnd >= SHOP_PRICES.baseFertilizer) {
+            balanceVnd -= SHOP_PRICES.baseFertilizer;
+            planted = {
+              ...planted,
+              baseFertilized: true,
+              fertility: Math.round((planted.fertility + 0.1) * 100) / 100,
+            };
+            workerBaseFertCount += 1;
           }
-          if (inStock < neededSeeds) {
-            balanceVnd -= best.packetPrice;
-            inventory[seedKey] = inStock + best.packetSize;
+        }
+        if (!planted.topFertilized) {
+          if ((inventory.topFertilizer ?? 0) > 0) {
+            inventory.topFertilizer -= 1;
+            planted = { ...planted, topFertilized: true };
+            workerTopFertCount += 1;
+          } else if (balanceVnd >= SHOP_PRICES.topFertilizer) {
+            balanceVnd -= SHOP_PRICES.topFertilizer;
+            planted = { ...planted, topFertilized: true };
+            workerTopFertCount += 1;
           }
-          inventory[seedKey] = Math.max(0, (inventory[seedKey] ?? 0) - neededSeeds);
-          workerPlantedCount += 1;
-
-          let planted: GardenPlot = {
-            ...plot,
-            tilled: true,
-            cropId: best.id,
-            stage: 1,
-            dryCycles: 0,
-            wateredThisCycle: weather === 'rain',
-            densityPct: 100,
-            plantCount: neededSeeds,
-            appearancePct: 100,
-            harvestCount: 0,
-            hasFruit: false,
-            fruitCount: 0,
-            fruitTimer: 0,
-            hasPest: false,
-            wasPestBitten: false,
-          };
-
-          if (worker.tasks.fertilize) {
-            if (!planted.baseFertilized) {
-              if ((inventory.baseFertilizer ?? 0) > 0) {
-                inventory.baseFertilizer -= 1;
-                planted = {
-                  ...planted,
-                  baseFertilized: true,
-                  fertility: Math.round((planted.fertility + 0.1) * 100) / 100,
-                };
-                workerBaseFertCount += 1;
-              } else if (balanceVnd >= SHOP_PRICES.baseFertilizer) {
-                balanceVnd -= SHOP_PRICES.baseFertilizer;
-                planted = {
-                  ...planted,
-                  baseFertilized: true,
-                  fertility: Math.round((planted.fertility + 0.1) * 100) / 100,
-                };
-                workerBaseFertCount += 1;
-              }
-            }
-            if (!planted.topFertilized) {
-              if ((inventory.topFertilizer ?? 0) > 0) {
-                inventory.topFertilizer -= 1;
-                planted = { ...planted, topFertilized: true };
-                workerTopFertCount += 1;
-              } else if (balanceVnd >= SHOP_PRICES.topFertilizer) {
-                balanceVnd -= SHOP_PRICES.topFertilizer;
-                planted = { ...planted, topFertilized: true };
-                workerTopFertCount += 1;
-              }
-            }
-          }
-
-          if (worker.tasks.water && !planted.wateredThisCycle) {
-            if (prev.waterSource === 'well') {
-              planted.wateredThisCycle = true;
-              workerWateredCount += 1;
-            } else if (waterLevel > 0) {
-              waterLevel -= 1;
-              planted.wateredThisCycle = true;
-              workerWateredCount += 1;
-            } else if (balanceVnd >= SHOP_PRICES.cleanWaterRefill) {
-              balanceVnd -= SHOP_PRICES.cleanWaterRefill;
-              waterLevel = Math.max(0, prev.maxWater - 1);
-              planted.wateredThisCycle = true;
-              workerWateredCount += 1;
-            }
-          }
-
-          return planted;
         }
       }
-      return { ...plot, wateredThisCycle: false };
+
+      if (worker.tasks.water && !planted.wateredThisCycle) {
+        if (prev.waterSource === 'well') {
+          planted.wateredThisCycle = true;
+          workerWateredCount += 1;
+        } else if (waterLevel > 0) {
+          waterLevel -= 1;
+          planted.wateredThisCycle = true;
+          workerWateredCount += 1;
+        } else if (balanceVnd >= SHOP_PRICES.cleanWaterRefill) {
+          balanceVnd -= SHOP_PRICES.cleanWaterRefill;
+          waterLevel = Math.max(0, prev.maxWater - 1);
+          planted.wateredThisCycle = true;
+          workerWateredCount += 1;
+        }
+      }
+
+      return planted;
     }
 
-    const spec = cropsCatalog[plot.cropId];
-    if (!spec) return plot;
+    return { ...emptyPlot, wateredThisCycle: false };
+  };
 
-    let next = { ...plot };
+  const applyPlotSoilAttachments = (targetPlot: GardenPlot): GardenPlot => {
+    let nextFertility = targetPlot.fertility;
+    if (targetPlot.attachments.includes('mulch') && nextFertility < 1.0) {
+      nextFertility = Math.min(1.0, Math.round((nextFertility + 0.02) * 100) / 100);
+    }
+    if (targetPlot.attachments.includes('compost_bin') && nextFertility < 1.25) {
+      nextFertility = Math.min(1.25, Math.round((nextFertility + 0.03) * 100) / 100);
+    }
+    return nextFertility === targetPlot.fertility ? targetPlot : { ...targetPlot, fertility: nextFertility };
+  };
+
+  const plots = workingPlots.map((plot) => {
+    const soilUpdatedPlot = applyPlotSoilAttachments(plot);
+    if (!soilUpdatedPlot.cropId) {
+      if (workerActive && worker.tasks.plant) {
+        return tryWorkerPlantOnEmptyPlot(soilUpdatedPlot);
+      }
+      return { ...soilUpdatedPlot, wateredThisCycle: false };
+    }
+
+    const spec = cropsCatalog[soilUpdatedPlot.cropId];
+    if (!spec) return soilUpdatedPlot;
+
+    let next = { ...soilUpdatedPlot };
 
     // Farm worker auto base-fertilize & top-fertilize on planted plots
     if (workerActive && worker.tasks.fertilize) {
@@ -3333,10 +4371,15 @@ export function advanceOneCycle(
       }
     }
 
-    // Auto-sprinkler or Rainy season forgiveness
+    // Auto-irrigation (Sprinkler or 50%-water-saving Drip Line) & Rain forgiveness
     const hasSprinkler = next.attachments.includes('sprinkler');
-    if (hasSprinkler && (waterLevel > 0 || prev.waterSource === 'well')) {
-      if (prev.waterSource === 'clean') waterLevel = Math.max(0, waterLevel - 1);
+    const hasDripLine = next.attachments.includes('drip_line');
+    const hasAutoIrrigation = hasSprinkler || hasDripLine;
+    const dripSavesWaterThisCycle = hasDripLine && nextCycle % 2 === 0;
+    if (hasAutoIrrigation && (prev.waterSource === 'well' || waterLevel > 0 || dripSavesWaterThisCycle)) {
+      if (prev.waterSource === 'clean' && !dripSavesWaterThisCycle && waterLevel > 0) {
+        waterLevel = Math.max(0, waterLevel - 1);
+      }
       next.wateredThisCycle = true;
     }
 
@@ -3361,20 +4404,25 @@ export function advanceOneCycle(
       }
     }
 
-    const maxDryAllowed = season === 'rainy' ? 2 : 1;
+    const hasMulch = next.attachments.includes('mulch');
+    const maxDryAllowed = (season === 'rainy' ? 2 : 1) + (hasMulch ? 1 : 0);
     if (next.wateredThisCycle) {
       next.dryCycles = 0;
     } else {
       next.dryCycles += 1;
     }
 
-    // 2 days without water -> crop dies
-    if (next.dryCycles > maxDryAllowed && next.dryCycles >= 2) {
-      logs.unshift(`Plot #${next.index} (${spec.name}) đã chết do thiếu nước quá 2 cycle!`);
+    // 2 days (3 with mulch) without water -> crop dies
+    const fatalDryThreshold = hasMulch ? 3 : 2;
+    if (next.dryCycles > maxDryAllowed && next.dryCycles >= fatalDryThreshold) {
+      logs.unshift(`Plot #${next.index} (${spec.name}) đã chết do thiếu nước quá ${fatalDryThreshold} cycle!`);
       return clearCropFromPlot(next);
     }
 
     const hasNet = next.attachments.includes('net');
+    const hasGreenhouse = next.attachments.includes('greenhouse');
+    const hasWindStake = next.attachments.includes('wind_stake');
+    const hasPheromoneTrap = next.attachments.includes('pheromone_trap');
 
     // Hazards: Locusts destroy plots without net
     if (weather === 'locust' && !hasNet) {
@@ -3382,17 +4430,27 @@ export function advanceOneCycle(
       return clearCropFromPlot(next);
     }
 
-    // Hazards: Hail or Tornado damages appearance & density
-    if (weather === 'hail' || weather === 'tornado') {
+    // Hazards: Hail (blocked 100% by greenhouse) & Tornado (reduced 75% by greenhouse, 80% by wind_stake, 100% on perennials or combined)
+    if (weather === 'hail' && !hasGreenhouse) {
       next.appearancePct = Math.max(25, next.appearancePct - 25);
       next.densityPct = Math.max(40, next.densityPct - 20);
       next.plantCount = Math.max(1, Math.round((computePlotPlantCapacity(spec.spacingCm) * next.densityPct) / 100));
+    } else if (weather === 'tornado') {
+      const tornadoImmune = (hasGreenhouse && hasWindStake) || (spec.isPerennial && hasWindStake);
+      if (!tornadoImmune) {
+        const appLoss = hasWindStake ? 5 : hasGreenhouse ? 6 : 25;
+        const densLoss = hasWindStake ? 4 : hasGreenhouse ? 5 : 20;
+        next.appearancePct = Math.max(25, next.appearancePct - appLoss);
+        next.densityPct = Math.max(40, next.densityPct - densLoss);
+        next.plantCount = Math.max(1, Math.round((computePlotPlantCapacity(spec.spacingCm) * next.densityPct) / 100));
+      }
     }
 
-    // Pests (shade net prevents pests completely; birds from perennial orchard help eat pests)
+    // Pests (shade net prevents pests 100%; pheromone trap lowers spawn chance from 14% to 3%; birds help eat pests)
+    const pestSpawnChance = hasPheromoneTrap ? 0.03 : 0.14;
     if (hasNet) {
       next.hasPest = false;
-    } else if (!next.hasPest && rng() < 0.14) {
+    } else if (!next.hasPest && rng() < pestSpawnChance) {
       next.hasPest = true;
     }
     if (next.hasPest && hasBirds && rng() < 0.5) {
@@ -3407,38 +4465,40 @@ export function advanceOneCycle(
       next.wasPestBitten = true;
     }
 
-    // Growth calculation
-    if (next.wateredThisCycle || season === 'rainy') {
+    // Growth calculation (mulch allows surviving/growing across 1 dry cycle)
+    if (next.wateredThisCycle || season === 'rainy' || (hasMulch && next.dryCycles <= 1)) {
       if (spec.isPerennial) {
         if (next.stage < 100 && nextCycle % 5 === 0) {
           next.stage = Math.min(100, next.stage + 1);
         }
-        next.fruitTimer += 1;
+        const fruitStep = next.attachments.includes('grow_light') && nextCycle % 2 === 0 ? 2 : 1;
+        next.fruitTimer += fruitStep;
         if (next.fruitTimer >= 10) {
+          const beeBoost = next.attachments.includes('bee_box') ? 1.2 : 1;
           next.hasFruit = true;
-          next.fruitCount = Math.max(8, Math.round((12 + next.stage * 0.4) * next.fertility));
+          next.fruitCount = Math.max(8, Math.round((12 + next.stage * 0.4) * next.fertility * beeBoost));
           next.fruitTimer = 0;
         }
       } else {
-        let step = 1;
-        if (weather === 'rain') step += 1;
-        if (season === 'rainy') step *= 1.25;
-        if (season === 'dry') step *= 0.9;
-        if (next.attachments.includes('net')) step *= 1.1;
-        if (next.topFertilized) step *= 1.15;
+        const step = estimatePlotCycleSpeed(next, season, weather);
         next.stage = Math.round((next.stage + step) * 10) / 10;
       }
 
       if (!next.hasPest && weather !== 'hail' && weather !== 'tornado' && next.appearancePct < 100) {
         const damaged = 100 - next.appearancePct;
-        const recovery = Math.floor(damaged * 0.3);
-        next.appearancePct = Math.min(99, next.appearancePct + recovery);
+        const hasBoostRecovery = next.attachments.includes('soil_sensor') || next.attachments.includes('grow_light');
+        const recRate = next.attachments.includes('grow_light') ? 0.45 : 0.3;
+        const maxApp = next.attachments.includes('soil_sensor') ? 100 : 99;
+        const recovery = hasBoostRecovery
+          ? Math.max(1, Math.floor(damaged * recRate))
+          : Math.floor(damaged * recRate);
+        next.appearancePct = Math.min(maxApp, next.appearancePct + recovery);
       }
     }
 
     const autoWatered =
       weather === 'rain' ||
-      (hasSprinkler && (waterLevel > 0 || prev.waterSource === 'well'));
+      (hasAutoIrrigation && (waterLevel > 0 || prev.waterSource === 'well' || hasDripLine));
 
     next.wateredThisCycle = autoWatered;
 
@@ -3482,6 +4542,19 @@ export function advanceOneCycle(
             return clearCropFromPlot(next);
           }
         } else if (next.stage >= spec.harvestCycles) {
+          const marketMult = marketMultipliers?.[spec.id] ?? 1;
+          const holdForMarket =
+            next.attachments.includes('soil_sensor') &&
+            spec.maxHarvests === 1 &&
+            !worker.tasks.prioritizeRestaurant &&
+            marketMult < 0.85 &&
+            next.stage < spec.harvestCycles + 2;
+          if (holdForMarket) {
+            logs.unshift(
+              `Cảm biến IoT giữ Plot #${next.index} (${spec.name}) chờ giá Market hồi (${Math.round(marketMult * 100)}%).`,
+            );
+            return next;
+          }
           const weightKg = estimateHarvestWeightKg(spec, next);
           const unitPriceVnd = computeHarvestUnitPrice(spec, next, false);
           shippingBin.push({
@@ -3496,7 +4569,8 @@ export function advanceOneCycle(
           workerHarvestedCount += 1;
           const nextHarvestCount = next.harvestCount + 1;
           if (nextHarvestCount >= spec.maxHarvests) {
-            return clearCropFromPlot(next);
+            const cleared = clearCropFromPlot(next);
+            return worker.tasks.plant ? tryWorkerPlantOnEmptyPlot(cleared) : cleared;
           }
           next.stage = Math.max(1, spec.harvestCycles - 6);
           next.harvestCount = nextHarvestCount;
@@ -3647,6 +4721,21 @@ export function advanceOneCycle(
 
       return nextCage;
     });
+
+    // Pre-feed occupied cages for the new cycle when Farm Worker manages Fish Pond
+    if (workerActive && worker.tasks.fishPond) {
+      for (const cage of cages) {
+        if (cage.speciesId && !cage.fedThisCycle) {
+          const spec = FISH_SPECIES[cage.speciesId];
+          if (spec && balanceVnd >= spec.feedCostPerCycle) {
+            balanceVnd -= spec.feedCostPerCycle;
+            cage.fedThisCycle = true;
+            cage.hungryCycles = 0;
+            workerFishFed += 1;
+          }
+        }
+      }
+    }
 
     nextFishPond.cages = cages;
   }
@@ -3854,6 +4943,21 @@ export function advanceOneCycle(
       return nextSlot;
     });
 
+    // Pre-feed occupied slots for the new cycle when Farm Worker manages Chicken Coop
+    if (workerActive && worker.tasks.chickenCoop) {
+      for (const slot of slots) {
+        if (slot.flockType && !slot.fedThisCycle) {
+          const spec = CHICKEN_SPECIES[slot.flockType];
+          if (balanceVnd >= spec.feedCostPerCycle) {
+            balanceVnd -= spec.feedCostPerCycle;
+            slot.fedThisCycle = true;
+            slot.hungryCycles = 0;
+            workerCoopFed += 1;
+          }
+        }
+      }
+    }
+
     nextChickenCoop.slots = slots;
   }
 
@@ -4057,7 +5161,234 @@ export function advanceOneCycle(
       return nextSlot;
     });
 
+    // Pre-feed occupied slots for the new cycle when Farm Worker manages Duck Coop
+    if (workerActive && worker.tasks.duckCoop) {
+      for (const slot of duckSlots) {
+        if (slot.flockType && !slot.fedThisCycle) {
+          const spec = DUCK_SPECIES[slot.flockType];
+          if (balanceVnd >= spec.feedCostPerCycle) {
+            balanceVnd -= spec.feedCostPerCycle;
+            slot.fedThisCycle = true;
+            slot.hungryCycles = 0;
+            workerDuckFed += 1;
+          }
+        }
+      }
+    }
+
     nextDuckCoop.slots = duckSlots;
+  }
+
+  let workerCowStocked = 0;
+  let workerCowFed = 0;
+  let workerCowMilk = 0;
+  let workerCowMeat = 0;
+  let nextCowBarn: CowBarnState = {
+    ...getCowBarnState(prev),
+    slots: getCowSlots(getCowBarnState(prev)).map((s) => ({ ...s })),
+  };
+
+  if (nextCowBarn.status === 'building') {
+    const rem = Math.max(0, nextCowBarn.cyclesRemaining - 1);
+    if (rem <= 0) {
+      nextCowBarn = {
+        ...nextCowBarn,
+        status: 'ready',
+        cyclesRemaining: 0,
+        totalCycles: 0,
+        cleanlinessPct: 100,
+        needsCleaning: false,
+      };
+      logs.unshift('Chuồng bò 90m² mái tôn 2 dốc đã hoàn thiện! Sẵn sàng nhập bò sữa & bò thịt.');
+    } else {
+      nextCowBarn.cyclesRemaining = rem;
+    }
+  } else if (nextCowBarn.status === 'ready') {
+    nextCowBarn.cleanlinessPct = Math.max(25, nextCowBarn.cleanlinessPct - 8);
+    if (nextCowBarn.cleanlinessPct < 70) {
+      nextCowBarn.needsCleaning = true;
+    }
+
+    let cowSlots = getCowSlots(nextCowBarn);
+
+    if (workerActive && worker.tasks.cowBarn) {
+      if (nextCowBarn.needsCleaning && balanceVnd >= COW_CLEAN_COST) {
+        balanceVnd -= COW_CLEAN_COST;
+        inventory.baseFertilizer = (inventory.baseFertilizer ?? 0) + 1;
+        nextCowBarn.cleanlinessPct = 100;
+        nextCowBarn.needsCleaning = false;
+      }
+
+      if (worker.tasks.expandPlot && cowSlots.length < MAX_COW_SLOTS) {
+        const expandCost = computeExpandCowSlotPrice(cowSlots.length);
+        if (balanceVnd >= expandCost) {
+          balanceVnd -= expandCost;
+          cowSlots.push(createEmptyCowSlot(cowSlots.length + 1));
+          workerExpandedCount += 1;
+        }
+      }
+
+      const preferBeef =
+        worker.tasks.prioritizeRestaurant &&
+        (shortages.beef_meat ?? 0) > (shortages.fresh_milk ?? 0);
+      const preferDairy =
+        worker.tasks.prioritizeRestaurant &&
+        (shortages.fresh_milk ?? 0) > (shortages.beef_meat ?? 0);
+
+      for (let i = 0; i < cowSlots.length; i += 1) {
+        const slot = cowSlots[i];
+        if (!slot.flockType) {
+          const desiredType: CowFlockType = preferBeef
+            ? 'beef_cattle'
+            : preferDairy
+              ? 'dairy_cow'
+              : i === 0
+                ? 'dairy_cow'
+                : 'beef_cattle';
+          const spec = COW_SPECIES[desiredType];
+          if (balanceVnd >= spec.stockPrice) {
+            balanceVnd -= spec.stockPrice;
+            cowSlots[i] = {
+              ...slot,
+              flockType: desiredType,
+              cowCount: spec.cowCount,
+              stage: 0,
+              batchesDone: 0,
+              fedThisCycle: true,
+              hungryCycles: 0,
+            };
+            workerCowStocked += 1;
+          }
+        } else if (!slot.fedThisCycle) {
+          const spec = COW_SPECIES[slot.flockType];
+          if (balanceVnd >= spec.feedCostPerCycle) {
+            balanceVnd -= spec.feedCostPerCycle;
+            slot.fedThisCycle = true;
+            slot.hungryCycles = 0;
+            workerCowFed += 1;
+          }
+        }
+      }
+    }
+
+    cowSlots = cowSlots.map((slot) => {
+      if (!slot.flockType) return slot;
+      const spec = COW_SPECIES[slot.flockType];
+      const nextSlot = { ...slot };
+      if (nextSlot.fedThisCycle) {
+        nextSlot.stage += 1;
+        nextSlot.hungryCycles = 0;
+        nextSlot.fedThisCycle = false;
+      } else {
+        nextSlot.hungryCycles += 1;
+        nextSlot.cowCount = Math.max(1, nextSlot.cowCount - 1);
+        if (nextSlot.hungryCycles >= 3) {
+          logs.unshift(`Ô bò #${nextSlot.index} (${spec.name}) đã mất đàn do bỏ đói quá 3 cycle!`);
+          return createEmptyCowSlot(nextSlot.index);
+        }
+      }
+
+      const cleanFactor = nextCowBarn.cleanlinessPct >= 70 ? 1 : 0.8;
+      if (nextSlot.flockType === 'dairy_cow' && nextSlot.stage >= spec.harvestCycles) {
+        const milkKg = Math.max(5, Math.round(spec.yieldPerBatch * (nextSlot.cowCount / spec.cowCount) * cleanFactor * 10) / 10);
+        shippingBin.push({
+          id: `cow-milk-${nextCycle}-${nextSlot.id}-${Date.now()}`,
+          cropId: 'fresh_milk',
+          name: 'Sữa bò tươi',
+          weightKg: milkKg,
+          appearancePct: Math.round(nextCowBarn.cleanlinessPct),
+          isOverripe: false,
+          unitPriceVnd: spec.baseUnitPriceVnd,
+        });
+        workerCowMilk += milkKg;
+        nextSlot.batchesDone += 1;
+        nextSlot.stage = 0;
+        if (nextSlot.batchesDone >= spec.maxBatches) {
+          return createEmptyCowSlot(nextSlot.index);
+        }
+      } else if (
+        nextSlot.flockType === 'beef_cattle' &&
+        nextSlot.stage >= spec.harvestCycles &&
+        workerActive &&
+        worker.tasks.cowBarn
+      ) {
+        const weightKg = Math.round(nextSlot.cowCount * spec.yieldPerBatch * cleanFactor * 10) / 10;
+        shippingBin.push({
+          id: `cow-meat-${nextCycle}-${nextSlot.id}-${Date.now()}`,
+          cropId: 'beef_meat',
+          name: 'Thịt bò',
+          weightKg,
+          appearancePct: Math.round(nextCowBarn.cleanlinessPct),
+          isOverripe: false,
+          unitPriceVnd: spec.baseUnitPriceVnd,
+        });
+        workerCowMeat += 1;
+        return createEmptyCowSlot(nextSlot.index);
+      }
+
+      return nextSlot;
+    });
+
+    // Pre-feed occupied cow slots for the new cycle when Farm Worker manages Cow Barn
+    if (workerActive && worker.tasks.cowBarn) {
+      for (const slot of cowSlots) {
+        if (slot.flockType && !slot.fedThisCycle) {
+          const spec = COW_SPECIES[slot.flockType];
+          if (balanceVnd >= spec.feedCostPerCycle) {
+            balanceVnd -= spec.feedCostPerCycle;
+            slot.fedThisCycle = true;
+            slot.hungryCycles = 0;
+            workerCowFed += 1;
+          }
+        }
+      }
+    }
+
+    // Advance Cheese Vat fermentation & optional Farm Worker auto-harvest / auto-load
+    let nextVat: CowCheeseVatState = nextCowBarn.cheeseVat
+      ? { ...nextCowBarn.cheeseVat }
+      : { active: false, targetKind: 'mozzarella_cheese', cyclesElapsed: 0, milkUsedKg: 0 };
+
+    if (nextVat.active) {
+      nextVat.cyclesElapsed += 1;
+      const goalSpec = COW_CHEESE_RECIPES[nextVat.targetKind];
+      if (workerActive && worker.tasks.cowBarn && nextVat.cyclesElapsed >= goalSpec.ageCycles) {
+        const cleanFactor = nextCowBarn.cleanlinessPct >= 70 ? 1 : 0.9;
+        const weightKg = Math.round(goalSpec.outputKg * cleanFactor * 10) / 10;
+        shippingBin.push({
+          id: `cow-cheese-${nextCycle}-${Date.now()}`,
+          cropId: goalSpec.id,
+          name: goalSpec.name,
+          weightKg,
+          appearancePct: Math.round(nextCowBarn.cleanlinessPct),
+          isOverripe: false,
+          unitPriceVnd: goalSpec.basePricePerKg,
+        });
+        logs.unshift(`Bể ủ Phô Mai hoàn thành ${weightKg}kg ${goalSpec.name} vào Shipping Bin!`);
+        nextVat = { active: false, targetKind: nextVat.targetKind, cyclesElapsed: 0, milkUsedKg: 0 };
+      } else if (nextVat.cyclesElapsed === goalSpec.ageCycles) {
+        logs.unshift(`Bể ủ Phô Mai đã chín đủ mốc ${goalSpec.name}! Hãy vào Chuồng bò thu hoạch.`);
+      }
+    }
+
+    if (!nextVat.active && workerActive && worker.tasks.cowBarn && nextCowBarn.autoCheeseTarget) {
+      const autoSpec = COW_CHEESE_RECIPES[nextCowBarn.autoCheeseTarget];
+      const consumed = consumeFreshMilkFromStocks(shippingBin, undefined, autoSpec.milkInputKg);
+      if (consumed) {
+        shippingBin.length = 0;
+        shippingBin.push(...consumed.nextBin);
+        nextVat = {
+          active: true,
+          targetKind: autoSpec.id,
+          cyclesElapsed: 0,
+          milkUsedKg: autoSpec.milkInputKg,
+        };
+        logs.unshift(`Nhân viên tự đổ ${autoSpec.milkInputKg}kg sữa vào Bể ủ ${autoSpec.name}.`);
+      }
+    }
+
+    nextCowBarn.cheeseVat = nextVat;
+    nextCowBarn.slots = cowSlots;
   }
 
   const worldResult = advanceWorldOneCycle(getWorldState(prev), weather);
@@ -4166,6 +5497,10 @@ export function advanceOneCycle(
     if (workerDuckFed > 0) doneParts.push(`cho ăn ${workerDuckFed} ô vịt`);
     if (workerDuckEggs > 0) doneParts.push(`thu ${workerDuckEggs} trứng vịt`);
     if (workerDuckMeat > 0) doneParts.push(`xuất ${workerDuckMeat} ô vịt thịt`);
+    if (workerCowStocked > 0) doneParts.push(`nhập ${workerCowStocked} ô bò`);
+    if (workerCowFed > 0) doneParts.push(`cho ăn ${workerCowFed} ô bò`);
+    if (workerCowMilk > 0) doneParts.push(`vắt ${workerCowMilk}kg sữa bò`);
+    if (workerCowMeat > 0) doneParts.push(`xuất ${workerCowMeat} ô bò thịt`);
     if (workerWorldTrips > 0) doneParts.push(`khai phá Thế giới (${workerWorldTrips} chuyến)`);
     if (workerSoldCount > 0) {
       doneParts.push(`bán ${workerSoldCount} lô (+${workerSoldEarned.toLocaleString('en-US')} đ)`);
@@ -4194,7 +5529,7 @@ export function advanceOneCycle(
   }
 
   const settledRestaurant = prev.restaurant
-    ? settleRestaurantCycle(getRestaurantState(prev.restaurant), balanceVnd)
+    ? settleRestaurantCycle(getRestaurantState(prev.restaurant), balanceVnd, prev.cycle)
     : null;
   if (settledRestaurant) {
     balanceVnd = settledRestaurant.nextBalanceVnd;
@@ -4214,6 +5549,7 @@ export function advanceOneCycle(
     fishPond: nextFishPond,
     chickenCoop: nextChickenCoop,
     duckCoop: nextDuckCoop,
+    cowBarn: nextCowBarn,
     farmWorker: nextFarmWorker,
     worldExploration: nextWorld,
     restaurant: settledRestaurant ? settledRestaurant.state : prev.restaurant,
@@ -4224,4 +5560,587 @@ export function advanceOneCycle(
     logs: logs.slice(0, 30),
     lastTickMs: prev.lastTickMs + CYCLE_DURATION_MS,
   };
+}
+
+const SHOP_SUPPLY_LABELS: Record<string, { price: number; label: string }> = {
+  baseFertilizer: { price: SHOP_PRICES.baseFertilizer, label: 'Phân bón lót' },
+  topFertilizer: { price: SHOP_PRICES.topFertilizer, label: 'Phân bón thúc' },
+  nurseryTray: { price: SHOP_PRICES.nurseryTray, label: 'Rổ ươm' },
+  pesticide: { price: SHOP_PRICES.pesticide, label: 'Thuốc trừ sâu' },
+  fishing_rod: { price: WORLD_TOOL_PRICES.fishing_rod, label: 'Cần câu' },
+  crab_trap: { price: WORLD_TOOL_PRICES.crab_trap, label: 'Bẫy cua' },
+  fish_trap: { price: WORLD_TOOL_PRICES.fish_trap, label: 'Bẫy cá (Lờ cá)' },
+  fishing_net: { price: WORLD_TOOL_PRICES.fishing_net, label: 'Lưới đánh cá' },
+};
+
+/**
+ * @brief Applies any authoritative GardenActionPayload against a GardenState without client trust.
+ * @param prev Current GardenState.
+ * @param action Discriminated GardenActionPayload.
+ * @param cropsCatalog Active crop catalog (from D1 or CROPS fallback).
+ * @param worldItems Active world exploration items catalog.
+ * @param marketMultipliers Live Market price multipliers keyed by itemId (used for sell_shipping_bin).
+ * @return Next GardenState, ok flag, and concise actionLog string.
+ */
+export function applyGardenActionPure(
+  prev: GardenState,
+  action: GardenActionPayload,
+  cropsCatalog: Record<string, CropSpec> = CROPS,
+  worldItems: Record<string, WorldItemSpec> = DEFAULT_WORLD_ITEMS,
+  marketMultipliers: Record<string, number> = {},
+): { state: GardenState; ok: boolean; actionLog: string } {
+  const fail = (msg: string): { state: GardenState; ok: boolean; actionLog: string } => ({
+    state: {
+      ...prev,
+      logs: [msg, ...prev.logs].slice(0, 30),
+    },
+    ok: false,
+    actionLog: msg,
+  });
+
+  const succeed = (
+    nextState: GardenState,
+    msg?: string,
+  ): { state: GardenState; ok: boolean; actionLog: string } => ({
+    state: msg
+      ? {
+          ...nextState,
+          logs: [msg, ...nextState.logs].slice(0, 30),
+        }
+      : nextState,
+    ok: true,
+    actionLog: msg ?? nextState.logs[0] ?? `Garden ${action.type}`,
+  });
+
+  const fromHelper = (
+    nextState: GardenState,
+  ): { state: GardenState; ok: boolean; actionLog: string } => {
+    const unchanged =
+      nextState === prev ||
+      (nextState.balanceVnd === prev.balanceVnd &&
+        nextState.inventory === prev.inventory &&
+        nextState.shippingBin === prev.shippingBin &&
+        nextState.fishPond === prev.fishPond &&
+        nextState.chickenCoop === prev.chickenCoop &&
+        nextState.duckCoop === prev.duckCoop &&
+        nextState.cowBarn === prev.cowBarn &&
+        nextState.farmWorker === prev.farmWorker &&
+        nextState.worldExploration === prev.worldExploration &&
+        nextState.restaurant === prev.restaurant &&
+        nextState.plots === prev.plots);
+    if (unchanged) {
+      return {
+        state: nextState,
+        ok: false,
+        actionLog: nextState.logs[0] ?? 'Thao tác không thể thực hiện.',
+      };
+    }
+    return succeed(nextState);
+  };
+
+  const updateSinglePlot = (
+    plotId: string,
+    updater: (plot: GardenPlot) => GardenPlot,
+    logMsg: string,
+    patch?: Partial<GardenState>,
+  ) =>
+    succeed(
+      {
+        ...prev,
+        ...patch,
+        plots: prev.plots.map((p) => (p.id === plotId ? updater(p) : p)),
+      },
+      logMsg,
+    );
+
+  switch (action.type) {
+    case 'refill_water': {
+      if (prev.waterSource === 'clean' && prev.balanceVnd < SHOP_PRICES.cleanWaterRefill) {
+        return fail('Không đủ tiền mua nước sạch!');
+      }
+      const msg =
+        prev.waterSource === 'well'
+          ? 'Đã múc đầy bình từ giếng (Miễn phí).'
+          : `Đã nạp nước sạch (-${SHOP_PRICES.cleanWaterRefill.toLocaleString('en-US')} đ).`;
+      return succeed(
+        {
+          ...prev,
+          balanceVnd:
+            prev.waterSource === 'clean'
+              ? prev.balanceVnd - SHOP_PRICES.cleanWaterRefill
+              : prev.balanceVnd,
+          waterLevel: prev.maxWater,
+        },
+        msg,
+      );
+    }
+
+    case 'dig_well': {
+      if (prev.waterSource === 'well') {
+        return fail('Vườn đã có giếng nước ngầm!');
+      }
+      if (prev.balanceVnd < SHOP_PRICES.digWell) {
+        return fail(`Không đủ tiền đào giếng (cần ${SHOP_PRICES.digWell.toLocaleString('en-US')} đ).`);
+      }
+      return succeed(
+        {
+          ...prev,
+          balanceVnd: prev.balanceVnd - SHOP_PRICES.digWell,
+          waterSource: 'well',
+          waterLevel: prev.maxWater,
+        },
+        `Đã đào giếng thành công (-${SHOP_PRICES.digWell.toLocaleString('en-US')} đ)!`,
+      );
+    }
+
+    case 'till_plot': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      if (!plot || plot.tilled || plot.zone !== 'annual') {
+        return fail('Ô đất không thể cuốc.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({ ...p, tilled: true }),
+        `Đã cuốc đất Plot #${plot.index}.`,
+      );
+    }
+
+    case 'base_fertilize': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const cnt = prev.inventory.baseFertilizer ?? 0;
+      if (!plot || plot.baseFertilized || cnt <= 0) {
+        return fail('Không đủ phân bón lót hoặc plot đã bón lót.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({
+          ...p,
+          baseFertilized: true,
+          fertility: Math.round((p.fertility + 0.1) * 100) / 100,
+        }),
+        `Đã bón lót cải tạo đất Plot #${plot.index}.`,
+        { inventory: { ...prev.inventory, baseFertilizer: cnt - 1 } },
+      );
+    }
+
+    case 'top_fertilize': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const cnt = prev.inventory.topFertilizer ?? 0;
+      if (!plot || !plot.cropId || plot.topFertilized || cnt <= 0) {
+        return fail('Không thể bón thúc cho ô đất này.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({ ...p, topFertilized: true }),
+        `Đã bón thúc Plot #${plot.index}.`,
+        { inventory: { ...prev.inventory, topFertilizer: cnt - 1 } },
+      );
+    }
+
+    case 'clear_pest': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      if (!plot || !plot.hasPest) {
+        return fail('Ô đất không có sâu bệnh.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({ ...p, hasPest: false }),
+        `Đã bắt sâu trên Plot #${plot.index}.`,
+      );
+    }
+
+    case 'thin_perennial_fruit': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const spec = plot?.cropId ? cropsCatalog[plot.cropId] : undefined;
+      if (!plot || !spec?.isPerennial || !plot.hasFruit) {
+        return fail('Không có quả trên cây lâu năm để dưỡng cây.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({ ...p, hasFruit: false, stage: Math.min(100, p.stage + 1) }),
+        `Đã vặt quả dưỡng cây ${spec.name} (+1 Stage).`,
+      );
+    }
+
+    case 'water_plot': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      if (!plot || !plot.cropId) {
+        return fail('Chọn ô đất đang trồng cây để tưới.');
+      }
+      if (prev.waterSource === 'clean' && prev.waterLevel <= 0) {
+        return fail('Bình hết nước! Hãy nạp nước sạch hoặc đào giếng.');
+      }
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({ ...p, wateredThisCycle: true, dryCycles: 0 }),
+        `Đã tưới nước Plot #${plot.index}.`,
+        prev.waterSource === 'clean' ? { waterLevel: Math.max(0, prev.waterLevel - 1) } : undefined,
+      );
+    }
+
+    case 'plant_plot': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const spec = cropsCatalog[action.cropId];
+      if (!plot || plot.cropId || !spec || spec.zone !== plot.zone) {
+        return fail('Ô đất hoặc giống cây không hợp lệ để gieo trồng.');
+      }
+      if (!plot.tilled && plot.zone === 'annual') {
+        return fail('Hãy dùng Cuốc để cuốc đất trước khi gieo!');
+      }
+      if (spec.needsTrellis && !plot.attachments.includes('trellis')) {
+        return fail(`${spec.name} cần gắn Giàn leo trước khi trồng!`);
+      }
+      const invKey = `seed_${spec.id}`;
+      const availableSeeds = prev.inventory[invKey] ?? 0;
+      if (availableSeeds <= 0) {
+        return fail(`Hết giống ${spec.name}! Hãy vào Thị trấn mua thêm.`);
+      }
+      const capacity = spec.isPerennial ? 1 : computePlotPlantCapacity(spec.spacingCm);
+      const usedSeeds = Math.min(availableSeeds, capacity);
+      const trays = prev.inventory.nurseryTray ?? 0;
+      const actuallyUsedTray = !spec.isPerennial && Boolean(action.useNurseryTray) && trays > 0;
+      const survivalFactor = spec.isPerennial ? 1 : actuallyUsedTray ? 1 : 0.72;
+      const plantCount = Math.max(1, Math.round(usedSeeds * survivalFactor));
+      const densityPct = Math.max(1, Math.round((plantCount / capacity) * 100));
+      const remainingSeeds = availableSeeds - usedSeeds;
+      const nextInv = { ...prev.inventory, [invKey]: remainingSeeds };
+      if (actuallyUsedTray) {
+        nextInv.nurseryTray = trays - 1;
+      }
+
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({
+          ...p,
+          cropId: spec.id,
+          stage: spec.isPerennial ? 1 : 0,
+          usedTray: actuallyUsedTray,
+          densityPct,
+          plantCount,
+          fruitCount: spec.isPerennial ? 12 : 0,
+          appearancePct: 100,
+          dryCycles: 0,
+          hasPest: false,
+          wasPestBitten: false,
+          hasFruit: Boolean(spec.isPerennial),
+          fruitTimer: 0,
+          harvestCount: 0,
+        }),
+        `Đã gieo ${usedSeeds.toLocaleString()} hạt ${spec.name} trên Plot #${plot.index} → Mọc ${plantCount.toLocaleString()}/${capacity.toLocaleString()} cây (${densityPct}%). Còn lại: ${remainingSeeds.toLocaleString()} hạt.`,
+        { inventory: nextInv },
+      );
+    }
+
+    case 'harvest_plot': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const spec = plot?.cropId ? cropsCatalog[plot.cropId] : undefined;
+      if (!plot || !spec) {
+        return fail('Ô đất chưa có cây trưởng thành để thu hoạch.');
+      }
+      if (spec.isPerennial) {
+        if (!plot.hasFruit) return fail('Cây lâu năm chưa có quả để thu.');
+        const weightKg = estimateHarvestWeightKg(spec, plot);
+        const unitPrice = computeHarvestUnitPrice(spec, plot, false);
+        const item: HarvestItem = {
+          id: `harv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          cropId: spec.id,
+          name: spec.name,
+          weightKg,
+          appearancePct: plot.appearancePct,
+          isOverripe: false,
+          unitPriceVnd: unitPrice,
+        };
+        return updateSinglePlot(
+          plot.id,
+          (p) => ({ ...p, hasFruit: false, fruitCount: 0, fruitTimer: 0 }),
+          `Thu hoạch ${plot.fruitCount || 12} quả (${weightKg}kg) ${spec.name} vào Shipping Bin.`,
+          { shippingBin: [...prev.shippingBin, item] },
+        );
+      }
+
+      const forSeeds = Boolean(action.forSeeds);
+      const readyHarvest = plot.stage >= spec.harvestCycles;
+      const readySeed = spec.seedCycles !== null && plot.stage >= spec.seedCycles;
+      if ((!forSeeds && !readyHarvest) || (forSeeds && !readySeed)) {
+        return fail('Cây chưa đạt giai đoạn thu hoạch tương ứng.');
+      }
+
+      const weightKg = estimateHarvestWeightKg(spec, plot);
+      const harvestedSeeds = forSeeds ? estimateSeedHarvestCount(spec, plot) : 0;
+      const pricePerKg = computeHarvestUnitPrice(spec, plot, forSeeds);
+      const item: HarvestItem = {
+        id: `harv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        cropId: spec.id,
+        name: forSeeds ? `${spec.name} (Lấy hạt)` : spec.name,
+        weightKg,
+        appearancePct: plot.appearancePct,
+        isOverripe: forSeeds,
+        unitPriceVnd: pricePerKg,
+      };
+      const nextInv = { ...prev.inventory };
+      if (forSeeds && harvestedSeeds > 0) {
+        nextInv[`seed_${spec.id}`] = (nextInv[`seed_${spec.id}`] ?? 0) + harvestedSeeds;
+      }
+      const nextHarvestCount = plot.harvestCount + 1;
+      const dies = forSeeds || nextHarvestCount >= spec.maxHarvests;
+
+      return updateSinglePlot(
+        plot.id,
+        (p) =>
+          dies
+            ? clearCropFromPlot(p)
+            : { ...p, stage: Math.max(1, spec.harvestCycles - 6), harvestCount: nextHarvestCount },
+        forSeeds
+          ? `Thu hạt ${spec.name} (+${harvestedSeeds.toLocaleString()} hạt từ ${getPlotPlantCount(spec, plot).toLocaleString()} cây) & chuyển thân cây vào Shipping Bin (giá 1/10).`
+          : `Thu hoạch ${weightKg}kg ${spec.name} (Ngoại hình ${plot.appearancePct}%${!spec.isPerennial && plot.wasPestBitten ? ', từng bị sâu cắn -10% giá' : ''}) vào Shipping Bin.`,
+        { shippingBin: [...prev.shippingBin, item], inventory: nextInv },
+      );
+    }
+
+    case 'attach_plot': {
+      const plot = prev.plots.find((p) => p.id === action.plotId);
+      const kind = action.kind as AttachmentKind;
+      const spec = PLOT_ATTACHMENTS[kind];
+      if (!plot || !spec || plot.attachments.includes(kind)) {
+        return fail('Phụ kiện không hợp lệ hoặc đã gắn sẵn trên plot.');
+      }
+      const invCount = prev.inventory[kind] ?? 0;
+      if (invCount <= 0) {
+        return fail(`Chưa có phụ kiện ${spec.name} trong túi. Hãy mua ở Thị trấn!`);
+      }
+      const canAutoWater =
+        (kind === 'sprinkler' || kind === 'drip_line') &&
+        (prev.waterSource === 'well' || prev.waterLevel > 0);
+      return updateSinglePlot(
+        plot.id,
+        (p) => ({
+          ...p,
+          attachments: [...p.attachments, kind],
+          ...(kind === 'net' ? { hasPest: false } : {}),
+          ...(canAutoWater ? { wateredThisCycle: true, dryCycles: 0 } : {}),
+        }),
+        `Đã gắn ${spec.name} lên Plot #${plot.index}.`,
+        { inventory: { ...prev.inventory, [kind]: invCount - 1 } },
+      );
+    }
+
+    case 'set_plot_worker_config': {
+      const nextState = setPlotWorkerConfig(prev, action.plotId, {
+        workerCropId: action.workerCropId,
+        workerHarvestMode: action.workerHarvestMode,
+      });
+      return succeed(nextState);
+    }
+
+    case 'buy_shop_item': {
+      const qty = Math.max(1, Math.min(100, Math.round(Number(action.qty ?? 1) || 1)));
+      const attachmentSpec = PLOT_ATTACHMENTS[action.itemKey as AttachmentKind];
+      const supplyMeta =
+        attachmentSpec
+          ? { price: attachmentSpec.price, label: attachmentSpec.name }
+          : SHOP_SUPPLY_LABELS[action.itemKey];
+      if (!supplyMeta) {
+        return fail(`Vật tư không hợp lệ: ${action.itemKey}`);
+      }
+      const totalCost = supplyMeta.price * qty;
+      if (prev.balanceVnd < totalCost) {
+        return fail(`Không đủ tiền mua ${supplyMeta.label} (cần ${totalCost.toLocaleString('en-US')} đ).`);
+      }
+      return succeed(
+        {
+          ...prev,
+          balanceVnd: prev.balanceVnd - totalCost,
+          inventory: {
+            ...prev.inventory,
+            [action.itemKey]: (prev.inventory[action.itemKey] ?? 0) + qty,
+          },
+        },
+        `Đã mua ${qty}x ${supplyMeta.label} (-${totalCost.toLocaleString('en-US')} đ).`,
+      );
+    }
+
+    case 'buy_seed_packet': {
+      const crop = cropsCatalog[action.cropId];
+      if (!crop) {
+        return fail(`Giống cây không tồn tại: ${action.cropId}`);
+      }
+      const isLarge = Boolean(action.large) && !crop.isPerennial;
+      const cost = isLarge ? crop.largePacketPrice : crop.packetPrice;
+      const seedCount = crop.packetSize * (isLarge ? 5 : 1);
+      if (prev.balanceVnd < cost) {
+        return fail(`Không đủ tiền mua giống ${crop.name} (cần ${cost.toLocaleString('en-US')} đ).`);
+      }
+      const key = `seed_${crop.id}`;
+      return succeed(
+        {
+          ...prev,
+          balanceVnd: prev.balanceVnd - cost,
+          inventory: {
+            ...prev.inventory,
+            [key]: (prev.inventory[key] ?? 0) + seedCount,
+          },
+        },
+        `Đã mua ${seedCount}x ${crop.isPerennial ? 'Cây giống' : 'Hạt'} ${crop.name} (-${cost.toLocaleString('en-US')} đ).`,
+      );
+    }
+
+    case 'craft_mulch':
+      return fromHelper(craftMulchFromRiceHusk(prev));
+
+    case 'expand_plot': {
+      const zone = action.zone;
+      const currentCount =
+        zone === 'annual'
+          ? prev.unlockedAnnualPlots
+          : prev.plots.filter((p) => p.zone === zone).length;
+      const maxCount =
+        zone === 'annual'
+          ? MAX_ANNUAL_PLOTS
+          : zone === 'perennial'
+            ? MAX_PERENNIAL_PLOTS
+            : MAX_WETLAND_PLOTS;
+      if (currentCount >= maxCount) {
+        return fail(`Đã mở tối đa ${maxCount} ô đất khu vực ${zone}.`);
+      }
+      const price = computeExpandPlotPrice(currentCount, zone);
+      if (prev.balanceVnd < price) {
+        return fail(`Không đủ tiền mở rộng đất (cần ${price.toLocaleString('en-US')} đ).`);
+      }
+      const nextIdx = currentCount + 1;
+      const zoneLabel =
+        zone === 'annual' ? 'Plot' : zone === 'perennial' ? 'Bãi lâu năm Plot' : 'Bãi ngập nước Plot';
+      return succeed(
+        {
+          ...prev,
+          balanceVnd: prev.balanceVnd - price,
+          unlockedAnnualPlots: zone === 'annual' ? nextIdx : prev.unlockedAnnualPlots,
+          plots: [...prev.plots, createEmptyPlot(zone, nextIdx)],
+        },
+        `Đã mở rộng thêm ${zoneLabel} #${nextIdx} (-${price.toLocaleString('en-US')} đ).`,
+      );
+    }
+
+    case 'sell_shipping_bin': {
+      if (prev.shippingBin.length === 0) {
+        return fail('Shipping Bin đang trống.');
+      }
+      const totalEarned = prev.shippingBin.reduce((sum, item) => {
+        const mult = marketMultipliers[item.cropId] ?? 1;
+        return sum + Math.round(item.weightKg * item.unitPriceVnd * mult);
+      }, 0);
+      return succeed(
+        {
+          ...prev,
+          balanceVnd: prev.balanceVnd + totalEarned,
+          shippingBin: [],
+        },
+        `Shipping Bin đã bán xong (theo giá Market): +${totalEarned.toLocaleString('en-US')} đ!`,
+      );
+    }
+
+    case 'transfer_to_fridge':
+      return fromHelper(transferShippingBinToFridge(prev, action.targetCropId));
+    case 'hire_worker':
+      return fromHelper(hireFarmWorker(prev));
+    case 'toggle_worker_task':
+      return fromHelper(toggleFarmWorkerTask(prev, action.task as keyof FarmWorkerTasks));
+    case 'toggle_worker_auto_renew':
+      return fromHelper(toggleFarmWorkerAutoRenew(prev));
+    case 'fish_pond_build':
+      return fromHelper(startFishPondConstruction(prev));
+    case 'fish_pond_treat':
+      return fromHelper(treatNewFishPond(prev));
+    case 'fish_pond_pump':
+      return fromHelper(startFishPondPumping(prev));
+    case 'fish_pond_season_water':
+      return fromHelper(treatFishPondSeasonWater(prev));
+    case 'fish_pond_expand':
+      return fromHelper(expandFishPondCage(prev));
+    case 'fish_pond_stock':
+      return fromHelper(stockFishCage(prev, action.cageId, action.speciesId));
+    case 'fish_pond_feed':
+      return fromHelper(feedFishCage(prev, action.cageId));
+    case 'fish_pond_harvest':
+      return fromHelper(harvestFishCage(prev, action.cageId));
+    case 'chicken_buy_materials':
+      return fromHelper(buyMissingCoopMaterials(prev));
+    case 'chicken_build':
+      return fromHelper(startChickenCoopConstruction(prev));
+    case 'chicken_clean':
+      return fromHelper(cleanChickenCoopBedding(prev));
+    case 'chicken_expand':
+      return fromHelper(expandChickenCoopSlot(prev));
+    case 'chicken_incubate':
+      return fromHelper(startChickenIncubation(prev));
+    case 'chicken_stock':
+      return fromHelper(stockChickenSlot(prev, action.slotId, action.flockType));
+    case 'chicken_feed':
+      return fromHelper(feedChickenSlot(prev, action.slotId));
+    case 'chicken_harvest':
+      return fromHelper(harvestChickenSlot(prev, action.slotId));
+    case 'duck_buy_materials':
+      return fromHelper(buyMissingDuckMaterials(prev));
+    case 'duck_build':
+      return fromHelper(startDuckCoopConstruction(prev));
+    case 'duck_clean':
+      return fromHelper(cleanDuckCoopBedding(prev));
+    case 'duck_expand':
+      return fromHelper(expandDuckCoopSlot(prev));
+    case 'duck_incubate':
+      return fromHelper(startDuckIncubation(prev));
+    case 'duck_stock':
+      return fromHelper(stockDuckSlot(prev, action.slotId, action.flockType));
+    case 'duck_feed':
+      return fromHelper(feedDuckSlot(prev, action.slotId));
+    case 'duck_harvest':
+      return fromHelper(harvestDuckSlot(prev, action.slotId));
+    case 'cow_buy_materials':
+      return fromHelper(buyMissingCowMaterials(prev));
+    case 'cow_build':
+      return fromHelper(startCowBarnConstruction(prev));
+    case 'cow_clean':
+      return fromHelper(cleanCowBarn(prev));
+    case 'cow_expand':
+      return fromHelper(expandCowBarnSlot(prev));
+    case 'cow_stock':
+      return fromHelper(stockCowSlot(prev, action.slotId, action.flockType));
+    case 'cow_feed':
+      return fromHelper(feedCowSlot(prev, action.slotId));
+    case 'cow_harvest':
+      return fromHelper(harvestCowSlot(prev, action.slotId));
+    case 'cow_cheese_start':
+      return fromHelper(startCowCheeseBatch(prev, action.targetKind));
+    case 'cow_cheese_harvest':
+      return fromHelper(harvestCowCheeseBatch(prev));
+    case 'cow_cheese_auto':
+      return fromHelper(setCowAutoCheeseTarget(prev, action.targetKind));
+    case 'world_activity':
+      return fromHelper(
+        performWorldActivity(
+          prev,
+          action.locationId as WorldLocationId,
+          action.activityId as WorldActivityId,
+          worldItems,
+        ),
+      );
+    case 'world_deploy_trap':
+      return fromHelper(deployWorldTrap(prev, action.trapKind));
+    case 'world_collect_trap':
+      return fromHelper(collectWorldTrap(prev, action.trapId, worldItems));
+    case 'world_ship_bag':
+      return fromHelper(shipWorldBagToBin(prev, action.itemId));
+    case 'reset_garden': {
+      const fresh = createInitialGardenState(cropsCatalog);
+      return succeed(
+        {
+          ...fresh,
+          cycle: prev.cycle,
+          season: prev.season,
+        },
+        'Đã tạo lại nông trại mới (Reset 10,000,000 đ).',
+      );
+    }
+    default:
+      return fail('Hành động Garden không hợp lệ.');
+  }
 }

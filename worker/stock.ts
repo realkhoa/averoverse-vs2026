@@ -102,109 +102,338 @@ function buildQuote(item: SeedTicker, tickBucket: number): StockQuote {
   };
 }
 
+const UPSTREAM_TIMEOUT_MS = 1500;
+const BOARD_CACHE_TTL_MS = 1200;
+const CANDLES_1D_CACHE_TTL_MS = 5000;
+const CANDLES_SWING_CACHE_TTL_MS = 30_000;
+const NEGATIVE_COOLDOWN_MS = 8000;
+
+interface CacheEntry<T> {
+  value: T;
+  fetchedAtMs: number;
+  isLive?: boolean;
+}
+
+let boardCache: CacheEntry<StockQuote[]> | null = null;
+let inFlightBoard: Promise<StockQuote[]> | null = null;
+let vpsCooldownUntilMs = 0;
+
+const extraQuoteCache = new Map<string, CacheEntry<StockQuote>>();
+const inFlightExtras = new Map<string, Promise<StockQuote[]>>();
+
+const candlesCache = new Map<string, CacheEntry<StockCandle[]>>();
+const inFlightCandles = new Map<string, Promise<StockCandle[]>>();
+let entradeCooldownUntilMs = 0;
+
 /**
- * @brief Returns the full Vietnamese stock price board, fetching live VPS bgapidatafeed with offline fallback.
- * @return Promise resolving to an array of StockQuote entries.
+ * @brief Clears Worker in-memory stock caches cleanly (primarily for deterministic unit testing).
+ * @return void
  */
-export async function getStockBoardLive(): Promise<StockQuote[]> {
-  try {
-    const res = await fetch(
-      `https://bgapidatafeed.vps.com.vn/getliststockdata/${DEFAULT_BOARD_SYMBOLS.join(',')}`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3000),
-      },
-    );
-    if (res.ok) {
-      const json = (await res.json()) as VpsRawItem[];
-      if (Array.isArray(json) && json.length > 0) {
-        return json.filter((item) => Boolean(item.sym)).map(parseVpsStockItem);
-      }
-    }
-  } catch {
-    // Fallback to deterministic seed board when offline or upstream times out
-  }
-  return getStockBoard();
+export function resetStockLiveCaches(): void {
+  boardCache = null;
+  inFlightBoard = null;
+  vpsCooldownUntilMs = 0;
+  extraQuoteCache.clear();
+  inFlightExtras.clear();
+  candlesCache.clear();
+  inFlightCandles.clear();
+  entradeCooldownUntilMs = 0;
 }
 
 /**
- * @brief Fetches live OHLCV candles from DNSE Chart API with deterministic fallback.
+ * @brief Fetches live quotes for custom ticker symbols outside DEFAULT_BOARD_SYMBOLS with short TTL cache and fresh bypass.
+ * @param customSymbols Deduplicated uppercase custom ticker symbols.
+ * @param forceFresh When true, bypasses isolate cache and cooldown to fetch live upstream immediately.
+ * @return Promise resolving to StockQuote entries matching all requested custom symbols.
+ */
+async function fetchExtraQuotesLive(
+  customSymbols: string[],
+  forceFresh = false,
+): Promise<StockQuote[]> {
+  if (customSymbols.length === 0) return [];
+  const now = Date.now();
+  const cached: StockQuote[] = [];
+  const missing: string[] = [];
+
+  for (const sym of customSymbols) {
+    const hit = extraQuoteCache.get(sym);
+    if (!forceFresh && hit && now - hit.fetchedAtMs < BOARD_CACHE_TTL_MS) {
+      cached.push(hit.value);
+    } else {
+      missing.push(sym);
+    }
+  }
+
+  if (missing.length === 0) return cached;
+
+  const flightKey = `${forceFresh ? 'f:' : ''}${missing.slice().sort().join(',')}`;
+  let flight = inFlightExtras.get(flightKey);
+  if (!flight) {
+    flight = (async () => {
+      if (!forceFresh && Date.now() < vpsCooldownUntilMs) {
+        return missing.map((sym) => extraQuoteCache.get(sym)?.value ?? inspectStockSymbol(sym).quote);
+      }
+      const fetchedBySym = new Map<string, StockQuote>();
+      try {
+        const res = await fetch(
+          `https://bgapidatafeed.vps.com.vn/getliststockdata/${missing.join(',')}`,
+          {
+            cf: { cacheTtl: 0 },
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              'Cache-Control': 'no-cache, no-store',
+            },
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+          },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as VpsRawItem[];
+          if (Array.isArray(json)) {
+            const ts = Date.now();
+            for (const raw of json) {
+              if (!raw.sym) continue;
+              const quote = parseVpsStockItem(raw);
+              extraQuoteCache.set(quote.symbol, { value: quote, fetchedAtMs: ts, isLive: true });
+              fetchedBySym.set(quote.symbol, quote);
+            }
+            vpsCooldownUntilMs = 0;
+          }
+        }
+      } catch {
+        vpsCooldownUntilMs = Date.now() + NEGATIVE_COOLDOWN_MS;
+      }
+
+      return missing.map(
+        (sym) => fetchedBySym.get(sym) ?? extraQuoteCache.get(sym)?.value ?? inspectStockSymbol(sym).quote,
+      );
+    })();
+    inFlightExtras.set(flightKey, flight);
+  }
+
+  try {
+    const resolved = await flight;
+    return [...cached, ...resolved];
+  } finally {
+    inFlightExtras.delete(flightKey);
+  }
+}
+
+/**
+ * @brief Returns the full Vietnamese stock price board plus any requested extra watchlist symbols.
+ * @param extraSymbols Optional list of custom watchlist symbols outside DEFAULT_BOARD_SYMBOLS.
+ * @param forceFresh When true, bypasses short 1.2s coalescing cache & cooldown to hit live VPS directly.
+ * @return Promise resolving to an array of StockQuote entries.
+ */
+export async function getStockBoardLive(
+  extraSymbols: string[] = [],
+  forceFresh = false,
+): Promise<StockQuote[]> {
+  const defaultSet = new Set(DEFAULT_BOARD_SYMBOLS);
+  const customExtras = Array.from(
+    new Set(
+      extraSymbols
+        .map((s) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+        .filter((s) => s.length > 0 && !defaultSet.has(s)),
+    ),
+  );
+
+  const now = Date.now();
+  const baseBoardPromise: Promise<StockQuote[]> = (() => {
+    if (!forceFresh && boardCache && now - boardCache.fetchedAtMs < BOARD_CACHE_TTL_MS) {
+      return Promise.resolve(boardCache.value);
+    }
+    if (!forceFresh && now < vpsCooldownUntilMs) {
+      return Promise.resolve(boardCache?.value ?? getStockBoard());
+    }
+    if (!forceFresh && inFlightBoard) {
+      return inFlightBoard;
+    }
+
+    const request = (async () => {
+      try {
+        const res = await fetch(
+          `https://bgapidatafeed.vps.com.vn/getliststockdata/${DEFAULT_BOARD_SYMBOLS.join(',')}`,
+          {
+            cf: { cacheTtl: 0 },
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              'Cache-Control': 'no-cache, no-store',
+            },
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+          },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as VpsRawItem[];
+          if (Array.isArray(json) && json.length > 0) {
+            const parsed = json.filter((item) => Boolean(item.sym)).map(parseVpsStockItem);
+            boardCache = { value: parsed, fetchedAtMs: Date.now(), isLive: true };
+            vpsCooldownUntilMs = 0;
+            return parsed;
+          }
+        }
+        vpsCooldownUntilMs = Date.now() + NEGATIVE_COOLDOWN_MS;
+      } catch {
+        vpsCooldownUntilMs = Date.now() + NEGATIVE_COOLDOWN_MS;
+      }
+      return boardCache?.value ?? getStockBoard();
+    })();
+
+    if (!forceFresh) {
+      inFlightBoard = request.finally(() => {
+        inFlightBoard = null;
+      });
+      return inFlightBoard;
+    }
+    return request;
+  })();
+
+  if (customExtras.length === 0) {
+    return baseBoardPromise;
+  }
+
+  const [baseBoard, extraQuotes] = await Promise.all([
+    baseBoardPromise,
+    fetchExtraQuotesLive(customExtras, forceFresh),
+  ]);
+
+  const seen = new Set(baseBoard.map((q) => q.symbol));
+  const merged = [...baseBoard];
+  for (const q of extraQuotes) {
+    if (!seen.has(q.symbol)) {
+      seen.add(q.symbol);
+      merged.push(q);
+    }
+  }
+  return merged;
+}
+
+/**
+ * @brief Fetches live OHLCV candles from DNSE Chart API with short intraday TTL, deduplication, and no-store fetch.
  * @param quote Target StockQuote.
  * @param timeframe Requested chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @param forceFresh When true, bypasses isolate cache and cooldown.
  * @return Promise resolving to ordered StockCandle array.
  */
 export async function fetchStockCandlesLive(
   quote: StockQuote,
   timeframe: string,
+  forceFresh = false,
 ): Promise<StockCandle[]> {
-  const nowSec = Math.floor(Date.now() / 1000);
+  const cacheKey = `${quote.symbol}:${timeframe}`;
+  const now = Date.now();
+  const ttlMs = timeframe === '1D' ? CANDLES_1D_CACHE_TTL_MS : CANDLES_SWING_CACHE_TTL_MS;
+  const cached = candlesCache.get(cacheKey);
+  if (!forceFresh && cached && now - cached.fetchedAtMs < ttlMs) {
+    return cached.value;
+  }
+  if (!forceFresh && now < entradeCooldownUntilMs) {
+    return cached?.value ?? buildStockCandles(quote, timeframe);
+  }
+  const existingFlight = !forceFresh ? inFlightCandles.get(cacheKey) : undefined;
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const nowSec = Math.floor(now / 1000);
   const days = timeframe === '1D' ? 3 : timeframe === '1W' ? 14 : timeframe === '3M' ? 90 : 35;
   const fromSec = nowSec - days * 86400;
   const resolution = timeframe === '1D' ? '15' : '1D';
 
-  try {
-    const res = await fetch(
-      `https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${fromSec}&to=${nowSec}&symbol=${encodeURIComponent(quote.symbol)}&resolution=${resolution}`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3000),
-      },
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        t?: number[];
-        o?: number[];
-        h?: number[];
-        l?: number[];
-        c?: number[];
-        v?: number[];
-      };
-      if (Array.isArray(data.t) && data.t.length > 0) {
-        const len = data.t.length;
-        const start = Math.max(0, len - 32);
-        const candles: StockCandle[] = [];
-        for (let i = start; i < len; i += 1) {
-          const dt = new Date((data.t[i] ?? nowSec) * 1000);
-          const label =
-            timeframe === '1D'
-              ? dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
-              : `${dt.getMonth() + 1}/${dt.getDate()}`;
-          candles.push({
-            time: label,
-            open: round2(data.o?.[i] ?? quote.price),
-            high: round2(data.h?.[i] ?? quote.price),
-            low: round2(data.l?.[i] ?? quote.price),
-            close: round2(data.c?.[i] ?? quote.price),
-            volume: Math.round(data.v?.[i] ?? 0),
-          });
+  const requestPromise = (async () => {
+    try {
+      const res = await fetch(
+        `https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${fromSec}&to=${nowSec}&symbol=${encodeURIComponent(quote.symbol)}&resolution=${resolution}`,
+        {
+          cf: { cacheTtl: 0 },
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+            'Cache-Control': 'no-cache, no-store',
+          },
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          t?: number[];
+          o?: number[];
+          h?: number[];
+          l?: number[];
+          c?: number[];
+          v?: number[];
+        };
+        if (Array.isArray(data.t) && data.t.length > 0) {
+          const len = data.t.length;
+          const start = Math.max(0, len - 32);
+          const candles: StockCandle[] = [];
+          for (let i = start; i < len; i += 1) {
+            const dt = new Date((data.t[i] ?? nowSec) * 1000);
+            const label =
+              timeframe === '1D'
+                ? dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
+                : `${dt.getMonth() + 1}/${dt.getDate()}`;
+            candles.push({
+              time: label,
+              open: round2(data.o?.[i] ?? quote.price),
+              high: round2(data.h?.[i] ?? quote.price),
+              low: round2(data.l?.[i] ?? quote.price),
+              close: round2(data.c?.[i] ?? quote.price),
+              volume: Math.round(data.v?.[i] ?? 0),
+            });
+          }
+          candlesCache.set(cacheKey, { value: candles, fetchedAtMs: Date.now(), isLive: true });
+          entradeCooldownUntilMs = 0;
+          return candles;
         }
-        return candles;
       }
+      entradeCooldownUntilMs = Date.now() + NEGATIVE_COOLDOWN_MS;
+    } catch {
+      entradeCooldownUntilMs = Date.now() + NEGATIVE_COOLDOWN_MS;
     }
-  } catch {
-    // Fallback to deterministic candles
+    return cached?.value ?? buildStockCandles(quote, timeframe);
+  })();
+
+  if (!forceFresh) {
+    inFlightCandles.set(cacheKey, requestPromise);
   }
-  return buildStockCandles(quote, timeframe);
+  try {
+    return await requestPromise;
+  } finally {
+    inFlightCandles.delete(cacheKey);
+  }
 }
 
 /**
- * @brief Live variant of inspectStockSymbol combining SSI quote and DNSE candles.
+ * @brief Live variant of inspectStockSymbol fetching custom ticker quote and DNSE candles concurrently.
  * @param symbolRaw Requested ticker symbol.
  * @param timeframe Requested chart timeframe.
- * @return Promise resolving to StockInspectResponse.
+ * @param forceFresh When true, bypasses short caches for real-time refresh.
+ * @return Promise resolving to StockInspectResponse with freshness metadata.
  */
 export async function inspectStockSymbolLive(
   symbolRaw: string,
   timeframe = '1M',
+  forceFresh = false,
 ): Promise<StockInspectResponse> {
   const symbol = (symbolRaw || 'FPT').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'FPT';
-  const board = await getStockBoardLive();
-  const matched = board.find((q) => q.symbol === symbol);
   const baseInspect = inspectStockSymbol(symbol, timeframe);
+  const [board, candles] = await Promise.all([
+    getStockBoardLive([symbol], forceFresh),
+    fetchStockCandlesLive(baseInspect.quote, timeframe, forceFresh),
+  ]);
+  const matched = board.find((q) => q.symbol === symbol);
   const quote = matched ?? baseInspect.quote;
-  const candles = await fetchStockCandlesLive(quote, timeframe);
   const feeds = buildCommunityFeeds(quote);
-  return { quote, candles, feeds };
+  const isLiveQuote =
+    (boardCache?.isLive && DEFAULT_BOARD_SYMBOLS.includes(symbol)) ||
+    extraQuoteCache.get(symbol)?.isLive === true;
+  return {
+    quote,
+    candles,
+    feeds,
+    isRealtime: Boolean(matched && isLiveQuote),
+    updatedAt: new Date().toISOString(),
+    source: isLiveQuote ? 'VPS Worker Live' : 'Seed Fallback',
+  };
 }
 
 /**

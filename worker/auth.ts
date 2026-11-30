@@ -238,6 +238,47 @@ export function readCookie(request: Request, name: string): string | null {
 }
 
 /**
+ * @brief Extracts a signed session token from Authorization: Bearer, URL ?token=, or session cookie.
+ * @param request Incoming HTTP or WebSocket upgrade request.
+ * @return Token string or null if absent.
+ */
+export function extractAuthToken(request: Request): string | null {
+  const authHeader = request.headers.get('Authorization');
+  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
+    const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (bearer) return bearer;
+  }
+  try {
+    const url = new URL(request.url);
+    const queryToken = url.searchParams.get('token')?.trim();
+    if (queryToken) return queryToken;
+  } catch {
+    // Ignore malformed URL
+  }
+  return readCookie(request, SESSION_COOKIE_NAME);
+}
+
+/**
+ * @brief Builds standard CORS headers allowing browser, WebGL, and native external clients to call APIs.
+ * @param request Optional incoming HTTP request used to echo Origin when credentials are allowed.
+ * @return Headers dictionary with CORS directives.
+ */
+export function buildCorsHeaders(request?: Request): Record<string, string> {
+  const origin = request?.headers.get('Origin');
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Origin': origin || '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Guest-Id, X-File-Name, X-File-Size, X-Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+  if (origin) {
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
+}
+
+/**
  * @brief Builds a Set-Cookie header value for setting or clearing the session cookie.
  * @param token Signed token string, or empty string to clear.
  * @param isSecure Whether the request arrived over HTTPS.
@@ -280,10 +321,16 @@ function toAuthUser(row: UserRow): AuthUser {
  * @param setCookie Optional Set-Cookie header string.
  * @return Constructed Response.
  */
-function authJson(data: unknown, status = 200, setCookie?: string): Response {
+function authJson(
+  data: unknown,
+  status = 200,
+  setCookie?: string,
+  request?: Request,
+): Response {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...buildCorsHeaders(request),
   };
   if (setCookie) {
     headers['Set-Cookie'] = setCookie;
@@ -307,7 +354,7 @@ export async function handleRegister(
   try {
     body = (await request.json()) as AuthRegisterRequest;
   } catch {
-    return authJson({ error: 'Invalid JSON request body.' }, 400);
+    return authJson({ error: 'Invalid JSON request body.' }, 400, undefined, request);
   }
 
   const username = (body.username ?? '').trim();
@@ -319,13 +366,15 @@ export async function handleRegister(
     return authJson(
       { error: 'Username must be 3-24 characters (letters, numbers, _, -).' },
       400,
+      undefined,
+      request,
     );
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return authJson({ error: 'Please provide a valid email address.' }, 400);
+    return authJson({ error: 'Please provide a valid email address.' }, 400, undefined, request);
   }
   if (password.length < 6) {
-    return authJson({ error: 'Password must be at least 6 characters.' }, 400);
+    return authJson({ error: 'Password must be at least 6 characters.' }, 400, undefined, request);
   }
 
   const existing = await db
@@ -334,7 +383,7 @@ export async function handleRegister(
     .first<{ id: string }>();
 
   if (existing) {
-    return authJson({ error: 'Username or email is already registered.' }, 409);
+    return authJson({ error: 'Username or email is already registered.' }, 409, undefined, request);
   }
 
   const id = crypto.randomUUID();
@@ -354,9 +403,10 @@ export async function handleRegister(
   const isSecure = new URL(request.url).protocol === 'https:';
 
   return authJson(
-    { user },
+    { user, token },
     201,
     buildSessionCookie(token, isSecure, SESSION_TTL_SECONDS),
+    request,
   );
 }
 
@@ -376,14 +426,14 @@ export async function handleLogin(
   try {
     body = (await request.json()) as AuthLoginRequest;
   } catch {
-    return authJson({ error: 'Invalid JSON request body.' }, 400);
+    return authJson({ error: 'Invalid JSON request body.' }, 400, undefined, request);
   }
 
   const identifier = (body.identifier ?? '').trim();
   const password = body.password ?? '';
 
   if (!identifier || !password) {
-    return authJson({ error: 'Username/email and password are required.' }, 400);
+    return authJson({ error: 'Username/email and password are required.' }, 400, undefined, request);
   }
 
   const row = await db
@@ -394,7 +444,7 @@ export async function handleLogin(
     .first<UserRow>();
 
   if (!row || !(await verifyPassword(password, row.salt, row.password_hash))) {
-    return authJson({ error: 'Invalid username/email or password.' }, 401);
+    return authJson({ error: 'Invalid username/email or password.' }, 401, undefined, request);
   }
 
   const user = toAuthUser(row);
@@ -402,9 +452,10 @@ export async function handleLogin(
   const isSecure = new URL(request.url).protocol === 'https:';
 
   return authJson(
-    { user },
+    { user, token },
     200,
     buildSessionCookie(token, isSecure, SESSION_TTL_SECONDS),
+    request,
   );
 }
 
@@ -415,20 +466,20 @@ export async function handleLogin(
  */
 export function handleLogout(request: Request): Response {
   const isSecure = new URL(request.url).protocol === 'https:';
-  return authJson({ user: null }, 200, buildSessionCookie('', isSecure, 0));
+  return authJson({ user: null }, 200, buildSessionCookie('', isSecure, 0), request);
 }
 
 /**
- * @brief Handles GET /api/auth/me by validating the session cookie.
+ * @brief Handles GET /api/auth/me by validating Bearer token, query token, or session cookie.
  * @param request Incoming HTTP request.
  * @param secret Session signing secret.
  * @return JSON response with current AuthUser or null.
  */
 export async function handleAuthMe(request: Request, secret: string): Promise<Response> {
-  const token = readCookie(request, SESSION_COOKIE_NAME);
+  const token = extractAuthToken(request);
   if (!token) {
-    return authJson({ user: null }, 200);
+    return authJson({ user: null }, 200, undefined, request);
   }
   const user = await verifySessionToken(token, secret);
-  return authJson({ user }, 200);
+  return authJson({ user }, 200, undefined, request);
 }

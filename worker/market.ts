@@ -11,12 +11,27 @@ import {
 } from '../src/market/marketEngine';
 import {
   CHICKEN_MARKET_PRODUCTS,
+  COW_MARKET_PRODUCTS,
   DUCK_MARKET_PRODUCTS,
   FISH_SPECIES,
   type CropSpec,
+  type GardenState,
 } from '../src/garden/gardenEngine';
+import {
+  autoRestockRestaurantFromMarket,
+  buyIngredientIntoFridge,
+  getRestaurantState,
+} from '../src/restaurant/restaurantEngine';
 import type { WorldItemSpec } from '../src/garden/worldEngine';
+import type { GardenWorldInfo } from '../shared/types';
 import { ensureBotsSeeded, runBotsTurn } from './bots';
+import {
+  getSharedWorldInfo,
+  loadGardenCrops,
+  loadGardenWorldItems,
+  loadOrCreatePlayerGarden,
+  savePlayerGarden,
+} from './garden';
 
 /**
  * @file worker/market.ts
@@ -146,7 +161,7 @@ async function syncMarketCatalog(
     );
   }
 
-  for (const prod of [...CHICKEN_MARKET_PRODUCTS, ...DUCK_MARKET_PRODUCTS]) {
+  for (const prod of [...CHICKEN_MARKET_PRODUCTS, ...DUCK_MARKET_PRODUCTS, ...COW_MARKET_PRODUCTS]) {
     statements.push(
       db
         .prepare(
@@ -438,4 +453,125 @@ export async function recordMarketTrade(
   await executeBatch(db, stmts);
 
   return getMarketOverview(db, currentCycle, crops, worldItems);
+}
+
+/**
+ * @brief Centralized Market buy/sell handler that atomically updates Market volume AND player Bistro Fridge / balanceVnd.
+ * @param db Cloudflare D1 database binding.
+ * @param side Trade direction ('sell' or 'buy').
+ * @param trades Line items with itemId and positive quantity.
+ * @param player Optional player identity; when provided for 'buy', deducts balanceVnd and stocks Restaurant fridge.
+ * @return Updated MarketOverviewResponse, world info, and optional updated GardenState.
+ */
+export async function executeUnifiedMarketTrade(
+  db: D1Database,
+  side: 'sell' | 'buy',
+  trades: Array<{ itemId: string; qty: number }>,
+  player?: { ownerId: string; username: string; displayName: string },
+): Promise<{
+  overview: MarketOverviewResponse;
+  world: GardenWorldInfo;
+  state?: GardenState;
+  boughtCount?: number;
+}> {
+  const [world, crops, worldItems] = await Promise.all([
+    getSharedWorldInfo(db),
+    loadGardenCrops(db),
+    loadGardenWorldItems(db),
+  ]);
+
+  if (side === 'buy' && player?.ownerId) {
+    const [loaded, mkt] = await Promise.all([
+      loadOrCreatePlayerGarden(db, player.ownerId, player.username, player.displayName),
+      getMarketOverview(db, world.cycle, crops, worldItems),
+    ]);
+
+    let nextState = loaded.state;
+    const boughtLines: Array<{ itemId: string; qty: number }> = [];
+
+    for (const entry of trades) {
+      const qty = Math.max(1, Math.min(500, Math.round(Number(entry.qty) || 0)));
+      if (!entry.itemId || qty <= 0) continue;
+      const snap = mkt.items.find((i) => i.itemId === entry.itemId);
+      const buyPrice = snap?.buyPriceVnd ?? 50_000;
+      const currentRest = getRestaurantState(nextState.restaurant);
+      const res = buyIngredientIntoFridge(
+        currentRest,
+        nextState.balanceVnd,
+        entry.itemId,
+        qty,
+        buyPrice,
+      );
+      nextState = {
+        ...nextState,
+        balanceVnd: res.nextBalanceVnd,
+        restaurant: res.state,
+      };
+      if (res.boughtQty > 0) {
+        boughtLines.push({ itemId: entry.itemId, qty: res.boughtQty });
+      }
+    }
+
+    if (boughtLines.length > 0) {
+      await savePlayerGarden(db, player.ownerId, player.username, player.displayName, nextState);
+    }
+
+    const overview =
+      boughtLines.length > 0
+        ? await recordMarketTrade(db, world.cycle, crops, worldItems, 'buy', boughtLines)
+        : mkt;
+
+    return { overview, world, state: nextState, boughtCount: boughtLines.length };
+  }
+
+  const overview = await recordMarketTrade(db, world.cycle, crops, worldItems, side, trades);
+  return { overview, world, boughtCount: 0 };
+}
+
+/**
+ * @brief Runs kitchen auto-restock for a player through the unified Market handler so D1 bought_current_cycle always settles and updates.
+ * @param db Cloudflare D1 database binding.
+ * @param player Player identity.
+ * @param state Current GardenState.
+ * @param world Shared world info.
+ * @param crops Active Garden crop catalog.
+ * @param worldItems Active World item catalog.
+ * @return Updated GardenState and fresh MarketOverviewResponse.
+ */
+export async function processKitchenAutoRestockWithMarket(
+  db: D1Database,
+  player: { ownerId: string; username: string; displayName: string },
+  state: GardenState,
+  world: GardenWorldInfo,
+  crops: Record<string, CropSpec>,
+  worldItems: Record<string, WorldItemSpec>,
+): Promise<{ state: GardenState; overview: MarketOverviewResponse; boughtCount: number }> {
+  const overview = await getMarketOverview(db, world.cycle, crops, worldItems);
+  const rest = getRestaurantState(state.restaurant);
+  if (!rest.autoRestockFromMarket) {
+    return { state, overview, boughtCount: 0 };
+  }
+  const buyPrices: Record<string, number> = {};
+  for (const item of overview.items) {
+    buyPrices[item.itemId] = item.buyPriceVnd;
+  }
+  const autoRes = autoRestockRestaurantFromMarket(rest, state.balanceVnd, buyPrices);
+  if (autoRes.boughtLines.length === 0) {
+    return { state, overview, boughtCount: 0 };
+  }
+  const nextState: GardenState = {
+    ...state,
+    balanceVnd: autoRes.nextBalanceVnd,
+    restaurant: autoRes.state,
+  };
+  await savePlayerGarden(db, player.ownerId, player.username, player.displayName, nextState);
+  const updatedOverview = await recordMarketTrade(
+    db,
+    world.cycle,
+    crops,
+    worldItems,
+    'buy',
+    autoRes.boughtLines,
+  );
+  return { state: nextState, overview: updatedOverview, boughtCount: autoRes.boughtLines.length };
 }

@@ -179,6 +179,8 @@ export interface AuthLoginRequest {
 export interface AuthResponse {
   /** Authenticated user profile, or null when signed out. */
   user: AuthUser | null;
+  /** Signed HMAC session token for non-cookie clients (Bearer header or WebSocket query). */
+  token?: string;
 }
 
 /**
@@ -364,6 +366,12 @@ export interface StockInspectResponse {
   candles: StockCandle[];
   /** Combined FireAnt & VOZ feed items. */
   feeds: StockFeedItem[];
+  /** True when the quote originated from live VPS upstream rather than offline seed fallback. */
+  isRealtime?: boolean;
+  /** ISO-8601 timestamp when upstream data was fetched. */
+  updatedAt?: string;
+  /** Human-readable upstream source label. */
+  source?: string;
 }
 
 /**
@@ -388,8 +396,158 @@ export interface GardenNeighborSummary {
   balanceVnd: number;
   unlockedPlots: number;
   plantedCount: number;
+  restaurantLevel?: number;
+  restaurantRating?: number;
+  restaurantTotalServed?: number;
+  restaurantMenuCount?: number;
   updatedAt: string;
 }
+
+export type RestaurantActionPayload =
+  | { type: 'unlock_dish'; dishId: string }
+  | { type: 'toggle_menu'; dishId: string }
+  | { type: 'buy_ingredient'; itemId: string; qty: number }
+  | { type: 'transfer_from_garden'; targetCropId?: string }
+  | { type: 'gacha_pull'; count: 1 | 10; useTicket?: boolean }
+  | { type: 'toggle_shift'; staffId: string }
+  | { type: 'upgrade_facility'; kind: 'table' | 'stove' | 'drinkBar' | 'fridge' }
+  | { type: 'claim_quest'; questId: string }
+  | { type: 'toggle_auto_restock' }
+  | { type: 'tick'; dt: number; isRushHour?: boolean };
+
+export type GardenActionPayload =
+  | { type: 'refill_water' }
+  | { type: 'dig_well' }
+  | { type: 'till_plot'; plotId: string }
+  | { type: 'base_fertilize'; plotId: string }
+  | { type: 'top_fertilize'; plotId: string }
+  | { type: 'clear_pest'; plotId: string }
+  | { type: 'thin_perennial_fruit'; plotId: string }
+  | { type: 'water_plot'; plotId: string }
+  | { type: 'plant_plot'; plotId: string; cropId: string; useNurseryTray?: boolean }
+  | { type: 'harvest_plot'; plotId: string; forSeeds?: boolean }
+  | { type: 'attach_plot'; plotId: string; kind: string }
+  | {
+      type: 'set_plot_worker_config';
+      plotId: string;
+      workerCropId?: string | null;
+      workerHarvestMode?: 'sell' | 'seed';
+    }
+  | { type: 'buy_shop_item'; itemKey: string; qty?: number }
+  | { type: 'buy_seed_packet'; cropId: string; large?: boolean }
+  | { type: 'craft_mulch' }
+  | { type: 'expand_plot'; zone: 'annual' | 'perennial' | 'wetland' }
+  | { type: 'sell_shipping_bin' }
+  | { type: 'transfer_to_fridge'; targetCropId?: string }
+  | { type: 'hire_worker' }
+  | { type: 'toggle_worker_task'; task: string }
+  | { type: 'toggle_worker_auto_renew' }
+  | { type: 'fish_pond_build' }
+  | { type: 'fish_pond_treat' }
+  | { type: 'fish_pond_pump' }
+  | { type: 'fish_pond_season_water' }
+  | { type: 'fish_pond_expand' }
+  | { type: 'fish_pond_stock'; cageId: string; speciesId: string }
+  | { type: 'fish_pond_feed'; cageId: string }
+  | { type: 'fish_pond_harvest'; cageId: string }
+  | { type: 'chicken_buy_materials' }
+  | { type: 'chicken_build' }
+  | { type: 'chicken_clean' }
+  | { type: 'chicken_expand' }
+  | { type: 'chicken_incubate' }
+  | { type: 'chicken_stock'; slotId: string; flockType: 'layer_hen' | 'broiler_chicken'; useChicks?: boolean }
+  | { type: 'chicken_feed'; slotId: string }
+  | { type: 'chicken_harvest'; slotId: string }
+  | { type: 'duck_buy_materials' }
+  | { type: 'duck_build' }
+  | { type: 'duck_clean' }
+  | { type: 'duck_expand' }
+  | { type: 'duck_incubate' }
+  | { type: 'duck_stock'; slotId: string; flockType: 'layer_duck' | 'meat_duck'; useDucklings?: boolean }
+  | { type: 'duck_feed'; slotId: string }
+  | { type: 'duck_harvest'; slotId: string }
+  | { type: 'cow_buy_materials' }
+  | { type: 'cow_build' }
+  | { type: 'cow_clean' }
+  | { type: 'cow_expand' }
+  | { type: 'cow_stock'; slotId: string; flockType: 'dairy_cow' | 'beef_cattle' }
+  | { type: 'cow_feed'; slotId: string }
+  | { type: 'cow_harvest'; slotId: string }
+  | { type: 'cow_cheese_start'; targetKind: 'cow_butter' | 'mozzarella_cheese' | 'cheddar_cheese' | 'aged_cheese' }
+  | { type: 'cow_cheese_harvest' }
+  | { type: 'cow_cheese_auto'; targetKind: 'cow_butter' | 'mozzarella_cheese' | 'cheddar_cheese' | 'aged_cheese' | null }
+  | { type: 'world_activity'; locationId: string; activityId: string }
+  | { type: 'world_deploy_trap'; trapKind: 'crab_trap' | 'fish_trap' | 'cast_net' }
+  | { type: 'world_collect_trap'; trapId: string }
+  | { type: 'world_ship_bag'; itemId?: string }
+  | { type: 'reset_garden' };
+
+import type { MutantGardenAction } from '../src/mutant/mutantCatalog';
+
+export type MutantGardenActionPayload = MutantGardenAction;
+
+/**
+ * @brief Outbound WebSocket frames pushed by GameSessionDO (/api/game/ws) to web and native game clients.
+ */
+export type GameSocketServerEvent =
+  | {
+      type: 'welcome';
+      ownerId: string;
+      actor: string;
+      isAuthenticated: boolean;
+      serverTimeMs: number;
+      world: GardenWorldInfo;
+      state: unknown;
+      market: unknown;
+      mutantState?: unknown;
+      mutantSeason?: unknown;
+      crops?: Record<string, unknown>;
+      worldItems?: Record<string, unknown>;
+    }
+  | {
+      type: 'state_sync';
+      serverTimeMs: number;
+      world: GardenWorldInfo;
+      state: unknown;
+      market?: unknown;
+      reason?: string;
+    }
+  | {
+      type: 'mutant_sync';
+      serverTimeMs: number;
+      state: unknown;
+      season: unknown;
+      reason?: string;
+    }
+  | {
+      type: 'action_result';
+      requestId?: string;
+      ok: boolean;
+      actionType: string;
+      actionLog: string;
+      error?: string;
+    }
+  | {
+      type: 'pong';
+      clientTimeMs?: number;
+      serverTimeMs: number;
+    }
+  | {
+      type: 'error';
+      requestId?: string;
+      error: string;
+    };
+
+/**
+ * @brief Inbound WebSocket commands accepted by GameSessionDO (/api/game/ws) from external or web clients.
+ */
+export type GameSocketClientMessage =
+  | { type: 'ping'; clientTimeMs?: number }
+  | { type: 'request_sync' }
+  | { type: 'garden_action'; requestId?: string; action: GardenActionPayload }
+  | { type: 'restaurant_action'; requestId?: string; action: RestaurantActionPayload }
+  | { type: 'mutant_action'; requestId?: string; action: MutantGardenActionPayload }
+  | { type: 'market_trade'; requestId?: string; side: 'buy' | 'sell'; items: Array<{ itemId: string; qty: number }> };
 
 /**
  * @brief Represents a global server activity log entry stored in Cloudflare D1.
@@ -402,4 +560,21 @@ export interface ServerLogItem {
   detail: string;
   colo: string;
   createdAt: string;
+}
+
+/**
+ * @brief Metadata record for a temporary 1-hour Dropbox file stored in Cloudflare R2 + D1.
+ */
+export interface DropboxFileItem {
+  readonly id: string;
+  readonly ownerId: string;
+  readonly ownerUsername: string;
+  readonly fileName: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly expiresAtMs: number;
+  readonly remainingSeconds: number;
+  readonly downloadUrl: string;
 }

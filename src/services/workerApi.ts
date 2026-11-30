@@ -7,6 +7,7 @@ import type {
   ChatRoom,
   ConsoleCommandRequest,
   ConsoleCommandResponse,
+  DropboxFileItem,
   SolutionResponse,
   GardenNeighborSummary,
   GardenWorldInfo,
@@ -19,6 +20,52 @@ import type { CropSpec, GardenState } from '../garden/gardenEngine';
 import type { WorldItemSpec } from '../garden/worldEngine';
 import type { MarketHistoryPoint, MarketItemSnapshot } from '../market/marketEngine';
 import { DEFAULT_BOARD_SYMBOLS, parseVpsStockItem, type VpsRawItem } from '../../shared/vpsParser';
+
+const AUTH_TOKEN_STORAGE_KEY = 'averoverse_auth_token';
+export const AUTH_CHANGED_EVENT = 'averoverse-auth-changed';
+
+/**
+ * @brief Retrieves any stored Bearer session token from localStorage for external/cross-origin API & WS auth.
+ * @return Stored token string or null.
+ */
+export function getStoredAuthToken(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @brief Persists or clears the Bearer session token in localStorage and notifies live game sockets.
+ * @param token Session token or null to clear.
+ */
+export function setStoredAuthToken(token: string | null | undefined): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (token) {
+        localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+      } else {
+        localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * @brief Builds HTTP request headers including Authorization: Bearer when a stored token exists.
+ * @param extra Optional additional headers.
+ * @return Merged HeadersInit record.
+ */
+function buildApiHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = getStoredAuthToken();
+  return token ? { Authorization: `Bearer ${token}`, ...extra } : extra;
+}
 
 /**
  * @file src/services/workerApi.ts
@@ -93,7 +140,7 @@ export async function runConsoleCommand(command: string): Promise<ConsoleCommand
  * @return Promise resolving to AuthResponse.
  */
 export async function fetchAuthMe(): Promise<AuthResponse> {
-  const response = await fetch('/api/auth/me');
+  const response = await fetch('/api/auth/me', { headers: buildApiHeaders() });
   if (!response.ok) {
     return { user: null };
   }
@@ -103,7 +150,7 @@ export async function fetchAuthMe(): Promise<AuthResponse> {
 /**
  * @brief Registers a new independent account via POST /api/auth/register.
  * @param payload Username, email, optional displayName, and password.
- * @return Promise resolving to AuthResponse with the created user.
+ * @return Promise resolving to AuthResponse with the created user and token.
  * @throws Error with server validation message when registration fails.
  */
 export async function registerAccount(payload: AuthRegisterRequest): Promise<AuthResponse> {
@@ -116,13 +163,14 @@ export async function registerAccount(payload: AuthRegisterRequest): Promise<Aut
   if (!response.ok) {
     throw new Error(data.error ?? `Registration failed (${response.status})`);
   }
+  if (data.token) setStoredAuthToken(data.token);
   return data;
 }
 
 /**
  * @brief Signs in an existing account via POST /api/auth/login.
  * @param payload Identifier (username or email) and password.
- * @return Promise resolving to AuthResponse with the authenticated user.
+ * @return Promise resolving to AuthResponse with the authenticated user and token.
  * @throws Error with server error message when login fails.
  */
 export async function loginAccount(payload: AuthLoginRequest): Promise<AuthResponse> {
@@ -135,6 +183,7 @@ export async function loginAccount(payload: AuthLoginRequest): Promise<AuthRespo
   if (!response.ok) {
     throw new Error(data.error ?? `Sign in failed (${response.status})`);
   }
+  if (data.token) setStoredAuthToken(data.token);
   return data;
 }
 
@@ -143,7 +192,8 @@ export async function loginAccount(payload: AuthLoginRequest): Promise<AuthRespo
  * @return Promise resolving to AuthResponse with user: null.
  */
 export async function logoutAccount(): Promise<AuthResponse> {
-  const response = await fetch('/api/auth/logout', { method: 'POST' });
+  const response = await fetch('/api/auth/logout', { method: 'POST', headers: buildApiHeaders() });
+  setStoredAuthToken(null);
   if (!response.ok) {
     throw new Error(`Sign out failed (${response.status})`);
   }
@@ -200,58 +250,105 @@ export async function fetchChatUsers(): Promise<
   return data.users ?? [];
 }
 
+const STOCK_DIRECT_TIMEOUT_MS = 1500;
+const STOCK_VPS_COOLDOWN_MS = 8000;
+let browserVpsCooldownUntil = 0;
+
 /**
- * @brief Fetches live Vietnamese stock quotes directly from VPS bgapidatafeed (CORS *) in the browser, with Worker fallback.
+ * @brief Fetches fresh live Vietnamese stock quotes directly from VPS (`no-store`) or falls back to Worker `/api/stock/board?fresh=1`.
  * @param extraSymbols Optional additional ticker symbols to include in the fetch.
- * @return Promise resolving to quotes and update timestamp.
+ * @param forceFresh Bypasses short cooldowns when forcing an immediate realtime refresh.
+ * @return Promise resolving to quotes, update timestamp, and source indicator.
  */
 export async function fetchStockBoard(
   extraSymbols: string[] = [],
-): Promise<{ quotes: StockQuote[]; updatedAt: string }> {
+  forceFresh = true,
+): Promise<{ quotes: StockQuote[]; updatedAt: string; source: string; isRealtime: boolean }> {
   const symbols = Array.from(new Set([...DEFAULT_BOARD_SYMBOLS, ...extraSymbols.map((s) => s.toUpperCase())]));
-  try {
-    const res = await fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${symbols.join(',')}`, {
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const raw = (await res.json()) as VpsRawItem[];
-      if (Array.isArray(raw) && raw.length > 0) {
-        return {
-          quotes: raw.map(parseVpsStockItem),
-          updatedAt: new Date().toISOString(),
-        };
+  if (forceFresh || Date.now() >= browserVpsCooldownUntil) {
+    try {
+      const res = await fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${symbols.join(',')}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(STOCK_DIRECT_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const raw = (await res.json()) as VpsRawItem[];
+        if (Array.isArray(raw) && raw.length > 0) {
+          return {
+            quotes: raw.map(parseVpsStockItem),
+            updatedAt: new Date().toISOString(),
+            source: 'VPS Direct Realtime',
+            isRealtime: true,
+          };
+        }
       }
+      browserVpsCooldownUntil = Date.now() + STOCK_VPS_COOLDOWN_MS;
+    } catch {
+      browserVpsCooldownUntil = Date.now() + STOCK_VPS_COOLDOWN_MS;
     }
-  } catch {
-    // Fallback to Worker edge endpoint if browser network blocks direct call
   }
 
-  const response = await fetch('/api/stock/board');
+  const params = new URLSearchParams();
+  if (extraSymbols.length > 0) {
+    params.set('symbols', Array.from(new Set(extraSymbols.map((s) => s.toUpperCase()))).join(','));
+  }
+  if (forceFresh) {
+    params.set('fresh', '1');
+  }
+  const queryStr = params.toString();
+  const response = await fetch(`/api/stock/board${queryStr ? `?${queryStr}` : ''}`, {
+    cache: 'no-store',
+  });
   if (!response.ok) {
     throw new Error(`Stock board fetch failed (${response.status})`);
   }
-  return (await response.json()) as { quotes: StockQuote[]; updatedAt: string };
+  const payload = (await response.json()) as { quotes: StockQuote[]; updatedAt: string };
+  return {
+    ...payload,
+    source: 'Worker VPS Relay',
+    isRealtime: true,
+  };
 }
 
 /**
- * @brief Fetches live quote directly from VPS in the browser and merges with chart candles & FireAnt/VOZ feeds.
+ * @brief Fetches inspected ticker candles & feeds cleanly with `no-store` caching and optional live direct VPS quote merge.
  * @param symbol Target ticker symbol.
  * @param timeframe Chart timeframe ('1D' | '1W' | '1M' | '3M').
+ * @param skipDirectVps Skips redundant browser VPS call when caller already fetches board including this symbol.
+ * @param forceFresh Bypasses Worker short isolate cache when fresh ticks are requested.
  * @return Promise resolving to StockInspectResponse.
  */
 export async function inspectStock(
   symbol: string,
   timeframe: '1D' | '1W' | '1M' | '3M' = '1M',
+  skipDirectVps = false,
+  forceFresh = true,
 ): Promise<StockInspectResponse> {
   const clean = symbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'FPT';
-  const [vpsRes, workerRes] = await Promise.all([
-    fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${encodeURIComponent(clean)}`, {
-      cache: 'no-store',
-    })
-      .then(async (r) => (r.ok ? ((await r.json()) as VpsRawItem[]) : []))
-      .catch(() => [] as VpsRawItem[]),
-    fetch(`/api/stock/inspect?symbol=${encodeURIComponent(clean)}&tf=${encodeURIComponent(timeframe)}`),
-  ]);
+  const useDirectVps = !skipDirectVps && (forceFresh || Date.now() >= browserVpsCooldownUntil);
+
+  const workerUrl = `/api/stock/inspect?symbol=${encodeURIComponent(clean)}&tf=${encodeURIComponent(timeframe)}${forceFresh ? '&fresh=1' : ''}`;
+  const workerPromise = fetch(workerUrl, { cache: 'no-store' });
+
+  const vpsPromise = useDirectVps
+    ? fetch(`https://bgapidatafeed.vps.com.vn/getliststockdata/${encodeURIComponent(clean)}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(STOCK_DIRECT_TIMEOUT_MS),
+      })
+        .then(async (r) => {
+          if (!r.ok) {
+            browserVpsCooldownUntil = Date.now() + STOCK_VPS_COOLDOWN_MS;
+            return [] as VpsRawItem[];
+          }
+          return (await r.json()) as VpsRawItem[];
+        })
+        .catch(() => {
+          browserVpsCooldownUntil = Date.now() + STOCK_VPS_COOLDOWN_MS;
+          return [] as VpsRawItem[];
+        })
+    : Promise.resolve([] as VpsRawItem[]);
+
+  const [vpsRes, workerRes] = await Promise.all([vpsPromise, workerPromise]);
 
   if (!workerRes.ok) {
     throw new Error(`Stock inspect failed (${workerRes.status})`);
@@ -259,6 +356,9 @@ export async function inspectStock(
   const data = (await workerRes.json()) as StockInspectResponse;
   if (Array.isArray(vpsRes) && vpsRes.length > 0 && vpsRes[0].sym) {
     data.quote = parseVpsStockItem(vpsRes[0]);
+    data.isRealtime = true;
+    data.source = 'VPS Direct Realtime';
+    data.updatedAt = new Date().toISOString();
   }
   return data;
 }
@@ -288,7 +388,9 @@ export async function fetchMyGarden(guestId: string): Promise<{
   crops?: Record<string, CropSpec>;
   worldItems?: Record<string, WorldItemSpec>;
 }> {
-  const response = await fetch(`/api/garden/me?guestId=${encodeURIComponent(guestId)}`);
+  const response = await fetch(`/api/garden/me?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+  });
   if (!response.ok) {
     throw new Error(`Garden load failed (${response.status})`);
   }
@@ -299,29 +401,6 @@ export async function fetchMyGarden(guestId: string): Promise<{
     crops?: Record<string, CropSpec>;
     worldItems?: Record<string, WorldItemSpec>;
   };
-}
-
-/**
- * @brief Saves the player's updated GardenState to Cloudflare D1.
- * @param guestId Persistent local guest ID.
- * @param state Updated GardenState.
- * @param actionLog Optional latest action description recorded in global server logs.
- * @return Promise resolving to current GardenWorldInfo.
- */
-export async function saveMyGarden(
-  guestId: string,
-  state: GardenState,
-  actionLog?: string,
-): Promise<{ ok: boolean; world: GardenWorldInfo }> {
-  const response = await fetch('/api/garden/save', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ guestId, state, actionLog }),
-  });
-  if (!response.ok) {
-    throw new Error(`Garden save failed (${response.status})`);
-  }
-  return (await response.json()) as { ok: boolean; world: GardenWorldInfo };
 }
 
 /**
@@ -393,17 +472,336 @@ export async function fetchMarketOverview(): Promise<MarketOverviewPayload> {
  * @param items Line items with itemId and positive quantity.
  * @return Updated MarketOverviewPayload.
  */
+import type {
+  GardenActionPayload,
+  MutantGardenActionPayload,
+  RestaurantActionPayload,
+} from '../../shared/types';
+import type { MutantGardenState, SeasonSnapshot } from '../mutant/mutantCatalog';
+
 export async function recordMarketTrade(
   side: 'sell' | 'buy',
   items: Array<{ itemId: string; qty: number }>,
-): Promise<MarketOverviewPayload> {
+  guestId?: string,
+): Promise<MarketOverviewPayload & { state?: GardenState }> {
   const response = await fetch('/api/market/trade', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ side, items }),
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ guestId, side, items }),
   });
   if (!response.ok) {
     throw new Error(`Market trade failed (${response.status})`);
   }
-  return (await response.json()) as MarketOverviewPayload;
+  return (await response.json()) as MarketOverviewPayload & { state?: GardenState };
+}
+
+/**
+ * @brief Executes an authoritative Garden/Livestock/World/Town action on POST /api/garden/action.
+ * @param guestId Persistent guest ID when not signed in.
+ * @param action Discriminated GardenActionPayload.
+ * @return Server-authoritative ok flag, world clock, updated GardenState, Market overview, and actionLog.
+ */
+export async function postGardenAction(
+  guestId: string,
+  action: GardenActionPayload,
+): Promise<{
+  ok: boolean;
+  world: GardenWorldInfo;
+  state: GardenState;
+  market: MarketOverviewPayload;
+  actionLog: string;
+}> {
+  const response = await fetch('/api/garden/action', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, action }),
+  });
+  const data = (await response.json()) as {
+    ok?: boolean;
+    world: GardenWorldInfo;
+    state: GardenState;
+    market: MarketOverviewPayload;
+    actionLog: string;
+    error?: string;
+  };
+  if (!response.ok && !data.state) {
+    throw new Error(data.error ?? `Garden action failed (${response.status})`);
+  }
+  return {
+    ok: Boolean(data.ok),
+    world: data.world,
+    state: data.state,
+    market: data.market,
+    actionLog: data.actionLog ?? '',
+  };
+}
+
+/**
+ * @brief Fetches the unified authoritative Game State (Garden, Bistro, World Clock, and Market) from GET /api/game/state.
+ * @param guestId Persistent guest ID when not signed in.
+ * @return Unified game snapshot from D1.
+ */
+export async function fetchGameState(guestId: string): Promise<{
+  world: GardenWorldInfo;
+  state: GardenState;
+  neighbors: GardenNeighborSummary[];
+  crops: Record<string, CropSpec>;
+  worldItems: Record<string, WorldItemSpec>;
+  market: MarketOverviewPayload;
+}> {
+  const response = await fetch(`/api/game/state?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+  });
+  if (!response.ok) {
+    throw new Error(`Game state fetch failed (${response.status})`);
+  }
+  return (await response.json()) as {
+    world: GardenWorldInfo;
+    state: GardenState;
+    neighbors: GardenNeighborSummary[];
+    crops: Record<string, CropSpec>;
+    worldItems: Record<string, WorldItemSpec>;
+    market: MarketOverviewPayload;
+  };
+}
+
+/**
+ * @brief Builds the WebSocket URL for connecting to /api/game/ws with Bearer token (if signed in) and guestId.
+ * @param guestId Fallback guest identifier.
+ * @return Absolute ws:// or wss:// WebSocket URL.
+ */
+export function buildGameWebSocketUrl(guestId: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams({ guestId });
+  const token = getStoredAuthToken();
+  if (token) {
+    params.set('token', token);
+  }
+  return `${proto}//${window.location.host}/api/game/ws?${params.toString()}`;
+}
+
+/**
+ * @brief Executes an authoritative Restaurant action on the Cloudflare Worker D1 backend.
+ * @param guestId Persistent guest ID when not signed in.
+ * @param action Restaurant action payload.
+ * @return Authoritative world info, updated GardenState, and optional MarketOverviewPayload.
+ */
+export async function postRestaurantAction(
+  guestId: string,
+  action: RestaurantActionPayload,
+): Promise<{
+  ok: boolean;
+  world: GardenWorldInfo;
+  state: GardenState;
+  market?: MarketOverviewPayload;
+  actionLog?: string;
+}> {
+  const response = await fetch('/api/restaurant/action', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, action }),
+  });
+  const data = (await response.json()) as {
+    ok?: boolean;
+    world: GardenWorldInfo;
+    state: GardenState;
+    market?: MarketOverviewPayload;
+    actionLog?: string;
+    error?: string;
+  };
+  if (!response.ok && !data.state) {
+    throw new Error(data.error ?? `Restaurant action failed (${response.status})`);
+  }
+  return {
+    ok: data.ok ?? response.ok,
+    world: data.world,
+    state: data.state,
+    market: data.market,
+    actionLog: data.actionLog,
+  };
+}
+
+/**
+ * @brief Fetches a neighbor's Bistro & Garden state from D1 for read-only visiting.
+ * @param ownerId Neighbor owner ID.
+ * @return Neighbor profile, world info, and synced GardenState.
+ */
+export async function visitNeighborRestaurant(ownerId: string): Promise<{
+  world: GardenWorldInfo;
+  owner: { ownerId: string; username: string; displayName: string };
+  state: GardenState;
+}> {
+  const response = await fetch(`/api/restaurant/visit?ownerId=${encodeURIComponent(ownerId)}`, {
+    headers: buildApiHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(`Visit neighbor restaurant failed (${response.status})`);
+  }
+  return (await response.json()) as {
+    world: GardenWorldInfo;
+    owner: { ownerId: string; username: string; displayName: string };
+    state: GardenState;
+  };
+}
+
+/**
+ * @brief Loads authoritative Mutant Garden state and seasonal rotation from GET /api/mutant-garden/state.
+ * @param guestId Fallback guest identifier when not signed in.
+ * @return Server clock, player MutantGardenState, and deterministic SeasonSnapshot.
+ */
+export async function fetchMutantGardenState(guestId: string): Promise<{
+  ownerId: string;
+  actor: string;
+  serverTimeMs: number;
+  state: MutantGardenState;
+  season: SeasonSnapshot;
+}> {
+  const response = await fetch(`/api/mutant-garden/state?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+  });
+  if (!response.ok) {
+    throw new Error(`Mutant Garden fetch failed (${response.status})`);
+  }
+  return (await response.json()) as {
+    ownerId: string;
+    actor: string;
+    serverTimeMs: number;
+    state: MutantGardenState;
+    season: SeasonSnapshot;
+  };
+}
+
+/**
+ * @brief Dispatches an authoritative Mutant Garden action on POST /api/mutant-garden/action.
+ * @param guestId Fallback guest identifier when not signed in.
+ * @param action Discriminated MutantGardenActionPayload.
+ * @return Authoritative outcome, updated MutantGardenState, SeasonSnapshot, and Vietnamese actionLog.
+ */
+export async function postMutantGardenAction(
+  guestId: string,
+  action: MutantGardenActionPayload,
+): Promise<{
+  ok: boolean;
+  serverTimeMs: number;
+  state: MutantGardenState;
+  season: SeasonSnapshot;
+  actionLog: string;
+  error?: string;
+}> {
+  const response = await fetch('/api/mutant-garden/action', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, action }),
+  });
+  const data = (await response.json()) as {
+    ok?: boolean;
+    serverTimeMs: number;
+    state: MutantGardenState;
+    season: SeasonSnapshot;
+    actionLog?: string;
+    error?: string;
+  };
+  if (!response.ok && !data.state) {
+    throw new Error(data.error ?? `Mutant Garden action failed (${response.status})`);
+  }
+  return {
+    ok: data.ok ?? response.ok,
+    serverTimeMs: data.serverTimeMs ?? Date.now(),
+    state: data.state,
+    season: data.season,
+    actionLog: data.actionLog ?? data.error ?? '',
+    error: data.error,
+  };
+}
+
+/**
+ * @brief Lists active (non-expired) R2 Dropbox files belonging to the signed-in user.
+ * @return Payload containing active DropboxFileItem list, TTL, and upload byte ceiling.
+ */
+export async function fetchDropboxFiles(): Promise<{
+  ttlSeconds: number;
+  maxFileBytes: number;
+  files: DropboxFileItem[];
+}> {
+  const response = await fetch('/api/dropbox/files', {
+    headers: buildApiHeaders(),
+    credentials: 'include',
+  });
+  const data = (await response.json()) as {
+    ttlSeconds?: number;
+    maxFileBytes?: number;
+    files?: DropboxFileItem[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(data.error ?? `Dropbox list failed (${response.status})`);
+  }
+  return {
+    ttlSeconds: data.ttlSeconds ?? 3600,
+    maxFileBytes: data.maxFileBytes ?? 95 * 1024 * 1024,
+    files: data.files ?? [],
+  };
+}
+
+/**
+ * @brief Streams one file directly to Cloudflare R2 via POST /api/dropbox/upload with live progress callback.
+ * @param file Browser File object to upload.
+ * @param onProgress Optional callback receiving percent completion (`0..100`).
+ * @return Stored DropboxFileItem record.
+ */
+export function uploadDropboxFile(
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<DropboxFileItem> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/dropbox/upload', true);
+    xhr.withCredentials = true;
+    const token = getStoredAuthToken();
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Content-Type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Size', String(file.size));
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && onProgress) {
+        onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as { file?: DropboxFileItem; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
+          resolve(parsed.file);
+        } else {
+          reject(new Error(parsed.error ?? `Upload failed (${xhr.status})`));
+        }
+      } catch {
+        reject(new Error(`Upload failed (${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('Network error during file upload.'));
+    xhr.send(file);
+  });
+}
+
+/**
+ * @brief Deletes one owned Dropbox file immediately via DELETE /api/dropbox/files/:id.
+ * @param fileId Target file UUID.
+ */
+export async function deleteDropboxFile(fileId: string): Promise<void> {
+  const response = await fetch(`/api/dropbox/files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+    headers: buildApiHeaders(),
+    credentials: 'include',
+  });
+  const data = (await response.json()) as { error?: string };
+  if (!response.ok) {
+    throw new Error(data.error ?? `Delete failed (${response.status})`);
+  }
 }

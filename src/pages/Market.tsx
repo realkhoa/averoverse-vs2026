@@ -554,8 +554,13 @@ export function Market() {
     void loadMarket();
     const poll = window.setInterval(() => {
       void loadMarket();
-    }, 30_000);
-    return () => window.clearInterval(poll);
+    }, 5_000);
+    const handleFocus = () => void loadMarket();
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(poll);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [loadMarket]);
 
   useEffect(() => {
@@ -597,7 +602,13 @@ export function Market() {
     if (!selectedItem || tradeQty <= 0 || submittingTrade) return;
     setSubmittingTrade(true);
     try {
-      const updated = await recordMarketTrade('buy', [{ itemId: selectedItem.itemId, qty: tradeQty }]);
+      let guestId = 'guest-default';
+      try {
+        guestId = localStorage.getItem('averoverse_garden_guest_id') || guestId;
+      } catch {
+        // Ignore storage error
+      }
+      const updated = await recordMarketTrade('buy', [{ itemId: selectedItem.itemId, qty: tradeQty }], guestId);
       setData(updated);
       setNextTickAt(Date.now() + updated.world.remainingMs);
     } catch (err) {
@@ -710,9 +721,9 @@ export function Market() {
       )}
 
       {/* Split Board + Charts */}
-      <div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* Market Table */}
-        <div className="flex-1 min-h-0 overflow-auto border-b lg:border-b-0 lg:border-r border-base-300">
+        <div className="flex-1 min-h-[260px] max-h-[48vh] lg:max-h-none overflow-auto border-b lg:border-b-0 lg:border-r border-base-300">
           <table className="table table-xs table-pin-rows w-full">
             <thead>
               <tr className="bg-base-200 text-[11px]">
@@ -720,7 +731,7 @@ export function Market() {
                 <th className="text-right">Giá gốc</th>
                 <th className="text-right">Giá bán (Garden)</th>
                 <th className="text-right">Giá mua (Restaurant)</th>
-                <th className="text-right">Bán / Mua (Cycle)</th>
+                <th className="text-right">Bán / Mua (Bistro)</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
@@ -771,9 +782,20 @@ export function Market() {
                       {formatVnd(item.buyPriceVnd)}
                     </td>
                     <td className="text-right font-mono text-[10px]">
-                      <span className="text-success">{item.soldCurrentCycle.toFixed(1)}</span>
-                      {' / '}
-                      <span className="text-warning">{item.boughtCurrentCycle.toFixed(1)}</span>
+                      <div>
+                        <span className="text-info">{item.soldCurrentCycle.toFixed(1)}</span>
+                        {' / '}
+                        <span className="text-warning font-semibold">{item.boughtCurrentCycle.toFixed(1)}</span>
+                      </div>
+                      {(() => {
+                        const net = item.boughtCurrentCycle - item.soldCurrentCycle;
+                        if (Math.abs(net) < 0.05) return <div className="opacity-45">Cân bằng</div>;
+                        return net > 0 ? (
+                          <div className="text-success font-semibold">Dư mua +{net.toFixed(1)}</div>
+                        ) : (
+                          <div className="text-error">Dư bán {Math.abs(net).toFixed(1)}</div>
+                        );
+                      })()}
                     </td>
                     <td>
                       <span className={`badge badge-xs ${statusInfo.badgeClass}`}>
@@ -829,6 +851,35 @@ export function Market() {
                   <div className="rounded-sm border border-base-300 bg-base-100 p-1.5">
                     <div className="text-[10px] opacity-65">Giá mua (Restaurant)</div>
                     <div className="font-semibold text-warning">{formatVnd(selectedItem.buyPriceVnd)}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+                  <div className="rounded-sm border border-base-300 bg-base-100 p-1.5">
+                    <div className="text-[10px] opacity-65">Vườn đã bán (Cycle)</div>
+                    <div className="font-semibold text-info">
+                      {selectedItem.soldCurrentCycle.toFixed(1)} {selectedItem.unit}
+                    </div>
+                  </div>
+                  <div className="rounded-sm border border-base-300 bg-base-100 p-1.5">
+                    <div className="text-[10px] opacity-65">Bistro đã mua (Cycle)</div>
+                    <div className="font-semibold text-warning">
+                      {selectedItem.boughtCurrentCycle.toFixed(1)} {selectedItem.unit}
+                    </div>
+                  </div>
+                  <div className="rounded-sm border border-base-300 bg-base-100 p-1.5">
+                    <div className="text-[10px] opacity-65">Cân bằng Cung - Cầu</div>
+                    {(() => {
+                      const net = selectedItem.boughtCurrentCycle - selectedItem.soldCurrentCycle;
+                      if (Math.abs(net) < 0.05) {
+                        return <div className="font-semibold opacity-70">Cân bằng 0</div>;
+                      }
+                      return net > 0 ? (
+                        <div className="font-semibold text-success">Dư mua +{net.toFixed(1)}</div>
+                      ) : (
+                        <div className="font-semibold text-error">Dư bán {Math.abs(net).toFixed(1)}</div>
+                      );
+                    })()}
                   </div>
                 </div>
 

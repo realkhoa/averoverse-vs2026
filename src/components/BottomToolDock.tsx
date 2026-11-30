@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, AlertTriangle, Info, Terminal, FileText, RefreshCw } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Info, Terminal, FileText, RefreshCw, X } from 'lucide-react';
 import type { DiagnosticItem, ServerLogItem } from '../../shared/types';
 
 /**
@@ -26,6 +26,8 @@ export interface BottomToolDockProps {
   consoleLines: string[];
   /** Callback to execute a Package Manager Console command. */
   onRunConsoleCommand: (command: string) => Promise<void>;
+  /** Optional callback to hide/collapse the bottom tool dock. */
+  onClose?: () => void;
 }
 
 /**
@@ -42,6 +44,7 @@ export function BottomToolDock({
   onRefreshServerLogs,
   consoleLines,
   onRunConsoleCommand,
+  onClose,
 }: BottomToolDockProps) {
   const [commandInput, setCommandInput] = useState('');
   const [isRunningCmd, setIsRunningCmd] = useState(false);
@@ -105,44 +108,58 @@ export function BottomToolDock({
           </button>
         </div>
 
-        {activeTab === 'output' && (
-          <div className="flex items-center gap-1.5 text-[10px]">
-            <span className="opacity-65 hidden sm:inline">Show output from:</span>
-            <select
-              aria-label="Show output from"
-              value={outputSource}
-              onChange={(e) => setOutputSource(e.target.value as 'server' | 'build')}
-              className="select select-xs h-5 min-h-0 rounded-sm border-base-300 bg-base-100 text-[10px] pr-5"
-            >
-              <option value="server">Server Activity (All Users)</option>
-              <option value="build">Build &amp; Local IDE</option>
-            </select>
-            {outputSource === 'server' && onRefreshServerLogs && (
-              <button
-                type="button"
-                onClick={onRefreshServerLogs}
-                className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
-                title="Refresh global server logs"
+        <div className="flex items-center gap-2">
+          {activeTab === 'output' && (
+            <div className="flex items-center gap-1.5 text-[10px]">
+              <span className="opacity-65 hidden sm:inline">Show output from:</span>
+              <select
+                aria-label="Show output from"
+                value={outputSource}
+                onChange={(e) => setOutputSource(e.target.value as 'server' | 'build')}
+                className="select select-xs h-5 min-h-0 rounded-sm border-base-300 bg-base-100 text-[10px] pr-5"
               >
-                <RefreshCw className="h-3 w-3 opacity-75" />
-              </button>
-            )}
-          </div>
-        )}
+                <option value="server">Server Activity (All Users)</option>
+                <option value="build">Build &amp; Local IDE</option>
+              </select>
+              {outputSource === 'server' && onRefreshServerLogs && (
+                <button
+                  type="button"
+                  onClick={onRefreshServerLogs}
+                  className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
+                  title="Refresh global server logs"
+                >
+                  <RefreshCw className="h-3 w-3 opacity-75" />
+                </button>
+              )}
+            </div>
+          )}
 
-        {activeTab === 'errors' && (
-          <div className="hidden sm:flex items-center gap-2 text-[10px]">
-            <span className="flex items-center gap-1 text-error">
-              <AlertCircle className="h-3 w-3" /> {errorCount} Errors
-            </span>
-            <span className="flex items-center gap-1 text-warning">
-              <AlertTriangle className="h-3 w-3" /> {warningCount} Warnings
-            </span>
-            <span className="flex items-center gap-1 text-info">
-              <Info className="h-3 w-3" /> {messageCount} Messages
-            </span>
-          </div>
-        )}
+          {activeTab === 'errors' && (
+            <div className="hidden sm:flex items-center gap-2 text-[10px]">
+              <span className="flex items-center gap-1 text-error">
+                <AlertCircle className="h-3 w-3" /> {errorCount} Errors
+              </span>
+              <span className="flex items-center gap-1 text-warning">
+                <AlertTriangle className="h-3 w-3" /> {warningCount} Warnings
+              </span>
+              <span className="flex items-center gap-1 text-info">
+                <Info className="h-3 w-3" /> {messageCount} Messages
+              </span>
+            </div>
+          )}
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm opacity-70 hover:opacity-100"
+              title="Hide Output / Bottom Panel (View -> Output)"
+              aria-label="Hide Output panel"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Body */}

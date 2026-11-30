@@ -12,7 +12,10 @@
     "deploy": "bun run build && wrangler deploy"
   },
   "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
     "lucide-react": "^0.511.0",
+    "mediabunny": "^1.66.5",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

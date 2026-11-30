@@ -49,7 +49,14 @@ export function QuickAccess() {
       return DEFAULT_WATCHLIST;
     }
   });
-  const [quotes, setQuotes] = useState<StockQuote[]>([]);
+  const [quotes, setQuotes] = useState<StockQuote[]>(() => {
+    try {
+      const cached = localStorage.getItem('averoverse_stock_board_cache');
+      return cached ? (JSON.parse(cached) as StockQuote[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedSymbol, setSelectedSymbol] = useState<string>(
     () => (getQueryParam('symbol') || watchlist[0] || 'FPT').toUpperCase(),
   );
@@ -62,6 +69,8 @@ export function QuickAccess() {
   const [refreshing, setRefreshing] = useState(false);
   const [showChart, setShowChart] = useState(false);
   const [livePolling, setLivePolling] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const [liveSource, setLiveSource] = useState<string>('Syncing...');
 
   useEffect(() => {
     try {
@@ -72,24 +81,45 @@ export function QuickAccess() {
   }, [watchlist]);
 
   /**
-   * @brief Loads price board quotes and detailed telemetry for the selected favorite ticker.
+   * @brief Loads fresh realtime price board quotes (all watchlist favorites) and inspected ticker telemetry.
+   * @param silent Suppresses spinner indicator during background interval refreshes.
    */
-  const loadData = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const [boardRes, detailRes] = await Promise.all([
-        fetchStockBoard(),
-        inspectStock(selectedSymbol, timeframe),
-      ]);
-      setQuotes(boardRes.quotes);
-      setInspectData(detailRes);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [selectedSymbol, timeframe]);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setRefreshing(true);
+      try {
+        const extraSymbols = Array.from(new Set([...watchlist, selectedSymbol]));
+        const [boardRes, detailRes] = await Promise.all([
+          fetchStockBoard(extraSymbols, true),
+          inspectStock(selectedSymbol, timeframe, true, true),
+        ]);
+        const matched = boardRes.quotes.find((q) => q.symbol === detailRes.quote.symbol);
+        const mergedDetail = matched
+          ? { ...detailRes, quote: matched, isRealtime: boardRes.isRealtime || detailRes.isRealtime }
+          : detailRes;
+
+        setQuotes(boardRes.quotes);
+        setInspectData(mergedDetail);
+        setLastSyncedAt(
+          new Date(boardRes.updatedAt || Date.now()).toLocaleTimeString('vi-VN', { hour12: false }),
+        );
+        setLiveSource(
+          mergedDetail.isRealtime === false ? 'Fallback' : boardRes.source || 'VPS Live',
+        );
+        try {
+          localStorage.setItem('averoverse_stock_board_cache', JSON.stringify(boardRes.quotes));
+        } catch {
+          // Ignore storage quota issues
+        }
+      } finally {
+        if (!silent) setRefreshing(false);
+      }
+    },
+    [selectedSymbol, timeframe, watchlist],
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData]);
 
   /**
@@ -103,14 +133,24 @@ export function QuickAccess() {
   }, [selectedSymbol, timeframe]);
 
   /**
-   * @brief Polls realtime stock data from the frontend every 5 seconds when livePolling is active.
+   * @brief Polls fresh realtime stock data every 3s when tab is visible and pauses automatically in background tabs.
    */
   useEffect(() => {
     if (!livePolling) return;
     const timer = window.setInterval(() => {
-      void loadData();
-    }, 5000);
-    return () => window.clearInterval(timer);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void loadData(true);
+    }, 3_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadData(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [livePolling, loadData]);
 
   /**
@@ -154,7 +194,9 @@ export function QuickAccess() {
           </span>
 
           {watchlist.map((sym) => {
-            const q = quotes.find((item) => item.symbol === sym);
+            const q =
+              quotes.find((item) => item.symbol === sym) ??
+              (inspectData?.quote.symbol === sym ? inspectData.quote : undefined);
             const isSelected = sym === selectedSymbol;
             const color = q ? getVnPriceColor(q.price, q) : '';
             return (
@@ -205,11 +247,21 @@ export function QuickAccess() {
             className={`btn btn-xs h-5 min-h-0 gap-1 px-1.5 text-[10px] rounded-sm ${
               livePolling ? 'btn-success btn-outline' : 'btn-ghost opacity-70'
             }`}
-            title="Toggle 5s realtime frontend polling"
+            title="Toggle 3s fresh realtime polling"
           >
             <span className={`h-1.5 w-1.5 rounded-full ${livePolling ? 'bg-success animate-pulse' : 'bg-base-content/40'}`} />
-            <span>{livePolling ? 'LIVE' : 'PAUSED'}</span>
+            <span>{livePolling ? 'LIVE 3s' : 'PAUSED'}</span>
           </button>
+          <span
+            className={`hidden sm:inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-[10px] ${
+              liveSource === 'Fallback'
+                ? 'border-warning/40 text-warning'
+                : 'border-success/30 text-success'
+            }`}
+            title={`Nguồn: ${liveSource}`}
+          >
+            {lastSyncedAt ? `${liveSource} · ${lastSyncedAt}` : liveSource}
+          </span>
           <button
             type="button"
             onClick={() => setShowChart((v) => !v)}
@@ -219,7 +271,7 @@ export function QuickAccess() {
           </button>
           <button
             type="button"
-            onClick={() => void loadData()}
+            onClick={() => void loadData(false)}
             disabled={refreshing}
             className="btn btn-ghost btn-xs h-5 min-h-0 gap-1 px-1.5 text-[10px] rounded-sm"
           >

@@ -77,6 +77,9 @@ export default function App() {
     const val = getQueryParam('bottom');
     return val === 'errors' || val === 'output' || val === 'console' ? val : 'output';
   });
+  const [bottomDockOpen, setBottomDockOpen] = useState<boolean>(
+    () => getQueryParam('bottomOpen') === '1',
+  );
   const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);
   const [outputLines, setOutputLines] = useState<string[]>([
     'Visual Studio 2026 (18.0) Fluent Shell initialized.',
@@ -201,7 +204,7 @@ export default function App() {
   }, [loadWorkspaceData, refreshServerLogs]);
 
   /**
-   * @brief Syncs active tab, theme, left tool tab, and bottom tool tab to URL query parameters.
+   * @brief Syncs active tab, theme, left tool tab, bottom tool tab, and bottom dock visibility to URL query parameters.
    */
   useEffect(() => {
     if (!activeTabId) return;
@@ -209,9 +212,28 @@ export default function App() {
       tab: activeTabId,
       theme,
       bottom: bottomTab,
+      bottomOpen: bottomDockOpen ? '1' : null,
       left: leftTab,
     });
-  }, [activeTabId, theme, bottomTab, leftTab]);
+  }, [activeTabId, theme, bottomTab, bottomDockOpen, leftTab]);
+
+  /**
+   * @brief Binds Ctrl+Alt+O shortcut to toggle the Visual Studio Output panel.
+   */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setBottomDockOpen((open) => {
+          if (open && bottomTab === 'output') return false;
+          setBottomTab('output');
+          return true;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bottomTab]);
 
   /**
    * @brief Pings /api/health and updates the Server Explorer & Status Bar.
@@ -382,10 +404,20 @@ export default function App() {
             setLeftTab('toolbox');
           }
           if (target === 'solution') setRightDockOpen(true);
-          if (target === 'errors') setBottomTab('errors');
-          if (target === 'output') setBottomTab('output');
-          if (target === 'console') setBottomTab('console');
+          if (target === 'toggle-bottom') {
+            setBottomDockOpen((open) => !open);
+          }
+          if (target === 'errors' || target === 'output' || target === 'console') {
+            if (bottomDockOpen && bottomTab === target) {
+              setBottomDockOpen(false);
+            } else {
+              setBottomTab(target);
+              setBottomDockOpen(true);
+            }
+          }
         }}
+        bottomDockOpen={bottomDockOpen}
+        activeBottomTab={bottomTab}
         searchQuery={searchQuery}
         onSearchChange={handleSearchChange}
         isDebugging={isDebugging}
@@ -486,19 +518,145 @@ export default function App() {
             currentUser={currentUser}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((v) => !v)}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
             onNotify={pushNotification}
           />
 
-          <BottomToolDock
-            activeTab={bottomTab}
-            onChangeTab={setBottomTab}
-            diagnostics={diagnostics}
-            outputLines={outputLines}
-            serverLogs={serverLogs}
-            onRefreshServerLogs={() => void refreshServerLogs()}
-            consoleLines={consoleLines}
-            onRunConsoleCommand={handleRunConsoleCommand}
-          />
+          {bottomDockOpen && (
+            <div className="hidden md:block">
+              <BottomToolDock
+                activeTab={bottomTab}
+                onChangeTab={setBottomTab}
+                diagnostics={diagnostics}
+                outputLines={outputLines}
+                serverLogs={serverLogs}
+                onRefreshServerLogs={() => void refreshServerLogs()}
+                consoleLines={consoleLines}
+                onRunConsoleCommand={handleRunConsoleCommand}
+                onClose={() => setBottomDockOpen(false)}
+              />
+            </div>
+          )}
+
+          {/* Mobile Quick Navigation Bar */}
+          <nav
+            aria-label="Mobile navigation"
+            className="flex md:hidden items-center justify-around border-t border-base-300 bg-base-200 px-1 py-1 shrink-0"
+          >
+            {/* Grouped Bistro Hub (Garden + Restaurant Bistro + Market + Wiki) */}
+            <div className="dropdown dropdown-top">
+              <button
+                type="button"
+                tabIndex={0}
+                className={`flex flex-col items-center justify-center rounded-sm px-2 py-0.5 text-[10px] leading-tight transition-colors ${
+                  [
+                    'nav-garden',
+                    'nav-restaurant',
+                    'nav-market',
+                    'nav-wiki',
+                    'file-page-garden',
+                    'file-page-restaurant',
+                    'file-page-market',
+                    'file-page-wiki',
+                  ].includes(activeTabId ?? '')
+                    ? 'bg-primary/20 text-primary font-semibold'
+                    : 'text-base-content/75'
+                }`}
+              >
+                <span className="text-sm">🍽️</span>
+                <span>Bistro ▾</span>
+              </button>
+              <ul
+                tabIndex={0}
+                className="dropdown-content menu menu-xs bg-base-200 border border-base-300 rounded-sm shadow-lg w-36 p-1 mb-1 z-50"
+              >
+                {(
+                  [
+                    { id: 'garden', name: 'Garden.tsx', path: 'src/pages/Garden.tsx', label: '🌱 Garden (Farm)' },
+                    { id: 'restaurant', name: 'Restaurant.tsx', path: 'src/pages/Restaurant.tsx', label: '🍽️ Bistro' },
+                    { id: 'market', name: 'Market.tsx', path: 'src/pages/Market.tsx', label: '📈 Market' },
+                    { id: 'wiki', name: 'Wiki.tsx', path: 'src/pages/Wiki.tsx', label: '📖 Wiki' },
+                  ] as const
+                ).map((sub) => (
+                  <li key={sub.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tabId = `nav-${sub.id}`;
+                        const existing = tabs.find((t) => t.id === tabId || t.name.toLowerCase() === sub.name.toLowerCase());
+                        if (existing) {
+                          setActiveTabId(existing.id);
+                          return;
+                        }
+                        setTabs((prev) => [
+                          ...prev,
+                          {
+                            id: tabId,
+                            name: sub.name,
+                            path: sub.path,
+                            language: 'typescript',
+                            content: '',
+                            dirty: false,
+                          },
+                        ]);
+                        setActiveTabId(tabId);
+                      }}
+                    >
+                      {sub.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {(
+              [
+                { id: 'mutant', name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx', label: 'Garden', emoji: '🧬' },
+                { id: 'dropbox', name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx', label: 'Dropbox', emoji: '📦' },
+                { id: 'converter', name: 'Converter.tsx', path: 'src/pages/Converter.tsx', label: 'Convert', emoji: '🎞️' },
+                { id: 'chat', name: 'Chat.tsx', path: 'src/pages/Chat.tsx', label: 'Chat', emoji: '💬' },
+                { id: 'stock', name: 'Stock.tsx', path: 'src/pages/Stock.tsx', label: 'Stock', emoji: '📊' },
+              ] as const
+            ).map((item) => {
+              const tabId = `nav-${item.id}`;
+              const isActive =
+                activeTabId === tabId ||
+                tabs.find((t) => t.id === activeTabId)?.name.toLowerCase() === item.name.toLowerCase();
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    const existing = tabs.find(
+                      (t) => t.id === tabId || t.name.toLowerCase() === item.name.toLowerCase(),
+                    );
+                    if (existing) {
+                      setActiveTabId(existing.id);
+                      return;
+                    }
+                    setTabs((prev) => [
+                      ...prev,
+                      {
+                        id: tabId,
+                        name: item.name,
+                        path: item.path,
+                        language: 'typescript',
+                        content: '',
+                        dirty: false,
+                      },
+                    ]);
+                    setActiveTabId(tabId);
+                  }}
+                  className={`flex flex-col items-center justify-center rounded-sm px-2 py-0.5 text-[10px] leading-tight transition-colors ${
+                    isActive ? 'bg-primary/20 text-primary font-semibold' : 'text-base-content/75'
+                  }`}
+                >
+                  <span className="text-sm">{item.emoji}</span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
         {/* Classic Visual Studio Right Dock: Solution Explorer + Properties */}

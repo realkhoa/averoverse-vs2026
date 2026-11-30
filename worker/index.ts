@@ -9,20 +9,74 @@ import type {
   SolutionResponse,
   WorkerHealthResponse,
 } from '../shared/types';
-import { handleAuthMe, handleLogin, handleLogout, handleRegister, readCookie, verifySessionToken } from './auth';
+import {
+  buildCorsHeaders,
+  extractAuthToken,
+  handleAuthMe,
+  handleLogin,
+  handleLogout,
+  handleRegister,
+  verifySessionToken,
+} from './auth';
 import { getStockBoardLive, inspectStockSymbolLive } from './stock';
 import {
   getSharedWorldInfo,
   loadGardenCrops,
   loadGardenWorldItems,
   loadOrCreatePlayerGarden,
-  savePlayerGarden,
   visitNeighborGarden,
 } from './garden';
-import { getMarketOverview, recordMarketTrade } from './market';
+import { executeGardenAction } from './gardenActions';
+import {
+  executeUnifiedMarketTrade,
+  getMarketOverview,
+  processKitchenAutoRestockWithMarket,
+} from './market';
+import { executeRestaurantAction } from './restaurant';
 import { getRecentServerLogs, recordServerLog } from './logs';
-import type { GardenState } from '../src/garden/gardenEngine';
+import {
+  deleteUserDropboxFile,
+  listUserDropboxFiles,
+  MAX_DROPBOX_FILE_BYTES,
+  purgeExpiredDropboxFiles,
+  resolveDropboxDownload,
+  saveDropboxFile,
+} from './dropbox';
+import {
+  executeMutantGardenAction,
+  getMutantGardenCatalog,
+  loadOrCreateMutantGarden,
+} from './mutantGarden';
+import type {
+  GardenActionPayload,
+  MutantGardenActionPayload,
+  RestaurantActionPayload,
+} from '../shared/types';
+import {
+  CHICKEN_MARKET_PRODUCTS,
+  CHICKEN_SPECIES,
+  COW_BARN_MATERIALS,
+  COW_CHEESE_RECIPES,
+  COW_MARKET_PRODUCTS,
+  COW_SPECIES,
+  CYCLE_DURATION_MS,
+  DUCK_COOP_MATERIALS,
+  DUCK_MARKET_PRODUCTS,
+  DUCK_SPECIES,
+  FISH_SPECIES,
+  COOP_MATERIALS,
+  PLOT_ATTACHMENTS,
+  SEASON_LENGTH_CYCLES,
+  SHOP_PRICES,
+} from '../src/garden/gardenEngine';
+import { WORLD_LOCATIONS, WORLD_TOOL_PRICES } from '../src/garden/worldEngine';
+import {
+  RESTAURANT_DISHES,
+  RUSH_HOUR_WINDOW_MS,
+  STAFF_POOL,
+} from '../src/restaurant/restaurantEngine';
 export { ChatRoomDO } from './chatRoom';
+export { GameSessionDO } from './gameSession';
 
 /**
  * @file worker/index.ts
@@ -37,8 +91,12 @@ export interface Env {
   ASSETS: Fetcher;
   /** Cloudflare D1 database binding for independent user accounts and chat rooms. */
   DB: D1Database;
+  /** Cloudflare R2 bucket binding for ephemeral 1-hour Dropbox file uploads. */
+  DROPBOX_BUCKET?: R2Bucket;
   /** Durable Object namespace for real-time WebSocket chat rooms. */
   CHAT_ROOMS: DurableObjectNamespace;
+  /** Durable Object namespace for real-time authoritative Garden & Bistro WebSocket sessions. */
+  GAME_SESSIONS?: DurableObjectNamespace;
   /** HMAC signing secret for session cookies. */
   SESSION_SECRET?: string;
   /** Deployment environment label. */
@@ -121,6 +179,45 @@ export function createDefaultSolutionTree(): SolutionNode {
                 content: `// AveroVerse.Web - Chat Module\nimport { useState } from 'react';\n\nexport function Chat() {\n  const [messages, setMessages] = useState([\n    { id: 'm1', sender: 'AveroBot', text: 'Welcome to AveroVerse Chat.' }\n  ]);\n  return <div className="p-4">Chat Module ({messages.length} messages)</div>;\n}`,
               },
               {
+                id: 'file-page-dropbox',
+                name: 'Dropbox.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Dropbox.tsx',
+                properties: {
+                  'File Name': 'Dropbox.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Authenticated 1-Hour R2 Dropbox Module\nexport function Dropbox() {\n  return <div className="p-4">Authenticated 1-Hour Ephemeral R2 Dropbox</div>;\n}`,
+              },
+              {
+                id: 'file-page-converter',
+                name: 'Converter.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Converter.tsx',
+                properties: {
+                  'File Name': 'Converter.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Pure Frontend ffmpeg.wasm Media Converter\nexport function Converter() {\n  return <div className="p-4">Client-Side Media Converter (ffmpeg.wasm)</div>;\n}`,
+              },
+            ],
+          },
+          {
+            id: 'folder-bistro',
+            name: 'Bistro',
+            kind: 'folder',
+            path: 'src/bistro',
+            properties: {
+              'Folder Name': 'Bistro',
+            },
+            children: [
+              {
                 id: 'file-page-garden',
                 name: 'Garden.tsx',
                 kind: 'file',
@@ -129,10 +226,10 @@ export function createDefaultSolutionTree(): SolutionNode {
                 properties: {
                   'File Name': 'Garden.tsx',
                   'Build Action': 'TypeScriptCompile',
-                  Module: 'AveroVerse.Web.Pages',
+                  Module: 'AveroVerse.Web.Bistro',
                   Encoding: 'UTF-8',
                 },
-                content: `// AveroVerse.Web - Garden Module\nimport { useState } from 'react';\n\nexport function Garden() {\n  const [plots, setPlots] = useState([\n    { id: 'p1', plant: 'Pennywort (Centella)', moisture: 78 }\n  ]);\n  return <div className="p-4">Garden Module ({plots.length} plots)</div>;\n}`,
+                content: `// AveroVerse.Web - Bistro Farm Garden Module\nimport { useState } from 'react';\n\nexport function Garden() {\n  const [plots, setPlots] = useState([\n    { id: 'p1', plant: 'Pennywort (Centella)', moisture: 78 }\n  ]);\n  return <div className="p-4">Garden Module ({plots.length} plots)</div>;\n}`,
               },
               {
                 id: 'file-page-restaurant',
@@ -143,10 +240,10 @@ export function createDefaultSolutionTree(): SolutionNode {
                 properties: {
                   'File Name': 'Restaurant.tsx',
                   'Build Action': 'TypeScriptCompile',
-                  Module: 'AveroVerse.Web.Pages',
+                  Module: 'AveroVerse.Web.Bistro',
                   Encoding: 'UTF-8',
                 },
-                content: `// AveroVerse.Web - Restaurant Module\nimport { useState } from 'react';\n\nexport function Restaurant() {\n  const [orderCount, setOrderCount] = useState({ r1: 1 });\n  return <div className="p-4">Restaurant Module (Table 04)</div>;\n}`,
+                content: `// AveroVerse.Web - Bistro Restaurant Module\nimport { useState } from 'react';\n\nexport function Restaurant() {\n  const [orderCount, setOrderCount] = useState({ r1: 1 });\n  return <div className="p-4">Restaurant Module (Table 04)</div>;\n}`,
               },
               {
                 id: 'file-page-market',
@@ -157,7 +254,7 @@ export function createDefaultSolutionTree(): SolutionNode {
                 properties: {
                   'File Name': 'Market.tsx',
                   'Build Action': 'TypeScriptCompile',
-                  Module: 'AveroVerse.Web.Pages',
+                  Module: 'AveroVerse.Web.Bistro',
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Dynamic Market Module\nexport function Market() {\n  return <div className="p-4">AveroVerse Market</div>;\n}`,
@@ -171,10 +268,35 @@ export function createDefaultSolutionTree(): SolutionNode {
                 properties: {
                   'File Name': 'Wiki.tsx',
                   'Build Action': 'TypeScriptCompile',
-                  Module: 'AveroVerse.Web.Pages',
+                  Module: 'AveroVerse.Web.Bistro',
                   Encoding: 'UTF-8',
                 },
-                content: `// AveroVerse.Web - Almanac & Wiki Module\nexport function Wiki() {\n  return <div className="p-4">AveroVerse Almanac & Wiki</div>;\n}`,
+                content: `// AveroVerse.Web - Bistro & Mutant Garden Almanac Wiki\nexport function Wiki() {\n  return <div className="p-4">AveroVerse Almanac & Wiki</div>;\n}`,
+              },
+            ],
+          },
+          {
+            id: 'folder-garden',
+            name: 'Garden',
+            kind: 'folder',
+            path: 'src/garden',
+            properties: {
+              'Folder Name': 'Garden',
+            },
+            children: [
+              {
+                id: 'file-page-mutant',
+                name: 'MutantGarden.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/MutantGarden.tsx',
+                properties: {
+                  'File Name': 'MutantGarden.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Garden',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Mutant Garden (ASCII Edition)\nexport function MutantGarden() {\n  return <pre className="p-4 font-mono">[ Mutant Garden ASCII Runtime ]</pre>;\n}`,
               },
             ],
           },
@@ -376,19 +498,98 @@ export function createDefaultSolutionTree(): SolutionNode {
 }
 
 /**
- * @brief Creates a JSON response with consistent Content-Type and CORS headers.
+ * @brief Creates a JSON response with consistent Content-Type, no-store cache, and CORS headers.
  * @param data Serializable payload to encode as JSON.
  * @param status HTTP status code (defaults to 200).
+ * @param request Optional incoming HTTP Request to compute CORS Origin header.
  * @return Constructed Response object.
  */
-export function jsonResponse(data: unknown, status = 200): Response {
+export function jsonResponse(data: unknown, status = 200, request?: Request): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...buildCorsHeaders(request),
     },
   });
+}
+
+/**
+ * @brief Resolves player identity uniformly from Bearer/query/cookie token or guest ID headers/params.
+ * @param request Incoming HTTP or WebSocket request.
+ * @param sessionSecret HMAC signing secret.
+ * @param bodyGuestId Optional guestId supplied in JSON request body.
+ * @return Normalized player identity metadata.
+ */
+async function resolvePlayerIdentity(
+  request: Request,
+  sessionSecret: string,
+  bodyGuestId?: string,
+): Promise<{
+  ownerId: string;
+  username: string;
+  displayName: string;
+  actor: string;
+  isAuthenticated: boolean;
+}> {
+  const token = extractAuthToken(request);
+  const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+  if (authUser) {
+    return {
+      ownerId: authUser.id,
+      username: authUser.username,
+      displayName: authUser.displayName,
+      actor: `@${authUser.username}`,
+      isAuthenticated: true,
+    };
+  }
+  const url = new URL(request.url);
+  const rawGuest =
+    bodyGuestId ||
+    request.headers.get('X-Guest-Id') ||
+    url.searchParams.get('guestId') ||
+    'guest-default';
+  const guestId = rawGuest.trim().slice(0, 48) || 'guest-default';
+  return {
+    ownerId: guestId,
+    username: guestId,
+    displayName: `Guest (${guestId.slice(-4)})`,
+    actor: guestId,
+    isAuthenticated: false,
+  };
+}
+
+/**
+ * @brief Pushes an authoritative state snapshot to connected GameSessionDO WebSockets after an HTTP mutation.
+ * @param env Worker environment bindings.
+ * @param ownerId Player ownerId matching the DO instance name.
+ * @param payload State, world, market, and reason metadata to broadcast.
+ */
+async function pushGameSessionUpdate(
+  env: Env,
+  ownerId: string,
+  payload: {
+    type?: 'state_sync' | 'mutant_sync';
+    world?: unknown;
+    state?: unknown;
+    market?: unknown;
+    mutantState?: unknown;
+    mutantSeason?: unknown;
+    reason?: string;
+  },
+): Promise<void> {
+  if (!env.GAME_SESSIONS) return;
+  try {
+    const stub = env.GAME_SESSIONS.get(env.GAME_SESSIONS.idFromName(ownerId));
+    await stub.fetch('https://game-session.internal/internal/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Ignore broadcast failures when no active DO listeners exist
+  }
 }
 
 /**
@@ -524,6 +725,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   const cf = (request as Request & { cf?: { colo?: string } }).cf;
   const colo = cf?.colo ?? 'LOCAL';
 
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: buildCorsHeaders(request),
+    });
+  }
+
   if (url.pathname === '/api/health' && request.method === 'GET') {
     const payload: WorkerHealthResponse = {
       ok: true,
@@ -533,24 +741,24 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       timestamp: new Date().toISOString(),
       runtime: 'Cloudflare Workers',
     };
-    return jsonResponse(payload);
+    return jsonResponse(payload, 200, request);
   }
 
   const sessionSecret = env.SESSION_SECRET ?? 'averoverse-dev-session-secret-change-in-prod';
 
   /**
-   * @brief Resolves the current actor label from session cookie or fallback guest ID.
+   * @brief Resolves the current actor label from Bearer/query/cookie session token or fallback guest ID.
    * @return Actor handle string.
    */
   const resolveActor = async (fallback = 'anonymous'): Promise<string> => {
-    const tok = readCookie(request, 'averoverse_session');
+    const tok = extractAuthToken(request);
     const user = tok ? await verifySessionToken(tok, sessionSecret) : null;
     return user ? `@${user.username}` : fallback;
   };
 
   if (url.pathname === '/api/logs' && request.method === 'GET') {
     const logs = await getRecentServerLogs(env.DB, 80);
-    return jsonResponse({ logs });
+    return jsonResponse({ logs }, 200, request);
   }
 
   if (url.pathname === '/api/logs' && request.method === 'POST') {
@@ -569,9 +777,9 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         detail: body.detail ?? '',
         colo,
       });
-      return jsonResponse({ ok: true }, 201);
+      return jsonResponse({ ok: true }, 201, request);
     } catch {
-      return jsonResponse({ error: 'Invalid log JSON body.' }, 400);
+      return jsonResponse({ error: 'Invalid log JSON body.' }, 400, request);
     }
   }
 
@@ -631,7 +839,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       createdBy: r.created_by,
       createdAt: r.created_at,
     }));
-    return jsonResponse({ rooms });
+    return jsonResponse({ rooms }, 200, request);
   }
 
   if (url.pathname === '/api/chat/users' && request.method === 'GET') {
@@ -643,7 +851,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       displayName: u.display_name,
       isAuthenticated: true,
     }));
-    return jsonResponse({ users });
+    return jsonResponse({ users }, 200, request);
   }
 
   if (url.pathname === '/api/chat/rooms' && request.method === 'POST') {
@@ -651,7 +859,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     try {
       body = (await request.json()) as { name?: string };
     } catch {
-      return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, request);
     }
     const rawName = (body.name ?? '').trim();
     const slug = rawName
@@ -661,17 +869,17 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       .slice(0, 32);
 
     if (!slug || slug.length < 2) {
-      return jsonResponse({ error: 'Room name must be at least 2 characters.' }, 400);
+      return jsonResponse({ error: 'Room name must be at least 2 characters.' }, 400, request);
     }
 
     const existing = await env.DB.prepare('SELECT id FROM chat_rooms WHERE id = ?1 OR name = ?2 LIMIT 1')
       .bind(slug, rawName)
       .first<{ id: string }>();
     if (existing) {
-      return jsonResponse({ error: 'A room with this name already exists.' }, 409);
+      return jsonResponse({ error: 'A room with this name already exists.' }, 409, request);
     }
 
-    const token = readCookie(request, 'averoverse_session');
+    const token = extractAuthToken(request);
     const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
     const createdBy = authUser?.username ?? 'guest';
     const createdAt = new Date().toISOString();
@@ -690,12 +898,12 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       detail: `Created chat room #${room.name}`,
       colo,
     });
-    return jsonResponse({ room }, 201);
+    return jsonResponse({ room }, 201, request);
   }
 
   if (url.pathname === '/api/chat/ws') {
     const roomId = (url.searchParams.get('room') ?? 'general').trim() || 'general';
-    const token = readCookie(request, 'averoverse_session');
+    const token = extractAuthToken(request);
     const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
     const guestParam = (url.searchParams.get('guest') ?? '').trim().slice(0, 24);
 
@@ -725,26 +933,177 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
   }
 
+  if (url.pathname === '/api/game/ws') {
+    if (!env.GAME_SESSIONS) {
+      return jsonResponse({ error: 'GameSessionDO binding is unavailable.' }, 503, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const forwardHeaders = new Headers(request.headers);
+    forwardHeaders.set('X-Game-OwnerId', player.ownerId);
+    forwardHeaders.set('X-Game-Username', player.username);
+    forwardHeaders.set('X-Game-DisplayName', player.displayName);
+    forwardHeaders.set('X-Game-Auth', player.isAuthenticated ? '1' : '0');
+
+    await recordServerLog(env.DB, {
+      actor: player.actor,
+      category: 'game',
+      action: 'WS_CONNECT',
+      detail: 'Connected external/web client to /api/game/ws',
+      colo,
+    });
+
+    const stub = env.GAME_SESSIONS.get(env.GAME_SESSIONS.idFromName(player.ownerId));
+    return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
+  }
+
+  if (url.pathname === '/api/game/catalog' && request.method === 'GET') {
+    const [crops, worldItems] = await Promise.all([
+      loadGardenCrops(env.DB),
+      loadGardenWorldItems(env.DB),
+    ]);
+    return jsonResponse(
+      {
+        cycleDurationMs: CYCLE_DURATION_MS,
+        seasonLengthCycles: SEASON_LENGTH_CYCLES,
+        rushHourWindowMs: RUSH_HOUR_WINDOW_MS,
+        crops,
+        worldItems,
+        worldLocations: WORLD_LOCATIONS,
+        worldToolPrices: WORLD_TOOL_PRICES,
+        shopPrices: SHOP_PRICES,
+        plotAttachments: PLOT_ATTACHMENTS,
+        fishSpecies: FISH_SPECIES,
+        chickenSpecies: CHICKEN_SPECIES,
+        chickenMarketProducts: CHICKEN_MARKET_PRODUCTS,
+        coopMaterials: COOP_MATERIALS,
+        duckSpecies: DUCK_SPECIES,
+        duckMarketProducts: DUCK_MARKET_PRODUCTS,
+        duckCoopMaterials: DUCK_COOP_MATERIALS,
+        cowSpecies: COW_SPECIES,
+        cowCheeseRecipes: COW_CHEESE_RECIPES,
+        cowMarketProducts: COW_MARKET_PRODUCTS,
+        cowBarnMaterials: COW_BARN_MATERIALS,
+        restaurantDishes: RESTAURANT_DISHES,
+        staffPool: STAFF_POOL,
+      },
+      200,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/game/protocol' && request.method === 'GET') {
+    const origin = url.origin;
+    const wsBase = origin.replace(/^http/, 'ws');
+    return jsonResponse(
+      {
+        service: 'AveroVerse Authoritative Game Backend',
+        auth: {
+          loginEndpoint: `POST ${origin}/api/auth/login`,
+          registerEndpoint: `POST ${origin}/api/auth/register`,
+          tokenUsage: 'Pass returned token via header `Authorization: Bearer <token>` or WS query `?token=<token>`, or use `X-Guest-Id: <guestId>` / `?guestId=<guestId>` for guest play.',
+        },
+        restEndpoints: {
+          catalog: `GET ${origin}/api/game/catalog`,
+          unifiedState: `GET ${origin}/api/game/state`,
+          gardenState: `GET ${origin}/api/garden/me`,
+          gardenAction: `POST ${origin}/api/garden/action`,
+          gardenVisit: `GET ${origin}/api/garden/visit?ownerId=<id>`,
+          mutantGardenCatalog: `GET ${origin}/api/mutant-garden/catalog`,
+          mutantGardenState: `GET ${origin}/api/mutant-garden/state`,
+          mutantGardenAction: `POST ${origin}/api/mutant-garden/action`,
+          dropboxFiles: `GET ${origin}/api/dropbox/files`,
+          dropboxUpload: `POST ${origin}/api/dropbox/upload`,
+          dropboxDelete: `DELETE ${origin}/api/dropbox/files/<id>`,
+          dropboxDownload: `GET ${origin}/api/dropbox/download/<id>?exp=<ms>&sig=<hmac>`,
+          restaurantAction: `POST ${origin}/api/restaurant/action`,
+          restaurantVisit: `GET ${origin}/api/restaurant/visit?ownerId=<id>`,
+          marketOverview: `GET ${origin}/api/market`,
+          marketTrade: `POST ${origin}/api/market/trade`,
+          chatRooms: `GET/POST ${origin}/api/chat/rooms`,
+          serverLogs: `GET ${origin}/api/logs`,
+        },
+        websockets: {
+          gameLiveSocket: {
+            url: `${wsBase}/api/game/ws?token=<token>&guestId=<guestId>`,
+            inboundCommands: [
+              { type: 'ping', clientTimeMs: 'number?' },
+              { type: 'request_sync' },
+              { type: 'garden_action', requestId: 'string?', action: 'GardenActionPayload' },
+              { type: 'mutant_action', requestId: 'string?', action: 'MutantGardenActionPayload' },
+              { type: 'restaurant_action', requestId: 'string?', action: 'RestaurantActionPayload' },
+              { type: 'market_trade', requestId: 'string?', side: "'buy'", items: '[{ itemId, qty }]' },
+            ],
+            outboundEvents: ['welcome', 'state_sync', 'mutant_sync', 'action_result', 'pong', 'error'],
+          },
+          chatSocket: {
+            url: `${wsBase}/api/chat/ws?room=general&token=<token>&guest=<name>`,
+            inboundCommands: ['send', 'react'],
+            outboundEvents: ['history', 'presence', 'message', 'reaction'],
+          },
+        },
+      },
+      200,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/game/state' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const data = await loadOrCreatePlayerGarden(env.DB, player.ownerId, player.username, player.displayName);
+    let market = await getMarketOverview(env.DB, data.world.cycle, data.crops, data.worldItems);
+    if (data.state.restaurant?.autoRestockFromMarket) {
+      const restockRes = await processKitchenAutoRestockWithMarket(
+        env.DB,
+        player,
+        data.state,
+        data.world,
+        data.crops,
+        data.worldItems,
+      );
+      data.state = restockRes.state;
+      market = restockRes.overview;
+    }
+    return jsonResponse(
+      {
+        ownerId: player.ownerId,
+        actor: player.actor,
+        isAuthenticated: player.isAuthenticated,
+        ...data,
+        market,
+      },
+      200,
+      request,
+    );
+  }
+
   if (url.pathname === '/api/stock/board' && request.method === 'GET') {
-    const quotes = await getStockBoardLive();
-    return jsonResponse({ quotes, updatedAt: new Date().toISOString() });
+    const rawSymbols = url.searchParams.get('symbols') ?? '';
+    const extraSymbols = rawSymbols ? rawSymbols.split(',').filter(Boolean).slice(0, 40) : [];
+    const forceFresh = url.searchParams.get('fresh') === '1';
+    const quotes = await getStockBoardLive(extraSymbols, forceFresh);
+    const res = jsonResponse({ quotes, updatedAt: new Date().toISOString() }, 200, request);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   }
 
   if (url.pathname === '/api/stock/inspect' && request.method === 'GET') {
     const symbol = url.searchParams.get('symbol') ?? 'FPT';
     const tf = url.searchParams.get('tf') ?? '1M';
-    const data = await inspectStockSymbolLive(symbol, tf);
-    return jsonResponse(data);
+    const forceFresh = url.searchParams.get('fresh') === '1';
+    const data = await inspectStockSymbolLive(symbol, tf, forceFresh);
+    const res = jsonResponse(data, 200, request);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   }
 
   if (url.pathname === '/api/garden/crops' && request.method === 'GET') {
     const crops = await loadGardenCrops(env.DB);
-    return jsonResponse({ crops });
+    return jsonResponse({ crops }, 200, request);
   }
 
   if (url.pathname === '/api/garden/world-items' && request.method === 'GET') {
     const items = await loadGardenWorldItems(env.DB);
-    return jsonResponse({ items });
+    return jsonResponse({ items }, 200, request);
   }
 
   if (url.pathname === '/api/market' && request.method === 'GET') {
@@ -754,84 +1113,336 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       loadGardenWorldItems(env.DB),
     ]);
     const overview = await getMarketOverview(env.DB, world.cycle, crops, worldItems);
-    return jsonResponse({ ...overview, world });
+    return jsonResponse({ ...overview, world }, 200, request);
   }
 
   if (url.pathname === '/api/market/trade' && request.method === 'POST') {
-    let body: { side?: 'sell' | 'buy'; items?: Array<{ itemId: string; qty: number }> };
+    let body: { guestId?: string; side?: 'sell' | 'buy'; items?: Array<{ itemId: string; qty: number }> };
     try {
-      body = (await request.json()) as { side?: 'sell' | 'buy'; items?: Array<{ itemId: string; qty: number }> };
+      body = (await request.json()) as {
+        guestId?: string;
+        side?: 'sell' | 'buy';
+        items?: Array<{ itemId: string; qty: number }>;
+      };
     } catch {
-      return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
     }
-    if ((body.side !== 'sell' && body.side !== 'buy') || !Array.isArray(body.items) || body.items.length === 0) {
-      return jsonResponse({ error: 'Invalid trade payload.' }, 400);
+    if (body.side !== 'buy') {
+      return jsonResponse(
+        {
+          error:
+            'Direct Market sell is disabled; sell produce via authoritative POST /api/garden/action { type: "sell_shipping_bin" }.',
+        },
+        400,
+        request,
+      );
     }
-    const [world, crops, worldItems] = await Promise.all([
-      getSharedWorldInfo(env.DB),
-      loadGardenCrops(env.DB),
-      loadGardenWorldItems(env.DB),
-    ]);
-    const overview = await recordMarketTrade(env.DB, world.cycle, crops, worldItems, body.side, body.items);
-    const actor = await resolveActor('guest');
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      return jsonResponse({ error: 'Invalid trade items payload.' }, 400, request);
+    }
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    const rawGuest =
+      body.guestId || request.headers.get('X-Guest-Id') || url.searchParams.get('guestId') || '';
+    const guestId = rawGuest.trim().slice(0, 48);
+    if (!authUser && !guestId) {
+      return jsonResponse(
+        { error: 'Player authentication token or guestId is required to buy from Market.' },
+        400,
+        request,
+      );
+    }
+    const player = {
+      ownerId: authUser ? authUser.id : guestId,
+      username: authUser ? authUser.username : guestId,
+      displayName: authUser ? authUser.displayName : `Guest (${guestId.slice(-4)})`,
+    };
+
+    const unified = await executeUnifiedMarketTrade(env.DB, 'buy', body.items, player);
+    const ok = (unified.boughtCount ?? 0) > 0;
+    const actor = authUser ? `@${authUser.username}` : guestId;
+    if (ok) {
+      await recordServerLog(env.DB, {
+        actor,
+        category: 'market',
+        action: 'BUY',
+        detail: `Market buy (${unified.boughtCount} line(s), Cycle #${unified.world.cycle})`,
+        colo,
+      });
+      if (unified.state) {
+        await pushGameSessionUpdate(env, player.ownerId, {
+          world: unified.world,
+          state: unified.state,
+          market: unified.overview,
+          reason: 'market:buy',
+        });
+      }
+    }
+    return jsonResponse(
+      { ok, ...unified.overview, world: unified.world, state: unified.state },
+      ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/dropbox/files' && request.method === 'GET') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required. Please sign in to access Dropbox.' }, 401, request);
+    }
+    const files = await listUserDropboxFiles(env.DB, env.DROPBOX_BUCKET, authUser.id, sessionSecret);
+    return jsonResponse(
+      {
+        user: authUser,
+        ttlSeconds: 3600,
+        maxFileBytes: MAX_DROPBOX_FILE_BYTES,
+        files,
+      },
+      200,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/dropbox/upload' && request.method === 'POST') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse(
+        { error: 'Authentication required. Only signed-in users can upload files.' },
+        401,
+        request,
+      );
+    }
+    if (!env.DROPBOX_BUCKET) {
+      return jsonResponse({ error: 'R2 Dropbox storage binding (DROPBOX_BUCKET) is not configured.' }, 503, request);
+    }
+
+    try {
+      const reqContentType = request.headers.get('Content-Type') ?? '';
+      let rawFileName = 'upload.bin';
+      let mimeType = 'application/octet-stream';
+      let bodyPayload: ArrayBuffer | Uint8Array | ReadableStream;
+      let sizeBytes = 0;
+
+      if (reqContentType.toLowerCase().includes('multipart/form-data')) {
+        const formData = await request.formData();
+        const uploaded = formData.get('file') as unknown as
+          | { name?: string; type?: string; size?: number; arrayBuffer?: () => Promise<ArrayBuffer> }
+          | string
+          | null;
+        if (!uploaded || typeof uploaded === 'string' || typeof uploaded.arrayBuffer !== 'function') {
+          return jsonResponse({ error: 'Missing "file" field in multipart/form-data upload.' }, 400, request);
+        }
+        rawFileName = uploaded.name || 'upload.bin';
+        mimeType = uploaded.type || 'application/octet-stream';
+        const buf = await uploaded.arrayBuffer();
+        sizeBytes = uploaded.size ?? buf.byteLength;
+        if (sizeBytes > MAX_DROPBOX_FILE_BYTES) {
+          return jsonResponse({ error: 'File exceeds maximum 95 MiB limit.' }, 413, request);
+        }
+        bodyPayload = buf;
+      } else {
+        const headerName = request.headers.get('X-File-Name') ?? url.searchParams.get('filename') ?? 'upload.bin';
+        try {
+          rawFileName = decodeURIComponent(headerName);
+        } catch {
+          rawFileName = headerName;
+        }
+        mimeType =
+          request.headers.get('X-Content-Type') ||
+          reqContentType ||
+          'application/octet-stream';
+
+        const declaredLength = Number(
+          request.headers.get('X-File-Size') ?? request.headers.get('Content-Length') ?? '',
+        );
+        if (
+          Number.isFinite(declaredLength) &&
+          declaredLength > 0 &&
+          declaredLength <= MAX_DROPBOX_FILE_BYTES &&
+          request.body &&
+          typeof FixedLengthStream === 'function'
+        ) {
+          const fixed = new FixedLengthStream(declaredLength);
+          void request.body.pipeTo(fixed.writable).catch(() => undefined);
+          bodyPayload = fixed.readable;
+          sizeBytes = declaredLength;
+        } else {
+          const buf = await request.arrayBuffer();
+          sizeBytes = buf.byteLength;
+          bodyPayload = buf;
+        }
+      }
+
+      if (sizeBytes <= 0) {
+        return jsonResponse({ error: 'Empty file cannot be uploaded.' }, 400, request);
+      }
+      if (sizeBytes > MAX_DROPBOX_FILE_BYTES) {
+        return jsonResponse({ error: 'File exceeds maximum 95 MiB limit.' }, 413, request);
+      }
+
+      const file = await saveDropboxFile(
+        env.DB,
+        env.DROPBOX_BUCKET,
+        authUser,
+        rawFileName,
+        mimeType,
+        bodyPayload,
+        sizeBytes,
+        sessionSecret,
+      );
+      await recordServerLog(env.DB, {
+        actor: `@${authUser.username}`,
+        category: 'dropbox',
+        action: 'UPLOAD',
+        detail: `Uploaded ${file.fileName} (${file.sizeBytes} bytes, TTL 1h)`,
+        colo,
+      });
+      return jsonResponse({ ok: true, file }, 201, request);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Upload failed.' },
+        400,
+        request,
+      );
+    }
+  }
+
+  if (url.pathname.startsWith('/api/dropbox/files/') && request.method === 'DELETE') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required.' }, 401, request);
+    }
+    const fileId = decodeURIComponent(url.pathname.slice('/api/dropbox/files/'.length)).trim();
+    if (!fileId) {
+      return jsonResponse({ error: 'Missing file ID.' }, 400, request);
+    }
+    const outcome = await deleteUserDropboxFile(env.DB, env.DROPBOX_BUCKET, authUser.id, fileId);
+    if (outcome.status === 'not_found') {
+      return jsonResponse({ error: 'File not found or expired.' }, 404, request);
+    }
+    if (outcome.status === 'forbidden') {
+      return jsonResponse({ error: 'Forbidden: you do not own this file.' }, 403, request);
+    }
     await recordServerLog(env.DB, {
-      actor,
-      category: 'market',
-      action: body.side.toUpperCase(),
-      detail: `Market ${body.side} (${body.items.length} line(s), Cycle #${world.cycle})`,
+      actor: `@${authUser.username}`,
+      category: 'dropbox',
+      action: 'DELETE',
+      detail: `Deleted ${outcome.fileName ?? fileId}`,
       colo,
     });
-    return jsonResponse({ ...overview, world });
+    return jsonResponse({ ok: true, deletedId: fileId }, 200, request);
+  }
+
+  if (url.pathname.startsWith('/api/dropbox/download/') && request.method === 'GET') {
+    const fileId = decodeURIComponent(url.pathname.slice('/api/dropbox/download/'.length)).trim();
+    if (!fileId) {
+      return jsonResponse({ error: 'Missing file ID.' }, 400, request);
+    }
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    const exp = url.searchParams.get('exp');
+    const sig = url.searchParams.get('sig');
+    const resolved = await resolveDropboxDownload(
+      env.DB,
+      env.DROPBOX_BUCKET,
+      fileId,
+      exp,
+      sig,
+      authUser,
+      sessionSecret,
+    );
+    if (!resolved.ok) {
+      return jsonResponse({ error: resolved.error }, resolved.status, request);
+    }
+    const safeAsciiName = resolved.row.file_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_');
+    return new Response(resolved.object.body, {
+      status: 200,
+      headers: {
+        'Content-Type': resolved.row.content_type || 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(resolved.row.file_name)}`,
+        'Content-Length': String(resolved.row.size_bytes),
+        'X-Dropbox-Expires-At': new Date(resolved.row.expires_at_ms).toISOString(),
+        'Cache-Control': 'private, no-store',
+        ...buildCorsHeaders(request),
+      },
+    });
   }
 
   if (url.pathname === '/api/garden/me' && request.method === 'GET') {
-    const token = readCookie(request, 'averoverse_session');
-    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
-    const guestId = (url.searchParams.get('guestId') ?? 'guest-default').slice(0, 48);
-    const ownerId = authUser ? authUser.id : guestId;
-    const username = authUser ? authUser.username : guestId;
-    const displayName = authUser ? authUser.displayName : `Guest (${guestId.slice(-4)})`;
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const data = await loadOrCreatePlayerGarden(env.DB, player.ownerId, player.username, player.displayName);
+    if (data.state.restaurant?.autoRestockFromMarket) {
+      const restockRes = await processKitchenAutoRestockWithMarket(
+        env.DB,
+        player,
+        data.state,
+        data.world,
+        data.crops,
+        data.worldItems,
+      );
+      data.state = restockRes.state;
+    }
+    return jsonResponse(data, 200, request);
+  }
 
-    const data = await loadOrCreatePlayerGarden(env.DB, ownerId, username, displayName);
-    return jsonResponse(data);
+  if (url.pathname === '/api/garden/action' && request.method === 'POST') {
+    let body: { guestId?: string; action?: GardenActionPayload };
+    try {
+      body = (await request.json()) as { guestId?: string; action?: GardenActionPayload };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.action?.type) {
+      return jsonResponse({ error: 'Missing garden action.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const result = await executeGardenAction(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.action,
+    );
+    if (body.action.type !== 'set_plot_worker_config') {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'garden',
+        action: body.action.type.toUpperCase(),
+        detail: result.actionLog,
+        colo,
+      });
+    }
+    await pushGameSessionUpdate(env, player.ownerId, {
+      world: result.world,
+      state: result.state,
+      market: result.market,
+      reason: `garden:${body.action.type}`,
+    });
+    return jsonResponse(result, result.ok ? 200 : 400, request);
   }
 
   if (url.pathname === '/api/garden/save' && request.method === 'POST') {
-    let body: { guestId?: string; state?: GardenState; actionLog?: string };
-    try {
-      body = (await request.json()) as { guestId?: string; state?: GardenState; actionLog?: string };
-    } catch {
-      return jsonResponse({ error: 'Invalid JSON body.' }, 400);
-    }
-    if (!body.state) {
-      return jsonResponse({ error: 'Missing garden state.' }, 400);
-    }
-    const token = readCookie(request, 'averoverse_session');
-    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
-    const guestId = (body.guestId ?? 'guest-default').slice(0, 48);
-    const ownerId = authUser ? authUser.id : guestId;
-    const username = authUser ? authUser.username : guestId;
-    const displayName = authUser ? authUser.displayName : `Guest (${guestId.slice(-4)})`;
-
-    const world = await savePlayerGarden(env.DB, ownerId, username, displayName, body.state);
-    await recordServerLog(env.DB, {
-      actor: authUser ? `@${authUser.username}` : guestId,
-      category: 'garden',
-      action: 'UPDATE',
-      detail: body.actionLog || `Saved garden (Cycle #${world.cycle}, ${Math.round(body.state.balanceVnd).toLocaleString()} đ)`,
-      colo,
-    });
-    return jsonResponse({ ok: true, world });
+    return jsonResponse(
+      {
+        error:
+          'Direct client state overwrite is disabled. Use authoritative POST /api/garden/action or /api/game/ws.',
+      },
+      410,
+      request,
+    );
   }
 
   if (url.pathname === '/api/garden/visit' && request.method === 'GET') {
     const ownerId = (url.searchParams.get('ownerId') ?? '').trim();
     if (!ownerId) {
-      return jsonResponse({ error: 'ownerId is required.' }, 400);
+      return jsonResponse({ error: 'ownerId is required.' }, 400, request);
     }
     const visited = await visitNeighborGarden(env.DB, ownerId);
     if (!visited) {
-      return jsonResponse({ error: 'Neighbor garden not found.' }, 404);
+      return jsonResponse({ error: 'Neighbor garden not found.' }, 404, request);
     }
     const actor = await resolveActor('guest');
     await recordServerLog(env.DB, {
@@ -841,7 +1452,147 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       detail: `Visited @${visited.owner.username}'s garden`,
       colo,
     });
-    return jsonResponse(visited);
+    return jsonResponse(visited, 200, request);
+  }
+
+  if (url.pathname === '/api/mutant-garden/catalog' && request.method === 'GET') {
+    return jsonResponse(getMutantGardenCatalog(), 200, request);
+  }
+
+  if (url.pathname === '/api/mutant-garden/state' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const loaded = await loadOrCreateMutantGarden(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+    );
+    return jsonResponse(
+      {
+        ownerId: player.ownerId,
+        actor: player.actor,
+        isAuthenticated: player.isAuthenticated,
+        serverTimeMs: Date.now(),
+        state: loaded.state,
+        season: loaded.season,
+      },
+      200,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/mutant-garden/action' && request.method === 'POST') {
+    let body: { guestId?: string; action?: MutantGardenActionPayload };
+    try {
+      body = (await request.json()) as { guestId?: string; action?: MutantGardenActionPayload };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.action?.kind) {
+      return jsonResponse({ error: 'Missing mutant garden action kind.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const result = await executeMutantGardenAction(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.action,
+    );
+    if (result.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'mutant-garden',
+        action: body.action.kind.toUpperCase(),
+        detail: result.actionLog,
+        colo,
+      });
+      await pushGameSessionUpdate(env, player.ownerId, {
+        type: 'mutant_sync',
+        mutantState: result.state,
+        mutantSeason: result.season,
+        reason: `mutant:${body.action.kind}`,
+      });
+    }
+    return jsonResponse(
+      {
+        ok: result.ok,
+        serverTimeMs: Date.now(),
+        state: result.state,
+        season: result.season,
+        actionLog: result.actionLog,
+        error: result.error,
+        errorCode: result.errorCode,
+      },
+      result.ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/restaurant/action' && request.method === 'POST') {
+    let body: { guestId?: string; action?: RestaurantActionPayload };
+    try {
+      body = (await request.json()) as { guestId?: string; action?: RestaurantActionPayload };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.action?.type) {
+      return jsonResponse({ error: 'Missing restaurant action.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const result = await executeRestaurantAction(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.action,
+    );
+    if (body.action.type !== 'tick' && result.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'restaurant',
+        action: body.action.type.toUpperCase(),
+        detail: result.actionLog,
+        colo,
+      });
+      await pushGameSessionUpdate(env, player.ownerId, {
+        world: result.world,
+        state: result.state,
+        market: result.market,
+        reason: `restaurant:${body.action.type}`,
+      });
+    }
+    return jsonResponse(
+      {
+        ok: result.ok,
+        world: result.world,
+        state: result.state,
+        market: result.market,
+        actionLog: result.actionLog,
+      },
+      result.ok ? 200 : 400,
+      request,
+    );
+  }
+
+  if (url.pathname === '/api/restaurant/visit' && request.method === 'GET') {
+    const ownerId = (url.searchParams.get('ownerId') ?? '').trim();
+    if (!ownerId) {
+      return jsonResponse({ error: 'ownerId is required.' }, 400, request);
+    }
+    const visited = await visitNeighborGarden(env.DB, ownerId);
+    if (!visited) {
+      return jsonResponse({ error: 'Neighbor restaurant not found.' }, 404, request);
+    }
+    const actor = await resolveActor('guest');
+    await recordServerLog(env.DB, {
+      actor,
+      category: 'restaurant',
+      action: 'VISIT',
+      detail: `Visited @${visited.owner.username}'s bistro`,
+      colo,
+    });
+    return jsonResponse(visited, 200, request);
   }
 
   if (url.pathname === '/api/solution' && request.method === 'GET') {
@@ -852,7 +1603,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       platforms: ['Any CPU', 'x64', 'ARM64'],
       diagnostics: INITIAL_DIAGNOSTICS,
     };
-    return jsonResponse(payload);
+    return jsonResponse(payload, 200, request);
   }
 
   if (url.pathname === '/api/build' && request.method === 'POST') {
@@ -866,9 +1617,9 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         detail: `${body.action} Solution (${body.configuration}|${body.platform})`,
         colo,
       });
-      return jsonResponse(handleBuildRequest(body));
+      return jsonResponse(handleBuildRequest(body), 200, request);
     } catch {
-      return jsonResponse({ error: 'Invalid build request JSON payload.' }, 400);
+      return jsonResponse({ error: 'Invalid build request JSON payload.' }, 400, request);
     }
   }
 
@@ -883,17 +1634,31 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         detail: `PM> ${(body.command ?? '').slice(0, 100)}`,
         colo,
       });
-      return jsonResponse(handleConsoleCommand(body, env, colo));
+      return jsonResponse(handleConsoleCommand(body, env, colo), 200, request);
     } catch {
-      return jsonResponse({ error: 'Invalid console command JSON payload.' }, 400);
+      return jsonResponse({ error: 'Invalid console command JSON payload.' }, 400, request);
     }
   }
 
   if (url.pathname.startsWith('/api/')) {
-    return jsonResponse({ error: `Route not found: ${request.method} ${url.pathname}` }, 404);
+    return jsonResponse({ error: `Route not found: ${request.method} ${url.pathname}` }, 404, request);
   }
 
   return env.ASSETS.fetch(request);
+}
+
+export async function handleScheduled(env: Env): Promise<{ readonly purgedCount: number }> {
+  const res = await purgeExpiredDropboxFiles(env.DB, env.DROPBOX_BUCKET);
+  if (res.purgedCount > 0) {
+    await recordServerLog(env.DB, {
+      actor: 'system:cron',
+      category: 'dropbox',
+      action: 'PURGE_EXPIRED',
+      detail: `Purged ${res.purgedCount} expired 1h Dropbox object(s) from R2 & D1`,
+      colo: 'CRON',
+    });
+  }
+  return { purgedCount: res.purgedCount };
 }
 
 export default {
@@ -905,5 +1670,15 @@ export default {
    */
   async fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
+  },
+
+  /**
+   * @brief Scheduled Cron handler purging expired 1-hour Dropbox files every 5 minutes.
+   * @param _controller Cloudflare ScheduledController event.
+   * @param env Worker environment bindings.
+   * @param ctx ExecutionContext for background cleanup guarantees.
+   */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(handleScheduled(env));
   },
 };

@@ -10,6 +10,7 @@ import {
   X,
   LogOut,
   UserCircle2,
+  Check,
 } from 'lucide-react';
 import type { AuthUser } from '../../shared/types';
 
@@ -29,8 +30,14 @@ export interface TopTitleAndMenuBarProps {
   onChangeTheme: (theme: VsTheme) => void;
   /** Callback to trigger a build action from the Build menu. */
   onBuildAction: (action: 'Build' | 'Rebuild' | 'Clean') => void;
-  /** Callback to focus or switch to a specific tool window. */
-  onFocusToolWindow: (target: 'solution' | 'output' | 'errors' | 'console' | 'toolbox') => void;
+  /** Callback to focus or toggle a specific tool window. */
+  onFocusToolWindow: (
+    target: 'solution' | 'output' | 'errors' | 'console' | 'toolbox' | 'toggle-bottom',
+  ) => void;
+  /** Whether the bottom tool dock (Output / Error List / Console) is currently visible. */
+  bottomDockOpen?: boolean;
+  /** Active tab inside the bottom tool dock when visible. */
+  activeBottomTab?: 'errors' | 'output' | 'console';
   /** Global search query string. */
   searchQuery: string;
   /** Callback when the user types in Global Search (Ctrl+Q). */
@@ -72,6 +79,8 @@ export function TopTitleAndMenuBar({
   onChangeTheme,
   onBuildAction,
   onFocusToolWindow,
+  bottomDockOpen = false,
+  activeBottomTab = 'output',
   searchQuery,
   onSearchChange,
   isDebugging,
@@ -79,6 +88,11 @@ export function TopTitleAndMenuBar({
   onOpenAuthModal,
   onLogout,
 }: TopTitleAndMenuBarProps) {
+  const closeDropdown = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  };
+
   const initials = currentUser
     ? currentUser.displayName
         .split(/\s+/)
@@ -100,8 +114,16 @@ export function TopTitleAndMenuBar({
               File
             </button>
             <ul tabIndex={0} className="dropdown-content menu z-50 w-52 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
-              <li><a onClick={() => onFocusToolWindow('solution')}>Open Project/Solution...</a></li>
-              <li><a onClick={() => onBuildAction('Build')}>Save All (Ctrl+Shift+S)</a></li>
+              <li>
+                <a onClick={() => { onFocusToolWindow('solution'); closeDropdown(); }}>
+                  Open Project/Solution...
+                </a>
+              </li>
+              <li>
+                <a onClick={() => { onBuildAction('Build'); closeDropdown(); }}>
+                  Save All (Ctrl+Shift+S)
+                </a>
+              </li>
             </ul>
           </div>
 
@@ -111,12 +133,51 @@ export function TopTitleAndMenuBar({
             <button tabIndex={0} className="btn btn-ghost btn-xs h-6 px-1.5 font-normal rounded-sm">
               View
             </button>
-            <ul tabIndex={0} className="dropdown-content menu z-50 w-56 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
-              <li><a onClick={() => onFocusToolWindow('solution')}>Solution Explorer (Ctrl+Alt+L)</a></li>
-              <li><a onClick={() => onFocusToolWindow('toolbox')}>Toolbox (Ctrl+Alt+X)</a></li>
-              <li><a onClick={() => onFocusToolWindow('errors')}>Error List (Ctrl+\, E)</a></li>
-              <li><a onClick={() => onFocusToolWindow('output')}>Output (Ctrl+Alt+O)</a></li>
-              <li><a onClick={() => onFocusToolWindow('console')}>Package Manager Console</a></li>
+            <ul tabIndex={0} className="dropdown-content menu z-50 w-64 rounded-box border border-base-300 bg-base-200 p-1 shadow-xl">
+              <li>
+                <a onClick={() => { onFocusToolWindow('solution'); closeDropdown(); }}>
+                  Solution Explorer (Ctrl+Alt+L)
+                </a>
+              </li>
+              <li>
+                <a onClick={() => { onFocusToolWindow('toolbox'); closeDropdown(); }}>
+                  Toolbox (Ctrl+Alt+X)
+                </a>
+              </li>
+              <li className="my-0.5 border-t border-base-300" />
+              <li>
+                <a
+                  className="flex items-center justify-between"
+                  onClick={() => { onFocusToolWindow('errors'); closeDropdown(); }}
+                >
+                  <span>Error List (Ctrl+\, E)</span>
+                  {bottomDockOpen && activeBottomTab === 'errors' && <Check className="h-3.5 w-3.5 text-primary" />}
+                </a>
+              </li>
+              <li>
+                <a
+                  className="flex items-center justify-between"
+                  onClick={() => { onFocusToolWindow('output'); closeDropdown(); }}
+                >
+                  <span>Output (Ctrl+Alt+O)</span>
+                  {bottomDockOpen && activeBottomTab === 'output' && <Check className="h-3.5 w-3.5 text-primary" />}
+                </a>
+              </li>
+              <li>
+                <a
+                  className="flex items-center justify-between"
+                  onClick={() => { onFocusToolWindow('console'); closeDropdown(); }}
+                >
+                  <span>Package Manager Console</span>
+                  {bottomDockOpen && activeBottomTab === 'console' && <Check className="h-3.5 w-3.5 text-primary" />}
+                </a>
+              </li>
+              <li className="my-0.5 border-t border-base-300" />
+              <li>
+                <a onClick={() => { onFocusToolWindow('toggle-bottom'); closeDropdown(); }}>
+                  {bottomDockOpen ? 'Hide Output / Bottom Panel' : 'Show Output Panel'}
+                </a>
+              </li>
             </ul>
           </div>
 

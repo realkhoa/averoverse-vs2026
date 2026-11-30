@@ -1,11 +1,28 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { getStockBoardLive, inspectStockSymbolLive, resetStockLiveCaches } from '../worker/stock';
 import {
   handleBuildRequest,
   handleConsoleCommand,
   handleRequest,
+  handleScheduled,
   ChatRoomDO,
+  GameSessionDO,
   type Env,
 } from '../worker/index';
+import {
+  DROPBOX_TTL_MS,
+  purgeExpiredDropboxFiles,
+  resolveDropboxDownload,
+  saveDropboxFile,
+} from '../worker/dropbox';
+import {
+  buildFfmpegArgs,
+  buildOutputFileName,
+  defaultTargetForInput,
+  detectMediaKind,
+  getOutputFormatSpec,
+  OUTPUT_FORMATS,
+} from '../src/converter/mediaFormats';
 import {
   generateSalt,
   hashPassword,
@@ -17,6 +34,7 @@ import type {
   AuthResponse,
   BuildResponse,
   ConsoleCommandResponse,
+  DropboxFileItem,
   SolutionResponse,
   WorkerHealthResponse,
 } from '../shared/types';
@@ -35,18 +53,28 @@ import { createInitialBotGardenState, GARDEN_BOT_PROFILES } from '../worker/bots
 import {
   advanceOneCycle,
   buyMissingCoopMaterials,
+  buyMissingCowMaterials,
   buyMissingDuckMaterials,
   CHICKEN_SPECIES,
+  cleanCowBarn,
   clearCropFromPlot,
   computeCropPlotRoi,
   computeExpandPlotPrice,
   computeHarvestUnitPrice,
   computeMissingCoopMaterialsCost,
+  computeMissingCowMaterialsCost,
   computeMissingDuckMaterialsCost,
   computePlotPlantCapacity,
+  computeSoilSensorTelemetry,
   COOP_BUILD_CYCLES,
   COOP_INCUBATE_CYCLES,
   COOP_INCUBATE_EGGS,
+  COW_BARN_MATERIALS,
+  COW_BUILD_CYCLES,
+  COW_CHEESE_RECIPES,
+  COW_LABOR_AND_EXTRAS_COST,
+  COW_MARKET_PRODUCTS,
+  craftMulchFromRiceHusk,
   createInitialGardenState,
   CROPS,
   DUCK_BUILD_CYCLES,
@@ -56,15 +84,19 @@ import {
   estimateHarvestWeightKg,
   estimateSeedHarvestCount,
   expandChickenCoopSlot,
+  expandCowBarnSlot,
   expandDuckCoopSlot,
   expandFishPondCage,
   feedChickenSlot,
+  feedCowSlot,
   feedDuckSlot,
   feedFishCage,
   FISH_SPECIES,
   formatCropHarvestStages,
+  getAvailableFreshMilkKg,
   getChickenCoopState,
   getCoopSlots,
+  getCowBarnState,
   getCropStageMilestones,
   getDuckCoopState,
   getDuckSlots,
@@ -74,18 +106,25 @@ import {
   getPlotPlantCount,
   getSeedsPerPlant,
   harvestChickenSlot,
+  harvestCowCheeseBatch,
   harvestDuckSlot,
   harvestFishCage,
   hireFarmWorker,
+  PLOT_ATTACHMENTS,
+  resolveMatureCheeseKind,
   selectBestRoiCropForPlot,
+  setCowAutoCheeseTarget,
   setPlotWorkerConfig,
   startChickenCoopConstruction,
   startChickenIncubation,
+  startCowBarnConstruction,
+  startCowCheeseBatch,
   startDuckCoopConstruction,
   startDuckIncubation,
   startFishPondConstruction,
   startFishPondPumping,
   stockChickenSlot,
+  stockCowSlot,
   stockDuckSlot,
   stockFishCage,
   toggleFarmWorkerAutoRenew,
@@ -104,10 +143,49 @@ import {
   shipWorldBagToBin,
 } from '../src/garden/worldEngine';
 import {
+  autoRestockRestaurantFromMarket,
+  buyIngredientIntoFridge,
+  computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
+  RESTAURANT_DISHES,
+  settleRestaurantCycle,
+  simulateRestaurantDuration,
   stepRestaurantSimulation,
 } from '../src/restaurant/restaurantEngine';
+import {
+  DAY_CYCLE_MS,
+  EFFECTS,
+  EVENTS,
+  GREENHOUSE_MUTATION,
+  GREENHOUSE_PRICES,
+  MAX_EFFECT_STACK,
+  NURSERY_BASE_COST,
+  PLANT_THIRST_MS,
+  SEEDS,
+  STARTING_COINS,
+  STARTING_SEEDS,
+  TREES,
+} from '../src/mutant/mutantCatalog';
+import {
+  applyMutantGardenAction,
+  canonicalEffects,
+  createInitialMutantGarden,
+  cropSellPrice,
+  dayPhaseAt,
+  effectsMultiplier,
+  plotSynergyAt,
+  seasonAt,
+  settleMutantGarden,
+  weatherEffects,
+} from '../src/mutant/mutantEngine';
+import {
+  CELL_WIDTH,
+  renderEmptyCellAscii,
+  renderPlotCellAscii,
+  renderTreeCellAscii,
+} from '../src/mutant/mutantAscii';
 
 /**
  * @file tests/worker.test.ts
@@ -144,6 +222,24 @@ function createMockD1(): D1Database {
   const gardens = new Map<
     string,
     { owner_id: string; username: string; display_name: string; state_json: string; last_world_cycle: number; updated_at: string }
+  >();
+  const mutantGardens = new Map<
+    string,
+    { owner_id: string; username: string; display_name: string; state_json: string; rev: number; updated_at: string }
+  >();
+  const dropboxFiles = new Map<
+    string,
+    {
+      id: string;
+      owner_id: string;
+      owner_username: string;
+      file_name: string;
+      content_type: string;
+      size_bytes: number;
+      r2_key: string;
+      created_at_ms: number;
+      expires_at_ms: number;
+    }
   >();
   const serverLogs: Array<{
     id: number;
@@ -231,15 +327,37 @@ function createMockD1(): D1Database {
           if (query.includes('FROM server_logs')) {
             return { results: [...serverLogs].reverse() as unknown as T[] };
           }
+          const q = query.replace(/\s+/g, ' ');
+          if (q.includes('FROM dropbox_files WHERE expires_at_ms <= ?1')) {
+            const [cutoff] = bound as [number];
+            const expired = Array.from(dropboxFiles.values()).filter((r) => r.expires_at_ms <= cutoff);
+            return { results: expired as unknown as T[] };
+          }
+          if (q.includes('FROM dropbox_files WHERE owner_id = ?1 AND expires_at_ms > ?2')) {
+            const [ownerId, cutoff] = bound as [string, number];
+            const owned = Array.from(dropboxFiles.values())
+              .filter((r) => r.owner_id === ownerId && r.expires_at_ms > cutoff)
+              .sort((a, b) => b.created_at_ms - a.created_at_ms);
+            return { results: owned as unknown as T[] };
+          }
           return { results: [] as T[] };
         },
         async first<T>() {
+          const q = query.replace(/\s+/g, ' ');
           if (query.includes('FROM garden_world')) {
             return world as unknown as T;
           }
           if (query.includes('FROM garden_states WHERE owner_id = ?1')) {
             const [ownerId] = bound as [string];
             return (gardens.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (query.includes('FROM mutant_gardens WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            return (mutantGardens.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM dropbox_files WHERE id = ?1')) {
+            const [id] = bound as [string];
+            return (dropboxFiles.get(id) ?? null) as unknown as T | null;
           }
           if (query.includes('SELECT id FROM users')) {
             const [username, email] = bound as [string, string];
@@ -282,6 +400,10 @@ function createMockD1(): D1Database {
             const [owner_id, username, display_name, state_json, last_world_cycle, updated_at] =
               bound as [string, string, string, string, number, string];
             gardens.set(owner_id, { owner_id, username, display_name, state_json, last_world_cycle, updated_at });
+          } else if (query.includes('INSERT INTO mutant_gardens')) {
+            const [owner_id, username, display_name, state_json, rev, updated_at] =
+              bound as [string, string, string, string, number, string];
+            mutantGardens.set(owner_id, { owner_id, username, display_name, state_json, rev, updated_at });
           } else if (query.startsWith('INSERT INTO garden_crops')) {
             const [
               id,
@@ -363,6 +485,23 @@ function createMockD1(): D1Database {
               colo,
               created_at,
             });
+          } else if (query.startsWith('INSERT INTO dropbox_files')) {
+            const [id, owner_id, owner_username, file_name, content_type, size_bytes, r2_key, created_at_ms, expires_at_ms] =
+              bound as [string, string, string, string, string, number, string, number, number];
+            dropboxFiles.set(id, {
+              id,
+              owner_id,
+              owner_username,
+              file_name,
+              content_type,
+              size_bytes,
+              r2_key,
+              created_at_ms,
+              expires_at_ms,
+            });
+          } else if (query.startsWith('DELETE FROM dropbox_files WHERE id = ?1')) {
+            const [id] = bound as [string];
+            dropboxFiles.delete(id);
           }
           return { success: true };
         },
@@ -373,7 +512,47 @@ function createMockD1(): D1Database {
 }
 
 /**
- * @brief Creates a mock Cloudflare Worker Env with a stubbed ASSETS fetcher and in-memory D1.
+ * @brief Creates an in-memory mock R2Bucket for testing authenticated 1-hour Dropbox storage.
+ * @return Mocked R2Bucket supporting put, get, and single/batch delete.
+ */
+function createMockR2Bucket(): R2Bucket {
+  const objects = new Map<string, { data: Uint8Array; contentType?: string }>();
+  return {
+    async put(key: string, value: ArrayBuffer | Uint8Array | ReadableStream, opts?: R2PutOptions) {
+      let bytes: Uint8Array;
+      if (value instanceof Uint8Array) {
+        bytes = value;
+      } else if (value instanceof ArrayBuffer) {
+        bytes = new Uint8Array(value);
+      } else {
+        const buf = await new Response(value).arrayBuffer();
+        bytes = new Uint8Array(buf);
+      }
+      const ct = typeof opts?.httpMetadata === 'object' && opts?.httpMetadata ? (opts.httpMetadata as R2HTTPMetadata).contentType : undefined;
+      objects.set(key, { data: bytes, contentType: ct });
+      return { key, size: bytes.byteLength } as unknown as R2Object;
+    },
+    async get(key: string) {
+      const entry = objects.get(key);
+      if (!entry) return null;
+      return {
+        key,
+        size: entry.data.byteLength,
+        body: new Response(entry.data).body,
+        async arrayBuffer() {
+          return entry.data.buffer.slice(entry.data.byteOffset, entry.data.byteOffset + entry.data.byteLength);
+        },
+      } as unknown as R2ObjectBody;
+    },
+    async delete(keys: string | string[]) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (const k of list) objects.delete(k);
+    },
+  } as unknown as R2Bucket;
+}
+
+/**
+ * @brief Creates a mock Cloudflare Worker Env with a stubbed ASSETS fetcher and in-memory D1 + R2.
  * @return Mocked Env instance.
  */
 function createMockEnv(): Env {
@@ -382,6 +561,7 @@ function createMockEnv(): Env {
     IDE_VERSION: 'Visual Studio 2026 (18.0)',
     SESSION_SECRET: 'test-secret-key-for-vitest',
     DB: createMockD1(),
+    DROPBOX_BUCKET: createMockR2Bucket(),
     CHAT_ROOMS: {
       idFromName: (name: string) => name as unknown as DurableObjectId,
       get: () => ({ fetch: async () => new Response('ok', { status: 200 }) }),
@@ -509,6 +689,114 @@ describe('Stock Market API', () => {
     expect(inspectData.candles.length).toBeGreaterThan(0);
     expect(inspectData.feeds.some((f) => f.source === 'fireant')).toBe(true);
     expect(inspectData.feeds.some((f) => f.source === 'voz')).toBe(true);
+  });
+
+  it('deduplicates concurrent upstream stock requests via singleflight, caches warm responses, and short-circuits failures', async () => {
+    resetStockLiveCaches();
+    let vpsCalls = 0;
+    let entradeCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('bgapidatafeed.vps.com.vn')) {
+        vpsCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return new Response(
+          JSON.stringify([
+            {
+              sym: 'FPT',
+              r: 130,
+              c: 139,
+              f: 121,
+              lastPrice: 135.5,
+              lot: 400_000,
+              g1: '135.4|100',
+              g4: '135.6|100',
+              fBVol: 50000,
+              fSVolume: 20000,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('services.entrade.com.vn')) {
+        entradeCalls += 1;
+        return new Response(
+          JSON.stringify({
+            t: [1_767_225_600],
+            o: [134],
+            h: [136],
+            l: [133],
+            c: [135.5],
+            v: [4_000_000],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    try {
+      // Concurrent board + inspect share ONE singleflight VPS fetch, plus parallel Entrade fetch
+      const [board, inspect] = await Promise.all([
+        getStockBoardLive(),
+        inspectStockSymbolLive('FPT', '1M'),
+      ]);
+      expect(board[0]?.symbol).toBe('FPT');
+      expect(inspect.quote.price).toBe(135.5);
+      expect(vpsCalls).toBe(1);
+      expect(entradeCalls).toBe(1);
+
+      // Warm cache hit within 1.2s coalescing window triggers zero extra upstream requests, while forceFresh=true always hits live upstream
+      await Promise.all([getStockBoardLive(), inspectStockSymbolLive('FPT', '1M')]);
+      expect(vpsCalls).toBe(1);
+      expect(entradeCalls).toBe(1);
+      await getStockBoardLive([], true);
+      expect(vpsCalls).toBe(2);
+
+      // Custom ticker inspect fetches live VPS price cleanly
+      fetchSpy.mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('getliststockdata/VIC')) {
+          return new Response(JSON.stringify([{ sym: 'VIC', r: 225, c: 240.75, f: 209.25, lastPrice: 231.5 }]), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ t: [1_767_225_600], o: [230], h: [232], l: [229], c: [231.5], v: [100] }), {
+          status: 200,
+        });
+      });
+      const vicLive = await inspectStockSymbolLive('VIC', '1D', true);
+      expect(vicLive.quote.symbol).toBe('VIC');
+      expect(vicLive.quote.price).toBe(231.5);
+      expect(vicLive.isRealtime).toBe(true);
+
+      // Error triggers cooldown short-circuit so repeated calls do not keep stalling
+      resetStockLiveCaches();
+      fetchSpy.mockRejectedValue(new Error('network timeout'));
+      const fallback1 = await getStockBoardLive();
+      const callsAfterFirstFail = fetchSpy.mock.calls.length;
+      const fallback2 = await getStockBoardLive();
+      expect(fallback1.length).toBeGreaterThan(0);
+      expect(fallback2.length).toBeGreaterThan(0);
+      expect(fetchSpy.mock.calls.length).toBe(callsAfterFirstFail);
+
+      // Custom watchlist symbols outside DEFAULT_BOARD_SYMBOLS are included for QuickAccess badges with no-store headers
+      const env = createMockEnv();
+      const customBoardRes = await handleRequest(
+        new Request('https://averoverse.workers.dev/api/stock/board?symbols=VIC,VHM&fresh=1'),
+        env,
+      );
+      expect(customBoardRes.status).toBe(200);
+      expect(customBoardRes.headers.get('Cache-Control')).toContain('no-store');
+      const customBoardData = (await customBoardRes.json()) as {
+        quotes: Array<{ symbol: string; price: number }>;
+      };
+      expect(customBoardData.quotes.find((q) => q.symbol === 'VIC')?.price).toBeGreaterThan(0);
+      expect(customBoardData.quotes.find((q) => q.symbol === 'VHM')?.price).toBeGreaterThan(0);
+    } finally {
+      vi.restoreAllMocks();
+      resetStockLiveCaches();
+    }
   });
 });
 
@@ -1813,6 +2101,7 @@ describe('Dynamic Market Pricing Engine', () => {
     const workerCages = getFishPondCages(getFishPondState(afterWorker));
     expect(workerCages.every((c) => c.speciesId !== null)).toBe(true);
     expect(workerCages.every((c) => c.stage >= 1)).toBe(true);
+    expect(workerCages.every((c) => c.fedThisCycle)).toBe(true);
   });
 
   it('supports Chicken Coop BOM construction, egg laying, chick incubation, broiler meat, and Farm Worker automation', () => {
@@ -2030,5 +2319,1389 @@ describe('Dynamic Market Pricing Engine', () => {
     const afterWorkerCycle = advanceOneCycle(workerState, () => 0.5);
     const plantedCoriander = afterWorkerCycle.plots.some((p) => p.cropId === 'coriander');
     expect(plantedCoriander).toBe(true);
+  });
+
+  it('computes Restaurant ROI dashboard, tracks Market spend, and flags dishes selling at a loss', () => {
+    let rest = createInitialRestaurantState();
+    const bought = buyIngredientIntoFridge(rest, 500_000, 'coriander', 2, 10_000);
+    rest = bought.state;
+    expect(bought.boughtQty).toBe(2);
+    expect(rest.cycleIngredientSpendVnd).toBe(20_000);
+
+    const healthyDash = computeRestaurantRoiDashboard(rest, {
+      glutinous_rice: 12_000,
+      chicken_meat: 35_000,
+      coriander: 8_000,
+      mango: 18_000,
+      lemon: 12_000,
+    });
+    expect(healthyDash.lossMenuDishes.length).toBe(0);
+    expect(healthyDash.summary.cycleIngredientSpendVnd).toBe(20_000);
+    expect(healthyDash.summary.breakEvenDishesPerCycle).toBeGreaterThan(0);
+
+    const lossDash = computeRestaurantRoiDashboard(rest, {
+      glutinous_rice: 50_000,
+      chicken_meat: 600_000,
+      coriander: 20_000,
+      mango: 18_000,
+      lemon: 12_000,
+    });
+    expect(lossDash.lossMenuDishes.some((d) => d.dishId === 'pho_bo')).toBe(true);
+    const pho = lossDash.dishes.find((d) => d.dishId === 'pho_bo');
+    expect(pho?.isSellingAtLoss).toBe(true);
+    expect(pho?.grossProfitVnd).toBeLessThan(0);
+
+    const activeCycle = {
+      ...rest,
+      cycleRevenueVnd: 285_000,
+      totalServed: 3,
+      cycleDishSales: { pho_bo: 3 },
+    };
+    const settled = settleRestaurantCycle(activeCycle, 1_000_000, 7);
+    expect(settled.state.cycleHistory?.length).toBe(1);
+    expect(settled.state.cycleHistory?.[0]?.cycle).toBe(7);
+    expect(settled.state.cycleHistory?.[0]?.revenueVnd).toBe(285_000);
+    expect(settled.state.cycleHistory?.[0]?.servedCount).toBe(3);
+
+    // Variety-balanced dish selection spreads orders across food & drink
+    let spreadRest = createInitialRestaurantState();
+    spreadRest = { ...spreadRest, spawnCooldownSec: 0 };
+    const pickedDishes = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      spreadRest = { ...spreadRest, spawnCooldownSec: 0 };
+      const stepRes = stepRestaurantSimulation(spreadRest, 0.5, 1_000_000, false, () => 0);
+      spreadRest = stepRes.state;
+      for (const ord of spreadRest.orders) {
+        pickedDishes.add(ord.dishId);
+      }
+    }
+    expect(pickedDishes.size).toBe(2);
+
+    // Multi-chef concurrency & 3-minute Rush Hour spawns 2 groups simultaneously and assigns 2 chefs
+    let rushRest = createInitialRestaurantState();
+    rushRest = { ...rushRest, spawnCooldownSec: 0 };
+    const rushStep = stepRestaurantSimulation(rushRest, 0.5, 1_000_000, true, () => 0.1);
+    const cookingCount = rushStep.state.orders.filter((o) => o.status === 'cooking').length;
+    const occupiedTables = rushStep.state.tables.filter((t) => t.status !== 'empty').length;
+    expect(occupiedTables).toBe(2);
+    expect(cookingCount).toBe(2);
+
+    // Server-side offline duration catch-up runs without UI open
+    const offlineStart = createInitialRestaurantState();
+    const offlineRes = simulateRestaurantDuration(offlineStart, 60, 1_000_000, false, () => 0.25);
+    expect(offlineRes.state.totalServed).toBeGreaterThan(0);
+    expect(offlineRes.nextBalanceVnd).toBeGreaterThan(1_000_000);
+
+    // Kitchen auto-restock buys low ingredients and outputs boughtLines for Market D1
+    const lowStockRest = {
+      ...createInitialRestaurantState(),
+      autoRestockFromMarket: true,
+      fridge: { glutinous_rice: 0.1, chicken_meat: 0.1, coriander: 5, mango: 5, lemon: 5 },
+    };
+    const autoRestockRes = autoRestockRestaurantFromMarket(lowStockRest, 1_000_000, {
+      glutinous_rice: 12_000,
+      chicken_meat: 35_000,
+    });
+    expect(autoRestockRes.boughtLines.length).toBeGreaterThanOrEqual(2);
+    expect(autoRestockRes.nextBalanceVnd).toBeLessThan(1_000_000);
+
+    // Dynamic Fridge baseline scales with all-cycle average served count across cycles
+    const busyRest = {
+      ...createInitialRestaurantState(),
+      fridgeCapacity: 120,
+      autoRestockFromMarket: true,
+      settledCyclesCount: 3,
+      totalServed: 120, // 40 dishes/cycle average across 3 cycles
+      totalDishSales: { pho_bo: 90, tra_dao_cam_sa: 30 }, // pho_bo avg 30/cycle -> ceil(30*1.25)=38 servings
+      fridge: { glutinous_rice: 1, chicken_meat: 1, coriander: 1, mango: 1, lemon: 1 },
+    };
+    const baseline = getRestaurantBaselineSummary(busyRest);
+    expect(baseline.settledCycles).toBe(3);
+    expect(baseline.avgServedPerCycle).toBe(40);
+    expect(baseline.getDishTargetServings('pho_bo')).toBe(38);
+    const dynamicCatalog = getRestaurantIngredientCatalog(busyRest);
+    const chickenTarget = dynamicCatalog.find((e) => e.itemId === 'chicken_meat')?.targetQty ?? 0;
+    // 38 * 0.18kg = 6.84kg (much higher than fixed 10 * 0.18 = 1.8kg)
+    expect(chickenTarget).toBe(6.84);
+    const scaledRestock = autoRestockRestaurantFromMarket(busyRest, 5_000_000, {
+      glutinous_rice: 12_000,
+      chicken_meat: 35_000,
+    });
+    const boughtChicken = scaledRestock.boughtLines.find((l) => l.itemId === 'chicken_meat')?.qty ?? 0;
+    expect(boughtChicken).toBeGreaterThanOrEqual(6);
+    const settledBusy = settleRestaurantCycle(
+      {
+        ...busyRest,
+        totalServed: 122,
+        totalDishSales: { pho_bo: 92, tra_dao_cam_sa: 30 },
+        cycleRevenueVnd: 100_000,
+        cycleDishSales: { pho_bo: 2 },
+      },
+      1_000_000,
+      4,
+    );
+    expect(settledBusy.state.settledCyclesCount).toBe(4);
+    expect(settledBusy.state.lastCycleShortages.chicken_meat).toBe(5.84);
+
+    // Farm Worker keeps chicken & duck slots fedThisCycle=true after advancing cycle
+    let livestockState = createInitialGardenState();
+    livestockState = {
+      ...livestockState,
+      balanceVnd: 5_000_000,
+      chickenCoop: {
+        ...livestockState.chickenCoop!,
+        status: 'ready',
+        slots: [{ id: 'slot-1', index: 1, flockType: 'layer_hen', birdCount: 50, stage: 1, batchesDone: 0, fedThisCycle: false, hungryCycles: 0 }],
+      },
+      duckCoop: {
+        ...livestockState.duckCoop!,
+        status: 'ready',
+        slots: [{ id: 'duck-1', index: 1, flockType: 'layer_duck', birdCount: 50, stage: 1, batchesDone: 0, fedThisCycle: false, hungryCycles: 0 }],
+      },
+    };
+    livestockState = hireFarmWorker(livestockState);
+    livestockState = toggleFarmWorkerTask(livestockState, 'chickenCoop');
+    livestockState = toggleFarmWorkerTask(livestockState, 'duckCoop');
+    const afterLivestock = advanceOneCycle(livestockState, () => 0.9);
+    expect(afterLivestock.chickenCoop?.slots[0]?.fedThisCycle).toBe(true);
+    expect(afterLivestock.duckCoop?.slots[0]?.fedThisCycle).toBe(true);
+  });
+
+  it('supports 90m2 Cow Barn 12-item BOM, construction, Dairy Milk & Beef harvest, Farm Worker automation, and Bistro transfer', () => {
+    expect(COW_BARN_MATERIALS.length).toBe(12);
+    let cowState = { ...createInitialGardenState(), balanceVnd: 250_000_000 };
+    const missingCost = computeMissingCowMaterialsCost(cowState);
+    expect(missingCost).toBeGreaterThan(50_000_000);
+
+    cowState = buyMissingCowMaterials(cowState);
+    expect(computeMissingCowMaterialsCost(cowState)).toBe(0);
+
+    cowState = startCowBarnConstruction(cowState);
+    expect(getCowBarnState(cowState).status).toBe('building');
+    expect(cowState.balanceVnd).toBeLessThan(250_000_000 - COW_LABOR_AND_EXTRAS_COST);
+
+    for (let i = 0; i < COW_BUILD_CYCLES; i++) {
+      cowState = advanceOneCycle(cowState, () => 0.9);
+    }
+    expect(getCowBarnState(cowState).status).toBe('ready');
+
+    cowState = expandCowBarnSlot(cowState);
+    expect(getCowBarnState(cowState).slots?.length).toBe(3);
+
+    cowState = cleanCowBarn(cowState);
+    expect(getCowBarnState(cowState).cleanlinessPct).toBe(100);
+
+    cowState = stockCowSlot(cowState, 'cow-1', 'dairy_cow');
+    cowState = stockCowSlot(cowState, 'cow-2', 'beef_cattle');
+    for (let c = 0; c < 3; c++) {
+      cowState = feedCowSlot(cowState, 'cow-1');
+      cowState = feedCowSlot(cowState, 'cow-2');
+      cowState = advanceOneCycle(cowState, () => 0.9);
+    }
+    expect(cowState.shippingBin.some((item) => item.cropId === 'fresh_milk')).toBe(true);
+
+    // Feed beef cattle through remaining cycles using Farm Worker automation with auto-renew
+    cowState = hireFarmWorker(cowState);
+    cowState = toggleFarmWorkerAutoRenew(cowState);
+    cowState = toggleFarmWorkerTask(cowState, 'cowBarn');
+    for (let c = 0; c < 18; c++) {
+      cowState = advanceOneCycle(cowState, () => 0.9);
+    }
+    expect(cowState.shippingBin.some((item) => item.cropId === 'beef_meat')).toBe(true);
+
+    // Transfer fresh_milk and beef_meat straight to Bistro Fridge at 0 VND
+    const milkTransferred = transferShippingBinToFridge(cowState, 'fresh_milk');
+    const beefTransferred = transferShippingBinToFridge(cowState, 'beef_meat');
+    expect(milkTransferred.balanceVnd).toBe(cowState.balanceVnd);
+    expect(beefTransferred.balanceVnd).toBe(cowState.balanceVnd);
+    expect((milkTransferred.restaurant?.fridge.fresh_milk ?? 0)).toBeGreaterThan(0);
+    expect((beefTransferred.restaurant?.fridge.beef_meat ?? 0)).toBeGreaterThan(0);
+
+    // Cow Cheese Vat: multi-tier fermentation (2c Mozzarella -> 4c Cheddar -> 7c Aged Cheese) & auto-butter churn
+    expect(COW_MARKET_PRODUCTS.map((p) => p.id)).toEqual(
+      expect.arrayContaining(['fresh_milk', 'beef_meat', 'cow_butter', 'mozzarella_cheese', 'cheddar_cheese', 'aged_cheese']),
+    );
+    expect(getAvailableFreshMilkKg(milkTransferred)).toBeGreaterThanOrEqual(10);
+    // Test manual early-milestone checks (2c Mozzarella -> 4c Cheddar) without Farm Worker auto-harvesting
+    let manualMilkState = {
+      ...milkTransferred,
+      restaurant: {
+        ...milkTransferred.restaurant!,
+        fridgeCapacity: 120,
+      },
+      farmWorker: {
+        ...getFarmWorkerState(milkTransferred),
+        hired: false,
+      },
+    };
+    let vatState = startCowCheeseBatch(manualMilkState, 'aged_cheese');
+    expect(getCowBarnState(vatState).cheeseVat?.active).toBe(true);
+    vatState = advanceOneCycle(vatState, () => 0.9);
+    expect(resolveMatureCheeseKind(getCowBarnState(vatState).cheeseVat)).toBeNull();
+    vatState = advanceOneCycle(vatState, () => 0.9); // 2 cycles -> Mozzarella milestone unlocked
+    expect(resolveMatureCheeseKind(getCowBarnState(vatState).cheeseVat)).toBe('mozzarella_cheese');
+    vatState = advanceOneCycle(vatState, () => 0.9);
+    vatState = advanceOneCycle(vatState, () => 0.9); // 4 cycles -> Cheddar milestone unlocked
+    expect(resolveMatureCheeseKind(getCowBarnState(vatState).cheeseVat)).toBe('cheddar_cheese');
+    for (let c = 0; c < 3; c++) {
+      vatState = advanceOneCycle(vatState, () => 0.9); // 7 cycles -> Aged Cheese
+    }
+    expect(resolveMatureCheeseKind(getCowBarnState(vatState).cheeseVat)).toBe('aged_cheese');
+    vatState = harvestCowCheeseBatch(vatState);
+    expect(vatState.shippingBin.some((i) => i.cropId === 'aged_cheese')).toBe(true);
+    const agedTransferred = transferShippingBinToFridge(vatState, 'aged_cheese');
+    expect(agedTransferred.restaurant?.fridge.aged_cheese).toBeGreaterThan(2);
+
+    // Farm Worker auto-butter churn from fresh_milk
+    let autoButterState = {
+      ...milkTransferred,
+      shippingBin: [
+        {
+          id: 'milk-batch-auto',
+          cropId: 'fresh_milk',
+          name: 'Sữa bò tươi',
+          weightKg: 15,
+          appearancePct: 100,
+          isOverripe: false,
+          unitPriceVnd: 28_000,
+        },
+      ],
+    };
+    autoButterState = setCowAutoCheeseTarget(autoButterState, 'cow_butter');
+    autoButterState = advanceOneCycle(autoButterState, () => 0.9);
+    expect(getCowBarnState(autoButterState).cheeseVat?.active).toBe(true);
+    autoButterState = advanceOneCycle(autoButterState, () => 0.9);
+    expect(autoButterState.shippingBin.some((i) => i.cropId === 'cow_butter')).toBe(true);
+
+    // All 5 new Cow Cheese Bistro dishes exist & stay profitable at fallback Market prices
+    const cheeseDishIds = [
+      'banh_mi_bo_toi_pho_mai',
+      'tra_sua_kem_cheese',
+      'mac_and_cheese',
+      'pizza_bo_pho_mai',
+      'khay_pho_mai_ruou_vang',
+    ];
+    for (const id of cheeseDishIds) {
+      expect(RESTAURANT_DISHES[id]).toBeDefined();
+    }
+    const cheeseDash = computeRestaurantRoiDashboard(createInitialRestaurantState());
+    for (const id of cheeseDishIds) {
+      const analysis = cheeseDash.dishes.find((d) => d.dishId === id);
+      expect(analysis?.isSellingAtLoss).toBe(false);
+    }
+  });
+
+  it('supports all 12 plot attachments (greenhouse, wind_stake, mulch, drip_line, grow_light, bee_box, compost_bin, pheromone_trap, soil_sensor)', () => {
+    expect(Object.keys(PLOT_ATTACHMENTS)).toHaveLength(12);
+
+    // 1. Craft mulch from mat_rice_husk at 0 VND
+    const base = createInitialGardenState();
+    const withHusk = {
+      ...base,
+      inventory: { ...base.inventory, mat_rice_husk: 2 },
+    };
+    const crafted = craftMulchFromRiceHusk(withHusk);
+    expect(crafted.balanceVnd).toBe(withHusk.balanceVnd);
+    expect(crafted.inventory.mat_rice_husk).toBe(1);
+    expect(crafted.inventory.mulch).toBe(1);
+
+    // 2. Greenhouse blocks hail completely & ignores dry penalty; wind_stake protects tornado (100% on perennials)
+    const drySetup = {
+      ...base,
+      cycle: 18, // -> nextCycle = 19 (rainy season index 0? wait cycle 8->9 is rainy season)
+      season: 'rainy' as const,
+      waterSource: 'well' as const,
+      plots: base.plots.map((p, idx) => {
+        if (idx === 0) {
+          return {
+            ...p,
+            tilled: true,
+            cropId: 'cabbage',
+            stage: 5,
+            plantCount: 40,
+            densityPct: 100,
+            appearancePct: 100,
+            wateredThisCycle: true,
+            attachments: ['greenhouse' as const],
+          };
+        }
+        if (idx === 1) {
+          return {
+            ...p,
+            tilled: true,
+            cropId: 'cabbage',
+            stage: 5,
+            plantCount: 40,
+            densityPct: 100,
+            appearancePct: 100,
+            wateredThisCycle: true,
+            attachments: [],
+          };
+        }
+        if (p.zone === 'perennial' && p.index === 1) {
+          return {
+            ...p,
+            cropId: 'mango',
+            stage: 10,
+            plantCount: 1,
+            densityPct: 100,
+            appearancePct: 100,
+            wateredThisCycle: true,
+            attachments: ['wind_stake' as const],
+          };
+        }
+        return p;
+      }),
+    };
+    // cycle 8 -> cycle 9 (rainy), rng() = 0.05 triggers 'hail' (< 0.15 of 25% severe roll)
+    const hailState = { ...drySetup, cycle: 8 };
+    const afterHail = advanceOneCycle(hailState, () => 0.05);
+    expect(afterHail.weather).toBe('hail');
+    expect(afterHail.plots[0].appearancePct).toBe(100);
+    expect(afterHail.plots[1].appearancePct).toBe(75);
+
+    // Tornado roll: rng() = 0.20 (in rainy c9, < 0.25 and >= 0.15 -> tornado)
+    const afterTornado = advanceOneCycle(hailState, () => 0.2);
+    expect(afterTornado.weather).toBe('tornado');
+    const perennialMango = afterTornado.plots.find((p) => p.zone === 'perennial' && p.index === 1)!;
+    expect(perennialMango.appearancePct).toBe(100);
+    expect(afterTornado.plots[0].appearancePct).toBe(94); // greenhouse -6 vs bare -25
+
+    // 3. Drip line saves 50% clean water (even cycle skips water deduction, odd cycle deducts 1) + boosts topFertilized
+    const dripStart = {
+      ...base,
+      cycle: 1, // -> nextCycle = 2 (even)
+      waterSource: 'clean' as const,
+      waterLevel: 5,
+      maxWater: 10,
+      plots: base.plots.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              tilled: true,
+              cropId: 'cabbage',
+              stage: 1,
+              plantCount: 40,
+              topFertilized: true,
+              wateredThisCycle: true,
+              attachments: ['drip_line' as const],
+            }
+          : p,
+      ),
+    };
+    const afterEvenDrip = advanceOneCycle(dripStart, () => 0.9);
+    expect(afterEvenDrip.waterLevel).toBe(5); // 0 water consumed on even cycle
+    expect(afterEvenDrip.plots[0].wateredThisCycle).toBe(true);
+    // Rainy + rain (rng 0.9) step: (1 + 1) * 1.25 (rainy) * 1.25 (topFertilizer + drip_line) = 3.125 -> stage 4.1
+    expect(afterEvenDrip.plots[0].stage).toBe(4.1);
+
+    const afterOddDrip = advanceOneCycle(afterEvenDrip, () => 0.9); // cycle 2 -> 3 (odd)
+    expect(afterOddDrip.waterLevel).toBe(4); // 1 water consumed on odd cycle
+
+    // 4. Mulch survives 2 dry cycles without dying & recovers fertility toward 1.00x
+    const mulchSetup = {
+      ...base,
+      cycle: 10, // dry season starts at cycle 11
+      season: 'dry' as const,
+      waterSource: 'clean' as const,
+      waterLevel: 0,
+      plots: base.plots.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              tilled: true,
+              cropId: 'cabbage',
+              stage: 2,
+              plantCount: 40,
+              fertility: 0.92,
+              wateredThisCycle: false,
+              dryCycles: 1,
+              attachments: ['mulch' as const],
+            }
+          : idx === 1
+            ? {
+                ...p,
+                tilled: true,
+                cropId: 'cabbage',
+                stage: 2,
+                plantCount: 40,
+                wateredThisCycle: false,
+                dryCycles: 1,
+                attachments: [],
+              }
+            : p,
+      ),
+    };
+    const afterDry = advanceOneCycle(mulchSetup, () => 0.9);
+    expect(afterDry.plots[0].cropId).toBe('cabbage'); // mulch kept plot alive at dryCycles=2
+    expect(afterDry.plots[0].fertility).toBe(0.94); // +0.02 recovered
+    expect(afterDry.plots[1].cropId).toBeNull(); // bare plot died at dryCycles=2
+
+    // 5. Bee box (+20% kg, +30% seeds), Grow light (+20% step), Compost bin (+0.03x fertility), Pheromone trap (3% pest)
+    const spec = CROPS.cabbage;
+    const bareYield = estimateHarvestWeightKg(spec, {
+      stage: 25,
+      fertility: 1,
+      densityPct: 100,
+      plantCount: 40,
+      harvestCount: 0,
+      attachments: [],
+    });
+    const beeYield = estimateHarvestWeightKg(spec, {
+      stage: 25,
+      fertility: 1,
+      densityPct: 100,
+      plantCount: 40,
+      harvestCount: 0,
+      attachments: ['bee_box'],
+    });
+    expect(beeYield).toBeGreaterThan(bareYield);
+
+    const bareSeeds = estimateSeedHarvestCount(spec, {
+      fertility: 1,
+      densityPct: 100,
+      plantCount: 40,
+      attachments: [],
+    });
+    const beeSeeds = estimateSeedHarvestCount(spec, {
+      fertility: 1,
+      densityPct: 100,
+      plantCount: 40,
+      attachments: ['bee_box'],
+    });
+    expect(beeSeeds).toBeGreaterThan(bareSeeds);
+
+    const comboSetup = {
+      ...base,
+      cycle: 1,
+      waterSource: 'well' as const,
+      plots: base.plots.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              tilled: true,
+              cropId: 'cabbage',
+              stage: 1,
+              plantCount: 40,
+              fertility: 1.0,
+              wateredThisCycle: true,
+              attachments: ['grow_light' as const, 'compost_bin' as const, 'pheromone_trap' as const, 'soil_sensor' as const],
+            }
+          : p,
+      ),
+    };
+    // rng() = 0.05 would spawn pest normally (< 0.14), but pheromone_trap reduces chance to 0.03 -> no pest!
+    const afterCombo = advanceOneCycle(comboSetup, () => 0.05);
+    expect(afterCombo.plots[0].hasPest).toBe(false);
+    expect(afterCombo.plots[0].fertility).toBe(1.03); // compost_bin +0.03x
+    expect(afterCombo.plots[0].stage).toBe(4); // 1 + (1 + 1 rain) * 1.25 (rainy) * 1.2 (grow_light) = 4
+
+    // 6. Soil sensor telemetry + smart Market-dip harvest hold + Worker equipping owned optional accessories
+    const telem = computeSoilSensorTelemetry(afterCombo.plots[0], CROPS.cabbage, 'rainy', 1.2);
+    expect(telem.growthPerCycle).toBe(1.5);
+    expect(telem.cyclesToHarvest).toBeGreaterThan(0);
+    expect(telem.estimatedValueVnd).toBeGreaterThan(0);
+
+    let smartWorkerState = {
+      ...base,
+      balanceVnd: 20_000_000,
+      waterSource: 'well' as const,
+      inventory: {
+        ...base.inventory,
+        bee_box: 1,
+      },
+      plots: [
+        {
+          ...base.plots[0],
+          tilled: true,
+          cropId: 'cabbage',
+          stage: CROPS.cabbage.harvestCycles,
+          plantCount: 40,
+          wateredThisCycle: true,
+          attachments: ['soil_sensor' as const],
+        },
+      ],
+    };
+    smartWorkerState = hireFarmWorker(smartWorkerState);
+    smartWorkerState = toggleFarmWorkerTask(smartWorkerState, 'harvest');
+    smartWorkerState = toggleFarmWorkerTask(smartWorkerState, 'equipAttachments');
+
+    // Market price crashed to 0.70x -> soil_sensor holds harvest instead of selling low; bee_box installed from inventory
+    const heldState = advanceOneCycle(smartWorkerState, () => 0.9, CROPS, { cabbage: 0.7 });
+    expect(heldState.plots[0].cropId).toBe('cabbage');
+    expect(heldState.shippingBin).toHaveLength(0);
+    expect(heldState.plots[0].attachments).toContain('bee_box');
+  });
+});
+
+describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
+  it('supports CORS preflight, Bearer tokens across Auth/Game routes, and catalog/protocol discovery', async () => {
+    const env = createMockEnv();
+
+    const preflight = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/garden/action', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://unity-webgl.example.com' },
+      }),
+      env,
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://unity-webgl.example.com');
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('Authorization');
+
+    const regRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://godot.local' },
+        body: JSON.stringify({
+          username: 'native_player',
+          email: 'native@example.com',
+          password: 'password123',
+        }),
+      }),
+      env,
+    );
+    expect(regRes.status).toBe(201);
+    expect(regRes.headers.get('Access-Control-Allow-Origin')).toBe('https://godot.local');
+    const regData = (await regRes.json()) as AuthResponse;
+    expect(regData.user?.username).toBe('native_player');
+    expect(typeof regData.token).toBe('string');
+    expect((regData.token ?? '').length).toBeGreaterThan(20);
+
+    const meRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/auth/me', {
+        headers: { Authorization: `Bearer ${regData.token}` },
+      }),
+      env,
+    );
+    expect(meRes.status).toBe(200);
+    const meData = (await meRes.json()) as AuthResponse;
+    expect(meData.user?.username).toBe('native_player');
+
+    const stateRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/game/state', {
+        headers: { Authorization: `Bearer ${regData.token}` },
+      }),
+      env,
+    );
+    expect(stateRes.status).toBe(200);
+    const stateData = (await stateRes.json()) as {
+      ownerId: string;
+      isAuthenticated: boolean;
+      state: { balanceVnd: number; plots: unknown[] };
+      market: { items: unknown[] };
+    };
+    expect(stateData.isAuthenticated).toBe(true);
+    expect(stateData.ownerId).toBe(regData.user?.id);
+    expect(stateData.state.plots.length).toBeGreaterThan(0);
+
+    const catalogRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/game/catalog'),
+      env,
+    );
+    expect(catalogRes.status).toBe(200);
+    const catalog = (await catalogRes.json()) as {
+      crops: Record<string, unknown>;
+      worldItems: Record<string, unknown>;
+      restaurantDishes: Record<string, unknown>;
+      cowCheeseRecipes: Record<string, unknown>;
+      plotAttachments: Record<string, unknown>;
+    };
+    expect(Object.keys(catalog.crops).length).toBe(46);
+    expect(Object.keys(catalog.worldItems).length).toBeGreaterThan(0);
+    expect(Object.keys(catalog.restaurantDishes).length).toBeGreaterThan(0);
+    expect(Object.keys(catalog.cowCheeseRecipes).length).toBeGreaterThan(0);
+    expect(Object.keys(catalog.plotAttachments).length).toBeGreaterThan(0);
+
+    const protocolRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/game/protocol'),
+      env,
+    );
+    expect(protocolRes.status).toBe(200);
+    const protocol = (await protocolRes.json()) as {
+      websockets: { gameLiveSocket: { url: string } };
+      restEndpoints: { gardenAction: string; unifiedState: string; catalog: string };
+    };
+    expect(protocol.websockets.gameLiveSocket.url).toContain('/api/game/ws');
+    expect(protocol.restEndpoints.gardenAction).toContain('/api/garden/action');
+  });
+
+  it('executes authoritative POST /api/garden/action mutations and rejects unaffordable purchases', async () => {
+    const env = createMockEnv();
+    const guestId = 'auth-garden-client';
+
+    const initRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/game/state?guestId=${guestId}`),
+      env,
+    );
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as {
+      state: { plots: Array<{ id: string; zone: string; tilled: boolean; cropId: string | null }> };
+    };
+    const targetPlot = initJson.state.plots.find((p) => p.zone === 'annual' && !p.tilled && !p.cropId);
+    expect(targetPlot).toBeDefined();
+    const targetPlotId = targetPlot!.id;
+
+    const tillRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/garden/action?guestId=${guestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'till_plot', plotId: targetPlotId } }),
+      }),
+      env,
+    );
+    expect(tillRes.status).toBe(200);
+    const tillJson = (await tillRes.json()) as {
+      ok: boolean;
+      state: { balanceVnd: number; plots: Array<{ id: string; tilled: boolean }> };
+    };
+    expect(tillJson.ok).toBe(true);
+    expect(tillJson.state.plots.find((p) => p.id === targetPlotId)?.tilled).toBe(true);
+    const startBalance = tillJson.state.balanceVnd;
+
+    const buySeedRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/garden/action?guestId=${guestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'buy_seed_packet', cropId: 'cabbage', large: false } }),
+      }),
+      env,
+    );
+    expect(buySeedRes.status).toBe(200);
+    const buyJson = (await buySeedRes.json()) as {
+      ok: boolean;
+      state: { balanceVnd: number; inventory: Record<string, number> };
+    };
+    expect(buyJson.ok).toBe(true);
+    expect(buyJson.state.balanceVnd).toBe(startBalance - CROPS.cabbage.packetPrice);
+    expect(buyJson.state.inventory.seed_cabbage).toBeGreaterThanOrEqual(CROPS.cabbage.packetSize);
+
+    const plantRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/garden/action?guestId=${guestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'plant_plot', plotId: targetPlotId, cropId: 'cabbage', useNurseryTray: false } }),
+      }),
+      env,
+    );
+    expect(plantRes.status).toBe(200);
+    const plantJson = (await plantRes.json()) as {
+      ok: boolean;
+      state: { plots: Array<{ id: string; cropId: string | null; stage: number }> };
+    };
+    expect(plantJson.ok).toBe(true);
+    expect(plantJson.state.plots.find((p) => p.id === targetPlotId)?.cropId).toBe('cabbage');
+
+    const failShopRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/garden/action?guestId=${guestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'buy_shop_item', itemKey: 'greenhouse', qty: 100 } }),
+      }),
+      env,
+    );
+    expect(failShopRes.status).toBe(400);
+    const failJson = (await failShopRes.json()) as {
+      ok: boolean;
+      state: { balanceVnd: number; plots: unknown[] };
+    };
+    expect(failJson.ok).toBe(false);
+    expect(failJson.state.balanceVnd).toBe(buyJson.state.balanceVnd);
+    expect(failJson.state.plots.length).toBe(plantJson.state.plots.length);
+
+    const failCowRes = await handleRequest(
+      new Request(`https://averoverse.workers.dev/api/garden/action?guestId=${guestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'cow_buy_materials' } }),
+      }),
+      env,
+    );
+    expect(failCowRes.status).toBe(400);
+    const failCowJson = (await failCowRes.json()) as { ok: boolean; state: { balanceVnd: number } };
+    expect(failCowJson.ok).toBe(false);
+    expect(failCowJson.state.balanceVnd).toBe(buyJson.state.balanceVnd);
+  });
+
+  it('retires /api/garden/save, enforces /api/market/trade restrictions, and preserves CORS rules on auth errors', async () => {
+    const env = createMockEnv();
+
+    const saveAttempt = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/garden/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://unity-game.local' },
+        body: JSON.stringify({ guestId: 'spoof-user', state: { balanceVnd: 999_999_999 } }),
+      }),
+      env,
+    );
+    expect(saveAttempt.status).toBe(410);
+    expect(saveAttempt.headers.get('Access-Control-Allow-Origin')).toBe('https://unity-game.local');
+
+    const sellAttempt = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/market/trade?guestId=tester-1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'tester-1', side: 'sell', items: [{ itemId: 'cabbage', qty: 10 }] }),
+      }),
+      env,
+    );
+    expect(sellAttempt.status).toBe(400);
+
+    const anonBuyAttempt = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/market/trade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ side: 'buy', items: [{ itemId: 'cabbage', qty: 2 }] }),
+      }),
+      env,
+    );
+    expect(anonBuyAttempt.status).toBe(400);
+
+    const badLoginRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://godot.local' },
+        body: JSON.stringify({ identifier: 'unknown_user', password: 'wrong' }),
+      }),
+      env,
+    );
+    expect(badLoginRes.status).toBe(401);
+    expect(badLoginRes.headers.get('Access-Control-Allow-Origin')).toBe('https://godot.local');
+    expect(badLoginRes.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+
+    const noOriginCatalog = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/game/catalog'),
+      env,
+    );
+    expect(noOriginCatalog.status).toBe(200);
+    expect(noOriginCatalog.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(noOriginCatalog.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+  });
+
+  it('processes ping, garden_action, and restaurant_action commands in GameSessionDO WebSocket', async () => {
+    const env = createMockEnv();
+    const sentFrames: string[] = [];
+    const ownerMeta = {
+      ownerId: 'ws-player-1',
+      username: 'ws-player-1',
+      displayName: 'WS Player',
+      actor: 'ws-player-1',
+      isAuthenticated: false,
+    };
+
+    const mockWs = {
+      send: (data: string) => sentFrames.push(data),
+      deserializeAttachment: () => ownerMeta,
+      serializeAttachment: () => undefined,
+      close: () => undefined,
+    } as unknown as WebSocket;
+
+    const storageMap = new Map<string, unknown>([['ownerMeta', ownerMeta]]);
+    const mockDoState = {
+      getWebSockets: () => [mockWs],
+      storage: {
+        get: async <T,>(k: string) => (storageMap.get(k) as T | undefined) ?? null,
+        put: async (k: string, v: unknown) => {
+          storageMap.set(k, v);
+        },
+        getAlarm: async () => null,
+        setAlarm: async () => undefined,
+      },
+    } as unknown as DurableObjectState;
+
+    const doInstance = new GameSessionDO(mockDoState, { DB: env.DB });
+
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({ type: 'ping', clientTimeMs: 12345 }),
+    );
+    const pongFrame = JSON.parse(sentFrames[0]) as { type: string; clientTimeMs: number; serverTimeMs: number };
+    expect(pongFrame.type).toBe('pong');
+    expect(pongFrame.clientTimeMs).toBe(12345);
+    expect(typeof pongFrame.serverTimeMs).toBe('number');
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(mockWs, JSON.stringify({ type: 'request_sync' }));
+    const initialSync = JSON.parse(sentFrames[0]) as {
+      type: string;
+      state: { plots: Array<{ id: string; zone: string; tilled: boolean }> };
+    };
+    expect(initialSync.type).toBe('state_sync');
+    const wsTargetPlotId = initialSync.state.plots.find((p) => p.zone === 'annual' && !p.tilled)!.id;
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'garden_action',
+        requestId: 'g-1',
+        action: { type: 'till_plot', plotId: wsTargetPlotId },
+      }),
+    );
+    expect(sentFrames.length).toBeGreaterThanOrEqual(2);
+    const actionResult = JSON.parse(sentFrames[0]) as { type: string; requestId: string; ok: boolean };
+    const syncFrame = JSON.parse(sentFrames[1]) as {
+      type: string;
+      reason: string;
+      state: { plots: Array<{ id: string; tilled: boolean }> };
+    };
+    expect(actionResult.type).toBe('action_result');
+    expect(actionResult.requestId).toBe('g-1');
+    expect(actionResult.ok).toBe(true);
+    expect(syncFrame.type).toBe('state_sync');
+    expect(syncFrame.reason).toBe('garden:till_plot');
+    expect(syncFrame.state.plots.find((p) => p.id === wsTargetPlotId)?.tilled).toBe(true);
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'restaurant_action',
+        requestId: 'r-1',
+        action: { type: 'toggle_auto_restock' },
+      }),
+    );
+    const rResult = JSON.parse(sentFrames[0]) as { type: string; requestId: string; ok: boolean };
+    expect(rResult.type).toBe('action_result');
+    expect(rResult.requestId).toBe('r-1');
+    expect(rResult.ok).toBe(true);
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'restaurant_action',
+        requestId: 'r-invalid',
+        action: { type: 'invalid_action' },
+      }),
+    );
+    const rInvalid = JSON.parse(sentFrames[0]) as { type: string; requestId: string; ok: boolean };
+    expect(rInvalid.type).toBe('action_result');
+    expect(rInvalid.requestId).toBe('r-invalid');
+    expect(rInvalid.ok).toBe(false);
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'market_trade',
+        requestId: 'm-sell',
+        side: 'sell',
+        items: [{ itemId: 'cabbage', qty: 5 }],
+      }),
+    );
+    const mReject = JSON.parse(sentFrames[0]) as { type: string; requestId: string; ok: boolean };
+    expect(mReject.type).toBe('action_result');
+    expect(mReject.requestId).toBe('m-sell');
+    expect(mReject.ok).toBe(false);
+
+    sentFrames.length = 0;
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'mutant_action',
+        requestId: 'mg-1',
+        action: { kind: 'plant', slot: 0, seed: 'carrot' },
+      }),
+    );
+    const mgRes = JSON.parse(sentFrames[0]) as { type: string; requestId: string; ok: boolean };
+    const mgSync = JSON.parse(sentFrames[1]) as {
+      type: string;
+      reason: string;
+      state: { plots: Array<{ seed: string } | null> };
+    };
+    expect(mgRes.type).toBe('action_result');
+    expect(mgRes.requestId).toBe('mg-1');
+    expect(mgRes.ok).toBe(true);
+    expect(mgSync.type).toBe('mutant_sync');
+    expect(mgSync.reason).toBe('mutant:plant');
+    expect(mgSync.state.plots[0]?.seed).toBe('carrot');
+  });
+
+  it('implements authentic DynoFreeChat Mutant Garden plant mechanics, mutations, synergies, Greenhouse, Nursery hybrids, and ASCII boxes', async () => {
+    expect(SEEDS.length).toBeGreaterThanOrEqual(60);
+    expect(TREES.length).toBe(15);
+    expect(EFFECTS.length).toBe(31);
+    expect(EVENTS.length).toBe(30);
+    expect(DAY_CYCLE_MS).toBe(20 * 60_000);
+
+    const t0 = 1_767_225_600_000;
+    expect(dayPhaseAt(t0).phase.id).toBe('day');
+
+    // Mutation stacking caps cleanly at MAX_EFFECT_STACK (5)
+    const stacked = canonicalEffects([
+      'diamond',
+      'diamond',
+      'diamond',
+      'diamond',
+      'diamond',
+      'diamond',
+      'golden',
+    ]);
+    expect(stacked.filter((e) => e === 'diamond').length).toBe(MAX_EFFECT_STACK);
+    expect(effectsMultiplier(stacked)).toBe(9 ** 5 * 5);
+
+    // Deterministic weather poll simulation
+    const rolled = weatherEffects('carrot', 0, t0, t0 + 30 * 60_000);
+    expect(Array.isArray(rolled)).toBe(true);
+
+    // Thirst + 24h death rule & watering cut
+    let mg = createInitialMutantGarden('player-mutant', t0);
+    expect(mg.coins).toBe(STARTING_COINS);
+    expect(mg.bag.seeds.carrot).toBe(STARTING_SEEDS);
+
+    const pRes = applyMutantGardenAction(mg, { kind: 'plant', slot: 0, seed: 'carrot' }, t0);
+    expect(pRes.ok).toBe(true);
+    mg = pRes.state;
+    expect(mg.plots[0]?.watered).toBe(false);
+
+    // Unwatered for 24h kills outdoor plant
+    const deadSettled = settleMutantGarden(mg, t0 + PLANT_THIRST_MS + 1000);
+    expect(deadSettled.changed).toBe(true);
+    expect(deadSettled.state.plots[0]?.dead).toBe(true);
+
+    // Watering active plant grants wet (~) and reduces remaining time
+    const wRes = applyMutantGardenAction(mg, { kind: 'water', slot: 0, tree: false }, t0 + 10_000);
+    expect(wRes.ok).toBe(true);
+    expect(wRes.state.plots[0]?.watered).toBe(true);
+    expect(wRes.state.plots[0]?.effects).toContain('wet');
+
+    // 3x3 Patch Synergies (trio, companion, harmony)
+    const synState = {
+      ...mg,
+      bag: { ...mg.bag, seeds: { carrot: 5, lavender: 5, tomato: 5, diamond: 0 } },
+    };
+    let sSyn = applyMutantGardenAction(synState, { kind: 'plant', slot: 0, seed: 'carrot' }, t0).state;
+    sSyn = applyMutantGardenAction(sSyn, { kind: 'plant', slot: 1, seed: 'carrot' }, t0).state;
+    sSyn = applyMutantGardenAction(sSyn, { kind: 'plant', slot: 2, seed: 'carrot' }, t0).state;
+    sSyn = applyMutantGardenAction(sSyn, { kind: 'plant', slot: 4, seed: 'lavender' }, t0).state;
+    sSyn = applyMutantGardenAction(sSyn, { kind: 'plant', slot: 3, seed: 'tomato' }, t0).state;
+    const trioCheck = plotSynergyAt(sSyn.plots, 1, 3, sSyn.hybrids);
+    expect(trioCheck.ids).toContain('trio');
+    expect(trioCheck.ids).toContain('companion');
+    const harmonyCheck = plotSynergyAt(sSyn.plots, 4, 3, sSyn.hybrids);
+    expect(harmonyCheck.ids).toContain('harmony');
+
+    // Greenhouse (auto-watered, immune to bad mutations, guarantees highquality x3)
+    const rich = {
+      ...mg,
+      coins: 100_000_000,
+      bag: {
+        ...mg.bag,
+        seeds: { carrot: 20, tomato: 10, sunflower: 10 },
+      },
+    };
+    const ghBuy = applyMutantGardenAction(rich, { kind: 'buyGreenhouse' }, t0);
+    expect(ghBuy.ok).toBe(true);
+    expect(ghBuy.state.greenhouseLevel).toBe(1);
+    const ghPlant = applyMutantGardenAction(ghBuy.state, { kind: 'plantGreenhouse', slot: 0, seed: 'carrot' }, t0);
+    expect(ghPlant.ok).toBe(true);
+    expect(ghPlant.state.greenhousePlots[0]?.watered).toBe(true);
+    expect(ghPlant.state.greenhousePlots[0]?.effects).toContain(GREENHOUSE_MUTATION);
+
+    const ghReadyAt = ghPlant.state.greenhousePlots[0]!.readyAt;
+    const ghHarv = applyMutantGardenAction(
+      ghPlant.state,
+      { kind: 'harvestGreenhouse', slot: 0 },
+      ghReadyAt + 1000,
+    );
+    expect(ghHarv.ok).toBe(true);
+    expect(ghHarv.state.bag.crops[0]?.effects).toContain('highquality');
+    expect(cropSellPrice(ghHarv.state.bag.crops[0]!, seasonAt(ghReadyAt))).toBeGreaterThan(
+      GREENHOUSE_PRICES[0] * 0 + 10,
+    );
+
+    // Nursery Hybrid Cross-Breeding + Rename
+    const breedRes = applyMutantGardenAction(
+      ghHarv.state,
+      { kind: 'breedHybrid', parents: ['carrot', 'tomato', 'sunflower'] },
+      t0 + 5000,
+    );
+    expect(breedRes.ok).toBe(true);
+    expect(breedRes.state.coins).toBe(ghHarv.state.coins - NURSERY_BASE_COST * 3);
+    expect(breedRes.state.hybrids.length).toBe(1);
+    const createdId = breedRes.state.lastHybridId!;
+    const renamed = applyMutantGardenAction(
+      breedRes.state,
+      { kind: 'renameHybrid', id: createdId, name: 'Siêu Cà Rốt Lai' },
+      t0 + 6000,
+    );
+    expect(renamed.ok).toBe(true);
+    expect(renamed.state.hybrids[0]?.name).toBe('Siêu Cà Rốt Lai');
+
+    // Prestige upgrade grants +5% sale bonus per tier and unlocks Tier 1 seeds
+    const pUp = applyMutantGardenAction({ ...renamed.state, coins: 1_000_000 }, { kind: 'upgradePrestige' }, t0 + 7000);
+    expect(pUp.ok).toBe(true);
+    expect(pUp.state.prestige).toBe(1);
+    const p0Price = cropSellPrice({ item: 'carrot', effects: [], star: 1 }, seasonAt(t0), [], 0);
+    const p1Price = cropSellPrice({ item: 'carrot', effects: [], star: 1 }, seasonAt(t0), [], 1);
+    expect(p1Price).toBeGreaterThanOrEqual(p0Price);
+
+    // Pure ASCII 10x6 Cell Rendering Alignment Verification
+    const emptyAscii = renderEmptyCellAscii(1, false, false);
+    const plotAscii = renderPlotCellAscii(wRes.state.plots, 0, t0 + 15_000, [], false);
+    const treeState = applyMutantGardenAction(rich, { kind: 'plantTree', slot: 0, tree: 'apple' }, t0).state;
+    const treeAscii = renderTreeCellAscii(treeState.trees[0], 0, t0 + 5000);
+    for (const box of [emptyAscii, plotAscii, treeAscii]) {
+      expect(box.lines.length).toBe(6);
+      for (const line of box.lines) {
+        expect(Array.from(line).length).toBe(CELL_WIDTH);
+      }
+    }
+
+    // Worker HTTP REST endpoints (/api/mutant-garden/catalog, /state, /action) & Solution Tree
+    const env = createMockEnv();
+    const solRes = await handleRequest(new Request('https://example.com/api/solution'), env);
+    expect(solRes.status).toBe(200);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    expect(findNode(solJson.root, (n) => n.id === 'file-page-mutant')?.name).toBe('MutantGarden.tsx');
+
+    const catRes = await handleRequest(new Request('https://example.com/api/mutant-garden/catalog'), env);
+    expect(catRes.status).toBe(200);
+    const catJson = (await catRes.json()) as { effects: unknown[]; events: unknown[]; seeds: unknown[] };
+    expect(catJson.effects.length).toBe(31);
+    expect(catJson.events.length).toBe(30);
+
+    const stateRes = await handleRequest(
+      new Request('https://example.com/api/mutant-garden/state?guestId=guest-mutant-test'),
+      env,
+    );
+    expect(stateRes.status).toBe(200);
+    const actRes = await handleRequest(
+      new Request('https://example.com/api/mutant-garden/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'guest-mutant-test',
+          action: { kind: 'plant', slot: 0, seed: 'carrot' },
+        }),
+      }),
+      env,
+    );
+    expect(actRes.status).toBe(200);
+    const actJson = (await actRes.json()) as {
+      ok: boolean;
+      state: { plots: Array<{ seed: string } | null> };
+    };
+    expect(actJson.ok).toBe(true);
+    expect(actJson.state.plots[0]?.seed).toBe('carrot');
+  });
+
+  it('enforces authenticated R2 Dropbox uploads, ownership checks, signed 1-hour downloads, and automatic 1-hour expiry cleanup', async () => {
+    const env = createMockEnv();
+    const secret = env.SESSION_SECRET!;
+
+    // Solution tree exposes Dropbox.tsx in Pages, Bistro folder (Garden + Restaurant + Wiki), and Garden folder (MutantGarden)
+    const solRes = await handleRequest(new Request('https://example.com/api/solution'), env);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    expect(findNode(solJson.root, (n) => n.id === 'file-page-dropbox')?.name).toBe('Dropbox.tsx');
+    const bistroFolder = findNode(solJson.root, (n) => n.id === 'folder-bistro');
+    expect(bistroFolder?.name).toBe('Bistro');
+    expect(bistroFolder?.children?.map((c) => c.id)).toEqual([
+      'file-page-garden',
+      'file-page-restaurant',
+      'file-page-market',
+      'file-page-wiki',
+    ]);
+    const gardenFolder = findNode(solJson.root, (n) => n.id === 'folder-garden');
+    expect(gardenFolder?.name).toBe('Garden');
+    expect(gardenFolder?.children?.map((c) => c.id)).toEqual(['file-page-mutant']);
+
+    // Unauthenticated requests MUST fail with 401
+    const unauthList = await handleRequest(new Request('https://example.com/api/dropbox/files'), env);
+    expect(unauthList.status).toBe(401);
+
+    const unauthUpload = await handleRequest(
+      new Request('https://example.com/api/dropbox/upload', {
+        method: 'POST',
+        headers: { 'X-File-Name': 'secret.txt' },
+        body: new TextEncoder().encode('blocked guest payload'),
+      }),
+      env,
+    );
+    expect(unauthUpload.status).toBe(401);
+
+    const unauthDelete = await handleRequest(
+      new Request('https://example.com/api/dropbox/files/fake-id', { method: 'DELETE' }),
+      env,
+    );
+    expect(unauthDelete.status).toBe(401);
+
+    // Sign tokens for two independent authenticated users
+    const alice = {
+      id: 'user-alice',
+      username: 'alice',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      createdAt: '2026-11-30T00:00:00Z',
+    };
+    const bob = {
+      id: 'user-bob',
+      username: 'bob',
+      email: 'bob@example.com',
+      displayName: 'Bob',
+      createdAt: '2026-11-30T00:00:00Z',
+    };
+    const aliceToken = await signSessionToken(alice, secret);
+    const bobToken = await signSessionToken(bob, secret);
+
+    // Alice uploads a file via POST /api/dropbox/upload
+    const payloadText = 'Hello AveroVerse R2 Dropbox 1h TTL!';
+    const upRes = await handleRequest(
+      new Request('https://example.com/api/dropbox/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${aliceToken}`,
+          'X-File-Name': encodeURIComponent('hello test.txt'),
+          'Content-Type': 'text/plain',
+        },
+        body: new TextEncoder().encode(payloadText),
+      }),
+      env,
+    );
+    expect(upRes.status).toBe(201);
+    const upJson = (await upRes.json()) as { ok: boolean; file: DropboxFileItem };
+    expect(upJson.ok).toBe(true);
+    expect(upJson.file.fileName).toBe('hello test.txt');
+    expect(upJson.file.sizeBytes).toBe(payloadText.length);
+    expect(upJson.file.expiresAtMs - Date.parse(upJson.file.createdAt)).toBe(DROPBOX_TTL_MS);
+
+    // Alice lists her files
+    const listRes = await handleRequest(
+      new Request('https://example.com/api/dropbox/files', {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      }),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { files: DropboxFileItem[] };
+    expect(listJson.files.length).toBe(1);
+
+    // Signed download URL works within 1h TTL
+    const dlRes = await handleRequest(
+      new Request(`https://example.com${upJson.file.downloadUrl}`),
+      env,
+    );
+    expect(dlRes.status).toBe(200);
+    expect(await dlRes.text()).toBe(payloadText);
+
+    // Bob cannot delete Alice's file
+    const bobDel = await handleRequest(
+      new Request(`https://example.com/api/dropbox/files/${upJson.file.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${bobToken}` },
+      }),
+      env,
+    );
+    expect(bobDel.status).toBe(403);
+
+    // Test deterministic 1-hour expiry & purge via direct clock advance
+    const t0 = 1_767_225_600_000;
+    const saved = await saveDropboxFile(
+      env.DB,
+      env.DROPBOX_BUCKET!,
+      alice,
+      'ephemeral.bin',
+      'application/octet-stream',
+      new TextEncoder().encode('temp-data'),
+      9,
+      secret,
+      t0,
+    );
+    const beforeExpiry = await resolveDropboxDownload(
+      env.DB,
+      env.DROPBOX_BUCKET!,
+      saved.id,
+      null,
+      null,
+      alice,
+      secret,
+      t0 + DROPBOX_TTL_MS - 1000,
+    );
+    expect(beforeExpiry.ok).toBe(true);
+
+    const afterExpiry = await resolveDropboxDownload(
+      env.DB,
+      env.DROPBOX_BUCKET!,
+      saved.id,
+      null,
+      null,
+      alice,
+      secret,
+      t0 + DROPBOX_TTL_MS + 1000,
+    );
+    expect(afterExpiry.ok).toBe(false);
+    if (!afterExpiry.ok) expect(afterExpiry.status).toBe(410);
+
+    // Test cron cleanup on another expired entry
+    const savedForCron = await saveDropboxFile(
+      env.DB,
+      env.DROPBOX_BUCKET!,
+      alice,
+      'cron-target.log',
+      'text/plain',
+      new TextEncoder().encode('log'),
+      3,
+      secret,
+      Date.now() - DROPBOX_TTL_MS - 10_000,
+    );
+    const cronRes = await handleScheduled(env);
+    expect(cronRes.purgedCount).toBeGreaterThanOrEqual(1);
+    const afterCron = await purgeExpiredDropboxFiles(env.DB, env.DROPBOX_BUCKET!, Date.now());
+    expect(afterCron.purgedCount).toBe(0);
+    expect(await env.DROPBOX_BUCKET!.get(`dropbox/${alice.id}/${savedForCron.id}-cron-target.log`)).toBeNull();
+  });
+
+  it('registers Converter.tsx inside Pages folder and builds valid client-side ffmpeg.wasm CLI arguments across video, image, GIF, and audio formats', async () => {
+    const env = createMockEnv();
+    const solRes = await handleRequest(new Request('https://example.com/api/solution'), env);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    const pagesFolder = findNode(solJson.root, (n) => n.id === 'folder-pages');
+    expect(pagesFolder?.name).toBe('Pages');
+    expect(pagesFolder?.children?.map((c) => c.id)).toEqual([
+      'file-page-chat',
+      'file-page-dropbox',
+      'file-page-converter',
+    ]);
+    expect(findNode(solJson.root, (n) => n.id === 'file-page-converter')?.name).toBe('Converter.tsx');
+
+    // Detection, defaults & sanitization helpers
+    expect(detectMediaKind('clip.MOV', 'video/quicktime')).toBe('video');
+    expect(detectMediaKind('sprite.tga')).toBe('image');
+    expect(detectMediaKind('bgm.flac')).toBe('audio');
+    expect(defaultTargetForInput('raw.mov')).toBe('mp4');
+    expect(defaultTargetForInput('demo.mp4')).toBe('webm');
+    expect(defaultTargetForInput('hero.png')).toBe('webp');
+    expect(defaultTargetForInput('avatar.webp')).toBe('png');
+    expect(defaultTargetForInput('track.wav')).toBe('mp3');
+    expect(buildOutputFileName('my:cool<clip>.mov', 'mp4')).toBe('my_cool_clip_.mp4');
+    expect(OUTPUT_FORMATS.length).toBeGreaterThanOrEqual(19);
+    expect(getOutputFormatSpec('gif')?.kind).toBe('image');
+
+    // Video -> MP4 with trim, rotate, scale, mute & faststart
+    const mp4Args = buildFfmpegArgs({
+      inputName: 'in_1.mov',
+      outputName: 'out_1.mp4',
+      inputKind: 'video',
+      targetExt: 'mp4',
+      quality: 80,
+      scaleWidth: 1280,
+      fps: 30,
+      rotateDeg: 90,
+      muteAudio: true,
+      trimStartSec: '1.5',
+      trimDurationSec: '8',
+    });
+    expect(mp4Args.slice(0, 6)).toEqual(['-ss', '1.5', '-i', 'in_1.mov', '-t', '8']);
+    expect(mp4Args).toContain('transpose=1,scale=1280:-2,fps=30');
+    expect(mp4Args).toContain('libx264');
+    expect(mp4Args).toContain('ultrafast');
+    expect(mp4Args).toContain('yuv420p');
+    expect(mp4Args).toContain('-an');
+    expect(mp4Args).toContain('+faststart');
+
+    // Remux / stream copy avoids re-encoding completely
+    const copyVideoArgs = buildFfmpegArgs({
+      inputName: 'in_copy.mkv',
+      outputName: 'out_copy.mp4',
+      inputKind: 'video',
+      targetExt: 'mp4',
+      quality: 80,
+      scaleWidth: 0,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+      streamCopy: true,
+    });
+    expect(copyVideoArgs).toEqual(['-i', 'in_copy.mkv', '-c', 'copy', '-movflags', '+faststart', 'out_copy.mp4']);
+
+    const copyAudioArgs = buildFfmpegArgs({
+      inputName: 'in_copy_a.mp4',
+      outputName: 'out_copy_a.aac',
+      inputKind: 'video',
+      targetExt: 'aac',
+      quality: 80,
+      scaleWidth: 0,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+      streamCopy: true,
+    });
+    expect(copyAudioArgs).toEqual(['-i', 'in_copy_a.mp4', '-vn', '-c:a', 'copy', 'out_copy_a.aac']);
+
+    // Video -> animated GIF uses two-pass palette filters
+    const gifArgs = buildFfmpegArgs({
+      inputName: 'in_2.mp4',
+      outputName: 'out_2.gif',
+      inputKind: 'video',
+      targetExt: 'gif',
+      quality: 82,
+      scaleWidth: 512,
+      fps: 15,
+      rotateDeg: 0,
+      muteAudio: false,
+    });
+    const vfIdx = gifArgs.indexOf('-vf');
+    expect(vfIdx).toBeGreaterThan(-1);
+    expect(gifArgs[vfIdx + 1]).toContain('fps=15,scale=512:-1:flags=lanczos');
+    expect(gifArgs[vfIdx + 1]).toContain('palettegen');
+    expect(gifArgs[vfIdx + 1]).toContain('paletteuse');
+    expect(gifArgs).toContain('-loop');
+
+    // Image -> ICO clamps width <= 256px
+    const icoArgs = buildFfmpegArgs({
+      inputName: 'in_3.png',
+      outputName: 'out_3.ico',
+      inputKind: 'image',
+      targetExt: 'ico',
+      quality: 90,
+      scaleWidth: 1920,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+    });
+    expect(icoArgs).toContain("scale='min(256,iw)':'min(256,ih)':force_original_aspect_ratio=decrease");
+
+    // Video -> still PNG extracts single frame; Video -> MP3 strips video stream
+    const pngArgs = buildFfmpegArgs({
+      inputName: 'in_4.mp4',
+      outputName: 'out_4.png',
+      inputKind: 'video',
+      targetExt: 'png',
+      quality: 90,
+      scaleWidth: 0,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+    });
+    expect(pngArgs).toContain('-frames:v');
+
+    const mp3Args = buildFfmpegArgs({
+      inputName: 'in_5.mp4',
+      outputName: 'out_5.mp3',
+      inputKind: 'video',
+      targetExt: 'mp3',
+      quality: 90,
+      scaleWidth: 0,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+    });
+    expect(mp3Args).toEqual(['-i', 'in_5.mp4', '-vn', '-c:a', 'libmp3lame', '-b:a', '320k', 'out_5.mp3']);
+
+    // Video -> WebM
+    const webmArgs = buildFfmpegArgs({
+      inputName: 'in_6.mp4',
+      outputName: 'out_6.webm',
+      inputKind: 'video',
+      targetExt: 'webm',
+      quality: 80,
+      scaleWidth: 0,
+      fps: 0,
+      rotateDeg: 0,
+      muteAudio: false,
+    });
+    expect(webmArgs).toContain('libvpx');
+    expect(webmArgs).toContain('libvorbis');
   });
 });

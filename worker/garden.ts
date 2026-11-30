@@ -17,6 +17,11 @@ import {
   type WorldItemSpec,
   type WorldLocationId,
 } from '../src/garden/worldEngine';
+import {
+  getRestaurantState,
+  RUSH_HOUR_WINDOW_MS,
+  simulateRestaurantDuration,
+} from '../src/restaurant/restaurantEngine';
 import { ensureBotsSeeded } from './bots';
 
 /**
@@ -214,16 +219,61 @@ function syncStateToWorldCycle(
   state: GardenState,
   targetCycle: number,
   cropsCatalog: Record<string, CropSpec> = CROPS,
-): GardenState {
+  remainingMs = CYCLE_DURATION_MS,
+): { state: GardenState; changed: boolean } {
   let current = { ...state };
+  let changed = false;
+  const now = Date.now();
+
+  if (!current.restaurant) {
+    current = {
+      ...current,
+      restaurant: {
+        ...getRestaurantState(undefined),
+        lastSimMs: current.lastTickMs ?? now - 15_000,
+      },
+    };
+    changed = true;
+  }
+
   const steps = Math.min(50, Math.max(0, targetCycle - current.cycle));
   for (let i = 0; i < steps; i += 1) {
+    // Run full-cycle server-side Restaurant simulation before settling each missed cycle
+    const restRes = simulateRestaurantDuration(
+      getRestaurantState(current.restaurant),
+      CYCLE_DURATION_MS / 1000,
+      current.balanceVnd,
+      false,
+    );
+    current = {
+      ...current,
+      balanceVnd: restRes.nextBalanceVnd,
+      restaurant: restRes.state,
+    };
     current = advanceOneCycle(current, Math.random, cropsCatalog);
+    changed = true;
   }
+
+  // Catch up Restaurant simulation for elapsed wall-clock seconds within the active cycle
+  const restState = getRestaurantState(current.restaurant);
+  const lastSimMs = current.restaurant?.lastSimMs ?? current.lastTickMs ?? now - 15_000;
+  const elapsedSec = Math.max(0, Math.min(CYCLE_DURATION_MS / 1000, (now - lastSimMs) / 1000));
+  if (elapsedSec >= 2) {
+    const isRushHour = remainingMs <= RUSH_HOUR_WINDOW_MS;
+    const caughtUp = simulateRestaurantDuration(restState, elapsedSec, current.balanceVnd, isRushHour);
+    current = {
+      ...current,
+      balanceVnd: caughtUp.nextBalanceVnd,
+      restaurant: caughtUp.state,
+      lastTickMs: now,
+    };
+    changed = true;
+  }
+
   current.cycle = targetCycle;
   const seasonIndex = Math.floor((targetCycle - 1) / SEASON_LENGTH_CYCLES);
   current.season = seasonIndex % 2 === 0 ? 'rainy' : 'dry';
-  return current;
+  return { state: current, changed };
 }
 
 /**
@@ -274,8 +324,10 @@ export async function loadOrCreatePlayerGarden(
       .run();
   } else {
     const parsed = JSON.parse(row.state_json) as GardenState;
-    state = syncStateToWorldCycle(parsed, world.cycle, crops);
-    if (row.last_world_cycle !== world.cycle) {
+    const synced = syncStateToWorldCycle(parsed, world.cycle, crops, world.remainingMs);
+    state = synced.state;
+
+    if (row.last_world_cycle !== world.cycle || synced.changed) {
       await db
         .prepare(
           'UPDATE garden_states SET state_json = ?1, last_world_cycle = ?2, username = ?3, display_name = ?4, updated_at = ?5 WHERE owner_id = ?6',
@@ -315,6 +367,10 @@ export async function loadOrCreatePlayerGarden(
         balanceVnd: parsed.balanceVnd ?? 0,
         unlockedPlots: parsed.unlockedAnnualPlots ?? 10,
         plantedCount: (parsed.plots ?? []).filter((p) => p.cropId !== null).length,
+        restaurantLevel: parsed.restaurant?.level ?? 1,
+        restaurantRating: parsed.restaurant?.rating ?? 4.5,
+        restaurantTotalServed: parsed.restaurant?.totalServed ?? 0,
+        restaurantMenuCount: parsed.restaurant?.activeMenu?.length ?? 2,
         updatedAt: n.updated_at,
       };
     } catch {
@@ -409,7 +465,8 @@ export async function visitNeighborGarden(
 
   if (!row) return null;
   const parsed = JSON.parse(row.state_json) as GardenState;
-  const state = syncStateToWorldCycle(parsed, world.cycle, crops);
+  const synced = syncStateToWorldCycle(parsed, world.cycle, crops, world.remainingMs);
+  const state = synced.state;
 
   return {
     world,

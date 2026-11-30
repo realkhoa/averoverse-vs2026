@@ -1,0 +1,198 @@
+import type { GardenWorldInfo, RestaurantActionPayload } from '../shared/types';
+import {
+  transferShippingBinToFridge,
+  type GardenState,
+} from '../src/garden/gardenEngine';
+import {
+  claimRestaurantQuest,
+  getRestaurantState,
+  pullStaffGacha,
+  toggleMenuDish,
+  toggleStaffShift,
+  unlockRestaurantDish,
+  upgradeRestaurantFacility,
+} from '../src/restaurant/restaurantEngine';
+import {
+  loadGardenCrops,
+  loadGardenWorldItems,
+  loadOrCreatePlayerGarden,
+  savePlayerGarden,
+} from './garden';
+import {
+  executeUnifiedMarketTrade,
+  processKitchenAutoRestockWithMarket,
+  type MarketOverviewResponse,
+} from './market';
+
+/**
+ * @file worker/restaurant.ts
+ * @brief Authoritative Cloudflare Worker D1 service for AveroVerse Restaurant, shared across 2D and future 3D UIs.
+ */
+
+export interface RestaurantActionResult {
+  ok: boolean;
+  world: GardenWorldInfo;
+  state: GardenState;
+  market?: MarketOverviewResponse;
+  actionLog: string;
+}
+
+/**
+ * @brief Executes an authoritative Restaurant action against D1-persisted GardenState and Market.
+ * @param db Cloudflare D1 database binding.
+ * @param ownerId Authenticated user ID or guest ID.
+ * @param username Player username or guest handle.
+ * @param displayName Player display name.
+ * @param action Restaurant action payload.
+ * @return Updated world info, authoritative GardenState, optional Market overview, ok flag, and log message.
+ */
+export async function executeRestaurantAction(
+  db: D1Database,
+  ownerId: string,
+  username: string,
+  displayName: string,
+  action: RestaurantActionPayload,
+): Promise<RestaurantActionResult> {
+  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName);
+  let nextState: GardenState = loaded.state;
+  const currentRest = getRestaurantState(nextState.restaurant);
+  let actionLog = `Restaurant ${action.type}`;
+  let ok = true;
+
+  switch (action.type) {
+    case 'unlock_dish': {
+      const res = unlockRestaurantDish(currentRest, nextState.balanceVnd, action.dishId);
+      ok = res.state.unlockedDishes.length > currentRest.unlockedDishes.length;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? `Unlocked dish ${action.dishId}` : res.state.logs[0] ?? `Cannot unlock dish ${action.dishId}`;
+      break;
+    }
+    case 'toggle_menu': {
+      const nextRest = toggleMenuDish(currentRest, action.dishId);
+      ok = nextRest !== currentRest;
+      nextState = { ...nextState, restaurant: nextRest };
+      actionLog = ok ? `Toggled menu dish ${action.dishId}` : `Cannot toggle menu dish ${action.dishId}`;
+      break;
+    }
+    case 'buy_ingredient': {
+      const qty = Math.max(1, Math.min(200, Math.round(Number(action.qty) || 0)));
+      const unified = await executeUnifiedMarketTrade(
+        db,
+        'buy',
+        [{ itemId: action.itemId, qty }],
+        { ownerId, username, displayName },
+      );
+      const bought = (unified.boughtCount ?? 0) > 0;
+      const updatedState = unified.state ?? nextState;
+      return {
+        ok: bought,
+        world: unified.world,
+        state: updatedState,
+        market: unified.overview,
+        actionLog: bought
+          ? `Bought ${qty}x ${action.itemId} via unified Market`
+          : updatedState.restaurant?.logs[0] ?? `Failed to buy ${action.itemId}`,
+      };
+    }
+    case 'transfer_from_garden': {
+      nextState = transferShippingBinToFridge(nextState, action.targetCropId);
+      ok =
+        nextState !== loaded.state &&
+        nextState.shippingBin.length !== loaded.state.shippingBin.length;
+      actionLog = ok
+        ? 'Transferred produce from Garden shippingBin to Restaurant fridge'
+        : 'No transferable produce in Shipping Bin';
+      break;
+    }
+    case 'gacha_pull': {
+      const count = action.count === 10 ? 10 : 1;
+      const res = pullStaffGacha(currentRest, nextState.balanceVnd, count);
+      ok =
+        res.state.staffRoster.length > currentRest.staffRoster.length ||
+        res.state.gachaPullsCount > currentRest.gachaPullsCount;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? `Pulled staff gacha (${count}x)` : res.state.logs[0] ?? 'Insufficient funds for Gacha';
+      break;
+    }
+    case 'toggle_shift': {
+      const nextRest = toggleStaffShift(currentRest, action.staffId);
+      ok = nextRest !== currentRest;
+      nextState = { ...nextState, restaurant: nextRest };
+      actionLog = ok ? `Toggled shift for ${action.staffId}` : `Cannot toggle shift for ${action.staffId}`;
+      break;
+    }
+    case 'upgrade_facility': {
+      const res = upgradeRestaurantFacility(currentRest, nextState.balanceVnd, action.kind);
+      ok = res.nextBalanceVnd < nextState.balanceVnd;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? `Upgraded restaurant ${action.kind}` : `Cannot upgrade restaurant ${action.kind}`;
+      break;
+    }
+    case 'claim_quest': {
+      const res = claimRestaurantQuest(currentRest, nextState.balanceVnd, action.questId);
+      ok =
+        res.nextBalanceVnd > nextState.balanceVnd ||
+        res.state.gachaTickets > currentRest.gachaTickets;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? `Claimed restaurant quest ${action.questId}` : `Cannot claim quest ${action.questId}`;
+      break;
+    }
+    case 'toggle_auto_restock': {
+      const nextFlag = !(currentRest.autoRestockFromMarket ?? false);
+      nextState = {
+        ...nextState,
+        restaurant: {
+          ...currentRest,
+          autoRestockFromMarket: nextFlag,
+          logs: [
+            nextFlag
+              ? 'Đã BẬT Tự động nhập Market khi nguyên liệu sắp hết (tính vào Dư mua server).'
+              : 'Đã TẮT Tự động nhập Market.',
+            ...currentRest.logs,
+          ].slice(0, 25),
+        },
+      };
+      actionLog = `Toggled autoRestockFromMarket=${nextFlag}`;
+      break;
+    }
+    case 'tick': {
+      // Server-authoritative wall-clock progression already ran in loadOrCreatePlayerGarden;
+      // ensure restaurant object is always materialized on nextState before saving.
+      nextState = {
+        ...nextState,
+        restaurant: currentRest,
+      };
+      actionLog = 'Restaurant server sync';
+      break;
+    }
+    default: {
+      return {
+        ok: false,
+        world: loaded.world,
+        state: nextState,
+        actionLog: `Unknown restaurant action: ${String((action as { type?: unknown }).type ?? '')}`,
+      };
+    }
+  }
+
+  const world = await savePlayerGarden(db, ownerId, username, displayName, nextState);
+  const [crops, worldItems] = await Promise.all([
+    loadGardenCrops(db),
+    loadGardenWorldItems(db),
+  ]);
+  const restockRes = await processKitchenAutoRestockWithMarket(
+    db,
+    { ownerId, username, displayName },
+    nextState,
+    world,
+    crops,
+    worldItems,
+  );
+  return {
+    ok,
+    world,
+    state: restockRes.state,
+    market: restockRes.overview,
+    actionLog,
+  };
+}
