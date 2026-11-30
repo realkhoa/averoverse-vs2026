@@ -3595,10 +3595,10 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     expect(renamed.ok).toBe(true);
     expect(renamed.state.hybrids[0]?.name).toBe('Siêu Cà Rốt Lai');
 
-    // Prestige upgrade requires 5,000,000 coins for P1 (10x previous tier scaling), grants +5% sale bonus per tier
-    const pLow = applyMutantGardenAction({ ...renamed.state, coins: 1_000_000 }, { kind: 'upgradePrestige' }, t0 + 7000);
+    // Prestige upgrade requires 500,000,000 coins for P1 (10x previous tier scaling), grants +5% sale bonus per tier
+    const pLow = applyMutantGardenAction({ ...renamed.state, coins: 5_000_000 }, { kind: 'upgradePrestige' }, t0 + 7000);
     expect(pLow.ok).toBe(false);
-    const pUp = applyMutantGardenAction({ ...renamed.state, coins: 5_000_000 }, { kind: 'upgradePrestige' }, t0 + 7000);
+    const pUp = applyMutantGardenAction({ ...renamed.state, coins: 500_000_000 }, { kind: 'upgradePrestige' }, t0 + 7000);
     expect(pUp.ok).toBe(true);
     expect(pUp.state.prestige).toBe(1);
     const p0Price = cropSellPrice({ item: 'carrot', effects: [], star: 1 }, seasonAt(t0), [], 0);

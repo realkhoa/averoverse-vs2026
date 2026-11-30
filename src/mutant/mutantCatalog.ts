@@ -849,11 +849,11 @@ export const PRESTIGE_SHOP: readonly PrestigeSeedTier[] = [
 
 /** @brief Coin cost schedule to advance Prestige level inside Mutant Garden (each tier is 10x the previous tier). */
 export const PRESTIGE_UPGRADE_COSTS: readonly number[] = [
-  5_000_000,
-  50_000_000,
   500_000_000,
   5_000_000_000,
   50_000_000_000,
+  500_000_000_000,
+  5_000_000_000_000,
 ];
 
 /** @brief Active fertilizer charge attached to a planted slot. */
