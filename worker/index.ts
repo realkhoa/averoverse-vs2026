@@ -2006,7 +2006,17 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return jsonResponse({ error: `Route not found: ${request.method} ${url.pathname}` }, 404, request);
   }
 
-  return env.ASSETS.fetch(request);
+  const assetRes = await env.ASSETS.fetch(request);
+  if (url.pathname.startsWith('/assets/') && assetRes.ok) {
+    const headers = new Headers(assetRes.headers);
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    return new Response(assetRes.body, {
+      status: assetRes.status,
+      statusText: assetRes.statusText,
+      headers,
+    });
+  }
+  return assetRes;
 }
 
 export async function handleScheduled(env: Env): Promise<{ readonly purgedCount: number }> {
