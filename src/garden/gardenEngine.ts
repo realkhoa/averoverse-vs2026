@@ -21,6 +21,7 @@ import {
   ALL_RESTAURANT_INGREDIENT_IDS,
   createInitialRestaurantState,
   getFridgeUsedCount,
+  getIngredientFridgeUnitWeightKg,
   getRestaurantState,
   settleRestaurantCycle,
   type RestaurantState,
@@ -3879,9 +3880,19 @@ export function transferShippingBinToFridge(state: GardenState, targetCropId?: s
     }
     const rawWeight = Number.isFinite(item.weightKg) && item.weightKg > 0 ? item.weightKg : 1;
     const units = Math.round(rawWeight * 1000) / 1000;
-    const take = Math.min(units, spaceLeft);
+    const unitWeightKg = getIngredientFridgeUnitWeightKg(item.cropId);
+    const maxUnitsBySpace =
+      unitWeightKg < 1
+        ? Math.floor(spaceLeft / unitWeightKg + 1e-9)
+        : Math.round((spaceLeft / unitWeightKg) * 1000) / 1000;
+    const take = Math.min(units, maxUnitsBySpace);
+    if (take <= 0) {
+      remainingBin.push(item);
+      continue;
+    }
     fridge[item.cropId] = Math.round(((fridge[item.cropId] ?? 0) + take) * 1000) / 1000;
-    spaceLeft = Math.max(0, Math.round((spaceLeft - take) * 1000) / 1000);
+    const consumedKg = Math.round(take * unitWeightKg * 1000) / 1000;
+    spaceLeft = Math.max(0, Math.round((spaceLeft - consumedKg) * 1000) / 1000);
     transferredUnits = Math.round((transferredUnits + take) * 1000) / 1000;
     if (take < units) {
       remainingBin.push({ ...item, weightKg: Math.round((units - take) * 1000) / 1000 });

@@ -867,13 +867,40 @@ export function computeStaffWorkSpeed(member: RestaurantStaffMember): number {
   return base * starMult * levelMult * (member.unpaid ? 0.5 : 1);
 }
 
+const EGG_FRIDGE_WEIGHT_KG = 0.1;
+
 /**
- * @brief Computes total fridge items currently stored.
- * @param fridge Inventory map.
- * @return Sum of item quantities.
+ * @brief Returns the fridge capacity weight (in kg) consumed per unit of an ingredient.
+ * @details Eggs are counted per piece on the menu/market but occupy 0.1 kg (10 eggs = 1 kg) in the fridge.
+ * @param itemId Ingredient item ID.
+ * @return Weight in kg per unit.
+ */
+export function getIngredientFridgeUnitWeightKg(itemId: string): number {
+  return itemId === 'chicken_egg' || itemId === 'duck_egg' ? EGG_FRIDGE_WEIGHT_KG : 1;
+}
+
+/**
+ * @brief Computes total fridge capacity weight (in kg) occupied by a given quantity of an ingredient.
+ * @param itemId Ingredient item ID.
+ * @param qty Ingredient quantity (kg or pieces for eggs).
+ * @return Equivalent weight in kg rounded to 3 decimals.
+ */
+export function getIngredientFridgeWeightKg(itemId: string, qty: number): number {
+  return roundStockQty(Math.max(0, qty) * getIngredientFridgeUnitWeightKg(itemId));
+}
+
+/**
+ * @brief Computes total fridge capacity used (in kg) across all stored ingredients.
+ * @param fridge Inventory map keyed by itemId.
+ * @return Total occupied fridge capacity in kg.
  */
 export function getFridgeUsedCount(fridge: Record<string, number>): number {
-  return roundStockQty(Object.values(fridge).reduce((sum, v) => sum + Math.max(0, v), 0));
+  return roundStockQty(
+    Object.entries(fridge).reduce(
+      (sum, [itemId, qty]) => sum + getIngredientFridgeWeightKg(itemId, qty),
+      0,
+    ),
+  );
 }
 
 /**
@@ -959,8 +986,13 @@ export function buyIngredientIntoFridge(
   unitBuyPriceVnd: number,
 ): { state: RestaurantState; nextBalanceVnd: number; boughtQty: number } {
   const used = getFridgeUsedCount(state.fridge);
-  const space = Math.max(0, state.fridgeCapacity - used);
-  const buyQty = Math.min(qty, space);
+  const spaceKg = Math.max(0, roundStockQty(state.fridgeCapacity - used));
+  const unitWeightKg = getIngredientFridgeUnitWeightKg(itemId);
+  const maxUnitsBySpace =
+    unitWeightKg < 1
+      ? Math.floor(spaceKg / unitWeightKg + 1e-9)
+      : roundStockQty(spaceKg / unitWeightKg);
+  const buyQty = Math.min(qty, maxUnitsBySpace);
   if (buyQty <= 0) {
     return {
       state: {

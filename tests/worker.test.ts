@@ -174,6 +174,7 @@ import {
   buyIngredientIntoFridge,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  getFridgeUsedCount,
   getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
   RESTAURANT_DISHES,
@@ -4677,6 +4678,41 @@ describe('Flower Backyard & Apiary Integration', () => {
     expect(cur.flowerBackyard?.hives[0]?.hasColony).toBe(true);
     expect(cur.flowerBackyard?.plots.some((p) => p.flowerId !== null)).toBe(true);
     expect(cur.flowerBackyard?.totalHoneyCollected ?? 0).toBeGreaterThan(0);
+  });
+
+  it('weights eggs at 0.1 kg per piece in the fridge so ingredients can still be restocked', () => {
+    const rest = {
+      ...createInitialRestaurantState(),
+      fridgeCapacity: 60,
+      fridge: {
+        chicken_egg: 50,
+        duck_egg: 40,
+        beef_meat: 20,
+      },
+    };
+    // 50*0.1 + 40*0.1 + 20 = 29 kg (< 60 kg capacity)
+    expect(getFridgeUsedCount(rest.fridge)).toBe(29);
+
+    const buyRes = buyIngredientIntoFridge(rest, 2_000_000, 'tomato', 10, 40_000);
+    expect(buyRes.boughtQty).toBe(10);
+    expect(buyRes.state.fridge.tomato).toBe(10);
+    expect(buyRes.nextBalanceVnd).toBe(1_600_000);
+
+    // Buying eggs respects fractional kg weight (10 eggs = 1 kg)
+    const eggRes = buyIngredientIntoFridge(buyRes.state, buyRes.nextBalanceVnd, 'chicken_egg', 20, 4_000);
+    expect(eggRes.boughtQty).toBe(20);
+    expect(eggRes.state.fridge.chicken_egg).toBe(70);
+    expect(getFridgeUsedCount(eggRes.state.fridge)).toBe(41);
+
+    // When truly full, returns 0 boughtQty with a clear Vietnamese log
+    const fullRest = {
+      ...eggRes.state,
+      fridge: { ...eggRes.state.fridge, rice: 19 },
+    };
+    expect(getFridgeUsedCount(fullRest.fridge)).toBe(60);
+    const blocked = buyIngredientIntoFridge(fullRest, 1_000_000, 'tomato', 5, 40_000);
+    expect(blocked.boughtQty).toBe(0);
+    expect(blocked.state.logs[0]).toContain('Tủ lạnh đã đầy');
   });
 });
 
