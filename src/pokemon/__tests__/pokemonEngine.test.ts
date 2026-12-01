@@ -14,10 +14,13 @@ import {
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
+  computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  getNatureMultiplier,
   getTrainerLevelCap,
   grantExpAndLevelUp,
+  NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
   TM_HM_KEYS,
@@ -970,5 +973,44 @@ describe('pokemonEngine', () => {
     expect(unequipped.ok).toBe(true);
     expect(unequipped.state.party[0]!.heldItem).toBeUndefined();
     expect(unequipped.state.bag.items?.['choice-band']).toBe(1);
+  });
+
+  it('supports all 25 Natures with +10%/-10% stat modifiers and Nature Mints', () => {
+    expect(NATURE_KEYS.length).toBe(25);
+    expect(getNatureMultiplier('adamant', 'atk')).toBe(1.1);
+    expect(getNatureMultiplier('adamant', 'spa')).toBe(0.9);
+    expect(getNatureMultiplier('hardy', 'atk')).toBe(1.0);
+
+    const base = { hp: 80, atk: 100, def: 80, spa: 100, spd: 80, spe: 80 };
+    const neutral = computeScaledStats(base, 50, 'hardy');
+    const adamant = computeScaledStats(base, 50, 'adamant');
+    expect(adamant.atk).toBeGreaterThan(neutral.atk);
+    expect(adamant.spa).toBeLessThan(neutral.spa);
+    expect(adamant.maxHp).toBe(neutral.maxHp);
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    expect(NATURE_KEYS).toContain(state.party[0]!.nature);
+    state = { ...state, yen: 200_000 };
+
+    const boughtMint = applyPokemonActionPure(state, { type: 'buy_item', itemId: 'modest-mint', qty: 1 });
+    expect(boughtMint.ok).toBe(true);
+
+    const appliedMint = applyPokemonActionPure(boughtMint.state, {
+      type: 'use_bag_item',
+      itemKey: 'modest-mint',
+      partyIndex: 0,
+    });
+    expect(appliedMint.ok).toBe(true);
+    expect(appliedMint.state.party[0]!.nature).toBe('modest');
+    const expectedModest = computeScaledStats(
+      appliedMint.state.party[0]!.baseStats,
+      appliedMint.state.party[0]!.level,
+      'modest',
+    );
+    expect(appliedMint.state.party[0]!.spa).toBe(expectedModest.spa);
+    expect(appliedMint.state.party[0]!.atk).toBe(expectedModest.atk);
   });
 });

@@ -18,6 +18,7 @@ import type {
 import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
 import itemsCatalogRaw from './itemsCatalogStatic.json';
+import naturesStaticRaw from './naturesStatic.json';
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -548,6 +549,7 @@ export interface BagItemSpec {
   heldBoostType?: string;
   heldCategory?: 'physical' | 'special' | 'all' | 'leftovers';
   heldMult?: number;
+  mintNature?: string;
 }
 
 export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
@@ -941,26 +943,130 @@ export function getBattleTypeMultiplier(atkType: string, defTypes: string[]): nu
   return mult;
 }
 
+export type NatureStatKey = 'atk' | 'def' | 'spa' | 'spd' | 'spe';
+
+export interface PokemonNatureSpec {
+  id: number;
+  name: string;
+  up: NatureStatKey | null;
+  down: NatureStatKey | null;
+  like: string | null;
+  hate: string | null;
+}
+
+const RAW_STAT_TO_KEY: Record<string, NatureStatKey> = {
+  attack: 'atk',
+  defense: 'def',
+  'special-attack': 'spa',
+  'special-defense': 'spd',
+  speed: 'spe',
+};
+
+export const NATURE_CATALOG: Record<string, PokemonNatureSpec> = {};
+export const NATURE_KEYS: string[] = [];
+
+for (const raw of naturesStaticRaw as Array<{
+  id: number;
+  n: string;
+  up: string | null;
+  down: string | null;
+  like: string | null;
+  hate: string | null;
+}>) {
+  const spec: PokemonNatureSpec = {
+    id: raw.id,
+    name: raw.n,
+    up: raw.up ? (RAW_STAT_TO_KEY[raw.up] ?? null) : null,
+    down: raw.down ? (RAW_STAT_TO_KEY[raw.down] ?? null) : null,
+    like: raw.like,
+    hate: raw.hate,
+  };
+  NATURE_CATALOG[raw.n] = spec;
+  NATURE_KEYS.push(raw.n);
+
+  const mintKey = `${raw.n}-mint`;
+  const capName = `${raw.n.charAt(0).toUpperCase()}${raw.n.slice(1)}`;
+  const effectDesc =
+    spec.up && spec.down
+      ? `+10% ${spec.up.toUpperCase()}, -10% ${spec.down.toUpperCase()}`
+      : 'Cân bằng (Neutral)';
+  BAG_ITEM_CATALOG[mintKey] = {
+    key: mintKey,
+    name: `${capName} Mint`,
+    kind: 'vitamin',
+    description: `Đổi Nature Pokémon sang ${capName} (${effectDesc}).`,
+    buyYen: 50_000,
+    sellYen: 15_000,
+    mintNature: raw.n,
+  };
+  (POKEMON_SHOP_PRICES as Record<string, number>)[mintKey] = 50_000;
+  if (!ALL_SHOP_ITEM_KEYS.includes(mintKey)) {
+    ALL_SHOP_ITEM_KEYS.push(mintKey);
+  }
+}
+
+/**
+ * @brief Rolls one of the 25 Pokémon Natures uniformly.
+ * @param rng Optional deterministic RNG in `[0, 1)`.
+ * @return Lowercase Nature key (e.g. `'adamant'`).
+ */
+export function rollRandomNature(rng: () => number = Math.random): string {
+  return NATURE_KEYS[Math.floor(rng() * NATURE_KEYS.length)] ?? 'hardy';
+}
+
+/**
+ * @brief Returns the Nature multiplier (`1.1`, `0.9`, or `1.0`) for a combat stat.
+ * @param nature Pokémon Nature key.
+ * @param stat Target stat key (`atk` | `def` | `spa` | `spd` | `spe`).
+ * @return Stat multiplier.
+ */
+export function getNatureMultiplier(nature: string | undefined, stat: NatureStatKey): number {
+  if (!nature) return 1.0;
+  const spec = NATURE_CATALOG[nature];
+  if (!spec || !spec.up || !spec.down || spec.up === spec.down) return 1.0;
+  if (spec.up === stat) return 1.1;
+  if (spec.down === stat) return 0.9;
+  return 1.0;
+}
+
+/**
+ * @brief Formats a human-readable Nature tag (e.g. `Adamant (+ATK/-SPA)`).
+ * @param nature Pokémon Nature key.
+ * @return Formatted Nature label.
+ */
+export function formatNatureTag(nature: string | undefined): string {
+  const key = nature && NATURE_CATALOG[nature] ? nature : 'hardy';
+  const spec = NATURE_CATALOG[key];
+  const label = `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+  if (!spec || !spec.up || !spec.down) return `${label} (Neutral)`;
+  return `${label} (+${spec.up.toUpperCase()}/-${spec.down.toUpperCase()})`;
+}
+
 /**
  * @brief Computes scaled HP and combat stats for a Pokémon at a given level.
  * @param base Base stats from Pokédex.
  * @param level Target level (1..100).
+ * @param nature Optional Pokémon Nature applying +10% / -10% stat modifiers.
  * @return Scaled HP and combat stats.
  */
 export function computeScaledStats(
   base: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
   level: number,
+  nature?: string,
 ): { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number } {
   const lv = Math.max(1, Math.min(100, Math.floor(level)));
-  const scale = (b: number) => Math.max(5, Math.floor(((2 * b + 15) * lv) / 100) + 5);
+  const scale = (b: number, stat: NatureStatKey) => {
+    const raw = Math.max(5, Math.floor(((2 * b + 15) * lv) / 100) + 5);
+    return Math.max(5, Math.floor(raw * getNatureMultiplier(nature, stat)));
+  };
   const maxHp = Math.max(12, Math.floor(((2 * base.hp + 15) * lv) / 100) + lv + 10);
   return {
     maxHp,
-    atk: scale(base.atk),
-    def: scale(base.def),
-    spa: scale(base.spa),
-    spd: scale(base.spd),
-    spe: scale(base.spe),
+    atk: scale(base.atk, 'atk'),
+    def: scale(base.def, 'def'),
+    spa: scale(base.spa, 'spa'),
+    spd: scale(base.spd, 'spd'),
+    spe: scale(base.spe, 'spe'),
   };
 }
 
@@ -1010,15 +1116,20 @@ export function createInitialTrainerState(): PokemonTrainerState {
  * @param starterId Starter identifier (`bulbasaur` | `charmander` | `squirtle` | `pikachu` | `eevee`).
  * @return Owned Pokémon instance ready for battle.
  */
-export function createStarterInstance(starterId: PokemonStarterId): PokemonOwnedInstance {
+export function createStarterInstance(
+  starterId: PokemonStarterId,
+  rng: () => number = Math.random,
+): PokemonOwnedInstance {
   const preset = STARTER_PRESETS[starterId];
   const level = 5;
-  const scaled = computeScaledStats(preset.baseStats, level);
+  const nature = rollRandomNature(rng);
+  const scaled = computeScaledStats(preset.baseStats, level, nature);
   return {
     uid: `starter-${preset.id}-${Date.now().toString(36)}`,
     dexId: preset.dexId,
     name: preset.name,
     types: [...preset.types],
+    nature,
     level,
     exp: 0,
     nextLevelExp: expForNextLevel(level),
@@ -1229,7 +1340,7 @@ export function grantExpAndLevelUp(
       next.nextEvolution = undefined;
     }
 
-    const scaled = computeScaledStats(next.baseStats, next.level);
+    const scaled = computeScaledStats(next.baseStats, next.level, next.nature);
     const hpDiff = Math.max(0, scaled.maxHp - next.maxHp);
     next.maxHp = scaled.maxHp;
     next.hp = Math.min(next.maxHp, next.hp + hpDiff);
@@ -1289,6 +1400,7 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     name: encounter.name,
     types: [...encounter.types],
     rarity: encounter.rarity,
+    nature: encounter.nature,
     level: encounter.level,
     exp: 0,
     nextLevelExp: expForNextLevel(encounter.level),
@@ -1333,7 +1445,7 @@ export function applyPokemonActionPure(
       if (!STARTER_PRESETS[action.starterId]) {
         return { ok: false, state: prev, actionLog: 'Starter Pokémon không hợp lệ.' };
       }
-      const starter = createStarterInstance(action.starterId);
+      const starter = createStarterInstance(action.starterId, rng);
       const next: PokemonTrainerState = {
         ...prev,
         starterChosen: true,
@@ -2202,7 +2314,7 @@ export function applyPokemonActionPure(
               spd: Math.round(target.baseStats.spd * 1.25),
               spe: Math.round(target.baseStats.spe * 1.25),
             };
-        const scaled = computeScaledStats(nextBaseStats, target.level);
+        const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
         const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
         party[action.partyIndex] = {
           ...target,
@@ -2271,7 +2383,7 @@ export function applyPokemonActionPure(
         } else {
           const statKey = spec.vitaminStat;
           target.baseStats = { ...target.baseStats, [statKey]: target.baseStats[statKey] + 5 };
-          const scaled = computeScaledStats(target.baseStats, target.level);
+          const scaled = computeScaledStats(target.baseStats, target.level, target.nature);
           const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
           target.maxHp = scaled.maxHp;
           target.hp = Math.min(scaled.maxHp, target.hp + hpDiff);
@@ -2282,6 +2394,15 @@ export function applyPokemonActionPure(
           target.spe = scaled.spe;
           log = `Dùng ${spec.name} tăng +5 Base ${statKey.toUpperCase()} cho ${target.name.toUpperCase()}!`;
         }
+      } else if (spec.mintNature) {
+        target.nature = spec.mintNature;
+        const scaled = computeScaledStats(target.baseStats, target.level, target.nature);
+        target.atk = scaled.atk;
+        target.def = scaled.def;
+        target.spa = scaled.spa;
+        target.spd = scaled.spd;
+        target.spe = scaled.spe;
+        log = `Dùng ${spec.name}: Nature của ${target.name.toUpperCase()} đổi thành ${formatNatureTag(target.nature)}!`;
       } else {
         return { ok: false, state: prev, actionLog: `${spec.name} chỉ có thể bán lấy PokéYen hoặc dùng trong trận.` };
       }
@@ -2827,7 +2948,7 @@ export function applyPokemonActionPure(
             spd: Math.round(target.baseStats.spd * 1.2),
             spe: Math.round(target.baseStats.spe * 1.2),
           };
-      const scaled = computeScaledStats(nextBaseStats, target.level);
+      const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
       const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
       party[action.partyIndex] = {
         ...target,

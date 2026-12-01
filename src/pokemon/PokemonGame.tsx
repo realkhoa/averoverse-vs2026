@@ -45,6 +45,7 @@ import {
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  formatNatureTag,
   getBattleTypeMultiplier,
   getDispatchedUidSet,
   getDispatchDailyStatus,
@@ -60,6 +61,7 @@ import {
   POKEMON_SHOP_PRICES,
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
+  rollRandomNature,
   STARTER_PRESETS,
   TM_HM_CATALOG,
   TM_HM_KEYS,
@@ -552,7 +554,8 @@ export function PokemonGame() {
           spd: statMap.SPD ?? 50,
           spe: statMap.SPE ?? 55,
         };
-        const scaled = computeScaledStats(baseStats, lv);
+        const nature = rollRandomNature();
+        const scaled = computeScaledStats(baseStats, lv, nature);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
         const levelUpMoves = damagingMoves
@@ -655,6 +658,7 @@ export function PokemonGame() {
           name: detail.name,
           types: [...detail.types],
           rarity,
+          nature,
           level: lv,
           hp: scaled.maxHp,
           maxHp: scaled.maxHp,
@@ -1099,6 +1103,11 @@ export function PokemonGame() {
                           <span className="text-[10px] text-base-content/60">
                             [{trainer.activeEncounter.types.join('/')}]
                           </span>
+                          {trainer.activeEncounter.nature && (
+                            <span className="text-[9px] text-info">
+                              {formatNatureTag(trainer.activeEncounter.nature)}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="text-[11px]">
@@ -1679,7 +1688,8 @@ export function PokemonGame() {
                           </div>
                         </div>
                         <div className="text-[10px] text-base-content/75">
-                          HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
+                          HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}] |{' '}
+                          <span className="text-info">{formatNatureTag(mon.nature)}</span>
                         </div>
                         <div className="text-[9px] text-info/80">
                           ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
@@ -2392,6 +2402,7 @@ export function PokemonGame() {
                             spec.levelUp ||
                             spec.expGrant ||
                             spec.vitaminStat ||
+                            spec.mintNature ||
                             spec.kind === 'stone' ||
                             spec.kind === 'held',
                         );

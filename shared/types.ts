@@ -842,6 +842,7 @@ export interface PokemonOwnedInstance {
   name: string;
   types: string[];
   rarity?: PokemonRarity;
+  nature?: string;
   level: number;
   exp: number;
   nextLevelExp: number;
@@ -887,6 +888,7 @@ export interface PokemonWildEncounter {
   catchRate: number;
   zoneId: string;
   rarity?: PokemonRarity;
+  nature?: string;
   isBoss?: boolean;
   bossTitle?: string;
   nextEvolution?: {
