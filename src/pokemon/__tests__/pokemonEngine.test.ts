@@ -208,6 +208,8 @@ describe('pokemonEngine', () => {
     expect(explored.state.activeEncounter).toBeNull();
     expect(explored.state.spottedWild).toHaveLength(2);
     expect(explored.state.bag.berries?.['oran-berry']).toBe(1);
+    expect(explored.state.party[0]!.exp).toBeGreaterThanOrEqual(5);
+    expect(explored.state.party[0]!.exp).toBeLessThanOrEqual(12);
 
     // 2. Use Oran Berry on damaged Pokémon & sell Potion
     const damaged = {

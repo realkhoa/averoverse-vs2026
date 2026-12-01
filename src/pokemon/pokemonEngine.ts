@@ -627,10 +627,17 @@ export function applyPokemonActionPure(
         foundItemText = ` & nhặt được 1x ${drop.label}`;
       }
 
-      const log = `Explore ${action.zoneId}: phát hiện ${candidates.length} Pokémon hoang dã${foundItemText}!`;
+      // Small exploration EXP (5-12) shared across all alive party members
+      const exploreExp = 5 + Math.floor(rng() * 8);
+      const nextParty = prev.party.map((member) => {
+        if (member.hp <= 0) return member;
+        return grantExpAndLevelUp(member, exploreExp).mon;
+      });
+
+      const log = `Explore ${action.zoneId}: phát hiện ${candidates.length} Pokémon hoang dã${foundItemText} (+${exploreExp} EXP/team)!`;
       return {
         ok: true,
-        state: pushLogs({ ...prev, bag: nextBag, spottedWild: candidates }, log),
+        state: pushLogs({ ...prev, bag: nextBag, party: nextParty, spottedWild: candidates }, log),
         actionLog: log,
       };
     }
