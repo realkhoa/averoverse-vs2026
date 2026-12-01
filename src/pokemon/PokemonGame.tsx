@@ -51,6 +51,7 @@ import {
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
   MAX_DAILY_DISPATCHES,
+  MAX_TEAM_PRESETS,
   normalizeTrainerState,
   pickWeightedWildIds,
   POKEMON_SHOP_PRICES,
@@ -258,6 +259,7 @@ export function PokemonGame() {
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
   const [pcSort, setPcSort] = useState<'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex'>('recent');
+  const [presetName, setPresetName] = useState('');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1383,6 +1385,91 @@ export function PokemonGame() {
           ) : tab === 'party' ? (
             /* Party & PC Box Team Manager */
             <div className="space-y-3 max-w-4xl">
+              {/* Team Presets (Up to 10) */}
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    // Team Presets ({trainer.teamPresets?.length ?? 0}/{MAX_TEAM_PRESETS})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={presetName}
+                      onChange={(e) => setPresetName(e.target.value)}
+                      maxLength={24}
+                      placeholder="Tên preset (vd: Boss Team)..."
+                      className="w-40 border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        trainer.party.length === 0 ||
+                        (trainer.teamPresets?.length ?? 0) >= MAX_TEAM_PRESETS
+                      }
+                      onClick={() => {
+                        const name = presetName.trim() || `Preset #${(trainer.teamPresets?.length ?? 0) + 1}`;
+                        setPresetName('');
+                        void runAction({ type: 'save_team_preset', name });
+                      }}
+                      className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success font-semibold disabled:opacity-35"
+                    >
+                      [+ Save Party]
+                    </button>
+                  </div>
+                </div>
+
+                {(trainer.teamPresets?.length ?? 0) === 0 ? (
+                  <div className="text-[10px] text-base-content/55">
+                    // Chưa có Preset nào — xếp đội hình rồi bấm [+ Save Party] để lưu (tối đa 10 Preset).
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {trainer.teamPresets?.map((pst) => (
+                      <div
+                        key={pst.id}
+                        className="border border-base-300 bg-base-100 px-2 py-1 flex items-center gap-1.5 text-[10px]"
+                      >
+                        <span className="font-semibold text-base-content">{pst.name}</span>
+                        <span className="text-base-content/50">({pst.pokemonUids.length})</span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setSwapPartySlot(null);
+                            void runAction({ type: 'load_team_preset', presetId: pst.id });
+                          }}
+                          title="Đổi nhanh sang đội hình Preset này"
+                          className="border border-info/60 bg-info/15 px-1.5 py-0 text-[9px] text-info font-semibold disabled:opacity-35"
+                        >
+                          Load
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || trainer.party.length === 0}
+                          onClick={() =>
+                            void runAction({ type: 'save_team_preset', name: pst.name, presetId: pst.id })
+                          }
+                          title="Ghi đè đội hình hiện tại vào Preset này"
+                          className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-[9px] text-warning disabled:opacity-35"
+                        >
+                          Ghi đè
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void runAction({ type: 'delete_team_preset', presetId: pst.id })}
+                          title="Xóa Preset"
+                          className="border border-error/50 bg-error/10 px-1 py-0 text-[9px] text-error disabled:opacity-35"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">

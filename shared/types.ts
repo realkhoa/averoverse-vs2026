@@ -933,6 +933,14 @@ export interface PokemonBerryPlot {
   watered: boolean;
 }
 
+export interface PokemonTeamPreset {
+  id: string;
+  name: string;
+  pokemonUids: string[];
+  leadUid?: string;
+  updatedAtMs: number;
+}
+
 /**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
@@ -948,6 +956,7 @@ export interface PokemonTrainerState {
   spottedWild?: PokemonWildEncounter[];
   dispatches?: PokemonDispatchJob[];
   berryPlots?: PokemonBerryPlot[];
+  teamPresets?: PokemonTeamPreset[];
   pveWins: number;
   pvpWins: number;
   pvpLosses: number;
@@ -982,6 +991,9 @@ export type PokemonActionPayload =
   | { type: 'harvest_berry'; slot: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
   | { type: 'reorder_party'; fromIndex: number; toIndex: number }
+  | { type: 'save_team_preset'; name: string; presetId?: string }
+  | { type: 'load_team_preset'; presetId: string }
+  | { type: 'delete_team_preset'; presetId: string }
   | { type: 'deposit_pc'; partyIndex: number }
   | { type: 'withdraw_pc'; boxIndex: number }
   | { type: 'transfer_pc'; boxIndex: number }

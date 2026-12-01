@@ -676,4 +676,69 @@ describe('pokemonEngine', () => {
     expect(mutated.state.party[0]!.name).toBe('vaporeon');
     expect(mutated.state.bag.items?.['water-stone']).toBe(0);
   });
+
+  it('supports up to 10 team presets and switches teams between party and PC Box', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const secondMon = {
+      ...start.party[0]!,
+      uid: 'box-mon-2',
+      dexId: 25,
+      name: 'pikachu',
+      types: ['electric'],
+      level: 8,
+    };
+    let state = {
+      ...start,
+      box: [secondMon],
+    };
+
+    // Save 10 presets -> 11th is blocked
+    for (let i = 1; i <= 10; i++) {
+      const saved = applyPokemonActionPure(state, { type: 'save_team_preset', name: `Team ${i}` });
+      expect(saved.ok).toBe(true);
+      state = saved.state;
+    }
+    expect(state.teamPresets).toHaveLength(10);
+    const eleventh = applyPokemonActionPure(state, { type: 'save_team_preset', name: 'Team 11' });
+    expect(eleventh.ok).toBe(false);
+
+    // Swap to pikachu only -> overwrite Team 1 -> load Team 2 (charmander) -> verify seamless swap
+    const swapped = applyPokemonActionPure(state, { type: 'swap_party_box', partyIndex: 0, boxIndex: 0 }).state;
+    expect(swapped.party[0]!.uid).toBe('box-mon-2');
+
+    const preset1Id = swapped.teamPresets![0]!.id;
+    const preset2Id = swapped.teamPresets![1]!.id;
+    const overwritten = applyPokemonActionPure(swapped, {
+      type: 'save_team_preset',
+      name: 'Pikachu Squad',
+      presetId: preset1Id,
+    });
+    expect(overwritten.ok).toBe(true);
+    expect(overwritten.state.teamPresets).toHaveLength(10);
+
+    const loadedTeam2 = applyPokemonActionPure(overwritten.state, {
+      type: 'load_team_preset',
+      presetId: preset2Id,
+    });
+    expect(loadedTeam2.ok).toBe(true);
+    expect(loadedTeam2.state.party[0]!.name).toBe('charmander');
+    expect(loadedTeam2.state.box[0]!.name).toBe('pikachu');
+
+    const loadedTeam1 = applyPokemonActionPure(loadedTeam2.state, {
+      type: 'load_team_preset',
+      presetId: preset1Id,
+    });
+    expect(loadedTeam1.ok).toBe(true);
+    expect(loadedTeam1.state.party[0]!.name).toBe('pikachu');
+
+    const deleted = applyPokemonActionPure(loadedTeam1.state, {
+      type: 'delete_team_preset',
+      presetId: preset1Id,
+    });
+    expect(deleted.ok).toBe(true);
+    expect(deleted.state.teamPresets).toHaveLength(9);
+  });
 });

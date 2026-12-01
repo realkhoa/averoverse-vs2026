@@ -664,6 +664,7 @@ export const BERRY_GROWTH_SPECS: Record<string, { name: string; durationMs: numb
 };
 
 export const MAX_BERRY_PLOTS = 4;
+export const MAX_TEAM_PRESETS = 10;
 
 const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBall' | 'potion'; label: string }> = [
   { key: 'oran-berry', bucket: 'berry', label: 'Oran Berry' },
@@ -718,6 +719,7 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
     dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
+    teamPresets: Array.isArray(state.teamPresets) ? state.teamPresets : [],
     berryPlots: Array.from({ length: MAX_BERRY_PLOTS }, (_, slot) => {
       const existing = state.berryPlots?.find((p) => p.slot === slot);
       return existing ?? { slot, berryKey: null, plantedAtMs: 0, readyAtMs: 0, watered: false };
@@ -2070,6 +2072,95 @@ export function applyPokemonActionPure(
       return {
         ok: true,
         state: pushLogs({ ...prev, party, activePartyIndex }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'save_team_preset': {
+      if (prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Đội hình đang trống, không thể lưu Preset.' };
+      }
+      const existing = [...(prev.teamPresets ?? [])];
+      const targetIdx = action.presetId ? existing.findIndex((p) => p.id === action.presetId) : -1;
+      if (targetIdx === -1 && existing.length >= MAX_TEAM_PRESETS) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Đã đạt tối đa ${MAX_TEAM_PRESETS} Preset đội hình! Hãy xóa bớt hoặc ghi đè Preset cũ.`,
+        };
+      }
+      const cleanName = action.name.trim().slice(0, 24) || `Preset #${existing.length + 1}`;
+      const leadUid = prev.party[prev.activePartyIndex]?.uid;
+      const preset = {
+        id: targetIdx >= 0 ? existing[targetIdx]!.id : `pst-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        pokemonUids: prev.party.map((m) => m.uid),
+        leadUid,
+        updatedAtMs: nowMs,
+      };
+      if (targetIdx >= 0) existing[targetIdx] = preset;
+      else existing.push(preset);
+      const log = `Đã lưu Preset "${preset.name}" (${preset.pokemonUids.length} Pokémon).`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, teamPresets: existing }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'load_team_preset': {
+      const preset = (prev.teamPresets ?? []).find((p) => p.id === action.presetId);
+      if (!preset) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Preset đội hình này.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const allOwned = [...prev.party, ...prev.box];
+      const byUid = new Map(allOwned.map((m) => [m.uid, m]));
+      const nextParty: typeof prev.party = [];
+      const chosenUids = new Set<string>();
+      for (const uid of preset.pokemonUids) {
+        if (chosenUids.has(uid) || nextParty.length >= 6) continue;
+        const mon = byUid.get(uid);
+        if (!mon || mon.level > levelCap) continue;
+        chosenUids.add(uid);
+        nextParty.push(mon);
+      }
+      if (nextParty.length === 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không thể nạp Preset "${preset.name}": các Pokémon đã bị Release hoặc vượt Level Cap Lv.${levelCap}!`,
+        };
+      }
+      const nextBox = allOwned.filter((m) => !chosenUids.has(m.uid));
+      const leadIdx = preset.leadUid ? nextParty.findIndex((m) => m.uid === preset.leadUid) : 0;
+      const log = `Đã đổi sang đội hình Preset "${preset.name}" (${nextParty.length}/6 Pokémon)!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            party: nextParty,
+            box: nextBox,
+            activePartyIndex: leadIdx >= 0 ? leadIdx : 0,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'delete_team_preset': {
+      const existing = prev.teamPresets ?? [];
+      const target = existing.find((p) => p.id === action.presetId);
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Preset để xóa.' };
+      }
+      const nextPresets = existing.filter((p) => p.id !== action.presetId);
+      const log = `Đã xóa Preset "${target.name}".`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, teamPresets: nextPresets }, log),
         actionLog: log,
       };
     }
