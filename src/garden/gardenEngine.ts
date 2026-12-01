@@ -5582,6 +5582,7 @@ export function advanceOneCycle(
       ...(nextRestaurant
         ? {
             bistroFridge: nextRestaurant.fridge,
+            bistroFridgeCapacity: nextRestaurant.fridgeCapacity,
             bistroDecor: {
               cyclesLeft: nextRestaurant.flowerDecorCyclesLeft ?? 0,
               flowerName: nextRestaurant.flowerDecorName ?? null,
@@ -5692,6 +5693,7 @@ export function applyGardenActionPure(
         waterLevel: prev.waterLevel,
         flowerBackyard: prev.flowerBackyard,
         bistroFridge: rest.fridge,
+        bistroFridgeCapacity: rest.fridgeCapacity,
         bistroDecor: {
           cyclesLeft: rest.flowerDecorCyclesLeft ?? 0,
           flowerName: rest.flowerDecorName ?? null,
