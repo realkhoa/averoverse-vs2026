@@ -19,6 +19,7 @@ import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
 import itemsCatalogRaw from './itemsCatalogStatic.json';
 import naturesStaticRaw from './naturesStatic.json';
+import abilitiesCatalogRaw from './abilitiesCatalogStatic.json';
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -550,6 +551,7 @@ export interface BagItemSpec {
   heldCategory?: 'physical' | 'special' | 'all' | 'leftovers';
   heldMult?: number;
   mintNature?: string;
+  abilitySwitch?: 'species' | 'random';
 }
 
 export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
@@ -1042,6 +1044,115 @@ export function formatNatureTag(nature: string | undefined): string {
   return `${label} (+${spec.up.toUpperCase()}/-${spec.down.toUpperCase()})`;
 }
 
+export interface CompiledAbilitySpec {
+  key: string;
+  name: string;
+  description: string;
+  immuneTypes?: string[];
+  absorbHealTypes?: string[];
+  resistTypes?: Record<string, number>;
+  weakTypes?: Record<string, number>;
+  boostType?: string;
+  boostTypeMult?: number;
+  pinchType?: string;
+  boostCategory?: 'physical' | 'special' | 'all';
+  boostCategoryMult?: number;
+  damageTakenCategory?: 'physical' | 'special' | 'all';
+  damageTakenMult?: number;
+  stabMult?: number;
+  critMult?: number;
+  immuneToCrit?: boolean;
+  accuracyMult?: number;
+  alwaysHit?: boolean;
+  superEffectiveTakenMult?: number;
+  superEffectiveDealtMult?: number;
+  notVeryEffectiveDealtMult?: number;
+  lowPowerBoostMax?: number;
+  lowPowerBoostMult?: number;
+  fullHpHalfDamage?: boolean;
+  sturdy?: boolean;
+  wonderGuard?: boolean;
+  scrappy?: boolean;
+  bypassAbility?: boolean;
+  convertNormalTo?: string;
+  convertNormalMult?: number;
+  contactRecoilFraction?: number;
+  endTurnHealFraction?: number;
+  bonusLootChance?: number;
+  speedPriorityBonus?: number;
+}
+
+const ABILITIES_RAW = abilitiesCatalogRaw as unknown as {
+  abilities: CompiledAbilitySpec[];
+  speciesAbilities: Record<string, string[]>;
+};
+
+export const ABILITY_CATALOG: Record<string, CompiledAbilitySpec> = {};
+export const ABILITY_KEYS: string[] = [];
+export const SPECIES_ABILITIES: Record<string, string[]> = ABILITIES_RAW.speciesAbilities;
+
+for (const ab of ABILITIES_RAW.abilities) {
+  ABILITY_CATALOG[ab.key] = ab;
+  ABILITY_KEYS.push(ab.key);
+}
+
+for (const [key, name, desc, price, sell, mode] of [
+  [
+    'ability-capsule',
+    'Ability Capsule',
+    'Đổi Trait/Ability của Pokémon sang Trait khác cùng loài.',
+    50_000,
+    15_000,
+    'species',
+  ],
+  [
+    'ability-patch',
+    'Ability Patch',
+    'Mở khóa/đổi Trait/Ability ngẫu nhiên trong toàn bộ 374 Traits.',
+    150_000,
+    45_000,
+    'random',
+  ],
+] as const) {
+  BAG_ITEM_CATALOG[key] = {
+    key,
+    name,
+    kind: 'vitamin',
+    description: desc,
+    buyYen: price,
+    sellYen: sell,
+    abilitySwitch: mode,
+  };
+  (POKEMON_SHOP_PRICES as Record<string, number>)[key] = price;
+  if (!ALL_SHOP_ITEM_KEYS.includes(key)) {
+    ALL_SHOP_ITEM_KEYS.push(key);
+  }
+}
+
+/**
+ * @brief Rolls an authentic Ability/Trait for a Pokémon species (`dexId`).
+ * @param dexId National Pokédex ID.
+ * @param rng Optional deterministic RNG in `[0, 1)`.
+ * @return Ability key (e.g. `'blaze'`, `'intimidate'`).
+ */
+export function rollAbilityForDex(dexId: number, rng: () => number = Math.random): string {
+  const pool = SPECIES_ABILITIES[String(dexId)];
+  if (pool && pool.length > 0) {
+    return pool[Math.floor(rng() * pool.length)] ?? pool[0]!;
+  }
+  return ABILITY_KEYS[Math.floor(rng() * ABILITY_KEYS.length)] ?? 'stench';
+}
+
+/**
+ * @brief Formats a human-readable Ability/Trait label.
+ * @param ability Ability key.
+ * @return Display name (e.g. `'Huge Power'`).
+ */
+export function formatAbilityName(ability: string | undefined): string {
+  if (!ability) return 'None';
+  return ABILITY_CATALOG[ability]?.name ?? ability;
+}
+
 /**
  * @brief Computes scaled HP and combat stats for a Pokémon at a given level.
  * @param base Base stats from Pokédex.
@@ -1123,6 +1234,7 @@ export function createStarterInstance(
   const preset = STARTER_PRESETS[starterId];
   const level = 5;
   const nature = rollRandomNature(rng);
+  const ability = rollAbilityForDex(preset.dexId, rng);
   const scaled = computeScaledStats(preset.baseStats, level, nature);
   return {
     uid: `starter-${preset.id}-${Date.now().toString(36)}`,
@@ -1130,6 +1242,7 @@ export function createStarterInstance(
     name: preset.name,
     types: [...preset.types],
     nature,
+    ability,
     level,
     exp: 0,
     nextLevelExp: expForNextLevel(level),
@@ -1156,24 +1269,85 @@ export function createStarterInstance(
  * @return Damage result with hit flag, effectiveness multiplier, and log note.
  */
 export function computeBattleDamage(
-  attacker: { level: number; types: string[]; atk: number; spa: number; heldItem?: string },
-  defender: { types: string[]; def: number; spd: number },
+  attacker: {
+    level: number;
+    types: string[];
+    atk: number;
+    spa: number;
+    heldItem?: string;
+    ability?: string;
+    hp?: number;
+    maxHp?: number;
+  },
+  defender: {
+    types: string[];
+    def: number;
+    spd: number;
+    ability?: string;
+    hp?: number;
+    maxHp?: number;
+  },
   move: PokemonBattleMove,
   rng: () => number = Math.random,
-): { hit: boolean; damage: number; effectiveness: number; stab: boolean; critical: boolean } {
-  const acc = move.accuracy ?? 100;
-  if (rng() * 100 > acc) {
+): {
+  hit: boolean;
+  damage: number;
+  effectiveness: number;
+  stab: boolean;
+  critical: boolean;
+  absorbedHeal?: number;
+  sturdyTriggered?: boolean;
+  contactRecoil?: number;
+} {
+  const atkAb = attacker.ability ? ABILITY_CATALOG[attacker.ability] : undefined;
+  const rawDefAb = defender.ability ? ABILITY_CATALOG[defender.ability] : undefined;
+  const defAb = atkAb?.bypassAbility ? undefined : rawDefAb;
+
+  const accBase = move.accuracy ?? 100;
+  const accMult = atkAb?.accuracyMult ?? 1;
+  const alwaysHits = Boolean(atkAb?.alwaysHit || defAb?.alwaysHit);
+  if (!alwaysHits && rng() * 100 > accBase * accMult) {
     return { hit: false, damage: 0, effectiveness: 1, stab: false, critical: false };
   }
   if (move.category === 'status' || !move.power || move.power <= 0) {
     return { hit: true, damage: 0, effectiveness: 1, stab: false, critical: false };
   }
 
+  let effectiveMoveType = move.type;
+  let convertMult = 1;
+  if (atkAb?.convertNormalTo && (move.type === 'normal' || atkAb.convertNormalTo === 'normal')) {
+    effectiveMoveType = atkAb.convertNormalTo;
+    convertMult = atkAb.convertNormalMult ?? 1.2;
+  }
+
+  if (defAb?.immuneTypes?.includes(effectiveMoveType)) {
+    const absorbedHeal =
+      defAb.absorbHealTypes?.includes(effectiveMoveType) && defender.maxHp
+        ? Math.max(1, Math.round(defender.maxHp * 0.25))
+        : 0;
+    return { hit: true, damage: 0, effectiveness: 0, stab: false, critical: false, absorbedHeal };
+  }
+
   const atkStat = move.category === 'physical' ? attacker.atk : attacker.spa;
   const defStat = Math.max(1, move.category === 'physical' ? defender.def : defender.spd);
-  const stab = attacker.types.includes(move.type);
-  const effectiveness = getBattleTypeMultiplier(move.type, defender.types);
+  const stab = attacker.types.includes(effectiveMoveType);
+
+  let effectiveness = 1;
+  for (const defType of defender.types) {
+    if (
+      atkAb?.scrappy &&
+      defType === 'ghost' &&
+      (effectiveMoveType === 'normal' || effectiveMoveType === 'fighting')
+    ) {
+      continue;
+    }
+    effectiveness *= TYPE_EFFECTIVENESS[effectiveMoveType]?.[defType] ?? 1;
+  }
+
   if (effectiveness === 0) {
+    return { hit: true, damage: 0, effectiveness: 0, stab, critical: false };
+  }
+  if (defAb?.wonderGuard && effectiveness < 2) {
     return { hit: true, damage: 0, effectiveness: 0, stab, critical: false };
   }
 
@@ -1184,20 +1358,103 @@ export function computeBattleDamage(
       heldSpec.heldCategory === 'all' ||
       (heldSpec.heldCategory === 'physical' && move.category === 'physical') ||
       (heldSpec.heldCategory === 'special' && move.category === 'special') ||
-      (heldSpec.heldBoostType && heldSpec.heldBoostType === move.type)
+      (heldSpec.heldBoostType && heldSpec.heldBoostType === effectiveMoveType)
     ) {
       heldMult = heldSpec.heldMult;
     }
   }
 
-  const critical = rng() < 0.0625;
+  let abilityOffMult = convertMult;
+  if (atkAb) {
+    if (
+      atkAb.boostCategory === 'all' ||
+      (atkAb.boostCategory && atkAb.boostCategory === move.category)
+    ) {
+      abilityOffMult *= atkAb.boostCategoryMult ?? 1;
+    }
+    if (atkAb.boostType === effectiveMoveType) {
+      abilityOffMult *= atkAb.boostTypeMult ?? 1;
+    }
+    if (
+      atkAb.pinchType === effectiveMoveType &&
+      attacker.hp !== undefined &&
+      attacker.maxHp !== undefined &&
+      attacker.hp <= attacker.maxHp / 3
+    ) {
+      abilityOffMult *= 1.5;
+    }
+    if (atkAb.lowPowerBoostMax && move.power <= atkAb.lowPowerBoostMax) {
+      abilityOffMult *= atkAb.lowPowerBoostMult ?? 1.5;
+    }
+    if (atkAb.superEffectiveDealtMult && effectiveness >= 2) {
+      abilityOffMult *= atkAb.superEffectiveDealtMult;
+    }
+    if (atkAb.notVeryEffectiveDealtMult && effectiveness < 1) {
+      abilityOffMult *= atkAb.notVeryEffectiveDealtMult;
+    }
+  }
+
+  let abilityDefMult = 1;
+  if (defAb) {
+    if (
+      defAb.damageTakenCategory === 'all' ||
+      (defAb.damageTakenCategory && defAb.damageTakenCategory === move.category)
+    ) {
+      abilityDefMult *= defAb.damageTakenMult ?? 1;
+    }
+    if (defAb.resistTypes?.[effectiveMoveType]) {
+      abilityDefMult *= defAb.resistTypes[effectiveMoveType]!;
+    }
+    if (defAb.weakTypes?.[effectiveMoveType]) {
+      abilityDefMult *= defAb.weakTypes[effectiveMoveType]!;
+    }
+    if (defAb.superEffectiveTakenMult && effectiveness >= 2) {
+      abilityDefMult *= defAb.superEffectiveTakenMult;
+    }
+    if (defAb.fullHpHalfDamage && defender.hp !== undefined && defender.maxHp !== undefined && defender.hp >= defender.maxHp) {
+      abilityDefMult *= 0.5;
+    }
+  }
+
+  const critChance = atkAb?.key === 'super-luck' ? 0.125 : 0.0625;
+  const critical = !defAb?.immuneToCrit && rng() < critChance;
+  const stabMult = stab ? (atkAb?.stabMult ?? 1.5) : 1;
+  const critMult = critical ? (atkAb?.critMult ?? 1.5) : 1;
   const randomFactor = 0.85 + rng() * 0.15;
   const baseDamage = (((2 * attacker.level) / 5 + 2) * move.power * (atkStat / defStat)) / 50 + 2;
-  const finalDamage = Math.max(
+  let finalDamage = Math.max(
     1,
-    Math.floor(baseDamage * (stab ? 1.5 : 1) * effectiveness * (critical ? 1.5 : 1) * heldMult * randomFactor),
+    Math.floor(
+      baseDamage * stabMult * effectiveness * critMult * heldMult * abilityOffMult * abilityDefMult * randomFactor,
+    ),
   );
-  return { hit: true, damage: finalDamage, effectiveness, stab, critical };
+
+  let sturdyTriggered = false;
+  if (
+    defAb?.sturdy &&
+    defender.hp !== undefined &&
+    defender.maxHp !== undefined &&
+    defender.hp >= defender.maxHp &&
+    finalDamage >= defender.hp
+  ) {
+    finalDamage = Math.max(0, defender.hp - 1);
+    sturdyTriggered = true;
+  }
+
+  const contactRecoil =
+    move.category === 'physical' && defAb?.contactRecoilFraction && attacker.maxHp
+      ? Math.max(1, Math.round(attacker.maxHp * defAb.contactRecoilFraction))
+      : 0;
+
+  return {
+    hit: true,
+    damage: finalDamage,
+    effectiveness,
+    stab,
+    critical,
+    sturdyTriggered,
+    contactRecoil,
+  };
 }
 
 /**
@@ -1401,6 +1658,7 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     types: [...encounter.types],
     rarity: encounter.rarity,
     nature: encounter.nature,
+    ability: encounter.ability ?? rollAbilityForDex(encounter.dexId),
     level: encounter.level,
     exp: 0,
     nextLevelExp: expForNextLevel(encounter.level),
@@ -1723,12 +1981,20 @@ export function applyPokemonActionPure(
 
       const logs: string[] = [];
       let nextEnc = { ...enc };
-      const playerFirst = playerMon.spe >= nextEnc.spe;
+      const playerSpeBonus = playerMon.ability ? (ABILITY_CATALOG[playerMon.ability]?.speedPriorityBonus ?? 0) : 0;
+      const enemySpeBonus = nextEnc.ability ? (ABILITY_CATALOG[nextEnc.ability]?.speedPriorityBonus ?? 0) : 0;
+      const playerFirst =
+        playerSpeBonus !== enemySpeBonus ? playerSpeBonus > enemySpeBonus : playerMon.spe >= nextEnc.spe;
 
       const executePlayerTurn = () => {
         const res = computeBattleDamage(playerMon, nextEnc, move, rng);
         if (!res.hit) {
           logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
+          return;
+        }
+        if (res.absorbedHeal && res.absorbedHeal > 0) {
+          nextEnc.hp = Math.min(nextEnc.maxHp, nextEnc.hp + res.absorbedHeal);
+          logs.push(`${nextEnc.name.toUpperCase()} hấp thụ ${move.name} hồi +${res.absorbedHeal} HP [${formatAbilityName(nextEnc.ability)}]!`);
           return;
         }
         nextEnc.hp = Math.max(0, nextEnc.hp - res.damage);
@@ -1737,8 +2003,13 @@ export function applyPokemonActionPure(
         if (res.effectiveness >= 2) tags.push(`Siêu hiệu quả x${res.effectiveness}!`);
         else if (res.effectiveness === 0) tags.push('Vô hiệu x0!');
         else if (res.effectiveness < 1) tags.push(`Giảm sát thương x${res.effectiveness}`);
+        if (res.sturdyTriggered) tags.push('Sturdy (1 HP)!');
         const tagStr = tags.length > 0 ? ` [${tags.join(' ')}]` : '';
         logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${tagStr}.`);
+        if (res.contactRecoil && res.contactRecoil > 0) {
+          playerMon.hp = Math.max(0, playerMon.hp - res.contactRecoil);
+          logs.push(`${playerMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(nextEnc.ability)}!`);
+        }
       };
 
       const executeEnemyTurn = () => {
@@ -1761,13 +2032,23 @@ export function applyPokemonActionPure(
           logs.push(`${nextEnc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
           return;
         }
+        if (res.absorbedHeal && res.absorbedHeal > 0) {
+          playerMon.hp = Math.min(playerMon.maxHp, playerMon.hp + res.absorbedHeal);
+          logs.push(`${playerMon.name.toUpperCase()} hấp thụ ${enemyMove.name} hồi +${res.absorbedHeal} HP [${formatAbilityName(playerMon.ability)}]!`);
+          return;
+        }
         playerMon.hp = Math.max(0, playerMon.hp - res.damage);
         const eTags: string[] = [];
         if (res.critical) eTags.push('CRIT!');
         if (res.effectiveness >= 2) eTags.push(`x${res.effectiveness}!`);
         else if (res.effectiveness < 1 && res.effectiveness > 0) eTags.push(`x${res.effectiveness}`);
+        if (res.sturdyTriggered) eTags.push('Sturdy!');
         const eTagStr = eTags.length > 0 ? ` [${eTags.join(' ')}]` : '';
         logs.push(`${nextEnc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg${eTagStr}!`);
+        if (res.contactRecoil && res.contactRecoil > 0) {
+          nextEnc.hp = Math.max(0, nextEnc.hp - res.contactRecoil);
+          logs.push(`${nextEnc.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(playerMon.ability)}!`);
+        }
       };
 
       if (playerFirst) {
@@ -1776,6 +2057,15 @@ export function applyPokemonActionPure(
       } else {
         executeEnemyTurn();
         executePlayerTurn();
+      }
+
+      if (nextEnc.hp > 0 && playerMon.hp > 0 && playerMon.ability) {
+        const abSpec = ABILITY_CATALOG[playerMon.ability];
+        if (abSpec?.endTurnHealFraction && playerMon.hp < playerMon.maxHp) {
+          const abHeal = Math.max(1, Math.round(playerMon.maxHp * abSpec.endTurnHealFraction));
+          playerMon.hp = Math.min(playerMon.maxHp, playerMon.hp + abHeal);
+          logs.push(`${playerMon.name.toUpperCase()} hồi +${abHeal} HP nhờ ${abSpec.name}!`);
+        }
       }
 
       if (nextEnc.hp > 0 && playerMon.hp > 0 && playerMon.heldItem) {
@@ -2403,6 +2693,16 @@ export function applyPokemonActionPure(
         target.spd = scaled.spd;
         target.spe = scaled.spe;
         log = `Dùng ${spec.name}: Nature của ${target.name.toUpperCase()} đổi thành ${formatNatureTag(target.nature)}!`;
+      } else if (spec.abilitySwitch) {
+        const speciesPool = SPECIES_ABILITIES[String(target.dexId)] ?? [];
+        const altPool =
+          spec.abilitySwitch === 'species' && speciesPool.length > 1
+            ? speciesPool.filter((a) => a !== target.ability)
+            : ABILITY_KEYS.filter((a) => a !== target.ability);
+        const nextAbility =
+          altPool[Math.floor(rng() * altPool.length)] ?? rollAbilityForDex(target.dexId, rng);
+        target.ability = nextAbility;
+        log = `Dùng ${spec.name}: Trait của ${target.name.toUpperCase()} đổi thành ${formatAbilityName(nextAbility)}!`;
       } else {
         return { ok: false, state: prev, actionLog: `${spec.name} chỉ có thể bán lấy PokéYen hoặc dùng trong trận.` };
       }

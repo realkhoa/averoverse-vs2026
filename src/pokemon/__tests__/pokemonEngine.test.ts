@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PokemonWildEncounter } from '../../../shared/types';
 import {
+  ABILITY_KEYS,
   ALL_SHOP_ITEM_KEYS,
   applyPokemonActionPure,
   attemptCatchWildPokemon,
@@ -23,6 +24,7 @@ import {
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
+  SPECIES_ABILITIES,
   TM_HM_KEYS,
 } from '../pokemonEngine';
 
@@ -1012,5 +1014,72 @@ describe('pokemonEngine', () => {
     );
     expect(appliedMint.state.party[0]!.spa).toBe(expectedModest.spa);
     expect(appliedMint.state.party[0]!.atk).toBe(expectedModest.atk);
+  });
+
+  it('loads all 374 Abilities/Traits, enforces combat traits, and supports Ability Capsule/Patch', () => {
+    expect(ABILITY_KEYS.length).toBe(374);
+    expect(Object.keys(SPECIES_ABILITIES).length).toBe(1025);
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    expect(SPECIES_ABILITIES['4']).toContain(state.party[0]!.ability);
+    state = { ...state, yen: 300_000 };
+
+    const eqMove = {
+      name: 'earthquake',
+      type: 'ground',
+      category: 'physical' as const,
+      power: 100,
+      accuracy: 100,
+      pp: 10,
+      maxPp: 10,
+    };
+    const levitateRes = computeBattleDamage(
+      { level: 50, types: ['ground'], atk: 120, spa: 60 },
+      { types: ['electric'], def: 80, spd: 80, ability: 'levitate', hp: 100, maxHp: 100 },
+      eqMove,
+      () => 0.5,
+    );
+    expect(levitateRes.damage).toBe(0);
+    expect(levitateRes.effectiveness).toBe(0);
+
+    const moldRes = computeBattleDamage(
+      { level: 50, types: ['ground'], atk: 120, spa: 60, ability: 'mold-breaker' },
+      { types: ['electric'], def: 80, spd: 80, ability: 'levitate', hp: 100, maxHp: 100 },
+      eqMove,
+      () => 0.5,
+    );
+    expect(moldRes.damage).toBeGreaterThan(0);
+
+    const voltRes = computeBattleDamage(
+      { level: 50, types: ['electric'], atk: 80, spa: 120 },
+      { types: ['water'], def: 80, spd: 80, ability: 'volt-absorb', hp: 50, maxHp: 100 },
+      { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      () => 0.5,
+    );
+    expect(voltRes.damage).toBe(0);
+    expect(voltRes.absorbedHeal).toBe(25);
+
+    const sturdyRes = computeBattleDamage(
+      { level: 100, types: ['fire'], atk: 300, spa: 300, ability: 'huge-power' },
+      { types: ['steel'], def: 40, spd: 40, ability: 'sturdy', hp: 100, maxHp: 100 },
+      { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+      () => 0.5,
+    );
+    expect(sturdyRes.sturdyTriggered).toBe(true);
+    expect(sturdyRes.damage).toBe(99);
+
+    const prevAb = state.party[0]!.ability;
+    const boughtCap = applyPokemonActionPure(state, { type: 'buy_item', itemId: 'ability-capsule', qty: 1 });
+    expect(boughtCap.ok).toBe(true);
+    const switched = applyPokemonActionPure(boughtCap.state, {
+      type: 'use_bag_item',
+      itemKey: 'ability-capsule',
+      partyIndex: 0,
+    });
+    expect(switched.ok).toBe(true);
+    expect(switched.state.party[0]!.ability).not.toBe(prevAb);
   });
 });

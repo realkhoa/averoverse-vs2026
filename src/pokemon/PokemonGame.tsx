@@ -37,6 +37,7 @@ import {
   renderSpriteToAscii,
 } from './pokedexData';
 import {
+  ABILITY_CATALOG,
   ALL_SHOP_ITEM_KEYS,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
@@ -45,6 +46,7 @@ import {
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  formatAbilityName,
   formatNatureTag,
   getBattleTypeMultiplier,
   getDispatchedUidSet,
@@ -61,6 +63,7 @@ import {
   POKEMON_SHOP_PRICES,
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
+  rollAbilityForDex,
   rollRandomNature,
   STARTER_PRESETS,
   TM_HM_CATALOG,
@@ -555,6 +558,7 @@ export function PokemonGame() {
           spe: statMap.SPE ?? 55,
         };
         const nature = rollRandomNature();
+        const ability = rollAbilityForDex(detail.id);
         const scaled = computeScaledStats(baseStats, lv, nature);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
@@ -659,6 +663,7 @@ export function PokemonGame() {
           types: [...detail.types],
           rarity,
           nature,
+          ability,
           level: lv,
           hp: scaled.maxHp,
           maxHp: scaled.maxHp,
@@ -1106,6 +1111,14 @@ export function PokemonGame() {
                           {trainer.activeEncounter.nature && (
                             <span className="text-[9px] text-info">
                               {formatNatureTag(trainer.activeEncounter.nature)}
+                            </span>
+                          )}
+                          {trainer.activeEncounter.ability && (
+                            <span
+                              title={ABILITY_CATALOG[trainer.activeEncounter.ability]?.description}
+                              className="text-[9px] text-success"
+                            >
+                              Trait: {formatAbilityName(trainer.activeEncounter.ability)}
                             </span>
                           )}
                         </div>
@@ -1690,6 +1703,17 @@ export function PokemonGame() {
                         <div className="text-[10px] text-base-content/75">
                           HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}] |{' '}
                           <span className="text-info">{formatNatureTag(mon.nature)}</span>
+                          {mon.ability && (
+                            <>
+                              {' | '}
+                              <span
+                                title={ABILITY_CATALOG[mon.ability]?.description}
+                                className="text-success font-semibold"
+                              >
+                                Trait: {formatAbilityName(mon.ability)}
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="text-[9px] text-info/80">
                           ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
@@ -2403,6 +2427,7 @@ export function PokemonGame() {
                             spec.expGrant ||
                             spec.vitaminStat ||
                             spec.mintNature ||
+                            spec.abilitySwitch ||
                             spec.kind === 'stone' ||
                             spec.kind === 'held',
                         );
