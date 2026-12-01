@@ -686,7 +686,7 @@ for (const raw of tmHmStaticRaw as TmHmSpec[]) {
     name: raw.name,
     kind: raw.isHm ? 'hm' : 'tm',
     description: `${raw.isHm ? 'HM (Dùng vĩnh viễn)' : 'TM (Dùng 1 lần)'}: Dạy chiêu ${raw.move.name} (${raw.move.type.toUpperCase()}, ${raw.move.category}, PWR ${raw.move.power ?? 0}).`,
-    sellYen: raw.isHm ? 0 : Math.floor(raw.price * 0.45),
+    sellYen: raw.isHm ? 0 : Math.floor(raw.price * 0.25),
   };
 }
 

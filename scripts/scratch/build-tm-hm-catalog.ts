@@ -119,17 +119,17 @@ function main(): void {
     const power = raw.p ?? null;
     const pp = raw.pp || 15;
 
-    let price = 1500;
+    let price = 10_000;
     if (isHm) {
-      price = power && power >= 80 ? 4500 : 3500;
+      price = power && power >= 80 ? 50_000 : 35_000;
     } else if (power && power >= 110) {
-      price = 3200;
+      price = 25_000;
     } else if (power && power >= 85) {
-      price = 2200;
+      price = 18_000;
     } else if (power && power >= 60) {
-      price = 1800;
+      price = 12_000;
     } else {
-      price = 1200;
+      price = 8_000;
     }
 
     records.push({
