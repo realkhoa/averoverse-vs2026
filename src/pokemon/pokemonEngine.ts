@@ -796,10 +796,20 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     activePartyIndex = 0;
   }
 
+  const backfillMoves = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
+    if (Array.isArray(m.unlockedMoves)) return m;
+    const known = new Set(m.moves.map((mv) => mv.name));
+    const unlocked: PokemonBattleMove[] = [];
+    for (let lv = 2; lv <= m.level; lv += 1) {
+      unlocked.push(...resolveLevelUpUnlocks(m.dexId, m.types, lv, known));
+    }
+    return { ...m, unlockedMoves: unlocked };
+  };
+
   return {
     ...state,
-    party,
-    box,
+    party: party.map(backfillMoves),
+    box: box.map(backfillMoves),
     activePartyIndex,
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],

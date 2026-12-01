@@ -262,6 +262,8 @@ export function PokemonGame() {
   const [bagTargetIdx, setBagTargetIdx] = useState(0);
   const [tmSlotIdx, setTmSlotIdx] = useState(0);
   const [bagTargetMoves, setBagTargetMoves] = useState<Set<string> | null>(null);
+  const [editingSkill, setEditingSkill] = useState<{ partyIndex: number; moveSlot: number } | null>(null);
+  const [editingAllowedMoves, setEditingAllowedMoves] = useState<Set<string> | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
@@ -333,6 +335,26 @@ export function PokemonGame() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [tab, trainer.dispatches?.length, trainer.berryPlots]);
+
+  useEffect(() => {
+    if (tab !== 'party' || !editingSkill) {
+      setEditingAllowedMoves(null);
+      return;
+    }
+    const targetMon = trainer.party[editingSkill.partyIndex];
+    if (!targetMon) {
+      setEditingAllowedMoves(null);
+      return;
+    }
+    let active = true;
+    void fetchPokemonDetail(targetMon.dexId).then((detail) => {
+      if (!active) return;
+      setEditingAllowedMoves(new Set(detail.moves.map((m) => m.name)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, editingSkill, trainer.party]);
 
   useEffect(() => {
     if (tab !== 'bag') return;
@@ -1635,47 +1657,135 @@ export function PokemonGame() {
                             ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
                             : ''}
                         </div>
-                        <div className="text-[9px] text-base-content/55">
-                          {mon.moves.map((m, mIdx) => `#${mIdx + 1}:${formatPokemonName(m.name)}`).join(' · ')}
-                        </div>
-                        {(mon.unlockedMoves?.length ?? 0) > 0 && (
-                          <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
-                            <span className="text-[9px] text-success font-semibold">
-                              Skills mở khóa (đổi vào #{(tmSlotIdx % Math.max(1, mon.moves.length)) + 1}):
-                            </span>
-                            {mon.unlockedMoves!.map((um) => (
-                              <button
-                                key={um.name}
-                                type="button"
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction({
-                                    type: 'equip_unlocked_move',
-                                    partyIndex: idx,
-                                    moveName: um.name,
-                                    moveSlot: tmSlotIdx,
-                                  })
-                                }
-                                title={`Trang bị ${formatPokemonName(um.name)} (${um.type.toUpperCase()}, PWR ${um.power ?? 0}) vào Slot #${tmSlotIdx + 1}`}
-                                className="border border-success/50 bg-success/10 px-1.5 py-0 text-[9px] text-success hover:bg-success/20 disabled:opacity-40"
-                              >
-                                +{formatPokemonName(um.name)} ({um.power ?? '—'})
-                              </button>
-                            ))}
-                            <select
-                              aria-label={`Select skill slot for ${mon.name}`}
-                              value={tmSlotIdx}
-                              onChange={(e) => setTmSlotIdx(Number(e.target.value))}
-                              className="border border-base-300 bg-base-100 px-1 py-0 text-[9px] outline-none"
-                            >
-                              {mon.moves.map((m, sIdx) => (
-                                <option key={`${m.name}-${sIdx}`} value={sIdx}>
-                                  Slot #{sIdx + 1}
-                                </option>
-                              ))}
-                            </select>
+                        <div className="pt-0.5 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[9px] text-base-content/55">Skills (bấm để đổi):</span>
+                            {mon.moves.map((m, mIdx) => {
+                              const isEditingThis =
+                                editingSkill?.partyIndex === idx && editingSkill?.moveSlot === mIdx;
+                              return (
+                                <button
+                                  key={`${m.name}-${mIdx}`}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingSkill(
+                                      isEditingThis ? null : { partyIndex: idx, moveSlot: mIdx },
+                                    )
+                                  }
+                                  title={`Bấm để đổi chiêu #${mIdx + 1} (${formatPokemonName(m.name)} — ${m.type.toUpperCase()} PWR ${m.power ?? '—'})`}
+                                  className={`border px-1.5 py-0 text-[9px] transition-colors ${
+                                    isEditingThis
+                                      ? 'border-info bg-info/20 text-info font-semibold'
+                                      : 'border-base-300 bg-base-200/60 text-base-content/85 hover:border-info/60'
+                                  }`}
+                                >
+                                  #{mIdx + 1} {formatPokemonName(m.name)}
+                                  {m.power ? ` (${m.power})` : ''}
+                                </button>
+                              );
+                            })}
                           </div>
-                        )}
+
+                          {editingSkill?.partyIndex === idx && (() => {
+                            const slot = editingSkill.moveSlot;
+                            const curMove = mon.moves[slot];
+                            const unlockedList = mon.unlockedMoves ?? [];
+                            const ownedTms = TM_HM_KEYS.filter((tk) => (trainer.bag.items?.[tk] ?? 0) > 0).filter(
+                              (tk) => {
+                                const tm = TM_HM_CATALOG[tk]!;
+                                if (mon.moves.some((m) => m.name === tm.move.name)) return false;
+                                return editingAllowedMoves ? editingAllowedMoves.has(tm.move.name) : true;
+                              },
+                            );
+                            return (
+                              <div className="border border-info/60 bg-base-200/70 p-2 space-y-1.5 text-[9px]">
+                                <div className="flex items-center justify-between border-b border-base-300 pb-1">
+                                  <span className="font-semibold text-info">
+                                    Đổi Slot #{slot + 1} ({curMove ? formatPokemonName(curMove.name) : 'Trống'}):
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingSkill(null)}
+                                    className="border border-base-300 bg-base-100 px-1.5 py-0 text-[9px]"
+                                  >
+                                    Đóng
+                                  </button>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="text-base-content/65">
+                                    Skills đã mở khóa ({unlockedList.length}):
+                                  </div>
+                                  {unlockedList.length === 0 ? (
+                                    <div className="text-base-content/45">
+                                      // Chưa có skill dự phòng — lên cấp sẽ tự mở thêm!
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1">
+                                      {unlockedList.map((um) => (
+                                        <button
+                                          key={um.name}
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => {
+                                            setEditingSkill(null);
+                                            void runAction({
+                                              type: 'equip_unlocked_move',
+                                              partyIndex: idx,
+                                              moveName: um.name,
+                                              moveSlot: slot,
+                                            });
+                                          }}
+                                          className="border border-success/60 bg-success/15 px-1.5 py-0.5 text-[9px] text-success font-semibold hover:bg-success/25 disabled:opacity-40"
+                                        >
+                                          {formatPokemonName(um.name)} [{um.type.toUpperCase()} {um.power ?? '—'}]
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="space-y-1 pt-1 border-t border-base-300/60">
+                                  <div className="text-base-content/65">
+                                    Dùng TM/HM trong Túi ({ownedTms.length} đĩa tương thích):
+                                  </div>
+                                  {ownedTms.length === 0 ? (
+                                    <div className="text-base-content/45">
+                                      // Chưa có TM/HM tương thích trong túi (mua ở Mart &amp; Center hoặc đánh Boss/Wild).
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1">
+                                      {ownedTms.map((tk) => {
+                                        const tm = TM_HM_CATALOG[tk]!;
+                                        const qty = trainer.bag.items?.[tk] ?? 0;
+                                        return (
+                                          <button
+                                            key={tk}
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => {
+                                              setEditingSkill(null);
+                                              void runAction({
+                                                type: 'teach_tm_hm',
+                                                tmKey: tk,
+                                                partyIndex: idx,
+                                                moveSlot: slot,
+                                                compatible: true,
+                                              });
+                                            }}
+                                            className="border border-warning/60 bg-warning/15 px-1.5 py-0.5 text-[9px] text-warning font-semibold hover:bg-warning/25 disabled:opacity-40"
+                                          >
+                                            {tm.code}: {formatPokemonName(tm.move.name)} ({tm.isHm ? 'HM' : `x${qty}`})
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
                         {(mon.evolutionBranches?.length ?? 0) > 0 && (
                           <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
                             <span className="text-[9px] text-warning">Branched Evo:</span>
