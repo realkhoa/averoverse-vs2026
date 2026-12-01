@@ -76,17 +76,19 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     bossName: 'Leader Brock',
     unlocksCap: 25,
     requiresZoneId: null,
-    rewardYen: 1_500,
-    rewardExp: 180,
+    rewardYen: 2_000,
+    rewardExp: 250,
     dexId: 95,
     pokemonName: 'onix',
     types: ['rock', 'ground'],
-    level: 12,
+    level: 15,
     rarity: 'rare',
     baseStats: { hp: 35, atk: 45, def: 160, spa: 30, spd: 45, spe: 70 },
     moves: [
-      { name: 'rock-throw', type: 'rock', category: 'physical', power: 50, accuracy: 90, pp: 15, maxPp: 15 },
-      { name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'rock-slide', type: 'rock', category: 'physical', power: 75, accuracy: 90, pp: 10, maxPp: 10 },
+      { name: 'bulldoze', type: 'ground', category: 'physical', power: 60, accuracy: 100, pp: 20, maxPp: 20 },
+      { name: 'iron-tail', type: 'steel', category: 'physical', power: 100, accuracy: 75, pp: 15, maxPp: 15 },
+      { name: 'bite', type: 'dark', category: 'physical', power: 60, accuracy: 100, pp: 25, maxPp: 25 },
     ],
   },
   {
@@ -95,17 +97,19 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     bossName: 'Leader Misty',
     unlocksCap: 45,
     requiresZoneId: 'route-1',
-    rewardYen: 3_500,
-    rewardExp: 450,
+    rewardYen: 5_000,
+    rewardExp: 650,
     dexId: 121,
     pokemonName: 'starmie',
     types: ['water', 'psychic'],
-    level: 25,
+    level: 29,
     rarity: 'epic',
     baseStats: { hp: 60, atk: 75, def: 85, spa: 100, spd: 85, spe: 115 },
     moves: [
-      { name: 'water-pulse', type: 'water', category: 'special', power: 60, accuracy: 100, pp: 20, maxPp: 20 },
-      { name: 'psybeam', type: 'psychic', category: 'special', power: 65, accuracy: 100, pp: 20, maxPp: 20 },
+      { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
   {
@@ -114,17 +118,19 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     bossName: 'Trainer Red',
     unlocksCap: 70,
     requiresZoneId: 'cerulean',
-    rewardYen: 8_000,
-    rewardExp: 1_200,
+    rewardYen: 12_000,
+    rewardExp: 1_600,
     dexId: 143,
     pokemonName: 'snorlax',
     types: ['normal'],
-    level: 45,
+    level: 50,
     rarity: 'epic',
     baseStats: { hp: 160, atk: 110, def: 65, spa: 65, spd: 110, spe: 30 },
     moves: [
       { name: 'body-slam', type: 'normal', category: 'physical', power: 85, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
       { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
   {
@@ -133,17 +139,19 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     bossName: 'Champion Lance',
     unlocksCap: 100,
     requiresZoneId: 'mt-silver',
-    rewardYen: 20_000,
-    rewardExp: 2_800,
+    rewardYen: 30_000,
+    rewardExp: 4_000,
     dexId: 149,
     pokemonName: 'dragonite',
     types: ['dragon', 'flying'],
-    level: 70,
-    rarity: 'epic',
+    level: 78,
+    rarity: 'legendary',
     baseStats: { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 },
     moves: [
-      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
-      { name: 'wing-attack', type: 'flying', category: 'physical', power: 60, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'hurricane', type: 'flying', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
 ];
@@ -182,7 +190,7 @@ export function buildWorldBossEncounter(zoneId: string): PokemonWildEncounter | 
   const boss = getWorldBoss(zoneId);
   if (!boss) return null;
   const scaled = computeScaledStats(boss.baseStats, boss.level);
-  const bossHp = Math.round(scaled.maxHp * 1.25);
+  const bossHp = Math.round(scaled.maxHp * 2.4);
   return {
     uid: `boss-${boss.zoneId}-${Date.now()}`,
     dexId: boss.dexId,
@@ -191,11 +199,11 @@ export function buildWorldBossEncounter(zoneId: string): PokemonWildEncounter | 
     level: boss.level,
     hp: bossHp,
     maxHp: bossHp,
-    atk: scaled.atk,
-    def: scaled.def,
-    spa: scaled.spa,
-    spd: scaled.spd,
-    spe: scaled.spe,
+    atk: Math.round(scaled.atk * 1.25),
+    def: Math.round(scaled.def * 1.2),
+    spa: Math.round(scaled.spa * 1.25),
+    spd: Math.round(scaled.spd * 1.2),
+    spe: Math.round(scaled.spe * 1.15),
     baseStats: { ...boss.baseStats },
     moves: boss.moves.map((m) => ({ ...m })),
     catchRate: 0,
@@ -1118,7 +1126,18 @@ export function applyPokemonActionPure(
 
       const executeEnemyTurn = () => {
         if (nextEnc.hp <= 0 || playerMon.hp <= 0) return;
-        const enemyMove = nextEnc.moves[Math.floor(rng() * nextEnc.moves.length)] ?? nextEnc.moves[0];
+        let enemyMove = nextEnc.moves[Math.floor(rng() * nextEnc.moves.length)] ?? nextEnc.moves[0];
+        if (nextEnc.isBoss && nextEnc.moves.length > 1) {
+          let bestScore = -1;
+          for (const candidate of nextEnc.moves) {
+            const sim = computeBattleDamage(nextEnc, playerMon, candidate, () => 0.5);
+            const expected = sim.damage * ((candidate.accuracy ?? 100) / 100);
+            if (expected > bestScore) {
+              bestScore = expected;
+              enemyMove = candidate;
+            }
+          }
+        }
         if (!enemyMove) return;
         const res = computeBattleDamage(nextEnc, playerMon, enemyMove, rng);
         if (!res.hit) {
@@ -1330,6 +1349,13 @@ export function applyPokemonActionPure(
     }
 
     case 'heal_center': {
+      if (prev.activeEncounter) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Không thể vào PokéCenter khi đang trong trận đấu! Hãy kết thúc trận hoặc Run() trước.',
+        };
+      }
       const healedParty = prev.party.map((m) => ({
         ...m,
         hp: m.maxHp,

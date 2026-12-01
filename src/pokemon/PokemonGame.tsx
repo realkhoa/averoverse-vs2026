@@ -1818,11 +1818,12 @@ export function PokemonGame() {
                 </div>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || Boolean(trainer.activeEncounter)}
                   onClick={() => void runAction({ type: 'heal_center' })}
-                  className="border border-success/60 bg-success/15 px-3 py-1 text-success font-semibold"
+                  title={trainer.activeEncounter ? 'Không thể hồi máu ở PokéCenter khi đang trong trận đấu' : 'Hồi phục miễn phí 100% HP & PP'}
+                  className="border border-success/60 bg-success/15 px-3 py-1 text-success font-semibold disabled:opacity-40"
                 >
-                  [Heal All Party (0 ¥)]
+                  {trainer.activeEncounter ? '[In Battle — Locked]' : '[Heal All Party (0 ¥)]'}
                 </button>
               </div>
 

@@ -469,6 +469,9 @@ describe('pokemonEngine', () => {
     const ballOnBoss = applyPokemonActionPure(bossStart.state, { type: 'pve_throw_ball', ballType: 'redBall' });
     expect(ballOnBoss.ok).toBe(false);
 
+    const healDuringBattle = applyPokemonActionPure(bossStart.state, { type: 'heal_center' });
+    expect(healDuringBattle.ok).toBe(false);
+
     // Set boss HP to 1 to finish it cleanly
     const almostDeadBossState = {
       ...bossStart.state,
