@@ -4,6 +4,13 @@
  *        PokeAPI v2 live loader, and sprite-to-ASCII portrait converter.
  */
 
+import {
+  ABILITY_CATALOG,
+  BAG_ITEM_CATALOG,
+  formatAbilityName,
+  formatNatureTag,
+} from './pokemonEngine';
+
 export type PokemonType =
   | 'normal'
   | 'fire'
@@ -842,5 +849,264 @@ export async function fetchPokemonDetail(idOrName: number | string): Promise<Pok
     evolutions: extra?.evolutions ?? [{ id: starter.id, name: starter.name }],
     spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${starter.id}.png`,
     isLiveApi: false,
+  };
+}
+
+export interface PokemonBuildMovePick {
+  name: string;
+  type: PokemonType;
+  category: 'physical' | 'special' | 'status';
+  power: number | null;
+  accuracy: number | null;
+  roleTag: 'STAB' | 'Coverage' | 'Utility';
+  learnNote: string;
+}
+
+export interface PokemonBuildGuide {
+  role: string;
+  priorityStats: string[];
+  vitamins: string[];
+  natures: string[];
+  bestTrait: { key: string; name: string; description: string; isHidden: boolean } | null;
+  heldItems: Array<{ key: string; name: string; description: string }>;
+  moveset: PokemonBuildMovePick[];
+}
+
+const TYPE_BOOST_ITEM_KEYS: Record<string, string> = {
+  fire: 'charcoal',
+  water: 'mystic-water',
+  grass: 'miracle-seed',
+  electric: 'magnet',
+  ice: 'never-melt-ice',
+  fighting: 'black-belt',
+  poison: 'poison-barb',
+  ground: 'soft-sand',
+  flying: 'sharp-beak',
+  psychic: 'twisted-spoon',
+  bug: 'silver-powder',
+  rock: 'hard-stone',
+  ghost: 'spell-tag',
+  dragon: 'dragon-fang',
+  dark: 'black-glasses',
+  steel: 'metal-coat',
+  normal: 'silk-scarf',
+  fairy: 'fairy-feather',
+};
+
+/**
+ * @brief Generates a complete competitive build guide (role, priority stats/vitamins, natures,
+ *        best trait, held items, and optimal 4-move set) for any Pokédex species.
+ * @param detail Full `PokemonDetail` record.
+ * @return Structured `PokemonBuildGuide`.
+ */
+export function recommendPokemonBuild(detail: PokemonDetail): PokemonBuildGuide {
+  const sMap: Record<string, number> = {};
+  for (const s of detail.stats) sMap[s.shortName.trim()] = s.value;
+  const hp = sMap.HP ?? 60;
+  const atk = sMap.ATK ?? 60;
+  const def = sMap.DEF ?? 60;
+  const spa = sMap.SPA ?? 60;
+  const spd = sMap.SPD ?? 60;
+  const spe = sMap.SPE ?? 60;
+
+  const isPhys = atk >= spa + 10;
+  const isSpec = spa >= atk + 10;
+  const isFast = spe >= 85;
+  const isTank = hp + def + spd >= atk + spa + spe + 30;
+
+  let role = 'Balanced Attacker';
+  let priorityStats: string[] = ['ATK', 'SPE', 'HP'];
+  let vitamins: string[] = ['Protein', 'Carbos', 'HP Up'];
+  let natureKeys: string[] = ['adamant', 'jolly'];
+
+  if (isTank && def >= spd) {
+    role = 'Physical Wall / Tank';
+    priorityStats = ['HP', 'DEF', atk >= spa ? 'ATK' : 'SPA'];
+    vitamins = ['HP Up', 'Iron', atk >= spa ? 'Protein' : 'Calcium'];
+    natureKeys = atk >= spa ? ['impish', 'adamant'] : ['bold', 'calm'];
+  } else if (isTank) {
+    role = 'Special Wall / Tank';
+    priorityStats = ['HP', 'SPD', spa >= atk ? 'SPA' : 'ATK'];
+    vitamins = ['HP Up', 'Zinc', spa >= atk ? 'Calcium' : 'Protein'];
+    natureKeys = spa >= atk ? ['calm', 'modest'] : ['careful', 'adamant'];
+  } else if (isPhys && isFast) {
+    role = 'Physical Sweeper';
+    priorityStats = ['ATK', 'SPE', 'HP'];
+    vitamins = ['Protein', 'Carbos', 'HP Up'];
+    natureKeys = ['jolly', 'adamant'];
+  } else if (isPhys) {
+    role = 'Bulky Physical Bruiser';
+    priorityStats = ['ATK', 'HP', 'DEF'];
+    vitamins = ['Protein', 'HP Up', 'Iron'];
+    natureKeys = ['adamant', 'brave'];
+  } else if (isSpec && isFast) {
+    role = 'Special Sweeper';
+    priorityStats = ['SPA', 'SPE', 'HP'];
+    vitamins = ['Calcium', 'Carbos', 'HP Up'];
+    natureKeys = ['timid', 'modest'];
+  } else if (isSpec) {
+    role = 'Bulky Special Attacker';
+    priorityStats = ['SPA', 'HP', 'SPD'];
+    vitamins = ['Calcium', 'HP Up', 'Zinc'];
+    natureKeys = ['modest', 'quiet'];
+  } else {
+    role = isFast ? 'Mixed Sweeper' : 'Mixed Attacker';
+    priorityStats = ['ATK', 'SPA', 'SPE'];
+    vitamins = ['Protein', 'Calcium', 'Carbos'];
+    natureKeys = isFast ? ['naive', 'hasty'] : ['lonely', 'mild'];
+  }
+
+  const scoreAbility = (key: string): number => {
+    const ab = ABILITY_CATALOG[key];
+    if (!ab) return 0;
+    let sc = 10;
+    if (ab.wonderGuard) sc += 100;
+    if (ab.boostCategoryMult && ab.boostCategoryMult >= 1.5) sc += 60;
+    else if (ab.boostCategoryMult && ab.boostCategoryMult > 1) sc += 35;
+    if (ab.boostTypeMult && ab.boostTypeMult > 1) sc += 30;
+    if (ab.stabMult && ab.stabMult >= 2) sc += 45;
+    if (ab.immuneTypes?.length) sc += 35;
+    if (ab.sturdy || ab.fullHpHalfDamage || ab.damageTakenMult) sc += 30;
+    if (ab.speedPriorityBonus || ab.bypassAbility) sc += 25;
+    if (ab.lowPowerBoostMult) sc += 25;
+    return sc;
+  };
+
+  const rankedAbilities = [...detail.abilities].sort((a, b) => scoreAbility(b.name) - scoreAbility(a.name));
+  const topAb = rankedAbilities[0];
+  const bestTrait = topAb
+    ? {
+        key: topAb.name,
+        name: formatAbilityName(topAb.name),
+        description: ABILITY_CATALOG[topAb.name]?.description ?? 'Trait đặc trưng của loài.',
+        isHidden: topAb.isHidden,
+      }
+    : null;
+
+  const candidateItemKeys: string[] = [];
+  if (isTank) {
+    candidateItemKeys.push('leftovers', 'rocky-helmet', 'assault-vest', 'sitrus-berry');
+  } else if (isPhys) {
+    candidateItemKeys.push('choice-band', 'muscle-band', 'life-orb', 'choice-scarf');
+  } else if (isSpec) {
+    candidateItemKeys.push('choice-specs', 'wise-glasses', 'life-orb', 'choice-scarf');
+  } else {
+    candidateItemKeys.push('life-orb', 'expert-belt', 'leftovers');
+  }
+  for (const t of detail.types) {
+    const k = TYPE_BOOST_ITEM_KEYS[t];
+    if (k) candidateItemKeys.push(k);
+  }
+
+  const heldItems: Array<{ key: string; name: string; description: string }> = [];
+  for (const k of Array.from(new Set(candidateItemKeys))) {
+    const spec = BAG_ITEM_CATALOG[k];
+    if (spec && spec.kind === 'held') {
+      heldItems.push({ key: spec.key, name: spec.name, description: spec.description });
+      if (heldItems.length >= 3) break;
+    }
+  }
+  if (heldItems.length === 0 && BAG_ITEM_CATALOG.leftovers) {
+    heldItems.push({
+      key: 'leftovers',
+      name: BAG_ITEM_CATALOG.leftovers.name,
+      description: BAG_ITEM_CATALOG.leftovers.description,
+    });
+  }
+
+  const prefCat: 'physical' | 'special' = atk >= spa ? 'physical' : 'special';
+  const hasTechnician = topAb?.name === 'technician';
+  const scoredMoves = detail.moves
+    .filter((m) => (m.power ?? 0) > 0 && m.category && m.category !== 'status')
+    .map((m) => {
+      const mType = (m.type ?? 'normal') as PokemonType;
+      const isStab = detail.types.includes(mType);
+      const pwr = m.power ?? 0;
+      const techMult = hasTechnician && pwr <= 60 ? 1.5 : 1;
+      const catMatch = m.category === prefCat ? 1.25 : Math.abs(atk - spa) <= 15 ? 1.05 : 0.7;
+      const accFactor = (m.accuracy ?? 100) / 100;
+      const score = pwr * techMult * (isStab ? 1.45 : 1) * catMatch * accFactor;
+      return { m, mType, isStab, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const chosenMoves: PokemonBuildMovePick[] = [];
+  const usedNames = new Set<string>();
+  const usedTypes = new Set<string>();
+
+  // 1. Pick top STAB per Pokémon type first
+  for (const t of detail.types) {
+    const bestStab = scoredMoves.find((x) => x.mType === t && !usedNames.has(x.m.name));
+    if (bestStab) {
+      usedNames.add(bestStab.m.name);
+      usedTypes.add(bestStab.mType);
+      chosenMoves.push({
+        name: bestStab.m.name,
+        type: bestStab.mType,
+        category: bestStab.m.category ?? prefCat,
+        power: bestStab.m.power ?? null,
+        accuracy: bestStab.m.accuracy ?? null,
+        roleTag: 'STAB',
+        learnNote:
+          bestStab.m.learnMethod === 'level-up' && bestStab.m.level > 0
+            ? `Lv.${bestStab.m.level}`
+            : bestStab.m.learnMethod === 'machine'
+              ? 'TM/HM'
+              : bestStab.m.learnMethod,
+      });
+    }
+  }
+
+  // 2. Fill remaining slots with diverse Coverage moves
+  for (const x of scoredMoves) {
+    if (chosenMoves.length >= 4) break;
+    if (usedNames.has(x.m.name) || usedTypes.has(x.mType)) continue;
+    usedNames.add(x.m.name);
+    usedTypes.add(x.mType);
+    chosenMoves.push({
+      name: x.m.name,
+      type: x.mType,
+      category: x.m.category ?? prefCat,
+      power: x.m.power ?? null,
+      accuracy: x.m.accuracy ?? null,
+      roleTag: x.isStab ? 'STAB' : 'Coverage',
+      learnNote:
+        x.m.learnMethod === 'level-up' && x.m.level > 0
+          ? `Lv.${x.m.level}`
+          : x.m.learnMethod === 'machine'
+            ? 'TM/HM'
+            : x.m.learnMethod,
+    });
+  }
+
+  // 3. Fallback if still < 4
+  for (const x of scoredMoves) {
+    if (chosenMoves.length >= 4) break;
+    if (usedNames.has(x.m.name)) continue;
+    usedNames.add(x.m.name);
+    chosenMoves.push({
+      name: x.m.name,
+      type: x.mType,
+      category: x.m.category ?? prefCat,
+      power: x.m.power ?? null,
+      accuracy: x.m.accuracy ?? null,
+      roleTag: x.isStab ? 'STAB' : 'Coverage',
+      learnNote:
+        x.m.learnMethod === 'level-up' && x.m.level > 0
+          ? `Lv.${x.m.level}`
+          : x.m.learnMethod === 'machine'
+            ? 'TM/HM'
+            : x.m.learnMethod,
+    });
+  }
+
+  return {
+    role,
+    priorityStats,
+    vitamins,
+    natures: natureKeys.map((n) => formatNatureTag(n)),
+    bestTrait,
+    heldItems,
+    moveset: chosenMoves,
   };
 }

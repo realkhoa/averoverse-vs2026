@@ -35,6 +35,7 @@ import {
   formatPokemonName,
   getFallbackAsciiPortrait,
   getTypeMultiplier,
+  recommendPokemonBuild,
   renderSpriteToAscii,
   STARTER_POKEDEX_LIST,
   type PokemonDetail,
@@ -1255,6 +1256,103 @@ export function Pokedex({
                       ))}
                     </div>
                   </div>
+
+                  {/* Recommended Build Guide (Role, Stats, Nature, Trait, Held Items, 4-Move Set) */}
+                  {(() => {
+                    const guide = recommendPokemonBuild(detail);
+                    return (
+                      <div className="border border-success/45 bg-success/5 p-2.5 space-y-2 text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-base-300 pb-1">
+                          <span className="font-semibold text-success">
+                            // RECOMMENDED BUILD GUIDE — {formatPokemonName(detail.name)}
+                          </span>
+                          <span className="border border-info/50 bg-info/10 px-1.5 py-0 text-[9px] font-semibold text-info">
+                            Role: {guide.role}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="border border-base-300/70 bg-base-100/70 px-2 py-1.5 space-y-0.5">
+                            <div className="text-base-content/55">Chỉ số ưu tiên & Vitamin:</div>
+                            <div className="font-semibold text-base-content">
+                              {guide.priorityStats.join(' > ')}
+                            </div>
+                            <div className="text-[9px] text-info">
+                              Vitamin: {guide.vitamins.join(', ')}
+                            </div>
+                          </div>
+
+                          <div className="border border-base-300/70 bg-base-100/70 px-2 py-1.5 space-y-0.5">
+                            <div className="text-base-content/55">Nature khuyên dùng:</div>
+                            <div className="font-semibold text-info">
+                              {guide.natures.join(' / ')}
+                            </div>
+                          </div>
+                        </div>
+
+                        {guide.bestTrait && (
+                          <div className="border border-base-300/70 bg-base-100/70 px-2 py-1.5">
+                            <span className="text-base-content/55">Trait tốt nhất: </span>
+                            <span className="font-semibold text-success">
+                              {guide.bestTrait.name}
+                              {guide.bestTrait.isHidden ? ' (Hidden)' : ''}
+                            </span>
+                            <span className="text-base-content/75"> — {guide.bestTrait.description}</span>
+                          </div>
+                        )}
+
+                        {guide.heldItems.length > 0 && (
+                          <div className="border border-base-300/70 bg-base-100/70 px-2 py-1.5 space-y-1">
+                            <div className="text-base-content/55">Held Item đề xuất:</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {guide.heldItems.map((it) => (
+                                <span
+                                  key={it.key}
+                                  title={it.description}
+                                  className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[9px] font-semibold text-warning"
+                                >
+                                  {it.name}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {guide.moveset.length > 0 && (
+                          <div className="border border-base-300/70 bg-base-100/70 px-2 py-1.5 space-y-1">
+                            <div className="text-base-content/55">Bộ 4 Skill tối ưu:</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                              {guide.moveset.map((mv, idx) => (
+                                <div
+                                  key={`${mv.name}-${idx}`}
+                                  className="border border-base-300 bg-base-200/40 px-2 py-1 flex items-center justify-between gap-1"
+                                >
+                                  <div>
+                                    <span className="font-semibold text-base-content">
+                                      #{idx + 1} {formatPokemonName(mv.name)}
+                                    </span>{' '}
+                                    <span className="text-[9px] text-info">[{mv.type.toUpperCase()}]</span>
+                                    <div className="text-[9px] text-base-content/60">
+                                      {mv.category.toUpperCase()} · PWR {mv.power ?? '—'} · ACC {mv.accuracy ?? '—'}% ({mv.learnNote})
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`border px-1 py-0 text-[8px] font-bold uppercase ${
+                                      mv.roleTag === 'STAB'
+                                        ? 'border-success/60 bg-success/15 text-success'
+                                        : 'border-info/60 bg-info/15 text-info'
+                                    }`}
+                                  >
+                                    {mv.roleTag}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Modifiers & Inheritance Graph */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

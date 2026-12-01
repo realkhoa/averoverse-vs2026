@@ -18,6 +18,7 @@ import {
   flattenEvolutionChain,
   formatDexId,
   formatPokemonName,
+  recommendPokemonBuild,
   getFallbackAsciiPortrait,
   getTypeMultiplier,
   STARTER_POKEDEX_LIST,
@@ -117,5 +118,16 @@ describe('pokedexData', () => {
     expect(items.length).toBeGreaterThanOrEqual(2000);
     expect(natures.length).toBe(25);
     expect(berries.length).toBeGreaterThanOrEqual(64);
+  });
+
+  it('generates a complete competitive build guide (role, stats, nature, trait, items, 4 moves)', async () => {
+    const charizard = await fetchPokemonDetail(6);
+    const guide = recommendPokemonBuild(charizard);
+    expect(guide.role).toContain('Special');
+    expect(guide.natures.length).toBeGreaterThanOrEqual(2);
+    expect(guide.bestTrait).not.toBeNull();
+    expect(guide.heldItems.length).toBeGreaterThanOrEqual(1);
+    expect(guide.moveset.length).toBe(4);
+    expect(guide.moveset.some((m) => m.roleTag === 'STAB')).toBe(true);
   });
 });
