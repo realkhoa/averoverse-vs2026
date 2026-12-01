@@ -71,7 +71,6 @@ export interface PokemonDetail extends PokemonSummary {
   isLiveApi: boolean;
 }
 
-const POKEAPI_BASE = 'https://pokeapi.co/api/v2';
 
 /**
  * @brief Defense effectiveness multipliers for all 18 Pokémon types (attacking -> defending -> multiplier).
@@ -226,8 +225,85 @@ const FALLBACK_DETAILS: Record<number, Omit<PokemonDetail, 'id' | 'name' | 'type
   },
 };
 
+interface CompactStaticPokemonRecord {
+  id: number;
+  n: string;
+  tp: string[];
+  g: string;
+  hm: number;
+  wk: number;
+  xp: number;
+  ft: string;
+  st: Array<{ s: string; v: number }>;
+  ab: Array<{ n: string; h?: 1 }>;
+  mv: Array<{ n: string; m: string; l: number }>;
+  ev: Array<{ id: number; n: string; t?: string }>;
+}
+
 const detailCache = new Map<number, PokemonDetail>();
 let cachedFullIndex: PokemonSummary[] | null = null;
+let staticDatasetPromise: Promise<CompactStaticPokemonRecord[]> | null = null;
+
+/**
+ * @brief Lazily loads the bundled static 1025-entry Pokédex JSON chunk without any external API calls.
+ * @return Promise resolving to the compact static record array.
+ */
+async function loadStaticPokedexDataset(): Promise<CompactStaticPokemonRecord[]> {
+  if (!staticDatasetPromise) {
+    staticDatasetPromise = import('./pokedexStatic.json').then(
+      (mod) => (mod.default ?? mod) as CompactStaticPokemonRecord[],
+    );
+  }
+  return staticDatasetPromise;
+}
+
+/**
+ * @brief Expands a compact static Pokédex record into a full PokemonDetail object.
+ * @param rec Compact record from `pokedexStatic.json`.
+ * @return Full PokemonDetail structure.
+ */
+function expandCompactRecord(rec: CompactStaticPokemonRecord): PokemonDetail {
+  const longStatNames: Record<string, string> = {
+    'HP ': 'hp',
+    ATK: 'attack',
+    DEF: 'defense',
+    SPA: 'special-attack',
+    SPD: 'special-defense',
+    SPE: 'speed',
+  };
+  return {
+    id: rec.id,
+    name: rec.n,
+    types: rec.tp.filter((t): t is PokemonType => Boolean(TYPE_CHART[t as PokemonType])),
+    genus: rec.g,
+    heightMeters: rec.hm,
+    weightKg: rec.wk,
+    baseExperience: rec.xp,
+    flavorText: rec.ft,
+    stats: rec.st.map((s) => ({
+      name: longStatNames[s.s] ?? s.s.toLowerCase(),
+      shortName: s.s,
+      value: s.v,
+    })),
+    abilities: rec.ab.map((a) => ({
+      name: a.n,
+      isHidden: a.h === 1,
+    })),
+    moves: rec.mv.map((m) => ({
+      name: m.n,
+      learnMethod: m.m,
+      level: m.l,
+    })),
+    evolutions: rec.ev.map((e) => ({
+      id: e.id,
+      name: e.n,
+      trigger: e.t,
+    })),
+    spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${rec.id}.png`,
+    cryUrl: `https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${rec.id}.ogg`,
+    isLiveApi: false,
+  };
+}
 
 /**
  * @brief Formats a Pokémon National Dex ID as `#0001` or `#0025`.
@@ -435,31 +511,19 @@ export function flattenEvolutionChain(chainRoot: {
 }
 
 /**
- * @brief Fetches the National Pokédex name/ID directory from PokeAPI GraphQL or REST, preserving starter types.
- * @details Uses PokeAPI REST `/pokemon?limit=1025` for fast directory indexing and hydrates types on demand
- *          or from the starter list so list rendering stays lightweight.
+ * @brief Loads the complete 1025-entry Pokédex directory (ID, name, and types) from the static frontend bundle.
  * @return Promise resolving to sorted PokemonSummary entries.
  */
 export async function fetchPokedexDirectory(): Promise<PokemonSummary[]> {
   if (cachedFullIndex) return cachedFullIndex;
-  const starterById = new Map(STARTER_POKEDEX_LIST.map((p) => [p.id, p]));
-
   try {
-    const resp = await fetch(`${POKEAPI_BASE}/pokemon?limit=1025`);
-    if (!resp.ok) return STARTER_POKEDEX_LIST;
-    const json = (await resp.json()) as { results?: Array<{ name: string; url: string }> };
-    const merged: PokemonSummary[] = [];
-    for (const item of json.results ?? []) {
-      const id = extractIdFromUrl(item.url);
-      if (id <= 0) continue;
-      const starter = starterById.get(id);
-      merged.push({
-        id,
-        name: item.name,
-        types: starter?.types ?? [],
-      });
-    }
-    cachedFullIndex = merged.length > 0 ? merged : STARTER_POKEDEX_LIST;
+    const records = await loadStaticPokedexDataset();
+    const mapped: PokemonSummary[] = records.map((rec) => ({
+      id: rec.id,
+      name: rec.n,
+      types: rec.tp.filter((t): t is PokemonType => Boolean(TYPE_CHART[t as PokemonType])),
+    }));
+    cachedFullIndex = mapped.length > 0 ? mapped : STARTER_POKEDEX_LIST;
     return cachedFullIndex;
   } catch {
     return STARTER_POKEDEX_LIST;
@@ -467,29 +531,27 @@ export async function fetchPokedexDirectory(): Promise<PokemonSummary[]> {
 }
 
 /**
- * @brief Fetches only the types for a Pokémon summary if not yet populated in the directory.
+ * @brief Resolves types for a Pokémon ID from the static frontend Pokédex bundle.
  * @param id National Pokédex ID.
- * @return Promise resolving to PokemonType[] (or empty array on error).
+ * @return Promise resolving to PokemonType[].
  */
 export async function fetchPokemonTypes(id: number): Promise<PokemonType[]> {
   const cached = detailCache.get(id);
   if (cached) return cached.types;
   try {
-    const resp = await fetch(`${POKEAPI_BASE}/pokemon/${id}`);
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as { types?: Array<{ type?: { name?: string } }> };
-    return (data.types ?? [])
-      .map((t) => t.type?.name as PokemonType)
-      .filter((t) => Boolean(t && TYPE_CHART[t]));
+    const records = await loadStaticPokedexDataset();
+    const found = records.find((r) => r.id === id);
+    if (!found) return [];
+    return found.tp.filter((t): t is PokemonType => Boolean(TYPE_CHART[t as PokemonType]));
   } catch {
     return [];
   }
 }
 
 /**
- * @brief Fetches complete Pokédex data (stats, abilities, moves, flavor text, evolutions) for a Pokémon ID or name.
+ * @brief Loads complete Pokédex data (stats, abilities, moves, flavor text, evolutions) from static frontend JSON.
  * @param idOrName Numeric Pokédex ID or lowercase slug.
- * @return Promise resolving to PokemonDetail (with offline starter fallback when network is unavailable).
+ * @return Promise resolving to PokemonDetail.
  */
 export async function fetchPokemonDetail(idOrName: number | string): Promise<PokemonDetail> {
   const numericKey = typeof idOrName === 'number' ? idOrName : Number(idOrName);
@@ -498,147 +560,45 @@ export async function fetchPokemonDetail(idOrName: number | string): Promise<Pok
   }
 
   try {
-    const pokeResp = await fetch(`${POKEAPI_BASE}/pokemon/${String(idOrName).toLowerCase()}`);
-    if (!pokeResp.ok) {
-      throw new Error(`PokeAPI returned ${pokeResp.status}`);
+    const records = await loadStaticPokedexDataset();
+    const slug = String(idOrName).toLowerCase();
+    const found = Number.isInteger(numericKey)
+      ? records.find((r) => r.id === numericKey)
+      : records.find((r) => r.n.toLowerCase() === slug);
+    if (found) {
+      const detail = expandCompactRecord(found);
+      detailCache.set(detail.id, detail);
+      return detail;
     }
-    const poke = (await pokeResp.json()) as {
-      id: number;
-      name: string;
-      height: number;
-      weight: number;
-      base_experience: number | null;
-      types: Array<{ type: { name: string } }>;
-      stats: Array<{ base_stat: number; stat: { name: string } }>;
-      abilities: Array<{ is_hidden: boolean; ability: { name: string } }>;
-      moves: Array<{
-        move: { name: string };
-        version_group_details: Array<{ level_learned_at: number; move_learn_method: { name: string } }>;
-      }>;
-      sprites?: {
-        front_default?: string | null;
-        other?: { 'official-artwork'?: { front_default?: string | null } };
-      };
-      cries?: { latest?: string | null };
-      species?: { url?: string };
-    };
-
-    let genus = 'Pokémon';
-    let flavorText = 'No Pokédex description available.';
-    let evolutions: PokemonEvolutionNode[] = [{ id: poke.id, name: poke.name }];
-
-    if (poke.species?.url) {
-      try {
-        const spResp = await fetch(poke.species.url);
-        if (spResp.ok) {
-          const sp = (await spResp.json()) as {
-            genera?: Array<{ genus: string; language: { name: string } }>;
-            flavor_text_entries?: Array<{ flavor_text: string; language: { name: string } }>;
-            evolution_chain?: { url?: string };
-          };
-          const enGenus = sp.genera?.find((g) => g.language.name === 'en');
-          if (enGenus) genus = enGenus.genus;
-          const enFlavor = sp.flavor_text_entries?.find((f) => f.language.name === 'en');
-          if (enFlavor) {
-            flavorText = enFlavor.flavor_text.replace(/[\n\f\r]+/g, ' ').trim();
-          }
-          if (sp.evolution_chain?.url) {
-            const evoResp = await fetch(sp.evolution_chain.url);
-            if (evoResp.ok) {
-              const evoJson = (await evoResp.json()) as { chain?: Parameters<typeof flattenEvolutionChain>[0] };
-              if (evoJson.chain) {
-                evolutions = flattenEvolutionChain(evoJson.chain);
-              }
-            }
-          }
-        }
-      } catch {
-        // Keep partial species fallback cleanly
-      }
-    }
-
-    const shortStatMap: Record<string, string> = {
-      hp: 'HP ',
-      attack: 'ATK',
-      defense: 'DEF',
-      'special-attack': 'SPA',
-      'special-defense': 'SPD',
-      speed: 'SPE',
-    };
-
-    const parsedMoves: PokemonMoveInfo[] = poke.moves
-      .map((m) => {
-        const lvlDetail =
-          m.version_group_details.find((d) => d.move_learn_method.name === 'level-up') ??
-          m.version_group_details[0];
-        return {
-          name: m.move.name,
-          learnMethod: lvlDetail?.move_learn_method.name ?? 'other',
-          level: lvlDetail?.level_learned_at ?? 0,
-        };
-      })
-      .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
-      .slice(0, 16);
-
-    const detail: PokemonDetail = {
-      id: poke.id,
-      name: poke.name,
-      types: poke.types
-        .map((t) => t.type.name as PokemonType)
-        .filter((t) => Boolean(TYPE_CHART[t])),
-      genus,
-      heightMeters: Math.round((poke.height / 10) * 100) / 100,
-      weightKg: Math.round((poke.weight / 10) * 100) / 100,
-      baseExperience: poke.base_experience ?? 0,
-      flavorText,
-      stats: poke.stats.map((s) => ({
-        name: s.stat.name,
-        shortName: shortStatMap[s.stat.name] ?? s.stat.name.slice(0, 3).toUpperCase(),
-        value: s.base_stat,
-      })),
-      abilities: poke.abilities.map((a) => ({
-        name: a.ability.name,
-        isHidden: a.is_hidden,
-      })),
-      moves: parsedMoves,
-      evolutions,
-      spriteUrl:
-        poke.sprites?.front_default ??
-        poke.sprites?.other?.['official-artwork']?.front_default ??
-        `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${poke.id}.png`,
-      cryUrl: poke.cries?.latest ?? undefined,
-      isLiveApi: true,
-    };
-
-    detailCache.set(detail.id, detail);
-    return detail;
   } catch {
-    const starter =
-      STARTER_POKEDEX_LIST.find((p) => p.id === numericKey || p.name === String(idOrName).toLowerCase()) ??
-      STARTER_POKEDEX_LIST[0];
-    const extra = FALLBACK_DETAILS[starter.id];
-    return {
-      id: starter.id,
-      name: starter.name,
-      types: starter.types,
-      genus: extra?.genus ?? 'Pokémon',
-      heightMeters: extra?.heightMeters ?? 0.8,
-      weightKg: extra?.weightKg ?? 12.0,
-      baseExperience: extra?.baseExperience ?? 100,
-      flavorText: extra?.flavorText ?? 'Offline Pokédex entry. Connect to the internet to load live PokéAPI data.',
-      stats: extra?.stats ?? [
-        { name: 'hp', shortName: 'HP ', value: 60 },
-        { name: 'attack', shortName: 'ATK', value: 65 },
-        { name: 'defense', shortName: 'DEF', value: 60 },
-        { name: 'special-attack', shortName: 'SPA', value: 65 },
-        { name: 'special-defense', shortName: 'SPD', value: 60 },
-        { name: 'speed', shortName: 'SPE', value: 65 },
-      ],
-      abilities: extra?.abilities ?? [{ name: 'overgrow', isHidden: false }],
-      moves: extra?.moves ?? [{ name: 'tackle', learnMethod: 'level-up', level: 1 }],
-      evolutions: extra?.evolutions ?? [{ id: starter.id, name: starter.name }],
-      spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${starter.id}.png`,
-      isLiveApi: false,
-    };
+    // Fall through to starter fallback below
   }
+
+  const starter =
+    STARTER_POKEDEX_LIST.find((p) => p.id === numericKey || p.name === String(idOrName).toLowerCase()) ??
+    STARTER_POKEDEX_LIST[0];
+  const extra = FALLBACK_DETAILS[starter.id];
+  return {
+    id: starter.id,
+    name: starter.name,
+    types: starter.types,
+    genus: extra?.genus ?? 'Pokémon',
+    heightMeters: extra?.heightMeters ?? 0.8,
+    weightKg: extra?.weightKg ?? 12.0,
+    baseExperience: extra?.baseExperience ?? 100,
+    flavorText: extra?.flavorText ?? 'Offline Pokédex entry.',
+    stats: extra?.stats ?? [
+      { name: 'hp', shortName: 'HP ', value: 60 },
+      { name: 'attack', shortName: 'ATK', value: 65 },
+      { name: 'defense', shortName: 'DEF', value: 60 },
+      { name: 'special-attack', shortName: 'SPA', value: 65 },
+      { name: 'special-defense', shortName: 'SPD', value: 60 },
+      { name: 'speed', shortName: 'SPE', value: 65 },
+    ],
+    abilities: extra?.abilities ?? [{ name: 'overgrow', isHidden: false }],
+    moves: extra?.moves ?? [{ name: 'tackle', learnMethod: 'level-up', level: 1 }],
+    evolutions: extra?.evolutions ?? [{ id: starter.id, name: starter.name }],
+    spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${starter.id}.png`,
+    isLiveApi: false,
+  };
 }

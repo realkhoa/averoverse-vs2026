@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeDefensiveTypeEffectiveness,
+  fetchPokedexDirectory,
+  fetchPokemonDetail,
   filterPokedexList,
   flattenEvolutionChain,
   formatDexId,
@@ -64,5 +66,21 @@ describe('pokedexData', () => {
 
     const ascii = getFallbackAsciiPortrait(25, 'pikachu');
     expect(ascii).toContain('#0025 Pikachu');
+  });
+
+  it('loads all 1025 Pokémon and full details directly from static frontend JSON', async () => {
+    const dir = await fetchPokedexDirectory();
+    expect(dir.length).toBe(1025);
+    expect(dir.every((p) => p.types.length >= 1)).toBe(true);
+
+    const pikachu = await fetchPokemonDetail(25);
+    expect(pikachu.name).toBe('pikachu');
+    expect(pikachu.types).toEqual(['electric']);
+    expect(pikachu.stats.length).toBe(6);
+    expect(pikachu.abilities.length).toBeGreaterThanOrEqual(1);
+    expect(pikachu.evolutions.length).toBeGreaterThanOrEqual(2);
+
+    const last = await fetchPokemonDetail('pecharunt');
+    expect(last.id).toBe(1025);
   });
 });
