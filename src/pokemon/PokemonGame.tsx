@@ -27,6 +27,7 @@ import {
 } from '../services/workerApi';
 import { Pokedex } from './Pokedex';
 import {
+  fetchAllMovesCatalog,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   formatDexId,
@@ -37,6 +38,7 @@ import {
 import {
   computeScaledStats,
   createInitialTrainerState,
+  getBattleTypeMultiplier,
   POKEMON_SHOP_PRICES,
   STARTER_PRESETS,
 } from './pokemonEngine';
@@ -90,6 +92,111 @@ function buildHpBar(hp: number, maxHp: number, width = 16): string {
 }
 
 /**
+ * @brief Renders a battle skill button with effectiveness-colored border (green/amber/red) and hover overlay.
+ * @param props Skill metadata, attacker/opponent types, disabled flag, optional effect text, and click handler.
+ * @return Interactive button with hover detail overlay.
+ */
+function BattleSkillButton({
+  move,
+  attackerTypes,
+  opponentTypes,
+  disabled,
+  effectText,
+  onClick,
+}: {
+  move: PokemonBattleMove;
+  attackerTypes: string[];
+  opponentTypes: string[];
+  disabled?: boolean;
+  effectText?: string;
+  onClick: () => void;
+}) {
+  const mult = move.category === 'status' ? 1 : getBattleTypeMultiplier(move.type, opponentTypes);
+  const isStab = attackerTypes.includes(move.type) && (move.power ?? 0) > 0;
+
+  const borderClass =
+    mult >= 2
+      ? 'border-success/80 bg-success/5 hover:bg-success/15'
+      : mult === 0
+        ? 'border-error/80 bg-error/5 hover:bg-error/15'
+        : mult < 1
+          ? 'border-warning/80 bg-warning/5 hover:bg-warning/15'
+          : 'border-base-300 bg-base-100 hover:border-info/70';
+
+  const badgeClass =
+    mult >= 2
+      ? 'border-success/60 bg-success/15 text-success'
+      : mult === 0
+        ? 'border-error/60 bg-error/15 text-error'
+        : mult < 1
+          ? 'border-warning/60 bg-warning/15 text-warning'
+          : 'border-base-300 bg-base-200 text-base-content/60';
+
+  const multLabel =
+    move.category === 'status'
+      ? 'STA'
+      : mult === 4
+        ? '4x'
+        : mult === 2
+          ? '2x'
+          : mult === 0.5
+            ? '0.5x'
+            : mult === 0.25
+              ? '0.25x'
+              : mult === 0
+                ? '0x'
+                : '1x';
+
+  const effSummary =
+    move.category === 'status'
+      ? 'Status / Buff'
+      : mult >= 2
+        ? `Siêu hiệu quả (${mult}x)`
+        : mult === 0
+          ? 'Vô hiệu (0x)'
+          : mult < 1
+            ? `Không hiệu quả (${mult}x)`
+            : 'Trung tính (1x)';
+
+  return (
+    <div className="relative group">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        className={`w-full text-left border px-2 py-1 transition-colors disabled:opacity-40 ${borderClass}`}
+      >
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-semibold truncate">{formatPokemonName(move.name)}</span>
+          <span className={`shrink-0 border px-1 text-[9px] leading-tight ${badgeClass}`}>
+            {multLabel}
+          </span>
+        </div>
+        <div className="text-[9px] text-base-content/65">
+          [{move.type}] {move.category.slice(0, 3)} pwr:{move.power ?? '—'} pp:{move.pp}/{move.maxPp}
+        </div>
+      </button>
+
+      {/* Hover Overlay Tooltip */}
+      <div className="pointer-events-none hidden group-hover:block absolute bottom-full left-0 z-30 mb-1 w-56 border border-base-300 bg-base-200 p-2 shadow-lg text-[10px]">
+        <div className="flex items-center justify-between border-b border-base-300 pb-1 mb-1">
+          <span className="font-semibold text-base-content">{formatPokemonName(move.name)}()</span>
+          <span className={`border px-1 text-[9px] ${badgeClass}`}>{effSummary}</span>
+        </div>
+        <div className="text-base-content/75">
+          [{move.type.toUpperCase()}] {move.category.toUpperCase()} | PWR: {move.power ?? '—'} | ACC:{' '}
+          {move.accuracy ?? '—'}%
+          {isStab ? ' | STAB x1.5' : ''}
+        </div>
+        {effectText && (
+          <div className="mt-1 text-base-content/70 leading-snug">// {effectText}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * @brief Main ASCII Pokémon PvE & PvP Arena component (`pokemon.ts`).
  * @return PokemonGame JSX element.
  */
@@ -107,6 +214,20 @@ export function PokemonGame() {
   // ASCII sprites cache for active PvE encounter & lead
   const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
   const [playerAscii, setPlayerAscii] = useState<string | null>(null);
+  const [moveEffects, setMoveEffects] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    void fetchAllMovesCatalog().then((list) => {
+      if (!active) return;
+      const map: Record<string, string> = {};
+      for (const m of list) map[m.name] = m.effect;
+      setMoveEffects(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // PvP Arena WebSocket state
   const [wsConnected, setWsConnected] = useState(false);
@@ -632,18 +753,15 @@ export function PokemonGame() {
                       <div className="text-[10px] text-base-content/60">// FIGHT (Select Skill):</div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                         {activeLead.moves.map((mv, idx) => (
-                          <button
+                          <BattleSkillButton
                             key={`${mv.name}-${idx}`}
-                            type="button"
+                            move={mv}
+                            attackerTypes={activeLead.types}
+                            opponentTypes={trainer.activeEncounter?.types ?? []}
                             disabled={busy || mv.pp <= 0 || activeLead.hp <= 0}
+                            effectText={moveEffects[mv.name]}
                             onClick={() => void runAction({ type: 'pve_fight', moveIndex: idx })}
-                            className="text-left border border-base-300 bg-base-100 px-2 py-1 hover:border-info/70 disabled:opacity-40"
-                          >
-                            <div className="font-semibold truncate">{formatPokemonName(mv.name)}</div>
-                            <div className="text-[9px] text-base-content/60">
-                              [{mv.type}] pwr:{mv.power ?? '—'} pp:{mv.pp}/{mv.maxPp}
-                            </div>
-                          </button>
+                          />
                         ))}
                       </div>
 
@@ -797,19 +915,20 @@ export function PokemonGame() {
                       <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
                         <div className="text-[10px] text-base-content/60">// Submit Turn Command:</div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                          {pvpMatch.you.party[pvpMatch.you.activeIndex].moves.map((mv, idx) => (
-                            <button
-                              key={`${mv.name}-${idx}`}
-                              type="button"
-                              onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
-                              className="text-left border border-base-300 bg-base-100 px-2 py-1 hover:border-info/70"
-                            >
-                              <div className="font-semibold truncate">{formatPokemonName(mv.name)}</div>
-                              <div className="text-[9px] text-base-content/60">
-                                [{mv.type}] pwr:{mv.power ?? '—'}
-                              </div>
-                            </button>
-                          ))}
+                          {pvpMatch.you.party[pvpMatch.you.activeIndex].moves.map((mv, idx) => {
+                            const yourMon = pvpMatch.you.party[pvpMatch.you.activeIndex];
+                            const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
+                            return (
+                              <BattleSkillButton
+                                key={`${mv.name}-${idx}`}
+                                move={mv}
+                                attackerTypes={yourMon?.types ?? []}
+                                opponentTypes={oppMon?.types ?? []}
+                                effectText={moveEffects[mv.name]}
+                                onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
+                              />
+                            );
+                          })}
                         </div>
                         {pvpMatch.you.party.length > 1 && (
                           <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
