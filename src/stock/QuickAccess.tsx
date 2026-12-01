@@ -246,8 +246,18 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
                     : 'border-base-300 bg-base-100 hover:bg-base-300/60'
                 }`}
               >
-                <span>{sym}</span>
-                {q && <span className={color}>{q.price.toFixed(2)}</span>}
+                <div className="flex flex-col leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <span>{sym}</span>
+                    {q && <span className={color}>{q.price.toFixed(2)}</span>}
+                  </div>
+                  {q && (
+                    <span className={`text-[9px] tabular-nums ${color}`}>
+                      {q.changePct > 0 ? '+' : ''}
+                      {q.changePct.toFixed(2)}%
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={(e) => {
