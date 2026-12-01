@@ -749,7 +749,7 @@ describe('pokemonEngine', () => {
       type: 'choose_starter',
       starterId: 'charmander',
     }).state;
-    const rich = { ...start, yen: 100_000 };
+    const rich = { ...start, yen: 150_000 };
 
     const boughtTm = applyPokemonActionPure(rich, { type: 'buy_item', itemId: 'tm-flamethrower', qty: 1 });
     expect(boughtTm.ok).toBe(true);
