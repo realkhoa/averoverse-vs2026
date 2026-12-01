@@ -4680,6 +4680,57 @@ describe('Flower Backyard & Apiary Integration', () => {
     expect(cur.flowerBackyard?.totalHoneyCollected ?? 0).toBeGreaterThan(0);
   });
 
+  it('caps manual and worker Flower Backyard transfers to Bistro fridgeCapacity', () => {
+    const base = createInitialGardenState();
+    const nearFullRest = {
+      ...createInitialRestaurantState(),
+      fridgeCapacity: 60,
+      fridge: {
+        beef_meat: 55,
+      },
+    };
+    const state = {
+      ...base,
+      restaurant: nearFullRest,
+      flowerBackyard: {
+        ...(base.flowerBackyard ?? {}),
+        plots: base.flowerBackyard?.plots ?? [],
+        hives: base.flowerBackyard?.hives ?? [],
+        flowerBundles: { jasmine: 10, orchid: 10 },
+        apiaryProducts: { raw_honey: 12 },
+        totalHoneyCollected: 0,
+        logs: [],
+      },
+    };
+
+    // Only 5 kg space left in fridge -> transfers 5 jasmine bundles, leaves remaining bundles/honey in Flower Backyard
+    const manualRes = applyGardenActionPure(state, { type: 'flower_transfer_to_bistro' });
+    expect(manualRes.ok).toBe(true);
+    expect(manualRes.state.restaurant?.fridge.jasmine_flower).toBe(5);
+    expect(manualRes.state.flowerBackyard?.flowerBundles.jasmine).toBe(5);
+    expect(manualRes.state.flowerBackyard?.apiaryProducts.raw_honey).toBe(12);
+
+    // Fridge is now 60/60 -> second transfer is rejected cleanly without overflowing
+    const fullRes = applyGardenActionPure(manualRes.state, { type: 'flower_transfer_to_bistro' });
+    expect(fullRes.ok).toBe(false);
+    expect(fullRes.actionLog).toContain('Tủ lạnh Bistro đã đầy');
+
+    // Worker automation with prioritizeRestaurant + sell respects fridgeCapacity and sells overflow
+    const hired = applyGardenActionPure(manualRes.state, { type: 'hire_worker' });
+    expect(hired.ok).toBe(true);
+    const withPrio = applyGardenActionPure(hired.state, {
+      type: 'toggle_worker_task',
+      task: 'prioritizeRestaurant',
+    });
+    expect(withPrio.ok).toBe(true);
+    const afterCycle = advanceOneCycle(withPrio.state, () => 0.1);
+    const totalFridgeAfter = Object.values(afterCycle.restaurant?.fridge ?? {}).reduce(
+      (sum, v) => sum + Math.max(0, v),
+      0,
+    );
+    expect(totalFridgeAfter).toBeLessThanOrEqual(60);
+  });
+
   it('weights eggs at 0.1 kg per piece in the fridge so ingredients can still be restocked', () => {
     const rest = {
       ...createInitialRestaurantState(),

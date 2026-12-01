@@ -5,6 +5,7 @@
  */
 
 import type { GardenActionPayload } from '../../shared/types';
+import { getFridgeUsedCount } from '../restaurant/restaurantEngine';
 
 export type FlowerId = 'daisy' | 'sunflower' | 'rose' | 'jasmine' | 'lavender' | 'orchid';
 
@@ -346,6 +347,67 @@ export function isFlowerBackyardAction(action: GardenActionPayload): boolean {
 }
 
 /**
+ * @brief Transfers eligible culinary flowers and honey products into Bistro fridge without exceeding fridgeCapacity.
+ * @param currentFridge Current Bistro fridge inventory map.
+ * @param flowerBundles Current Flower Backyard bundle inventory.
+ * @param apiaryProducts Current Apiary product inventory.
+ * @param fridgeCapacity Optional Bistro fridge capacity limit in kg.
+ * @return Updated fridge, remaining flowerBundles, remaining apiaryProducts, moved count, and spaceLeft.
+ */
+function transferFlowerAndApiaryToBistroFridge(
+  currentFridge: Readonly<Record<string, number>> | undefined,
+  flowerBundles: Readonly<Partial<Record<FlowerId, number>>>,
+  apiaryProducts: Readonly<Partial<Record<ApiaryProductId, number>>>,
+  fridgeCapacity?: number,
+): {
+  fridge: Record<string, number>;
+  nextBundles: Partial<Record<FlowerId, number>>;
+  nextProducts: Partial<Record<ApiaryProductId, number>>;
+  moved: number;
+  spaceLeft: number;
+  hasEligibleSupply: boolean;
+} {
+  const fridge: Record<string, number> = { ...(currentFridge ?? {}) };
+  const nextBundles: Partial<Record<FlowerId, number>> = { ...flowerBundles };
+  const nextProducts: Partial<Record<ApiaryProductId, number>> = { ...apiaryProducts };
+  let spaceLeft =
+    fridgeCapacity !== undefined && Number.isFinite(fridgeCapacity)
+      ? Math.max(0, Math.floor(fridgeCapacity - getFridgeUsedCount(fridge)))
+      : Number.POSITIVE_INFINITY;
+  let moved = 0;
+  let hasEligibleSupply = false;
+
+  for (const spec of Object.values(FLOWERS)) {
+    if (!spec.bistroIngredientId) continue;
+    const qty = Math.max(0, Math.floor(nextBundles[spec.id] ?? 0));
+    if (qty <= 0) continue;
+    hasEligibleSupply = true;
+    if (spaceLeft <= 0) continue;
+    const take = Math.min(qty, spaceLeft);
+    if (take <= 0) continue;
+    fridge[spec.bistroIngredientId] = (fridge[spec.bistroIngredientId] ?? 0) + take;
+    nextBundles[spec.id] = qty - take;
+    spaceLeft = Number.isFinite(spaceLeft) ? spaceLeft - take : spaceLeft;
+    moved += take;
+  }
+
+  for (const key of ['raw_honey', 'fruit_honey', 'royal_jelly'] as const) {
+    const qty = Math.max(0, Math.floor(nextProducts[key] ?? 0));
+    if (qty <= 0) continue;
+    hasEligibleSupply = true;
+    if (spaceLeft <= 0) continue;
+    const take = Math.min(qty, spaceLeft);
+    if (take <= 0) continue;
+    fridge[key] = (fridge[key] ?? 0) + take;
+    nextProducts[key] = qty - take;
+    spaceLeft = Number.isFinite(spaceLeft) ? spaceLeft - take : spaceLeft;
+    moved += take;
+  }
+
+  return { fridge, nextBundles, nextProducts, moved, spaceLeft, hasEligibleSupply };
+}
+
+/**
  * @brief Purely applies any `flower_*` GardenActionPayload to GardenState components.
  * @param input Snapshot containing balance, inventory, waterLevel, flowerBackyard, and restaurant decor/fridge.
  * @param action Discriminated `flower_*` action payload.
@@ -357,6 +419,7 @@ export function applyFlowerBackyardAction(
     readonly waterLevel: number;
     readonly flowerBackyard?: FlowerBackyardState;
     readonly bistroFridge?: Readonly<Record<string, number>>;
+    readonly bistroFridgeCapacity?: number;
     readonly bistroDecor?: { readonly cyclesLeft: number; readonly flowerName: string | null };
   },
   action: GardenActionPayload,
@@ -711,37 +774,31 @@ export function applyFlowerBackyardAction(
     }
 
     case 'flower_transfer_to_bistro': {
-      const fridge: Record<string, number> = { ...(input.bistroFridge ?? {}) };
-      const nextBundles = { ...fb.flowerBundles };
-      const nextProducts = { ...fb.apiaryProducts };
-      let moved = 0;
+      const transfer = transferFlowerAndApiaryToBistroFridge(
+        input.bistroFridge,
+        fb.flowerBundles,
+        fb.apiaryProducts,
+        input.bistroFridgeCapacity,
+      );
 
-      for (const spec of Object.values(FLOWERS)) {
-        if (!spec.bistroIngredientId) continue;
-        const qty = nextBundles[spec.id] ?? 0;
-        if (qty > 0) {
-          fridge[spec.bistroIngredientId] = (fridge[spec.bistroIngredientId] ?? 0) + qty;
-          nextBundles[spec.id] = 0;
-          moved += qty;
-        }
+      if (transfer.moved === 0) {
+        return fail(
+          transfer.hasEligibleSupply
+            ? 'Tủ lạnh Bistro đã đầy! Hãy nâng cấp sức chứa tủ lạnh hoặc bán bớt trước khi chuyển.'
+            : 'Chưa có Hoa Nhài / Phong Lan / Mật ong / Sữa ong chúa để chuyển sang Bistro.',
+        );
       }
-      for (const key of ['raw_honey', 'fruit_honey', 'royal_jelly'] as const) {
-        const qty = nextProducts[key] ?? 0;
-        if (qty > 0) {
-          fridge[key] = (fridge[key] ?? 0) + qty;
-          nextProducts[key] = 0;
-          moved += qty;
-        }
-      }
-
-      if (moved === 0) return fail('Chưa có Hoa Nhài / Phong Lan / Mật ong / Sữa ong chúa để chuyển sang Bistro.');
       return {
         ok: true,
-        actionLog: `Đã chuyển ${moved} nguyên liệu hoa & mật sang Tủ lạnh Bistro!`,
+        actionLog: `Đã chuyển ${transfer.moved} nguyên liệu hoa & mật sang Tủ lạnh Bistro!`,
         balanceVnd: input.balanceVnd,
         waterLevel: input.waterLevel,
-        flowerBackyard: { ...fb, flowerBundles: nextBundles, apiaryProducts: nextProducts },
-        bistroFridge: fridge,
+        flowerBackyard: {
+          ...fb,
+          flowerBundles: transfer.nextBundles,
+          apiaryProducts: transfer.nextProducts,
+        },
+        bistroFridge: transfer.fridge,
       };
     }
 
@@ -769,6 +826,7 @@ export function runWorkerFlowerAndApiaryAutomation(input: {
     readonly prioritizeRestaurant: boolean;
   };
   readonly bistroFridge?: Readonly<Record<string, number>>;
+  readonly bistroFridgeCapacity?: number;
   readonly bistroDecor?: { readonly cyclesLeft: number; readonly flowerName: string | null };
 }): {
   readonly flowerBackyard: FlowerBackyardState;
@@ -904,7 +962,6 @@ export function runWorkerFlowerAndApiaryAutomation(input: {
   // 6. Auto-supply Bistro fridge & table vase when prioritizeRestaurant is active
   if (input.tasks.prioritizeRestaurant && fridge) {
     const nextBundles = { ...fb.flowerBundles };
-    const nextProducts = { ...fb.apiaryProducts };
     if (decor && decor.cyclesLeft <= 0) {
       const decorFlower = (['daisy', 'sunflower', 'rose', 'lavender', 'jasmine', 'orchid'] as const).find(
         (id) => (nextBundles[id] ?? 0) > 0,
@@ -914,22 +971,14 @@ export function runWorkerFlowerAndApiaryAutomation(input: {
         decor = { cyclesLeft: BISTRO_DECOR_CYCLES_PER_BUNDLE, flowerName: FLOWERS[decorFlower].name };
       }
     }
-    for (const spec of Object.values(FLOWERS)) {
-      if (!spec.bistroIngredientId) continue;
-      const qty = nextBundles[spec.id] ?? 0;
-      if (qty > 0) {
-        fridge[spec.bistroIngredientId] = (fridge[spec.bistroIngredientId] ?? 0) + qty;
-        nextBundles[spec.id] = 0;
-      }
-    }
-    for (const key of ['raw_honey', 'fruit_honey', 'royal_jelly'] as const) {
-      const qty = nextProducts[key] ?? 0;
-      if (qty > 0) {
-        fridge[key] = (fridge[key] ?? 0) + qty;
-        nextProducts[key] = 0;
-      }
-    }
-    fb = { ...fb, flowerBundles: nextBundles, apiaryProducts: nextProducts };
+    const transfer = transferFlowerAndApiaryToBistroFridge(
+      fridge,
+      nextBundles,
+      fb.apiaryProducts,
+      input.bistroFridgeCapacity,
+    );
+    fridge = transfer.fridge;
+    fb = { ...fb, flowerBundles: transfer.nextBundles, apiaryProducts: transfer.nextProducts };
   }
 
   // 7. Auto-sell remaining flower bundles & apiary products if tasks.sell is enabled
