@@ -26,7 +26,7 @@ import {
   fetchPokemonTrainerState,
   postPokemonAction,
 } from '../services/workerApi';
-import { Pokedex } from './Pokedex';
+import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import {
   fetchAllMovesCatalog,
   fetchPokedexDirectory,
@@ -2686,11 +2686,41 @@ export function PokemonGame() {
       </section>
 
       {/* RIGHT 1/3: Collapsible Pokédex Reference */}
-      {showPokedex && (
-        <aside aria-label="Embedded Pokedex" className="hidden md:block md:w-1/3 min-w-[280px] min-h-0">
-          <Pokedex compact />
-        </aside>
-      )}
+      {showPokedex && (() => {
+        let liveTarget: PokedexLiveTarget | null = null;
+        if (tab === 'pvp' && pvpMatch?.status === 'active') {
+          const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
+          if (oppMon) {
+            liveTarget = {
+              dexId: oppMon.dexId,
+              name: oppMon.name,
+              types: oppMon.types,
+              level: oppMon.level,
+              spe: oppMon.spe,
+              ability: oppMon.ability,
+              mode: 'pvp',
+            };
+          }
+        } else if (tab === 'pve' && trainer.activeEncounter) {
+          const enc = trainer.activeEncounter;
+          liveTarget = {
+            dexId: enc.dexId,
+            name: enc.name,
+            types: enc.types,
+            level: enc.level,
+            spe: enc.spe,
+            ability: enc.ability,
+            mode: 'pve',
+          };
+        }
+        const advisorParty =
+          tab === 'pvp' && pvpMatch?.status === 'active' ? pvpMatch.you.party : trainer.party;
+        return (
+          <aside aria-label="Embedded Pokedex" className="hidden md:block md:w-1/3 min-w-[280px] min-h-0">
+            <Pokedex compact liveTarget={liveTarget} party={advisorParty} />
+          </aside>
+        );
+      })()}
     </div>
   );
 }

@@ -8,9 +8,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PokemonRarity } from '../../shared/types';
+import type { PokemonOwnedInstance, PokemonRarity } from '../../shared/types';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
-import { classifyPokemonRarity, RARITY_BADGE_CLASS, RARITY_CONFIG } from './pokemonEngine';
+import {
+  ABILITY_CATALOG,
+  classifyPokemonRarity,
+  formatAbilityName,
+  RARITY_BADGE_CLASS,
+  RARITY_CONFIG,
+  recommendPartyCounters,
+} from './pokemonEngine';
 import {
   ALL_POKEMON_TYPES,
   computeDefensiveTypeEffectiveness,
@@ -122,7 +129,26 @@ function shortTypeCode(type: PokemonType): string {
  * @param props Optional `{ compact }` flag when embedded in the 1/3 split pane of `pokemon.ts`.
  * @return Pokedex JSX element.
  */
-export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
+export interface PokedexLiveTarget {
+  dexId: number;
+  name: string;
+  types: string[];
+  level: number;
+  spe: number;
+  ability?: string;
+  mode: 'pvp' | 'pve';
+}
+
+export function Pokedex({
+  compact = false,
+  liveTarget = null,
+  party = [],
+}: {
+  compact?: boolean;
+  liveTarget?: PokedexLiveTarget | null;
+  party?: PokemonOwnedInstance[];
+} = {}) {
+  const [livePinned, setLivePinned] = useState(true);
   const [directory, setDirectory] = useState<PokemonSummary[]>(STARTER_POKEDEX_LIST);
   const [directoryLoaded, setDirectoryLoaded] = useState(false);
   const [query, setQuery] = useState('');
@@ -228,6 +254,7 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
   }, [pageItems]);
 
   const handleSelectPokemon = useCallback((id: number) => {
+    setLivePinned(false);
     setSelectedId(id);
     setViewMode('inspector');
     setSelectedSkill(null);
@@ -235,12 +262,30 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
   }, []);
 
   const handleClearSelection = useCallback(() => {
+    setLivePinned(false);
     setSelectedId(null);
     setDetail(null);
     setAsciiPortrait(null);
     setSelectedSkill(null);
     setQueryParams({ poke: null });
   }, []);
+
+  const handleJumpToLive = useCallback(() => {
+    if (!liveTarget) return;
+    setLivePinned(true);
+    setSelectedId(liveTarget.dexId);
+    setViewMode('inspector');
+    setSelectedSkill(null);
+  }, [liveTarget]);
+
+  const liveDexId = liveTarget?.dexId ?? null;
+  useEffect(() => {
+    if (liveDexId === null) return;
+    setLivePinned(true);
+    setSelectedId(liveDexId);
+    setViewMode('inspector');
+    setSelectedSkill(null);
+  }, [liveDexId]);
 
   useEffect(() => {
     if (selectedId === null) return;
@@ -415,6 +460,15 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                   className="border border-base-300 bg-base-100 px-2 py-0.5 text-[11px] text-base-content/75 hover:bg-base-300/60"
                 >
                   Close Watch
+                </button>
+              )}
+              {liveTarget && (!livePinned || selectedId !== liveTarget.dexId || viewMode !== 'inspector') && (
+                <button
+                  type="button"
+                  onClick={handleJumpToLive}
+                  className="border border-warning/70 bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning hover:bg-warning/25"
+                >
+                  ← Quay lại Live ({formatPokemonName(liveTarget.name)})
                 </button>
               )}
             </>
@@ -975,7 +1029,7 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
               aria-label="Entity Watch Inspector"
               className="flex-1 min-w-0 overflow-y-auto bg-base-100 p-3"
             >
-              <div className={compact ? 'mb-2 flex items-center justify-between' : 'mb-2 flex items-center justify-between md:hidden'}>
+              <div className={compact ? 'mb-2 flex flex-wrap items-center justify-between gap-1.5' : 'mb-2 flex flex-wrap items-center justify-between gap-1.5 md:hidden'}>
                 <button
                   type="button"
                   onClick={handleClearSelection}
@@ -983,6 +1037,15 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                 >
                   &larr; Back to Symbols
                 </button>
+                {liveTarget && selectedId !== liveTarget.dexId && (
+                  <button
+                    type="button"
+                    onClick={handleJumpToLive}
+                    className="border border-warning/70 bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning"
+                  >
+                    ← Quay lại Live ({formatPokemonName(liveTarget.name)})
+                  </button>
+                )}
               </div>
 
               {detailLoading && !detail ? (
@@ -991,6 +1054,96 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                 </div>
               ) : detail ? (
                 <div className="space-y-3 max-w-4xl">
+                  {/* Live Battle Counter & Team Recommendation Advisor */}
+                  {(() => {
+                    const isLiveMatch = liveTarget?.dexId === detail.id;
+                    const targetTypes = isLiveMatch ? liveTarget.types : detail.types;
+                    const targetSpe = isLiveMatch
+                      ? liveTarget.spe
+                      : (detail.stats.find((s) => s.shortName.trim() === 'SPE')?.value ?? 60);
+                    const targetAbility = isLiveMatch ? liveTarget.ability : undefined;
+                    const defChart = computeDefensiveTypeEffectiveness(targetTypes as PokemonType[]);
+                    const abImmune = targetAbility ? (ABILITY_CATALOG[targetAbility]?.immuneTypes ?? []) : [];
+                    const weakEntries = [
+                      ...defChart.weak4x.filter((t) => !abImmune.includes(t)).map((t) => `${t.toUpperCase()} x4`),
+                      ...defChart.weak2x.filter((t) => !abImmune.includes(t)).map((t) => `${t.toUpperCase()} x2`),
+                    ];
+                    const resistEntries = [
+                      ...abImmune.map((t) => `${t.toUpperCase()} x0(Trait)`),
+                      ...defChart.immune.filter((t) => !abImmune.includes(t)).map((t) => `${t.toUpperCase()} x0`),
+                      ...defChart.resistQuarter.filter((t) => !abImmune.includes(t)).map((t) => `${t.toUpperCase()} x0.25`),
+                      ...defChart.resistHalf.filter((t) => !abImmune.includes(t)).map((t) => `${t.toUpperCase()} x0.5`),
+                    ];
+                    const ranked = recommendPartyCounters(party, {
+                      types: targetTypes,
+                      spe: targetSpe,
+                      ability: targetAbility,
+                    });
+                    const bestPick = ranked[0];
+
+                    return (
+                      <div
+                        className={`border p-2.5 space-y-1.5 text-[10px] ${
+                          isLiveMatch ? 'border-warning/60 bg-warning/10' : 'border-info/40 bg-info/5'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-base-300 pb-1">
+                          <span className={`font-semibold ${isLiveMatch ? 'text-warning' : 'text-info'}`}>
+                            {isLiveMatch
+                              ? `// LIVE ${liveTarget.mode.toUpperCase()} COUNTER ADVISOR — ${formatPokemonName(detail.name)} Lv.${liveTarget.level}`
+                              : `// COUNTER ADVISOR — ${formatPokemonName(detail.name)}`}
+                          </span>
+                          {targetAbility && (
+                            <span className="text-success font-semibold">
+                              Trait: {formatAbilityName(targetAbility)}
+                              {abImmune.length > 0 ? ` (Miễn nhiễm: ${abImmune.join(', ').toUpperCase()})` : ''}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          <div>
+                            <span className="text-success font-semibold">Nên dùng (Khắc hệ): </span>
+                            {weakEntries.length > 0 ? weakEntries.join(', ') : 'Không có điểm yếu x2'}
+                          </div>
+                          <div>
+                            <span className="text-error/80 font-semibold">Tránh dùng: </span>
+                            {resistEntries.length > 0 ? resistEntries.slice(0, 6).join(', ') : 'Không'}
+                          </div>
+                        </div>
+
+                        {bestPick ? (
+                          <div className="border-t border-base-300/70 pt-1.5 space-y-1">
+                            <div className="font-semibold text-info">
+                              ★ Gợi ý hợp nhất trong đội (#1): {bestPick.mon.name.toUpperCase()} (Lv.{bestPick.mon.level})
+                              {bestPick.bestMove
+                                ? ` — Dùng ${formatPokemonName(bestPick.bestMove.name)} [${bestPick.bestMove.type.toUpperCase()} x${bestPick.bestMoveMult}]`
+                                : ''}
+                              {' | '}
+                              {bestPick.faster ? 'Nhanh hơn ✓' : 'Chậm hơn'}
+                              {' | '}
+                              Chịu dmg: x{bestPick.incomingMaxMult}
+                            </div>
+                            {ranked.length > 1 && (
+                              <div className="text-base-content/70 flex flex-wrap gap-x-2 gap-y-0.5">
+                                <span>Dự bị:</span>
+                                {ranked.slice(1, 3).map((alt, i) => (
+                                  <span key={alt.mon.uid}>
+                                    #{i + 2} {alt.mon.name.toUpperCase()} (
+                                    {alt.bestMove ? `${formatPokemonName(alt.bestMove.name)} x${alt.bestMoveMult}` : '—'})
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-base-content/55">
+                            // Chưa có Pokémon còn sống trong đội hình để so sánh.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {/* Watch Header */}
                   <div className="border border-base-300 bg-base-200/35 p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5 mb-2">

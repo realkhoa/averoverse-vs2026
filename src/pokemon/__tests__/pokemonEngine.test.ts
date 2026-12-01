@@ -24,6 +24,7 @@ import {
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
+  recommendPartyCounters,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
 } from '../pokemonEngine';
@@ -1112,5 +1113,24 @@ describe('pokemonEngine', () => {
       partyIndex: 0,
     });
     expect(blocked.ok).toBe(false);
+  });
+
+  it('ranks best party counter against target types and ability immunities', () => {
+    const char = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state.party[0]!;
+    const squirtle = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'squirtle',
+    }).state.party[0]!;
+
+    // Against Fire/Ground opponent, Squirtle (Water x4) should rank #1 over Charmander
+    const ranked = recommendPartyCounters([char, squirtle], {
+      types: ['fire', 'ground'],
+      spe: 10,
+    });
+    expect(ranked[0]!.mon.name).toBe('squirtle');
+    expect(ranked[0]!.bestMoveMult).toBeGreaterThanOrEqual(2);
   });
 });

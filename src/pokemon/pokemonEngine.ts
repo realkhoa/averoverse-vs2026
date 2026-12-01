@@ -1153,6 +1153,93 @@ export function formatAbilityName(ability: string | undefined): string {
   return ABILITY_CATALOG[ability]?.name ?? ability;
 }
 
+export interface PartyCounterSuggestion {
+  partyIndex: number;
+  mon: PokemonOwnedInstance;
+  bestMove: PokemonBattleMove | null;
+  bestMoveMult: number;
+  incomingMaxMult: number;
+  faster: boolean;
+  score: number;
+}
+
+/**
+ * @brief Compares all alive Pokémon in a trainer's party against a target opponent and ranks the best counters.
+ * @param party Trainer's current party.
+ * @param target Opponent Pokémon types, speed, and optional ability.
+ * @return Ranked array of counter suggestions (best counter first).
+ */
+export function recommendPartyCounters(
+  party: PokemonOwnedInstance[],
+  target: { types: string[]; spe: number; ability?: string },
+): PartyCounterSuggestion[] {
+  const targetAb = target.ability ? ABILITY_CATALOG[target.ability] : undefined;
+  const results: PartyCounterSuggestion[] = [];
+
+  for (let i = 0; i < party.length; i += 1) {
+    const mon = party[i];
+    if (!mon || mon.hp <= 0) continue;
+
+    const monAb = mon.ability ? ABILITY_CATALOG[mon.ability] : undefined;
+    let bestMove: PokemonBattleMove | null = null;
+    let bestMoveMult = 0;
+    let bestMovePowerScore = -1;
+
+    for (const mv of mon.moves) {
+      let mult = getBattleTypeMultiplier(mv.type, target.types);
+      if (targetAb && !monAb?.bypassAbility) {
+        if (targetAb.immuneTypes?.includes(mv.type)) mult = 0;
+        if (targetAb.wonderGuard && mult < 2) mult = 0;
+      }
+      const pwr = mv.power ?? 0;
+      const stab = mon.types.includes(mv.type) ? 1.5 : 1;
+      const effPower = pwr * mult * stab;
+      if (effPower > bestMovePowerScore) {
+        bestMovePowerScore = effPower;
+        bestMove = mv;
+        bestMoveMult = mult;
+      }
+    }
+
+    let incomingMaxMult = 0;
+    for (const t of target.types) {
+      let mult = getBattleTypeMultiplier(t, mon.types);
+      if (monAb && !targetAb?.bypassAbility && monAb.immuneTypes?.includes(t)) {
+        mult = 0;
+      }
+      if (mult > incomingMaxMult) incomingMaxMult = mult;
+    }
+
+    const faster = mon.spe >= target.spe;
+    const offScore =
+      bestMoveMult >= 4 ? 120 : bestMoveMult >= 2 ? 75 : bestMoveMult === 1 ? 30 : bestMoveMult > 0 ? 10 : -80;
+    const defScore =
+      incomingMaxMult === 0 ? 60 : incomingMaxMult <= 0.5 ? 35 : incomingMaxMult === 1 ? 10 : incomingMaxMult >= 4 ? -60 : -30;
+    const pwrScore = Math.round(
+      (bestMove?.power ?? 0) * (bestMove && mon.types.includes(bestMove.type) ? 1.3 : 1) * 0.3,
+    );
+    const score =
+      offScore +
+      defScore +
+      pwrScore +
+      (faster ? 20 : 0) +
+      mon.level +
+      Math.round((mon.hp / Math.max(1, mon.maxHp)) * 15);
+
+    results.push({
+      partyIndex: i,
+      mon,
+      bestMove,
+      bestMoveMult,
+      incomingMaxMult,
+      faster,
+      score,
+    });
+  }
+
+  return results.sort((a, b) => b.score - a.score);
+}
+
 /**
  * @brief Computes scaled HP and combat stats for a Pokémon at a given level.
  * @param base Base stats from Pokédex.
