@@ -452,27 +452,34 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
   },
 ];
 
-export const POKEMON_SHOP_PRICES: Record<
-  'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive',
-  number
-> = {
+export const POKEMON_SHOP_PRICES: Record<string, number> = {
   redBall: 200,
   greatBall: 600,
   potion: 300,
   superPotion: 700,
   revive: 1200,
+  'fire-stone': 2500,
+  'water-stone': 2500,
+  'thunder-stone': 2500,
+  'leaf-stone': 2500,
+  'moon-stone': 2500,
+  'sun-stone': 2500,
+  'shiny-stone': 2800,
+  'dusk-stone': 2800,
+  'dawn-stone': 2800,
 };
 
 export interface BagItemSpec {
   key: string;
   name: string;
-  kind: 'medicine' | 'berry' | 'loot';
+  kind: 'medicine' | 'berry' | 'loot' | 'stone';
   description: string;
   sellYen: number;
   healHp?: number;
   restorePp?: number;
   reviveHalf?: boolean;
   levelUp?: boolean;
+  stoneTypes?: string[];
 }
 
 export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
@@ -562,7 +569,101 @@ export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
     description: 'Thỏi vàng ròng, bán lấy 1,500 ¥.',
     sellYen: 1_500,
   },
+  'fire-stone': {
+    key: 'fire-stone',
+    name: 'Fire Stone',
+    kind: 'stone',
+    description: 'Đá Lửa giúp tiến hóa/đột biến nhánh hệ Fire ngay lập tức (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['fire'],
+  },
+  'water-stone': {
+    key: 'water-stone',
+    name: 'Water Stone',
+    kind: 'stone',
+    description: 'Đá Nước giúp tiến hóa/đột biến nhánh hệ Water ngay lập tức (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['water'],
+  },
+  'thunder-stone': {
+    key: 'thunder-stone',
+    name: 'Thunder Stone',
+    kind: 'stone',
+    description: 'Đá Sét giúp tiến hóa/đột biến nhánh hệ Electric ngay lập tức (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['electric'],
+  },
+  'leaf-stone': {
+    key: 'leaf-stone',
+    name: 'Leaf Stone',
+    kind: 'stone',
+    description: 'Đá Lá giúp tiến hóa/đột biến nhánh hệ Grass/Bug ngay lập tức (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['grass', 'bug'],
+  },
+  'moon-stone': {
+    key: 'moon-stone',
+    name: 'Moon Stone',
+    kind: 'stone',
+    description: 'Đá Mặt Trăng giúp tiến hóa/đột biến nhánh hệ Dark/Normal/Poison (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['dark', 'normal', 'poison'],
+  },
+  'sun-stone': {
+    key: 'sun-stone',
+    name: 'Sun Stone',
+    kind: 'stone',
+    description: 'Đá Mặt Trời giúp tiến hóa/đột biến nhánh hệ Psychic/Grass/Fire (+25% chỉ số gốc).',
+    sellYen: 1_250,
+    stoneTypes: ['psychic', 'grass', 'fire'],
+  },
+  'shiny-stone': {
+    key: 'shiny-stone',
+    name: 'Shiny Stone',
+    kind: 'stone',
+    description: 'Đá Ánh Sáng giúp tiến hóa/đột biến nhánh hệ Fairy/Flying (+25% chỉ số gốc).',
+    sellYen: 1_400,
+    stoneTypes: ['fairy', 'flying'],
+  },
+  'dusk-stone': {
+    key: 'dusk-stone',
+    name: 'Dusk Stone',
+    kind: 'stone',
+    description: 'Đá Bóng Tối giúp tiến hóa/đột biến nhánh hệ Ghost/Dark (+25% chỉ số gốc).',
+    sellYen: 1_400,
+    stoneTypes: ['ghost', 'dark'],
+  },
+  'dawn-stone': {
+    key: 'dawn-stone',
+    name: 'Dawn Stone',
+    kind: 'stone',
+    description: 'Đá Bình Minh giúp tiến hóa/đột biến nhánh hệ Ice/Fighting/Psychic (+25% chỉ số gốc).',
+    sellYen: 1_400,
+    stoneTypes: ['ice', 'fighting', 'psychic'],
+  },
 };
+
+export const EVOLUTION_STONE_KEYS = [
+  'fire-stone',
+  'water-stone',
+  'thunder-stone',
+  'leaf-stone',
+  'moon-stone',
+  'sun-stone',
+  'shiny-stone',
+  'dusk-stone',
+  'dawn-stone',
+] as const;
+
+export const BERRY_GROWTH_SPECS: Record<string, { name: string; durationMs: number; baseYield: number }> = {
+  'oran-berry': { name: 'Oran Berry', durationMs: 60_000, baseYield: 2 },
+  'leppa-berry': { name: 'Leppa Berry', durationMs: 90_000, baseYield: 2 },
+  'razz-berry': { name: 'Razz Berry', durationMs: 90_000, baseYield: 2 },
+  'pinap-berry': { name: 'Pinap Berry', durationMs: 120_000, baseYield: 2 },
+  'sitrus-berry': { name: 'Sitrus Berry', durationMs: 120_000, baseYield: 2 },
+};
+
+export const MAX_BERRY_PLOTS = 4;
 
 const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBall' | 'potion'; label: string }> = [
   { key: 'oran-berry', bucket: 'berry', label: 'Oran Berry' },
@@ -617,6 +718,10 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
     dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
+    berryPlots: Array.from({ length: MAX_BERRY_PLOTS }, (_, slot) => {
+      const existing = state.berryPlots?.find((p) => p.slot === slot);
+      return existing ?? { slot, berryKey: null, plantedAtMs: 0, readyAtMs: 0, watered: false };
+    }),
     bag: {
       redBall: state.bag?.redBall ?? 0,
       masterBall: state.bag?.masterBall ?? 0,
@@ -1285,6 +1390,49 @@ export function applyPokemonActionPure(
           if (lvl.log) logs.push(lvl.log);
         }
 
+        const nextBag = {
+          ...prev.bag,
+          berries: { ...(prev.bag.berries ?? {}) },
+          items: { ...(prev.bag.items ?? {}) },
+        };
+        const lootDropped: string[] = [];
+
+        if (nextEnc.isBoss) {
+          const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+          nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
+          lootDropped.push(`+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`, '+2 Rare Candy');
+        } else {
+          // Wild Pokémon loot drop: 70% Berry/Ball/Potion/Stardust + rarity-scaled Stone drop
+          if (rng() < 0.7) {
+            const drop = EXPLORE_LOOT_POOL[Math.floor(rng() * EXPLORE_LOOT_POOL.length)] ?? EXPLORE_LOOT_POOL[0]!;
+            if (drop.bucket === 'berry') {
+              nextBag.berries[drop.key] = (nextBag.berries[drop.key] ?? 0) + 1;
+            } else if (drop.bucket === 'loot') {
+              nextBag.items[drop.key] = (nextBag.items[drop.key] ?? 0) + 1;
+            } else if (drop.bucket === 'redBall') {
+              nextBag.redBall += 1;
+            } else if (drop.bucket === 'potion') {
+              nextBag.potion += 1;
+            }
+            lootDropped.push(`+1 ${drop.label}`);
+          }
+          const stoneChance =
+            nextEnc.rarity === 'mythical' || nextEnc.rarity === 'legendary'
+              ? 0.85
+              : nextEnc.rarity === 'epic'
+                ? 0.55
+                : nextEnc.rarity === 'rare'
+                  ? 0.35
+                  : 0.2;
+          if (rng() < stoneChance) {
+            const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+            nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+            lootDropped.push(`+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`);
+          }
+        }
+
+        const lootStr = lootDropped.length > 0 ? ` | Loot: ${lootDropped.join(', ')}` : '';
         const shareText = sharedCount > 0 ? ` (+${benchExp} EXP/đồng đội)` : '';
         let defeatedBossZones = [...(prev.defeatedBossZones ?? [])];
         if (nextEnc.isBoss && !defeatedBossZones.includes(nextEnc.zoneId)) {
@@ -1293,14 +1441,15 @@ export function applyPokemonActionPure(
         const nextCap = getTrainerLevelCap({ defeatedBossZones });
         if (nextEnc.isBoss) {
           logs.push(
-            `HẠ GỤC BOSS ${nextEnc.bossTitle ?? nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥. Mở khóa Level Cap: Lv.${nextCap}!`,
+            `HẠ GỤC BOSS ${nextEnc.bossTitle ?? nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥${lootStr}. Mở khóa Level Cap: Lv.${nextCap}!`,
           );
         } else {
-          logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥.`);
+          logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥${lootStr}.`);
         }
         const next: PokemonTrainerState = {
           ...prev,
           yen: prev.yen + rewardYen,
+          bag: nextBag,
           party,
           activeEncounter: null,
           defeatedBossZones,
@@ -1597,19 +1746,31 @@ export function applyPokemonActionPure(
     case 'buy_item': {
       const qty = Math.max(1, Math.min(50, Math.floor(action.qty)));
       const price = POKEMON_SHOP_PRICES[action.itemId];
+      if (!price) {
+        return { ok: false, state: prev, actionLog: 'Vật phẩm không có trong PokéMart.' };
+      }
       const cost = price * qty;
       if (prev.yen < cost) {
         return { ok: false, state: prev, actionLog: `Không đủ PokéYen (cần ${cost.toLocaleString('en-US')} ¥).` };
       }
+      const spec = BAG_ITEM_CATALOG[action.itemId];
+      const nextBag = {
+        ...prev.bag,
+        berries: { ...(prev.bag.berries ?? {}) },
+        items: { ...(prev.bag.items ?? {}) },
+      };
+      if (spec?.kind === 'stone' || spec?.kind === 'loot') {
+        nextBag.items[action.itemId] = (nextBag.items[action.itemId] ?? 0) + qty;
+      } else {
+        (nextBag as Record<string, unknown>)[action.itemId] =
+          ((prev.bag[action.itemId as keyof typeof prev.bag] as number | undefined) ?? 0) + qty;
+      }
       const next: PokemonTrainerState = {
         ...prev,
         yen: prev.yen - cost,
-        bag: {
-          ...prev.bag,
-          [action.itemId]: ((prev.bag[action.itemId] as number | undefined) ?? 0) + qty,
-        },
+        bag: nextBag,
       };
-      const log = `Đã mua ${qty}x ${action.itemId} (-${cost.toLocaleString('en-US')} ¥).`;
+      const log = `Đã mua ${qty}x ${spec?.name ?? action.itemId} (-${cost.toLocaleString('en-US')} ¥).`;
       return { ok: true, state: pushLogs(next, log), actionLog: log };
     }
 
@@ -1632,7 +1793,7 @@ export function applyPokemonActionPure(
       const currentQty =
         spec.kind === 'berry'
           ? bag.berries[spec.key] ?? 0
-          : spec.kind === 'loot'
+          : spec.kind === 'loot' || spec.kind === 'stone'
             ? bag.items[spec.key] ?? 0
             : spec.key === 'potion'
               ? bag.potion
@@ -1645,7 +1806,57 @@ export function applyPokemonActionPure(
       }
 
       let log = '';
-      if (spec.reviveHalf) {
+      let extraDexId: number | null = null;
+      if (spec.kind === 'stone') {
+        const branches = target.evolutionBranches ?? (target.nextEvolution ? [target.nextEvolution] : []);
+        if (branches.length === 0) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${target.name.toUpperCase()} đã ở dạng tiến hóa cuối, không thể dùng ${spec.name}!`,
+          };
+        }
+        const stoneTypes = spec.stoneTypes ?? [];
+        const matchedBranch =
+          branches.find((b) => b.types.some((t) => stoneTypes.includes(t))) ??
+          (branches.length === 1 ? branches[0] : undefined);
+        if (!matchedBranch) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${spec.name} không phù hợp với nhánh đột biến của ${target.name.toUpperCase()}!`,
+          };
+        }
+        const prevName = target.name;
+        const nextBaseStats = {
+          hp: Math.round(target.baseStats.hp * 1.25),
+          atk: Math.round(target.baseStats.atk * 1.25),
+          def: Math.round(target.baseStats.def * 1.25),
+          spa: Math.round(target.baseStats.spa * 1.25),
+          spd: Math.round(target.baseStats.spd * 1.25),
+          spe: Math.round(target.baseStats.spe * 1.25),
+        };
+        const scaled = computeScaledStats(nextBaseStats, target.level);
+        const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+        party[action.partyIndex] = {
+          ...target,
+          dexId: matchedBranch.dexId,
+          name: matchedBranch.name,
+          types: [...matchedBranch.types],
+          baseStats: nextBaseStats,
+          maxHp: scaled.maxHp,
+          hp: Math.min(scaled.maxHp, target.hp + hpDiff),
+          atk: scaled.atk,
+          def: scaled.def,
+          spa: scaled.spa,
+          spd: scaled.spd,
+          spe: scaled.spe,
+          nextEvolution: undefined,
+          evolutionBranches: undefined,
+        };
+        extraDexId = matchedBranch.dexId;
+        log = `ĐỘT BIẾN THÀNH CÔNG! ${prevName.toUpperCase()} dùng ${spec.name} tiến hóa thành ${matchedBranch.name.toUpperCase()} (+25% chỉ số)!`;
+      } else if (spec.reviveHalf) {
         if (target.hp > 0) {
           return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} vẫn còn tỉnh táo!` };
         }
@@ -1672,12 +1883,15 @@ export function applyPokemonActionPure(
       }
 
       if (spec.kind === 'berry') bag.berries[spec.key] = currentQty - 1;
-      else if (spec.kind === 'loot') bag.items[spec.key] = currentQty - 1;
+      else if (spec.kind === 'loot' || spec.kind === 'stone') bag.items[spec.key] = currentQty - 1;
       else if (spec.key === 'potion') bag.potion = currentQty - 1;
       else if (spec.key === 'superPotion') bag.superPotion = currentQty - 1;
       else if (spec.key === 'revive') bag.revive = currentQty - 1;
 
-      return { ok: true, state: pushLogs({ ...prev, bag, party }, log), actionLog: log };
+      const caughtDexIds = extraDexId
+        ? Array.from(new Set([...prev.caughtDexIds, extraDexId]))
+        : prev.caughtDexIds;
+      return { ok: true, state: pushLogs({ ...prev, bag, party, caughtDexIds }, log), actionLog: log };
     }
 
     case 'sell_bag_item': {
@@ -1694,7 +1908,7 @@ export function applyPokemonActionPure(
       const owned =
         spec.kind === 'berry'
           ? bag.berries[spec.key] ?? 0
-          : spec.kind === 'loot'
+          : spec.kind === 'loot' || spec.kind === 'stone'
             ? bag.items[spec.key] ?? 0
             : spec.key === 'potion'
               ? bag.potion
@@ -1708,7 +1922,7 @@ export function applyPokemonActionPure(
       }
 
       if (spec.kind === 'berry') bag.berries[spec.key] = owned - sellQty;
-      else if (spec.kind === 'loot') bag.items[spec.key] = owned - sellQty;
+      else if (spec.kind === 'loot' || spec.kind === 'stone') bag.items[spec.key] = owned - sellQty;
       else if (spec.key === 'potion') bag.potion = owned - sellQty;
       else if (spec.key === 'superPotion') bag.superPotion = owned - sellQty;
       else if (spec.key === 'revive') bag.revive = owned - sellQty;
@@ -1718,6 +1932,93 @@ export function applyPokemonActionPure(
       return {
         ok: true,
         state: pushLogs({ ...prev, yen: prev.yen + earned, bag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'plant_berry': {
+      const growthSpec = BERRY_GROWTH_SPECS[action.berryKey];
+      if (!growthSpec) {
+        return { ok: false, state: prev, actionLog: 'Loại Berry này không thể trồng.' };
+      }
+      const plots = [...(prev.berryPlots ?? [])];
+      const plot = plots[action.slot];
+      if (!plot || plot.berryKey) {
+        return { ok: false, state: prev, actionLog: 'Ô đất không hợp lệ hoặc đang có cây.' };
+      }
+      const berries = { ...(prev.bag.berries ?? {}) };
+      const count = berries[action.berryKey] ?? 0;
+      if (count <= 0) {
+        return { ok: false, state: prev, actionLog: `Bạn không có ${growthSpec.name} để trồng!` };
+      }
+      berries[action.berryKey] = count - 1;
+      plots[action.slot] = {
+        slot: action.slot,
+        berryKey: action.berryKey,
+        plantedAtMs: nowMs,
+        readyAtMs: nowMs + growthSpec.durationMs,
+        watered: false,
+      };
+      const log = `Đã trồng ${growthSpec.name} vào ô #${action.slot + 1} (${Math.round(growthSpec.durationMs / 1000)}s).`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, bag: { ...prev.bag, berries }, berryPlots: plots }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'water_berry': {
+      const plots = [...(prev.berryPlots ?? [])];
+      const plot = plots[action.slot];
+      if (!plot || !plot.berryKey) {
+        return { ok: false, state: prev, actionLog: 'Ô đất trống, chưa có Berry để tưới.' };
+      }
+      if (plot.watered || nowMs >= plot.readyAtMs) {
+        return { ok: false, state: prev, actionLog: 'Cây đã được tưới nước hoặc đã sẵn sàng thu hoạch!' };
+      }
+      const remaining = Math.max(0, plot.readyAtMs - nowMs);
+      plots[action.slot] = {
+        ...plot,
+        watered: true,
+        readyAtMs: nowMs + Math.floor(remaining * 0.6),
+      };
+      const log = `Đã tưới nước ô #${action.slot + 1}: giảm 40% thời gian lớn & +1 Berry khi thu hoạch!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, berryPlots: plots }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'harvest_berry': {
+      const plots = [...(prev.berryPlots ?? [])];
+      const plot = plots[action.slot];
+      if (!plot || !plot.berryKey) {
+        return { ok: false, state: prev, actionLog: 'Ô đất trống, không có Berry để thu hoạch.' };
+      }
+      if (nowMs < plot.readyAtMs) {
+        const rem = Math.ceil((plot.readyAtMs - nowMs) / 1000);
+        return { ok: false, state: prev, actionLog: `Cây chưa chín (còn ${rem}s).` };
+      }
+      const growthSpec = BERRY_GROWTH_SPECS[plot.berryKey];
+      const yieldQty = (growthSpec?.baseYield ?? 2) + (plot.watered ? 1 : 0);
+      const nextBag = {
+        ...prev.bag,
+        berries: { ...(prev.bag.berries ?? {}) },
+        items: { ...(prev.bag.items ?? {}) },
+      };
+      nextBag.berries[plot.berryKey] = (nextBag.berries[plot.berryKey] ?? 0) + yieldQty;
+      let bonusText = '';
+      if ((plot.berryKey === 'sitrus-berry' || plot.berryKey === 'pinap-berry') && rng() < 0.2) {
+        const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'leaf-stone';
+        nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+        bonusText = ` & nhặt được +1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}!`;
+      }
+      plots[action.slot] = { slot: action.slot, berryKey: null, plantedAtMs: 0, readyAtMs: 0, watered: false };
+      const log = `Thu hoạch ô #${action.slot + 1}: +${yieldQty}x ${growthSpec?.name ?? plot.berryKey}${bonusText}`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, bag: nextBag, berryPlots: plots }, log),
         actionLog: log,
       };
     }

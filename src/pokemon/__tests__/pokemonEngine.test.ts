@@ -592,6 +592,80 @@ describe('pokemonEngine', () => {
     const transferred = applyPokemonActionPure(deposited.state, { type: 'transfer_pc', boxIndex: 1 });
     expect(transferred.ok).toBe(true);
     expect(transferred.state.yen).toBeGreaterThan(yenBeforeTransfer);
-    expect(transferred.state.bag.items?.['rare-candy']).toBe(1);
+    expect(transferred.state.bag.items?.['rare-candy']).toBe(3);
+  });
+
+  it('drops loot on wild victory, grows/waters/harvests berries, and evolves via Evolution Stones', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'eevee',
+    }).state;
+
+    // 1. Defeating wild Pokemon drops loot (with low rng < 0.2 -> both base loot + evolution stone)
+    const wild: PokemonWildEncounter = {
+      uid: 'wild-loot',
+      dexId: 10,
+      name: 'caterpie',
+      types: ['bug'],
+      level: 3,
+      hp: 1,
+      maxHp: 20,
+      atk: 5,
+      def: 5,
+      spa: 5,
+      spd: 5,
+      spe: 5,
+      baseStats: { hp: 45, atk: 30, def: 35, spa: 20, spd: 20, spe: 45 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+      rarity: 'common',
+    };
+    const inBattle = applyPokemonActionPure(start, { type: 'start_pve', encounter: wild }).state;
+    const won = applyPokemonActionPure(inBattle, { type: 'pve_fight', moveIndex: 0 }, () => 0.05);
+    expect(won.ok).toBe(true);
+    expect((won.state.bag.berries?.['oran-berry'] ?? 0) + Object.keys(won.state.bag.items ?? {}).length).toBeGreaterThan(0);
+
+    // 2. Berry Farm: plant -> water -> harvest (+3 berries)
+    const withBerry = {
+      ...won.state,
+      bag: {
+        ...won.state.bag,
+        berries: { ...(won.state.bag.berries ?? {}), 'oran-berry': 1 },
+        items: { ...(won.state.bag.items ?? {}), 'water-stone': 1 },
+      },
+    };
+    const t0 = 1_000_000;
+    const planted = applyPokemonActionPure(
+      withBerry,
+      { type: 'plant_berry', slot: 0, berryKey: 'oran-berry' },
+      Math.random,
+      t0,
+    );
+    expect(planted.ok).toBe(true);
+    expect(planted.state.bag.berries?.['oran-berry']).toBe(0);
+
+    const watered = applyPokemonActionPure(planted.state, { type: 'water_berry', slot: 0 }, Math.random, t0 + 10_000);
+    expect(watered.ok).toBe(true);
+    expect(watered.state.berryPlots?.[0]?.watered).toBe(true);
+    // Remaining 50s * 0.6 = 30s -> ready at t0 + 40_000
+    const harvested = applyPokemonActionPure(
+      watered.state,
+      { type: 'harvest_berry', slot: 0 },
+      Math.random,
+      t0 + 45_000,
+    );
+    expect(harvested.ok).toBe(true);
+    expect(harvested.state.bag.berries?.['oran-berry']).toBe(3);
+
+    // 3. Use Water Stone on Eevee -> mutates directly into Vaporeon even at Lv.5!
+    const mutated = applyPokemonActionPure(harvested.state, {
+      type: 'use_bag_item',
+      itemKey: 'water-stone',
+      partyIndex: 0,
+    });
+    expect(mutated.ok).toBe(true);
+    expect(mutated.state.party[0]!.name).toBe('vaporeon');
+    expect(mutated.state.bag.items?.['water-stone']).toBe(0);
   });
 });

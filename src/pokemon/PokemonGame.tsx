@@ -38,10 +38,12 @@ import {
 } from './pokedexData';
 import {
   BAG_ITEM_CATALOG,
+  BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  EVOLUTION_STONE_KEYS,
   getBattleTypeMultiplier,
   getDispatchDailyStatus,
   getTrainerLevelCap,
@@ -59,7 +61,7 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'bag' | 'mart';
+type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -315,10 +317,12 @@ export function PokemonGame() {
   }, []);
 
   useEffect(() => {
-    if (tab !== 'dispatch' || (trainer.dispatches?.length ?? 0) === 0) return;
+    const hasActiveDispatch = tab === 'dispatch' && (trainer.dispatches?.length ?? 0) > 0;
+    const hasGrowingBerry = tab === 'farm' && (trainer.berryPlots?.some((p) => Boolean(p.berryKey)) ?? false);
+    if (!hasActiveDispatch && !hasGrowingBerry) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [tab, trainer.dispatches?.length]);
+  }, [tab, trainer.dispatches?.length, trainer.berryPlots]);
 
   const sendWs = useCallback((msg: PokemonArenaClientMessage) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -657,6 +661,7 @@ export function PokemonGame() {
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
+                    { id: 'farm', label: 'Berry Farm' },
                     { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
@@ -1832,6 +1837,105 @@ export function PokemonGame() {
                 )}
               </div>
             </div>
+          ) : tab === 'farm' ? (
+            /* Berry Farm (4 Plots: Plant, Water, Harvest) */
+            <div className="space-y-3 max-w-4xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                  <span className="font-semibold">// Berry Farm (4 Plots)</span>
+                  <span className="text-[10px] text-success">
+                    Tưới nước giảm 40% thời gian lớn &amp; +1 Berry thu hoạch (+20% Stone với Sitrus/Pinap)
+                  </span>
+                </div>
+
+                {(() => {
+                  const ownedBerries = Object.entries(BERRY_GROWTH_SPECS).map(([key, spec]) => ({
+                    key,
+                    name: spec.name,
+                    durationSec: Math.round(spec.durationMs / 1000),
+                    qty: trainer.bag.berries?.[key] ?? 0,
+                  }));
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(trainer.berryPlots ?? []).map((plot) => {
+                        const isPlanted = Boolean(plot.berryKey);
+                        const remMs = isPlanted ? Math.max(0, plot.readyAtMs - nowMs) : 0;
+                        const ready = isPlanted && remMs <= 0;
+                        const spec = plot.berryKey ? BERRY_GROWTH_SPECS[plot.berryKey] : null;
+                        return (
+                          <div key={plot.slot} className="border border-base-300 bg-base-100 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold">
+                                Plot #{plot.slot + 1}: {spec ? spec.name : 'Đất trống'}
+                              </span>
+                              {isPlanted && (
+                                <span className={ready ? 'text-success font-bold' : 'text-info'}>
+                                  {ready ? 'READY!' : `${Math.ceil(remMs / 1000)}s`}
+                                </span>
+                              )}
+                            </div>
+
+                            {!isPlanted ? (
+                              <div className="flex flex-wrap gap-1">
+                                {ownedBerries.filter((b) => b.qty > 0).length === 0 ? (
+                                  <span className="text-[10px] text-base-content/55">
+                                    Hết Berry — hãy đi Explore / Dispatch / Đánh Wild để nhặt hạt giống!
+                                  </span>
+                                ) : (
+                                  ownedBerries
+                                    .filter((b) => b.qty > 0)
+                                    .map((b) => (
+                                      <button
+                                        key={b.key}
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          void runAction({ type: 'plant_berry', slot: plot.slot, berryKey: b.key })
+                                        }
+                                        className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
+                                      >
+                                        Trồng {b.name} ({b.qty})
+                                      </button>
+                                    ))
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] text-base-content/65">
+                                  {plot.watered ? '💧 Đã tưới (+1 sản lượng)' : 'Chưa tưới nước'}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {!ready && !plot.watered && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void runAction({ type: 'water_berry', slot: plot.slot })}
+                                      className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
+                                    >
+                                      💧 Tưới (-40% time)
+                                    </button>
+                                  )}
+                                  {ready && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void runAction({ type: 'harvest_berry', slot: plot.slot })}
+                                      className="border border-warning/70 bg-warning/15 px-2.5 py-0.5 text-[10px] text-warning font-semibold disabled:opacity-35"
+                                    >
+                                      [Thu hoạch]
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           ) : tab === 'bag' ? (
             /* Inventory Bag (PokéBalls, Medicine, Berries, Loot) */
             <div className="space-y-3 max-w-4xl">
@@ -1894,7 +1998,7 @@ export function PokemonGame() {
                       {entries.map(({ key, qty }) => {
                         const spec = BAG_ITEM_CATALOG[key]!;
                         const canUse = Boolean(
-                          spec.healHp || spec.restorePp || spec.reviveHalf || spec.levelUp,
+                          spec.healHp || spec.restorePp || spec.reviveHalf || spec.levelUp || spec.kind === 'stone',
                         );
                         return (
                           <div key={key} className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -1918,7 +2022,7 @@ export function PokemonGame() {
                                   }
                                   className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                                 >
-                                  [Use]
+                                  {spec.kind === 'stone' ? '[Đột biến]' : '[Use]'}
                                 </button>
                               )}
                               <button
@@ -1971,6 +2075,11 @@ export function PokemonGame() {
                       { id: 'potion', label: 'Potion (+25 HP)', owned: trainer.bag.potion },
                       { id: 'superPotion', label: 'Super Potion (+60 HP)', owned: trainer.bag.superPotion ?? 0 },
                       { id: 'revive', label: 'Revive (Revive 50% HP)', owned: trainer.bag.revive ?? 0 },
+                      ...EVOLUTION_STONE_KEYS.map((sk) => ({
+                        id: sk,
+                        label: `${BAG_ITEM_CATALOG[sk]?.name ?? sk} (Đá Đột Biến)`,
+                        owned: trainer.bag.items?.[sk] ?? 0,
+                      })),
                     ] as const
                   ).map((item) => {
                     const price = POKEMON_SHOP_PRICES[item.id];

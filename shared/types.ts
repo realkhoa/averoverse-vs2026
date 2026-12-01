@@ -912,6 +912,14 @@ export interface PokemonDispatchJob {
   rewardYen: number;
 }
 
+export interface PokemonBerryPlot {
+  slot: number;
+  berryKey: string | null;
+  plantedAtMs: number;
+  readyAtMs: number;
+  watered: boolean;
+}
+
 /**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
@@ -926,6 +934,7 @@ export interface PokemonTrainerState {
   activeEncounter: PokemonWildEncounter | null;
   spottedWild?: PokemonWildEncounter[];
   dispatches?: PokemonDispatchJob[];
+  berryPlots?: PokemonBerryPlot[];
   pveWins: number;
   pvpWins: number;
   pvpLosses: number;
@@ -952,9 +961,12 @@ export type PokemonActionPayload =
   | { type: 'pve_switch'; partyIndex: number }
   | { type: 'pve_run' }
   | { type: 'heal_center' }
-  | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive'; qty: number }
+  | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive' | string; qty: number }
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
+  | { type: 'plant_berry'; slot: number; berryKey: string }
+  | { type: 'water_berry'; slot: number }
+  | { type: 'harvest_berry'; slot: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
   | { type: 'reorder_party'; fromIndex: number; toIndex: number }
   | { type: 'deposit_pc'; partyIndex: number }
