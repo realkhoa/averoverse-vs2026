@@ -1268,3 +1268,73 @@ export async function saveStockWatchlists(
   }
   return data.watchlists;
 }
+
+/**
+ * @brief Loads the authoritative Pokémon Trainer state from Cloudflare D1.
+ * @param guestId Persistent guest ID when not signed in.
+ * @return Hydrated PokemonTrainerState.
+ */
+export async function fetchPokemonTrainerState(
+  guestId: string,
+): Promise<import('../../shared/types').PokemonTrainerState> {
+  const response = await fetch(`/api/pokemon/state?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Pokémon trainer state (${response.status})`);
+  }
+  const data = (await response.json()) as {
+    state: import('../../shared/types').PokemonTrainerState;
+  };
+  return data.state;
+}
+
+/**
+ * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
+ * @param guestId Persistent guest ID when not signed in.
+ * @param action Discriminated PokemonActionPayload.
+ * @return Result with ok flag, updated state, and actionLog.
+ */
+export async function postPokemonAction(
+  guestId: string,
+  action: import('../../shared/types').PokemonActionPayload,
+): Promise<{
+  ok: boolean;
+  state: import('../../shared/types').PokemonTrainerState;
+  actionLog: string;
+}> {
+  const response = await fetch('/api/pokemon/action', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, action }),
+  });
+  const data = (await response.json()) as {
+    ok?: boolean;
+    state: import('../../shared/types').PokemonTrainerState;
+    actionLog?: string;
+    error?: string;
+  };
+  if (!response.ok && !data.state) {
+    throw new Error(data.error ?? `Pokémon action failed (${response.status})`);
+  }
+  return {
+    ok: data.ok ?? response.ok,
+    state: data.state,
+    actionLog: data.actionLog ?? '',
+  };
+}
+
+/**
+ * @brief Builds the WebSocket URL for the real-time Pokémon PvP Arena (/api/pokemon/ws).
+ * @param guestId Persistent guest ID when not signed in.
+ * @return `ws://` or `wss://` WebSocket URL.
+ */
+export function buildPokemonArenaWebSocketUrl(guestId: string): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams();
+  const token = getStoredAuthToken();
+  if (token) params.set('token', token);
+  if (guestId) params.set('guestId', guestId);
+  return `${protocol}//${window.location.host}/api/pokemon/ws?${params.toString()}`;
+}

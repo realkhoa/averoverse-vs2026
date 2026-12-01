@@ -44,6 +44,7 @@ const WORKSPACE_PAGES = [
   'dropbox',
   'chat',
   'pokedex',
+  'pokemon',
 ] as const;
 
 /**

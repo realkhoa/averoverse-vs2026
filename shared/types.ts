@@ -803,3 +803,197 @@ export interface StockWatchlistState {
   /** ISO-8601 last synced timestamp. */
   readonly updatedAt: string;
 }
+
+/**
+ * @brief Selectable starter Pokémon identifiers for new trainers.
+ */
+export type PokemonStarterId = 'bulbasaur' | 'charmander' | 'squirtle' | 'pikachu' | 'eevee';
+
+/**
+ * @brief Single combat move/skill attached to an active Pokémon instance.
+ */
+export interface PokemonBattleMove {
+  name: string;
+  type: string;
+  category: 'physical' | 'special' | 'status';
+  power: number | null;
+  accuracy: number | null;
+  pp: number;
+  maxPp: number;
+}
+
+/**
+ * @brief Owned Pokémon instance in a trainer's party or PC Box.
+ */
+export interface PokemonOwnedInstance {
+  uid: string;
+  dexId: number;
+  name: string;
+  types: string[];
+  level: number;
+  exp: number;
+  nextLevelExp: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+  nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+}
+
+/**
+ * @brief Active wild Pokémon encounter snapshot for PvE battles.
+ */
+export interface PokemonWildEncounter {
+  uid: string;
+  dexId: number;
+  name: string;
+  types: string[];
+  level: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+  catchRate: number;
+  zoneId: string;
+}
+
+/**
+ * @brief Trainer inventory bag containing Pokéballs and healing items.
+ */
+export interface PokemonTrainerBag {
+  redBall: number;
+  masterBall: number;
+  greatBall: number;
+  potion: number;
+}
+
+/**
+ * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
+ */
+export interface PokemonTrainerState {
+  starterChosen: boolean;
+  starterId: PokemonStarterId | null;
+  yen: number;
+  bag: PokemonTrainerBag;
+  party: PokemonOwnedInstance[];
+  box: PokemonOwnedInstance[];
+  activePartyIndex: number;
+  activeEncounter: PokemonWildEncounter | null;
+  pveWins: number;
+  pvpWins: number;
+  pvpLosses: number;
+  caughtDexIds: number[];
+  logs: string[];
+}
+
+/**
+ * @brief Discriminated union of PvE and Trainer management actions sent to POST /api/pokemon/action.
+ */
+export type PokemonActionPayload =
+  | { type: 'choose_starter'; starterId: PokemonStarterId }
+  | { type: 'start_pve'; encounter: PokemonWildEncounter }
+  | { type: 'pve_fight'; moveIndex: number }
+  | { type: 'pve_throw_ball'; ballType: 'redBall' | 'greatBall' | 'masterBall' }
+  | { type: 'pve_use_potion' }
+  | { type: 'pve_switch'; partyIndex: number }
+  | { type: 'pve_run' }
+  | { type: 'heal_center' }
+  | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion'; qty: number }
+  | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
+  | { type: 'set_lead'; partyIndex: number };
+
+/**
+ * @brief Online trainer summary displayed in the PvP Arena lobby.
+ */
+export interface PokemonOnlineTrainer {
+  ownerId: string;
+  username: string;
+  displayName: string;
+  leadName: string;
+  leadLevel: number;
+  partyCount: number;
+  pvpWins: number;
+  pvpLosses: number;
+  inMatch: boolean;
+}
+
+/**
+ * @brief Turn command submitted by a player during an active PvP Arena match.
+ */
+export type PokemonPvpTurnAction =
+  | { type: 'move'; moveIndex: number }
+  | { type: 'switch'; partyIndex: number }
+  | { type: 'forfeit' };
+
+/**
+ * @brief Active PvP match state synchronized to both participants via WebSocket.
+ */
+export interface PokemonPvpMatchSnapshot {
+  matchId: string;
+  turn: number;
+  status: 'active' | 'finished';
+  winnerOwnerId: string | null;
+  you: {
+    ownerId: string;
+    username: string;
+    displayName: string;
+    party: PokemonOwnedInstance[];
+    activeIndex: number;
+    submittedTurn: boolean;
+  };
+  opponent: {
+    ownerId: string;
+    username: string;
+    displayName: string;
+    party: PokemonOwnedInstance[];
+    activeIndex: number;
+    submittedTurn: boolean;
+  };
+  logs: string[];
+}
+
+/**
+ * @brief Outbound WebSocket frames pushed by PokemonArenaDO (/api/pokemon/ws).
+ */
+export type PokemonArenaServerEvent =
+  | { type: 'lobby_sync'; onlineTrainers: PokemonOnlineTrainer[] }
+  | {
+      type: 'pvp_challenge_received';
+      challengeId: string;
+      fromOwnerId: string;
+      fromUsername: string;
+      fromDisplayName: string;
+      leadName: string;
+      leadLevel: number;
+    }
+  | { type: 'pvp_challenge_declined'; challengeId: string; targetDisplayName: string }
+  | { type: 'pvp_match_state'; match: PokemonPvpMatchSnapshot }
+  | { type: 'pvp_error'; error: string }
+  | { type: 'pong'; serverTimeMs: number };
+
+/**
+ * @brief Inbound WebSocket commands accepted by PokemonArenaDO (/api/pokemon/ws).
+ */
+export type PokemonArenaClientMessage =
+  | { type: 'ping' }
+  | {
+      type: 'presence_update';
+      leadName: string;
+      leadLevel: number;
+      partyCount: number;
+      pvpWins: number;
+      pvpLosses: number;
+    }
+  | { type: 'challenge_player'; targetOwnerId: string }
+  | { type: 'respond_challenge'; challengeId: string; accept: boolean }
+  | { type: 'submit_turn'; matchId: string; action: PokemonPvpTurnAction };

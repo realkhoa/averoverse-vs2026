@@ -97,9 +97,10 @@ function shortTypeCode(type: PokemonType): string {
 
 /**
  * @brief Stealth Visual Studio 2026 ASCII Pokédex workspace component.
+ * @param props Optional `{ compact }` flag when embedded in the 1/3 split pane of `pokemon.ts`.
  * @return Pokedex JSX element.
  */
-export function Pokedex() {
+export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
   const [directory, setDirectory] = useState<PokemonSummary[]>(STARTER_POKEDEX_LIST);
   const [directoryLoaded, setDirectoryLoaded] = useState(false);
   const [query, setQuery] = useState('');
@@ -846,7 +847,11 @@ export function Pokedex() {
           <section
             aria-label="Entity Symbol Table"
             className={`flex flex-col border-r border-base-300 bg-base-100 min-h-0 ${
-              selectedId !== null ? 'hidden md:flex md:w-[370px] shrink-0' : 'flex-1'
+              selectedId !== null
+                ? compact
+                  ? 'hidden'
+                  : 'hidden md:flex md:w-[370px] shrink-0'
+                : 'flex-1'
             }`}
           >
             <div className="shrink-0 border-b border-base-300 bg-base-200/60 px-3 py-1 text-[10px] text-base-content/50 flex justify-between">
@@ -923,7 +928,7 @@ export function Pokedex() {
               aria-label="Entity Watch Inspector"
               className="flex-1 min-w-0 overflow-y-auto bg-base-100 p-3"
             >
-              <div className="mb-2 flex items-center justify-between md:hidden">
+              <div className={compact ? 'mb-2 flex items-center justify-between' : 'mb-2 flex items-center justify-between md:hidden'}>
                 <button
                   type="button"
                   onClick={handleClearSelection}

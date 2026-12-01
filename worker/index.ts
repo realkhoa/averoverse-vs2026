@@ -94,8 +94,10 @@ import {
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
 } from '../src/restaurant/restaurantEngine';
+import { executePokemonAction, loadOrCreatePokemonTrainer } from './pokemon';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
+export { PokemonArenaDO } from './pokemonArena';
 
 /**
  * @file worker/index.ts
@@ -116,6 +118,8 @@ export interface Env {
   CHAT_ROOMS: DurableObjectNamespace;
   /** Durable Object namespace for real-time authoritative Garden & Bistro WebSocket sessions. */
   GAME_SESSIONS?: DurableObjectNamespace;
+  /** Durable Object namespace for real-time Pokémon PvP Lobby & Duel Arena. */
+  POKEMON_ARENA?: DurableObjectNamespace;
   /** HMAC signing secret for session cookies. */
   SESSION_SECRET?: string;
   /** Deployment environment label. */
@@ -264,6 +268,20 @@ export function createDefaultSolutionTree(): SolutionNode {
               'Folder Name': 'Pokemon',
             },
             children: [
+              {
+                id: 'file-page-pokemon',
+                name: 'pokemon.ts',
+                kind: 'file',
+                language: 'typescript',
+                path: 'src/pokemon/pokemon.ts',
+                properties: {
+                  'File Name': 'pokemon.ts',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pokemon',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - ASCII Pokémon PvE & PvP Arena (2/3 Play + 1/3 Pokédex)\nexport function PokemonArena() {\n  return '[ POKEMON // PVE & PVP TERMINAL ]';\n}`,
+              },
               {
                 id: 'file-page-pokedex',
                 name: 'Pokedex.tsx',
@@ -2106,6 +2124,55 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     } catch {
       return jsonResponse({ error: 'Invalid console command JSON payload.' }, 400, request);
     }
+  }
+
+  if (url.pathname === '/api/pokemon/ws') {
+    if (!env.POKEMON_ARENA) {
+      return jsonResponse({ error: 'PokemonArenaDO binding is unavailable.' }, 503, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const forwardHeaders = new Headers(request.headers);
+    forwardHeaders.set('X-Pokemon-OwnerId', player.ownerId);
+    forwardHeaders.set('X-Pokemon-Username', player.username);
+    forwardHeaders.set('X-Pokemon-DisplayName', player.displayName);
+    const stub = env.POKEMON_ARENA.get(env.POKEMON_ARENA.idFromName('global-arena'));
+    return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
+  }
+
+  if (url.pathname === '/api/pokemon/state' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const state = await loadOrCreatePokemonTrainer(env.DB, player.ownerId, player.username, player.displayName);
+    return jsonResponse({ state }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/action' && request.method === 'POST') {
+    let body: { guestId?: string; action?: import('../shared/types').PokemonActionPayload };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.action?.type) {
+      return jsonResponse({ error: 'Missing pokemon action.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await executePokemonAction(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.action,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: body.action.type.toUpperCase(),
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
   }
 
   if (url.pathname.startsWith('/api/')) {

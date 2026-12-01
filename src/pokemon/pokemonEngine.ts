@@ -1,0 +1,697 @@
+/**
+ * @file src/pokemon/pokemonEngine.ts
+ * @brief Pure authoritative game engine for Pokémon PvE, catching, leveling, evolutions, and PvP turn resolution.
+ * @details Shared between frontend UI and Cloudflare Worker / PokemonArenaDO with zero external JSON imports
+ *          so Worker bundle size stays minimal.
+ */
+
+import type {
+  PokemonActionPayload,
+  PokemonBattleMove,
+  PokemonOwnedInstance,
+  PokemonStarterId,
+  PokemonTrainerState,
+  PokemonWildEncounter,
+} from '../../shared/types';
+
+export interface StarterPreset {
+  id: PokemonStarterId;
+  dexId: number;
+  name: string;
+  types: string[];
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+  nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+}
+
+export const STARTER_PRESETS: Record<PokemonStarterId, StarterPreset> = {
+  bulbasaur: {
+    id: 'bulbasaur',
+    dexId: 1,
+    name: 'bulbasaur',
+    types: ['grass', 'poison'],
+    baseStats: { hp: 45, atk: 49, def: 49, spa: 65, spd: 65, spe: 45 },
+    moves: [
+      { name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'vine-whip', type: 'grass', category: 'physical', power: 45, accuracy: 100, pp: 25, maxPp: 25 },
+      { name: 'razor-leaf', type: 'grass', category: 'physical', power: 55, accuracy: 95, pp: 25, maxPp: 25 },
+      { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    nextEvolution: { dexId: 2, name: 'ivysaur', types: ['grass', 'poison'], minLevel: 16 },
+  },
+  charmander: {
+    id: 'charmander',
+    dexId: 4,
+    name: 'charmander',
+    types: ['fire'],
+    baseStats: { hp: 39, atk: 52, def: 43, spa: 60, spd: 50, spe: 65 },
+    moves: [
+      { name: 'scratch', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'ember', type: 'fire', category: 'special', power: 40, accuracy: 100, pp: 25, maxPp: 25 },
+      { name: 'flame-burst', type: 'fire', category: 'special', power: 70, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+    nextEvolution: { dexId: 5, name: 'charmeleon', types: ['fire'], minLevel: 16 },
+  },
+  squirtle: {
+    id: 'squirtle',
+    dexId: 7,
+    name: 'squirtle',
+    types: ['water'],
+    baseStats: { hp: 44, atk: 48, def: 65, spa: 50, spd: 64, spe: 43 },
+    moves: [
+      { name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'water-gun', type: 'water', category: 'special', power: 40, accuracy: 100, pp: 25, maxPp: 25 },
+      { name: 'water-pulse', type: 'water', category: 'special', power: 60, accuracy: 100, pp: 20, maxPp: 20 },
+      { name: 'bite', type: 'dark', category: 'physical', power: 60, accuracy: 100, pp: 25, maxPp: 25 },
+    ],
+    nextEvolution: { dexId: 8, name: 'wartortle', types: ['water'], minLevel: 16 },
+  },
+  pikachu: {
+    id: 'pikachu',
+    dexId: 25,
+    name: 'pikachu',
+    types: ['electric'],
+    baseStats: { hp: 35, atk: 55, def: 40, spa: 50, spd: 50, spe: 90 },
+    moves: [
+      { name: 'quick-attack', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 30, maxPp: 30 },
+      { name: 'thunder-shock', type: 'electric', category: 'special', power: 40, accuracy: 100, pp: 30, maxPp: 30 },
+      { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'iron-tail', type: 'steel', category: 'physical', power: 100, accuracy: 75, pp: 15, maxPp: 15 },
+    ],
+    nextEvolution: { dexId: 26, name: 'raichu', types: ['electric'], minLevel: 22 },
+  },
+  eevee: {
+    id: 'eevee',
+    dexId: 133,
+    name: 'eevee',
+    types: ['normal'],
+    baseStats: { hp: 55, atk: 55, def: 50, spa: 45, spd: 65, spe: 55 },
+    moves: [
+      { name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+      { name: 'quick-attack', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 30, maxPp: 30 },
+      { name: 'bite', type: 'dark', category: 'physical', power: 60, accuracy: 100, pp: 25, maxPp: 25 },
+      { name: 'take-down', type: 'normal', category: 'physical', power: 90, accuracy: 85, pp: 20, maxPp: 20 },
+    ],
+    nextEvolution: { dexId: 197, name: 'umbreon', types: ['dark'], minLevel: 20 },
+  },
+};
+
+export const POKEMON_SHOP_PRICES: Record<'redBall' | 'greatBall' | 'potion', number> = {
+  redBall: 200,
+  greatBall: 600,
+  potion: 300,
+};
+
+const TYPE_EFFECTIVENESS: Record<string, Record<string, number>> = {
+  normal: { rock: 0.5, ghost: 0, steel: 0.5 },
+  fire: { fire: 0.5, water: 0.5, grass: 2, ice: 2, bug: 2, rock: 0.5, dragon: 0.5, steel: 2 },
+  water: { fire: 2, water: 0.5, grass: 0.5, ground: 2, rock: 2, dragon: 0.5 },
+  grass: { fire: 0.5, water: 2, grass: 0.5, poison: 0.5, ground: 2, flying: 0.5, bug: 0.5, rock: 2, dragon: 0.5, steel: 0.5 },
+  electric: { water: 2, grass: 0.5, electric: 0.5, ground: 0, flying: 2, dragon: 0.5 },
+  ice: { fire: 0.5, water: 0.5, grass: 2, ice: 0.5, ground: 2, flying: 2, dragon: 2, steel: 0.5 },
+  fighting: { normal: 2, ice: 2, poison: 0.5, flying: 0.5, psychic: 0.5, bug: 0.5, rock: 2, ghost: 0, dark: 2, steel: 2, fairy: 0.5 },
+  poison: { grass: 2, poison: 0.5, ground: 0.5, rock: 0.5, ghost: 0.5, steel: 0, fairy: 2 },
+  ground: { fire: 2, grass: 0.5, electric: 2, poison: 2, flying: 0, bug: 0.5, rock: 2, steel: 2 },
+  flying: { grass: 2, electric: 0.5, fighting: 2, bug: 2, rock: 0.5, steel: 0.5 },
+  psychic: { fighting: 2, poison: 2, psychic: 0.5, dark: 0, steel: 0.5 },
+  bug: { fire: 0.5, grass: 2, fighting: 0.5, poison: 0.5, flying: 0.5, psychic: 2, ghost: 0.5, dark: 2, steel: 0.5, fairy: 0.5 },
+  rock: { fire: 2, ice: 2, fighting: 0.5, ground: 0.5, flying: 2, bug: 2, steel: 0.5 },
+  ghost: { normal: 0, psychic: 2, ghost: 2, dark: 0.5 },
+  dragon: { dragon: 2, steel: 0.5, fairy: 0 },
+  dark: { fighting: 0.5, psychic: 2, ghost: 2, dark: 0.5, fairy: 0.5 },
+  steel: { fire: 0.5, water: 0.5, electric: 0.5, ice: 2, rock: 2, steel: 0.5, fairy: 2 },
+  fairy: { fire: 0.5, fighting: 2, poison: 0.5, dragon: 2, dark: 2, steel: 0.5 },
+};
+
+/**
+ * @brief Computes combined type multiplier for an attack type against defending types.
+ * @param atkType Attacking elemental type.
+ * @param defTypes Array of 1 or 2 defending elemental types.
+ * @return Multiplier (0, 0.25, 0.5, 1, 2, or 4).
+ */
+export function getBattleTypeMultiplier(atkType: string, defTypes: string[]): number {
+  let mult = 1;
+  for (const def of defTypes) {
+    mult *= TYPE_EFFECTIVENESS[atkType]?.[def] ?? 1;
+  }
+  return mult;
+}
+
+/**
+ * @brief Computes scaled HP and combat stats for a Pokémon at a given level.
+ * @param base Base stats from Pokédex.
+ * @param level Target level (1..100).
+ * @return Scaled HP and combat stats.
+ */
+export function computeScaledStats(
+  base: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+  level: number,
+): { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number } {
+  const lv = Math.max(1, Math.min(100, Math.floor(level)));
+  const scale = (b: number) => Math.max(5, Math.floor(((2 * b + 15) * lv) / 100) + 5);
+  const maxHp = Math.max(12, Math.floor(((2 * base.hp + 15) * lv) / 100) + lv + 10);
+  return {
+    maxHp,
+    atk: scale(base.atk),
+    def: scale(base.def),
+    spa: scale(base.spa),
+    spd: scale(base.spd),
+    spe: scale(base.spe),
+  };
+}
+
+/**
+ * @brief Computes EXP required to reach the next level.
+ * @param level Current level.
+ * @return EXP threshold.
+ */
+export function expForNextLevel(level: number): number {
+  return Math.max(25, Math.floor(18 * Math.pow(level, 1.5)));
+}
+
+/**
+ * @brief Creates a fresh blank PokemonTrainerState prior to choosing a starter.
+ * @return Initial PokemonTrainerState with 5 Red Balls, 1 Master Ball, and 5000 Yen.
+ */
+export function createInitialTrainerState(): PokemonTrainerState {
+  return {
+    starterChosen: false,
+    starterId: null,
+    yen: 5_000,
+    bag: {
+      redBall: 5,
+      masterBall: 1,
+      greatBall: 0,
+      potion: 2,
+    },
+    party: [],
+    box: [],
+    activePartyIndex: 0,
+    activeEncounter: null,
+    pveWins: 0,
+    pvpWins: 0,
+    pvpLosses: 0,
+    caughtDexIds: [],
+    logs: ['Chào mừng Trainer! Hãy chọn 1 trong 5 Starter Pokémon để nhận Starter Kit (5 Red Ball + 1 Master Ball).'],
+  };
+}
+
+/**
+ * @brief Instantiates a Level 5 Starter Pokémon from one of the 5 starter presets.
+ * @param starterId Starter identifier (`bulbasaur` | `charmander` | `squirtle` | `pikachu` | `eevee`).
+ * @return Owned Pokémon instance ready for battle.
+ */
+export function createStarterInstance(starterId: PokemonStarterId): PokemonOwnedInstance {
+  const preset = STARTER_PRESETS[starterId];
+  const level = 5;
+  const scaled = computeScaledStats(preset.baseStats, level);
+  return {
+    uid: `starter-${preset.id}-${Date.now().toString(36)}`,
+    dexId: preset.dexId,
+    name: preset.name,
+    types: [...preset.types],
+    level,
+    exp: 0,
+    nextLevelExp: expForNextLevel(level),
+    hp: scaled.maxHp,
+    maxHp: scaled.maxHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
+    baseStats: { ...preset.baseStats },
+    moves: preset.moves.map((m) => ({ ...m })),
+    nextEvolution: preset.nextEvolution ? { ...preset.nextEvolution } : undefined,
+  };
+}
+
+/**
+ * @brief Computes battle damage, hit/miss, STAB, and effectiveness multiplier for a single attack.
+ * @param attacker Attacking combatant stats & types.
+ * @param defender Defending combatant stats & types.
+ * @param move Move being executed.
+ * @param rng Random generator in `[0, 1)`.
+ * @return Damage result with hit flag, effectiveness multiplier, and log note.
+ */
+export function computeBattleDamage(
+  attacker: { level: number; types: string[]; atk: number; spa: number },
+  defender: { types: string[]; def: number; spd: number },
+  move: PokemonBattleMove,
+  rng: () => number = Math.random,
+): { hit: boolean; damage: number; effectiveness: number; stab: boolean; critical: boolean } {
+  const acc = move.accuracy ?? 100;
+  if (rng() * 100 > acc) {
+    return { hit: false, damage: 0, effectiveness: 1, stab: false, critical: false };
+  }
+  if (move.category === 'status' || !move.power || move.power <= 0) {
+    return { hit: true, damage: 0, effectiveness: 1, stab: false, critical: false };
+  }
+
+  const atkStat = move.category === 'physical' ? attacker.atk : attacker.spa;
+  const defStat = Math.max(1, move.category === 'physical' ? defender.def : defender.spd);
+  const stab = attacker.types.includes(move.type);
+  const effectiveness = getBattleTypeMultiplier(move.type, defender.types);
+  if (effectiveness === 0) {
+    return { hit: true, damage: 0, effectiveness: 0, stab, critical: false };
+  }
+
+  const critical = rng() < 0.0625;
+  const randomFactor = 0.85 + rng() * 0.15;
+  const baseDamage = (((2 * attacker.level) / 5 + 2) * move.power * (atkStat / defStat)) / 50 + 2;
+  const finalDamage = Math.max(
+    1,
+    Math.floor(baseDamage * (stab ? 1.5 : 1) * effectiveness * (critical ? 1.5 : 1) * randomFactor),
+  );
+  return { hit: true, damage: finalDamage, effectiveness, stab, critical };
+}
+
+/**
+ * @brief Evaluates whether throwing a Pokéball catches the target wild Pokémon.
+ * @param encounter Current wild encounter.
+ * @param ballType `'redBall' | 'greatBall' | 'masterBall'`.
+ * @param rng Random generator in `[0, 1)`.
+ * @return Catch outcome and calculated probability.
+ */
+export function attemptCatchWildPokemon(
+  encounter: PokemonWildEncounter,
+  ballType: 'redBall' | 'greatBall' | 'masterBall',
+  rng: () => number = Math.random,
+): { caught: boolean; probability: number } {
+  if (ballType === 'masterBall') {
+    return { caught: true, probability: 1 };
+  }
+  const ballBonus = ballType === 'greatBall' ? 1.5 : 1.0;
+  const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
+  const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
+  const probability = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * ballBonus) / 255));
+  return { caught: rng() <= probability, probability };
+}
+
+/**
+ * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, and automatic evolution.
+ * @param mon Owned Pokémon instance.
+ * @param gainedExp EXP awarded.
+ * @return Updated Pokémon instance and optional event log message.
+ */
+export function grantExpAndLevelUp(
+  mon: PokemonOwnedInstance,
+  gainedExp: number,
+): { mon: PokemonOwnedInstance; log: string | null } {
+  let next = { ...mon, exp: mon.exp + Math.max(0, Math.floor(gainedExp)) };
+  let leveledUp = false;
+  let evolvedFrom: string | null = null;
+
+  while (next.exp >= next.nextLevelExp && next.level < 100) {
+    next.exp -= next.nextLevelExp;
+    next.level += 1;
+    next.nextLevelExp = expForNextLevel(next.level);
+    leveledUp = true;
+
+    if (next.nextEvolution && next.level >= next.nextEvolution.minLevel) {
+      evolvedFrom = next.name;
+      next.dexId = next.nextEvolution.dexId;
+      next.name = next.nextEvolution.name;
+      next.types = [...next.nextEvolution.types];
+      next.baseStats = {
+        hp: Math.round(next.baseStats.hp * 1.2),
+        atk: Math.round(next.baseStats.atk * 1.2),
+        def: Math.round(next.baseStats.def * 1.2),
+        spa: Math.round(next.baseStats.spa * 1.2),
+        spd: Math.round(next.baseStats.spd * 1.2),
+        spe: Math.round(next.baseStats.spe * 1.2),
+      };
+      next.nextEvolution = undefined;
+    }
+
+    const scaled = computeScaledStats(next.baseStats, next.level);
+    const hpDiff = Math.max(0, scaled.maxHp - next.maxHp);
+    next.maxHp = scaled.maxHp;
+    next.hp = Math.min(next.maxHp, next.hp + hpDiff);
+    next.atk = scaled.atk;
+    next.def = scaled.def;
+    next.spa = scaled.spa;
+    next.spd = scaled.spd;
+    next.spe = scaled.spe;
+  }
+
+  if (evolvedFrom) {
+    return { mon: next, log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!` };
+  }
+  if (leveledUp) {
+    return { mon: next, log: `${next.name.toUpperCase()} lên Lv.${next.level}!` };
+  }
+  return { mon: next, log: null };
+}
+
+/**
+ * @brief Converts a caught wild encounter into an owned Pokémon instance.
+ * @param encounter Caught wild Pokémon encounter.
+ * @return Owned Pokémon instance.
+ */
+function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance {
+  return {
+    uid: encounter.uid,
+    dexId: encounter.dexId,
+    name: encounter.name,
+    types: [...encounter.types],
+    level: encounter.level,
+    exp: 0,
+    nextLevelExp: expForNextLevel(encounter.level),
+    hp: Math.max(1, encounter.hp),
+    maxHp: encounter.maxHp,
+    atk: encounter.atk,
+    def: encounter.def,
+    spa: encounter.spa,
+    spd: encounter.spd,
+    spe: encounter.spe,
+    baseStats: { ...encounter.baseStats },
+    moves: encounter.moves.map((m) => ({ ...m })),
+  };
+}
+
+/**
+ * @brief Applies a Trainer / PvE action purely to a PokemonTrainerState.
+ * @param prev Current PokemonTrainerState.
+ * @param action Discriminated PokemonActionPayload.
+ * @param rng Optional deterministic RNG for testing.
+ * @return Outcome with ok flag, updated state, and actionLog.
+ */
+export function applyPokemonActionPure(
+  prev: PokemonTrainerState,
+  action: PokemonActionPayload,
+  rng: () => number = Math.random,
+): { ok: boolean; state: PokemonTrainerState; actionLog: string } {
+  const pushLogs = (state: PokemonTrainerState, msg: string): PokemonTrainerState => ({
+    ...state,
+    logs: [msg, ...state.logs].slice(0, 30),
+  });
+
+  switch (action.type) {
+    case 'choose_starter': {
+      if (prev.starterChosen) {
+        return { ok: false, state: prev, actionLog: 'Bạn đã chọn Starter Pokémon rồi.' };
+      }
+      if (!STARTER_PRESETS[action.starterId]) {
+        return { ok: false, state: prev, actionLog: 'Starter Pokémon không hợp lệ.' };
+      }
+      const starter = createStarterInstance(action.starterId);
+      const next: PokemonTrainerState = {
+        ...prev,
+        starterChosen: true,
+        starterId: action.starterId,
+        yen: 5_000,
+        bag: { redBall: 5, masterBall: 1, greatBall: 0, potion: 2 },
+        party: [starter],
+        activePartyIndex: 0,
+        caughtDexIds: Array.from(new Set([...prev.caughtDexIds, starter.dexId])),
+      };
+      const log = `Đã chọn ${starter.name.toUpperCase()} (Lv.5) & nhận Starter Kit: 5 Red Ball, 1 Master Ball!`;
+      return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'start_pve': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi săn PvE.' };
+      }
+      if (prev.party.every((m) => m.hp <= 0)) {
+        return { ok: false, state: prev, actionLog: 'Đội hình đã kiệt sức! Hãy hồi máu tại PokéCenter trước.' };
+      }
+      const leadIdx = prev.party[prev.activePartyIndex]?.hp > 0
+        ? prev.activePartyIndex
+        : prev.party.findIndex((m) => m.hp > 0);
+      const next: PokemonTrainerState = {
+        ...prev,
+        activePartyIndex: Math.max(0, leadIdx),
+        activeEncounter: action.encounter,
+      };
+      const log = `Gặp ${action.encounter.name.toUpperCase()} hoang dã (Lv.${action.encounter.level})!`;
+      return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'pve_fight': {
+      const enc = prev.activeEncounter;
+      const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      const playerMon = party[prev.activePartyIndex];
+      if (!enc || !playerMon || playerMon.hp <= 0) {
+        return { ok: false, state: prev, actionLog: 'Không có trận PvE hợp lệ hoặc Pokémon đã gục.' };
+      }
+      const move = playerMon.moves[action.moveIndex] ?? playerMon.moves[0];
+      if (!move || move.pp <= 0) {
+        return { ok: false, state: prev, actionLog: 'Chiêu thức đã hết PP!' };
+      }
+      move.pp -= 1;
+
+      const logs: string[] = [];
+      let nextEnc = { ...enc };
+      const playerFirst = playerMon.spe >= nextEnc.spe;
+
+      const executePlayerTurn = () => {
+        const res = computeBattleDamage(playerMon, nextEnc, move, rng);
+        if (!res.hit) {
+          logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
+          return;
+        }
+        nextEnc.hp = Math.max(0, nextEnc.hp - res.damage);
+        const effText = res.effectiveness >= 2 ? ' (Siêu hiệu quả!)' : res.effectiveness === 0 ? ' (Vô hiệu!)' : res.effectiveness < 1 ? ' (Giảm sát thương)' : '';
+        logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${effText}.`);
+      };
+
+      const executeEnemyTurn = () => {
+        if (nextEnc.hp <= 0 || playerMon.hp <= 0) return;
+        const enemyMove = nextEnc.moves[Math.floor(rng() * nextEnc.moves.length)] ?? nextEnc.moves[0];
+        if (!enemyMove) return;
+        const res = computeBattleDamage(nextEnc, playerMon, enemyMove, rng);
+        if (!res.hit) {
+          logs.push(`${nextEnc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
+          return;
+        }
+        playerMon.hp = Math.max(0, playerMon.hp - res.damage);
+        logs.push(`${nextEnc.name.toUpperCase()} dùng ${enemyMove.name} gây ${res.damage} dmg!`);
+      };
+
+      if (playerFirst) {
+        executePlayerTurn();
+        executeEnemyTurn();
+      } else {
+        executeEnemyTurn();
+        executePlayerTurn();
+      }
+
+      if (nextEnc.hp <= 0) {
+        const gainedExp = Math.max(15, nextEnc.level * 12);
+        const rewardYen = Math.max(80, nextEnc.level * 25);
+        const lvl = grantExpAndLevelUp(playerMon, gainedExp);
+        party[prev.activePartyIndex] = lvl.mon;
+        if (lvl.log) logs.push(lvl.log);
+        logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP, +${rewardYen} ¥.`);
+        const next: PokemonTrainerState = {
+          ...prev,
+          yen: prev.yen + rewardYen,
+          party,
+          activeEncounter: null,
+          pveWins: prev.pveWins + 1,
+          logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+        };
+        return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng trận PvE!' };
+      }
+
+      if (playerMon.hp <= 0) {
+        logs.push(`${playerMon.name.toUpperCase()} đã gục!`);
+        const aliveIdx = party.findIndex((m) => m.hp > 0);
+        if (aliveIdx === -1) {
+          logs.push('Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.');
+        }
+        const next: PokemonTrainerState = {
+          ...prev,
+          party,
+          activePartyIndex: aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
+          activeEncounter: aliveIdx >= 0 ? nextEnc : null,
+          logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+        };
+        return { ok: true, state: next, actionLog: logs[0] ?? 'Pokémon đã gục!' };
+      }
+
+      const next: PokemonTrainerState = {
+        ...prev,
+        party,
+        activeEncounter: nextEnc,
+        logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+      };
+      return { ok: true, state: next, actionLog: logs[0] ?? 'Hoàn tất lượt đánh.' };
+    }
+
+    case 'pve_throw_ball': {
+      const enc = prev.activeEncounter;
+      if (!enc) {
+        return { ok: false, state: prev, actionLog: 'Không có Pokémon hoang dã để bắt.' };
+      }
+      const count = prev.bag[action.ballType] ?? 0;
+      if (count <= 0) {
+        return { ok: false, state: prev, actionLog: `Bạn đã hết ${action.ballType}!` };
+      }
+      const nextBag = { ...prev.bag, [action.ballType]: count - 1 };
+      const catchRes = attemptCatchWildPokemon(enc, action.ballType, rng);
+
+      if (catchRes.caught) {
+        const caughtMon = encounterToOwned(enc);
+        const party = [...prev.party];
+        const box = [...prev.box];
+        let dest = 'đội hình';
+        if (party.length < 6) {
+          party.push(caughtMon);
+        } else {
+          box.push(caughtMon);
+          dest = 'PC Box';
+        }
+        const log = `Bắt thành công ${caughtMon.name.toUpperCase()} (Lv.${caughtMon.level}) bằng ${action.ballType}! Đã chuyển vào ${dest}.`;
+        const next: PokemonTrainerState = {
+          ...prev,
+          bag: nextBag,
+          party,
+          box,
+          activeEncounter: null,
+          caughtDexIds: Array.from(new Set([...prev.caughtDexIds, caughtMon.dexId])),
+        };
+        return { ok: true, state: pushLogs(next, log), actionLog: log };
+      }
+
+      // Wild Pokémon counter-attacks on failed catch
+      const party = prev.party.map((m) => ({ ...m }));
+      const activeMon = party[prev.activePartyIndex];
+      let counterLog = `Ôi không! ${enc.name.toUpperCase()} đã thoát khỏi ${action.ballType}!`;
+      let nextEnc: PokemonWildEncounter | null = enc;
+      if (activeMon && activeMon.hp > 0) {
+        const enemyMove = enc.moves[0];
+        if (enemyMove) {
+          const dmgRes = computeBattleDamage(enc, activeMon, enemyMove, rng);
+          if (dmgRes.hit && dmgRes.damage > 0) {
+            activeMon.hp = Math.max(0, activeMon.hp - dmgRes.damage);
+            counterLog += ` (${enc.name.toUpperCase()} phản công gây ${dmgRes.damage} dmg)`;
+            if (activeMon.hp <= 0 && party.every((m) => m.hp <= 0)) {
+              nextEnc = null;
+            }
+          }
+        }
+      }
+      const next: PokemonTrainerState = {
+        ...prev,
+        bag: nextBag,
+        party,
+        activeEncounter: nextEnc,
+      };
+      return { ok: true, state: pushLogs(next, counterLog), actionLog: counterLog };
+    }
+
+    case 'pve_use_potion': {
+      if (prev.bag.potion <= 0) {
+        return { ok: false, state: prev, actionLog: 'Bạn đã hết Potion!' };
+      }
+      const party = prev.party.map((m) => ({ ...m }));
+      const mon = party[prev.activePartyIndex];
+      if (!mon || mon.hp <= 0 || mon.hp >= mon.maxHp) {
+        return { ok: false, state: prev, actionLog: 'Pokémon đã đầy máu hoặc đã gục.' };
+      }
+      mon.hp = Math.min(mon.maxHp, mon.hp + 25);
+      const log = `Dùng Potion hồi +25 HP cho ${mon.name.toUpperCase()} (${mon.hp}/${mon.maxHp}).`;
+      const next: PokemonTrainerState = {
+        ...prev,
+        bag: { ...prev.bag, potion: prev.bag.potion - 1 },
+        party,
+      };
+      return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'pve_switch': {
+      const target = prev.party[action.partyIndex];
+      if (!target || target.hp <= 0) {
+        return { ok: false, state: prev, actionLog: 'Không thể đổi sang Pokémon này.' };
+      }
+      const log = `Đổi ra ${target.name.toUpperCase()} (Lv.${target.level})!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, activePartyIndex: action.partyIndex }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'pve_run': {
+      if (!prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Không có trận PvE nào đang diễn ra.' };
+      }
+      const log = `Đã rút lui an toàn khỏi ${prev.activeEncounter.name.toUpperCase()}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, activeEncounter: null }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'heal_center': {
+      const healedParty = prev.party.map((m) => ({
+        ...m,
+        hp: m.maxHp,
+        moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+      }));
+      const log = 'PokéCenter đã hồi phục 100% HP & PP cho toàn bộ đội hình!';
+      return { ok: true, state: pushLogs({ ...prev, party: healedParty }, log), actionLog: log };
+    }
+
+    case 'buy_item': {
+      const qty = Math.max(1, Math.min(50, Math.floor(action.qty)));
+      const price = POKEMON_SHOP_PRICES[action.itemId];
+      const cost = price * qty;
+      if (prev.yen < cost) {
+        return { ok: false, state: prev, actionLog: `Không đủ PokéYen (cần ${cost.toLocaleString('en-US')} ¥).` };
+      }
+      const next: PokemonTrainerState = {
+        ...prev,
+        yen: prev.yen - cost,
+        bag: {
+          ...prev.bag,
+          [action.itemId]: (prev.bag[action.itemId] ?? 0) + qty,
+        },
+      };
+      const log = `Đã mua ${qty}x ${action.itemId} (-${cost.toLocaleString('en-US')} ¥).`;
+      return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'set_lead': {
+      if (!prev.party[action.partyIndex]) {
+        return { ok: false, state: prev, actionLog: 'Vị trí đội hình không hợp lệ.' };
+      }
+      const log = `Đã đặt ${prev.party[action.partyIndex].name.toUpperCase()} làm Lead.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, activePartyIndex: action.partyIndex }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'swap_party_box': {
+      const party = [...prev.party];
+      const box = [...prev.box];
+      if (action.partyIndex !== undefined && action.boxIndex !== undefined) {
+        const pMon = party[action.partyIndex];
+        const bMon = box[action.boxIndex];
+        if (!pMon || !bMon) {
+          return { ok: false, state: prev, actionLog: 'Vị trí Party/Box không hợp lệ.' };
+        }
+        party[action.partyIndex] = bMon;
+        box[action.boxIndex] = pMon;
+        const log = `Đã đổi ${pMon.name.toUpperCase()} (Party) <-> ${bMon.name.toUpperCase()} (Box).`;
+        return { ok: true, state: pushLogs({ ...prev, party, box }, log), actionLog: log };
+      }
+      if (action.boxIndex !== undefined && party.length < 6) {
+        const bMon = box[action.boxIndex];
+        if (!bMon) return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong Box.' };
+        box.splice(action.boxIndex, 1);
+        party.push(bMon);
+        const log = `Đã chuyển ${bMon.name.toUpperCase()} từ PC Box vào đội hình.`;
+        return { ok: true, state: pushLogs({ ...prev, party, box }, log), actionLog: log };
+      }
+      return { ok: false, state: prev, actionLog: 'Đội hình đã đủ 6 Pokémon; hãy chọn 1 Pokémon để hoán đổi.' };
+    }
+  }
+}

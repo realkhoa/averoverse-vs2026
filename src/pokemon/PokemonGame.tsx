@@ -1,0 +1,1039 @@
+/**
+ * @file src/pokemon/PokemonGame.tsx
+ * @brief Stealth Visual Studio 2026 ASCII Pokémon PvE & PvP Arena (`pokemon.ts`).
+ * @details Splits the workspace into 2/3 ASCII Gameplay (left) and 1/3 collapsible Pokédex (right).
+ *          Supports 5 selectable Starter Pokémon with Starter Kit (5 Red Balls + 1 Master Ball),
+ *          PvE wild encounters across 1,025 static species, and real-time PvP challenges via `/api/pokemon/ws`.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  PokemonActionPayload,
+  PokemonArenaClientMessage,
+  PokemonArenaServerEvent,
+  PokemonBattleMove,
+  PokemonOnlineTrainer,
+  PokemonPvpMatchSnapshot,
+  PokemonPvpTurnAction,
+  PokemonStarterId,
+  PokemonTrainerState,
+  PokemonWildEncounter,
+} from '../../shared/types';
+import {
+  AUTH_CHANGED_EVENT,
+  buildPokemonArenaWebSocketUrl,
+  fetchPokemonTrainerState,
+  postPokemonAction,
+} from '../services/workerApi';
+import { Pokedex } from './Pokedex';
+import {
+  fetchPokedexDirectory,
+  fetchPokemonDetail,
+  formatDexId,
+  formatPokemonName,
+  getFallbackAsciiPortrait,
+  renderSpriteToAscii,
+} from './pokedexData';
+import {
+  computeScaledStats,
+  createInitialTrainerState,
+  POKEMON_SHOP_PRICES,
+  STARTER_PRESETS,
+} from './pokemonEngine';
+
+const GUEST_ID_KEY = 'averoverse_garden_guest_id';
+
+type GameTab = 'pve' | 'pvp' | 'party' | 'mart';
+
+interface WildZoneSpec {
+  id: string;
+  label: string;
+  minLv: number;
+  maxLv: number;
+  maxDexId: number;
+}
+
+const WILD_ZONES: WildZoneSpec[] = [
+  { id: 'route-1', label: 'Route 01 (Lv.3-10)', minLv: 3, maxLv: 10, maxDexId: 251 },
+  { id: 'cerulean', label: 'Cerulean Sector (Lv.11-24)', minLv: 11, maxLv: 24, maxDexId: 493 },
+  { id: 'mt-silver', label: 'Mt. Silver Node (Lv.25-44)', minLv: 25, maxLv: 44, maxDexId: 809 },
+  { id: 'victory-road', label: 'Victory Road (Lv.45-70)', minLv: 45, maxLv: 70, maxDexId: 1025 },
+];
+
+/**
+ * @brief Returns or generates the persistent guest ID shared across AveroVerse modules.
+ * @return Guest ID string.
+ */
+function getOrCreateGuestId(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_ID_KEY);
+    if (existing) return existing;
+    const created = `guest-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(GUEST_ID_KEY, created);
+    return created;
+  } catch {
+    return 'guest-default';
+  }
+}
+
+/**
+ * @brief Renders an ASCII HP bar such as `|████████░░|`.
+ * @param hp Current HP.
+ * @param maxHp Maximum HP.
+ * @param width Character width.
+ * @return ASCII progress bar string.
+ */
+function buildHpBar(hp: number, maxHp: number, width = 16): string {
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  const filled = Math.round(ratio * width);
+  return `|${'█'.repeat(filled)}${'░'.repeat(width - filled)}|`;
+}
+
+/**
+ * @brief Main ASCII Pokémon PvE & PvP Arena component (`pokemon.ts`).
+ * @return PokemonGame JSX element.
+ */
+export function PokemonGame() {
+  const [guestId] = useState<string>(() => getOrCreateGuestId());
+  const [trainer, setTrainer] = useState<PokemonTrainerState>(() => createInitialTrainerState());
+  const [hydrated, setHydrated] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [showPokedex, setShowPokedex] = useState(true);
+  const [tab, setTab] = useState<GameTab>('pve');
+  const [selectedZone, setSelectedZone] = useState<WildZoneSpec>(WILD_ZONES[0]);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [authRev, setAuthRev] = useState(0);
+
+  // ASCII sprites cache for active PvE encounter & lead
+  const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
+  const [playerAscii, setPlayerAscii] = useState<string | null>(null);
+
+  // PvP Arena WebSocket state
+  const [wsConnected, setWsConnected] = useState(false);
+  const [onlineTrainers, setOnlineTrainers] = useState<PokemonOnlineTrainer[]>([]);
+  const [incomingChallenge, setIncomingChallenge] = useState<{
+    challengeId: string;
+    fromOwnerId: string;
+    fromUsername: string;
+    fromDisplayName: string;
+    leadName: string;
+    leadLevel: number;
+  } | null>(null);
+  const [pvpMatch, setPvpMatch] = useState<PokemonPvpMatchSnapshot | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const loadTrainer = useCallback(async () => {
+    try {
+      const state = await fetchPokemonTrainerState(guestId);
+      setTrainer(state);
+      setHydrated(true);
+    } catch {
+      setHydrated(true);
+    }
+  }, [guestId]);
+
+  useEffect(() => {
+    void loadTrainer();
+  }, [loadTrainer, authRev]);
+
+  useEffect(() => {
+    const onAuth = () => setAuthRev((v) => v + 1);
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
+  }, []);
+
+  const sendWs = useCallback((msg: PokemonArenaClientMessage) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(msg));
+    }
+  }, []);
+
+  // Connect to /api/pokemon/ws for real-time PvP lobby & duels
+  useEffect(() => {
+    if (!hydrated) return;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        const ws = new WebSocket(buildPokemonArenaWebSocketUrl(guestId));
+        wsRef.current = ws;
+        ws.onopen = () => {
+          if (!closed) setWsConnected(true);
+        };
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(String(evt.data)) as PokemonArenaServerEvent;
+            if (msg.type === 'lobby_sync') {
+              setOnlineTrainers(msg.onlineTrainers);
+            } else if (msg.type === 'pvp_challenge_received') {
+              setIncomingChallenge({
+                challengeId: msg.challengeId,
+                fromOwnerId: msg.fromOwnerId,
+                fromUsername: msg.fromUsername,
+                fromDisplayName: msg.fromDisplayName,
+                leadName: msg.leadName,
+                leadLevel: msg.leadLevel,
+              });
+            } else if (msg.type === 'pvp_challenge_declined') {
+              setFeedback({
+                ok: false,
+                text: `${msg.targetDisplayName} đã từ chối lời mời PvP.`,
+              });
+            } else if (msg.type === 'pvp_match_state') {
+              setPvpMatch(msg.match);
+              setTab('pvp');
+              if (msg.match.status === 'finished') {
+                void loadTrainer();
+              }
+            } else if (msg.type === 'pvp_error') {
+              setFeedback({ ok: false, text: msg.error });
+            }
+          } catch {
+            // Ignore malformed socket frames
+          }
+        };
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connect, 4000);
+          }
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      try {
+        wsRef.current?.close();
+      } catch {
+        // Ignore close error
+      }
+    };
+  }, [guestId, hydrated, authRev, loadTrainer]);
+
+  // Keep lobby presence updated whenever lead or PvP record changes
+  useEffect(() => {
+    const lead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0];
+    if (!wsConnected) return;
+    sendWs({
+      type: 'presence_update',
+      leadName: lead?.name ?? 'no-starter',
+      leadLevel: lead?.level ?? 0,
+      partyCount: trainer.party.length,
+      pvpWins: trainer.pvpWins,
+      pvpLosses: trainer.pvpLosses,
+    });
+  }, [wsConnected, trainer.party, trainer.activePartyIndex, trainer.pvpWins, trainer.pvpLosses, sendWs]);
+
+  const activeLead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0] ?? null;
+
+  // Render ASCII sprites for active PvE encounter & lead
+  useEffect(() => {
+    let active = true;
+    const enc = trainer.activeEncounter;
+    if (!enc) {
+      setEnemyAscii(null);
+      return;
+    }
+    const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${enc.dexId}.png`;
+    void renderSpriteToAscii(url, 26).then((art) => {
+      if (active) setEnemyAscii(art);
+    });
+    return () => {
+      active = false;
+    };
+  }, [trainer.activeEncounter?.dexId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!activeLead) {
+      setPlayerAscii(null);
+      return;
+    }
+    const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${activeLead.dexId}.png`;
+    void renderSpriteToAscii(url, 24).then((art) => {
+      if (active) setPlayerAscii(art);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeLead?.dexId]);
+
+  const runAction = useCallback(
+    async (action: PokemonActionPayload) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonAction(guestId, action);
+        setTrainer(res.state);
+        setFeedback({ ok: res.ok, text: res.actionLog });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleStartWildEncounter = async () => {
+    setBusy(true);
+    try {
+      const dir = await fetchPokedexDirectory();
+      const pool = dir.filter((p) => p.id <= selectedZone.maxDexId);
+      const picked = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+      const detail = await fetchPokemonDetail(picked.id);
+      const lv =
+        selectedZone.minLv +
+        Math.floor(Math.random() * (selectedZone.maxLv - selectedZone.minLv + 1));
+
+      const statMap: Record<string, number> = {};
+      for (const s of detail.stats) statMap[s.shortName.trim()] = s.value;
+      const baseStats = {
+        hp: statMap.HP ?? 50,
+        atk: statMap.ATK ?? 55,
+        def: statMap.DEF ?? 50,
+        spa: statMap.SPA ?? 55,
+        spd: statMap.SPD ?? 50,
+        spe: statMap.SPE ?? 55,
+      };
+      const scaled = computeScaledStats(baseStats, lv);
+
+      const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
+      const chosenMoves: PokemonBattleMove[] = (
+        damagingMoves.length > 0 ? damagingMoves : detail.moves
+      )
+        .slice(0, 4)
+        .map((m) => ({
+          name: m.name,
+          type: m.type ?? detail.types[0] ?? 'normal',
+          category: m.category ?? 'physical',
+          power: m.power ?? 40,
+          accuracy: m.accuracy ?? 100,
+          pp: m.pp ?? 20,
+          maxPp: m.pp ?? 20,
+        }));
+
+      if (chosenMoves.length === 0) {
+        chosenMoves.push({
+          name: 'tackle',
+          type: 'normal',
+          category: 'physical',
+          power: 40,
+          accuracy: 100,
+          pp: 35,
+          maxPp: 35,
+        });
+      }
+
+      const encounter: PokemonWildEncounter = {
+        uid: `wild-${detail.id}-${Date.now().toString(36)}`,
+        dexId: detail.id,
+        name: detail.name,
+        types: [...detail.types],
+        level: lv,
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+        baseStats,
+        moves: chosenMoves,
+        catchRate: detail.id > 140 ? 65 : 145,
+        zoneId: selectedZone.id,
+      };
+      await runAction({ type: 'start_pve', encounter });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Không thể tạo trận PvE.',
+      });
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitPvpTurn = (action: PokemonPvpTurnAction) => {
+    if (!pvpMatch || pvpMatch.status !== 'active') return;
+    sendWs({ type: 'submit_turn', matchId: pvpMatch.matchId, action });
+  };
+
+  const starterList = useMemo(() => Object.values(STARTER_PRESETS), []);
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-base-100 font-mono text-[11px] text-base-content select-text">
+      {/* LEFT 2/3 (or 100% when Pokedex is collapsed): ASCII Gameplay */}
+      <section
+        aria-label="Pokemon Runtime Console"
+        className={`flex flex-col min-w-0 min-h-0 ${
+          showPokedex ? 'w-full md:w-2/3 border-r border-base-300' : 'w-full'
+        }`}
+      >
+        {/* Top VS CodeLens Header */}
+        <div className="shrink-0 border-b border-base-300 bg-base-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-info/80">async</span>
+            <span className="font-semibold">PokemonRuntime.Main()</span>
+            {trainer.starterChosen && (
+              <span className="text-base-content/60">
+                // ¥{trainer.yen.toLocaleString('en-US')} | Red:{trainer.bag.redBall} | Master:{trainer.bag.masterBall} | W/L:{trainer.pvpWins}/{trainer.pvpLosses}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {trainer.starterChosen && (
+              <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
+                {(
+                  [
+                    { id: 'pve', label: 'PvE Wild' },
+                    { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
+                    { id: 'party', label: `Party (${trainer.party.length}/6)` },
+                    { id: 'mart', label: 'Mart & Center' },
+                  ] as const
+                ).map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className={`px-2 py-0.5 ${idx > 0 ? 'border-l border-base-300' : ''} ${
+                      tab === item.id ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowPokedex((v) => !v)}
+              className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] text-base-content/80 hover:bg-base-300/60"
+            >
+              {showPokedex ? 'Hide Pokedex »' : '« Show Pokedex'}
+            </button>
+          </div>
+        </div>
+
+        {/* Incoming PvP Challenge Banner */}
+        {incomingChallenge && (
+          <div className="shrink-0 border-b border-warning/50 bg-warning/10 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span>
+              [PvP INVITE] <strong>{incomingChallenge.fromDisplayName}</strong> (Lead:{' '}
+              {formatPokemonName(incomingChallenge.leadName)} Lv.{incomingChallenge.leadLevel}) đang gạ PvP!
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  sendWs({
+                    type: 'respond_challenge',
+                    challengeId: incomingChallenge.challengeId,
+                    accept: true,
+                  });
+                  setIncomingChallenge(null);
+                }}
+                className="border border-success/60 bg-success/15 px-2 py-0.5 text-success font-semibold"
+              >
+                [Accept]
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sendWs({
+                    type: 'respond_challenge',
+                    challengeId: incomingChallenge.challengeId,
+                    accept: false,
+                  });
+                  setIncomingChallenge(null);
+                }}
+                className="border border-error/60 bg-error/10 px-2 py-0.5 text-error"
+              >
+                [Decline]
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Action Status Feedback */}
+        {feedback && (
+          <div
+            className={`shrink-0 border-b px-3 py-1 flex items-center justify-between text-[10px] ${
+              feedback.ok
+                ? 'border-base-300 bg-base-200/40 text-base-content/85'
+                : 'border-error/40 bg-error/10 text-error'
+            }`}
+          >
+            <span>// {feedback.text}</span>
+            <button type="button" onClick={() => setFeedback(null)} className="opacity-60 hover:opacity-100">
+              [x]
+            </button>
+          </div>
+        )}
+
+        {/* Main Scrollable Console Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+          {!trainer.starterChosen ? (
+            /* Starter Kit Selection Screen */
+            <div className="border border-base-300 bg-base-200/30 p-3 space-y-3 max-w-3xl">
+              <div className="border-b border-base-300 pb-2">
+                <div className="font-semibold text-base-content">
+                  // InitTrainer(): Select 1 of 5 Starter Entities
+                </div>
+                <div className="text-[10px] text-base-content/60 mt-0.5">
+                  Starter Kit included: <strong>5x Red Ball</strong> + <strong>1x Master Ball (100% catch)</strong> + <strong>2x Potion</strong> + <strong>5,000 ¥</strong>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {starterList.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runAction({ type: 'choose_starter', starterId: st.id as PokemonStarterId })}
+                    className="text-left border border-base-300 bg-base-100 p-2.5 hover:border-info/70 hover:bg-base-200/60 transition-colors space-y-1"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-info">
+                        {formatDexId(st.dexId)} {formatPokemonName(st.name)}
+                      </span>
+                      <span className="text-[10px] text-base-content/60">Lv.5</span>
+                    </div>
+                    <div className="text-[10px] text-base-content/70">
+                      // [{st.types.join(', ')}]
+                    </div>
+                    <div className="text-[10px] text-base-content/55">
+                      HP:{st.baseStats.hp} ATK:{st.baseStats.atk} SPE:{st.baseStats.spe}
+                    </div>
+                    <div className="pt-1 text-[10px] text-success/85">
+                      &gt; Select Starter()
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : tab === 'pve' ? (
+            /* PvE Wild Encounter & Combat */
+            <div className="space-y-3 max-w-4xl">
+              {!trainer.activeEncounter ? (
+                <div className="border border-base-300 bg-base-200/30 p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
+                    <span>// PvE Wild Encounter Scanner</span>
+                    <span className="text-[10px] text-base-content/60">
+                      Caught: {trainer.caughtDexIds.length}/1025 | PvE Wins: {trainer.pveWins}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {WILD_ZONES.map((z) => (
+                      <button
+                        key={z.id}
+                        type="button"
+                        onClick={() => setSelectedZone(z)}
+                        className={`text-left border p-2 ${
+                          selectedZone.id === z.id
+                            ? 'border-info/70 bg-info/10 text-base-content font-semibold'
+                            : 'border-base-300 bg-base-100 text-base-content/75'
+                        }`}
+                      >
+                        {z.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleStartWildEncounter()}
+                      className="border border-info/70 bg-info/15 px-3 py-1.5 font-semibold text-base-content hover:bg-info/25 disabled:opacity-40"
+                    >
+                      [1] Scan Wild Grass ({selectedZone.label})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runAction({ type: 'heal_center' })}
+                      className="border border-base-300 bg-base-100 px-3 py-1.5 text-base-content/80 hover:bg-base-200"
+                    >
+                      [PokéCenter Heal All]
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Active PvE Battle Console */
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Player Active Pokemon */}
+                    {activeLead && (
+                      <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-info">
+                            YOU: {formatPokemonName(activeLead.name)} Lv.{activeLead.level}
+                          </span>
+                          <span className="text-[10px] text-base-content/60">
+                            [{activeLead.types.join('/')}]
+                          </span>
+                        </div>
+                        <div className="text-[11px]">
+                          <span className="text-success">{buildHpBar(activeLead.hp, activeLead.maxHp)}</span>{' '}
+                          <span>
+                            {activeLead.hp}/{activeLead.maxHp} HP
+                          </span>
+                        </div>
+                        <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
+                          {playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
+                        </pre>
+                      </div>
+                    )}
+
+                    {/* Wild Enemy */}
+                    <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-warning">
+                          WILD: {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                        </span>
+                        <span className="text-[10px] text-base-content/60">
+                          [{trainer.activeEncounter.types.join('/')}]
+                        </span>
+                      </div>
+                      <div className="text-[11px]">
+                        <span className="text-warning">
+                          {buildHpBar(trainer.activeEncounter.hp, trainer.activeEncounter.maxHp)}
+                        </span>{' '}
+                        <span>
+                          {trainer.activeEncounter.hp}/{trainer.activeEncounter.maxHp} HP
+                        </span>
+                      </div>
+                      <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
+                        {enemyAscii ??
+                          getFallbackAsciiPortrait(
+                            trainer.activeEncounter.dexId,
+                            trainer.activeEncounter.name,
+                          )}
+                      </pre>
+                    </div>
+                  </div>
+
+                  {/* Combat Commands */}
+                  {activeLead && (
+                    <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                      <div className="text-[10px] text-base-content/60">// FIGHT (Select Skill):</div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {activeLead.moves.map((mv, idx) => (
+                          <button
+                            key={`${mv.name}-${idx}`}
+                            type="button"
+                            disabled={busy || mv.pp <= 0 || activeLead.hp <= 0}
+                            onClick={() => void runAction({ type: 'pve_fight', moveIndex: idx })}
+                            className="text-left border border-base-300 bg-base-100 px-2 py-1 hover:border-info/70 disabled:opacity-40"
+                          >
+                            <div className="font-semibold truncate">{formatPokemonName(mv.name)}</div>
+                            <div className="text-[9px] text-base-content/60">
+                              [{mv.type}] pwr:{mv.power ?? '—'} pp:{mv.pp}/{mv.maxPp}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
+                        <span className="text-[10px] text-base-content/60">BAG/ACTION:</span>
+                        <button
+                          type="button"
+                          disabled={busy || trainer.bag.redBall <= 0}
+                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
+                          className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                        >
+                          Red Ball ({trainer.bag.redBall})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || trainer.bag.greatBall <= 0}
+                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
+                          className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                        >
+                          Great Ball ({trainer.bag.greatBall})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || trainer.bag.masterBall <= 0}
+                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
+                          className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
+                        >
+                          Master Ball ({trainer.bag.masterBall})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || trainer.bag.potion <= 0}
+                          onClick={() => void runAction({ type: 'pve_use_potion' })}
+                          className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                        >
+                          Potion ({trainer.bag.potion})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void runAction({ type: 'pve_run' })}
+                          className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px]"
+                        >
+                          Run()
+                        </button>
+                      </div>
+
+                      {trainer.party.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                          <span className="text-[10px] text-base-content/60">SWITCH:</span>
+                          {trainer.party.map((mon, idx) => (
+                            <button
+                              key={mon.uid}
+                              type="button"
+                              disabled={busy || idx === trainer.activePartyIndex || mon.hp <= 0}
+                              onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
+                              className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] disabled:opacity-35"
+                            >
+                              {formatPokemonName(mon.name)} ({mon.hp}/{mon.maxHp})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Combat Logs */}
+              <div className="border border-base-300 bg-base-200/20 p-2">
+                <div className="text-[10px] text-base-content/50 mb-1">// Console.Output</div>
+                <div className="space-y-0.5 text-[10px] text-base-content/80 max-h-32 overflow-y-auto">
+                  {trainer.logs.slice(0, 12).map((line, i) => (
+                    <div key={i}>&gt; {line}</div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : tab === 'pvp' ? (
+            /* PvP Lobby & Real-time Arena */
+            <div className="space-y-3 max-w-4xl">
+              {pvpMatch ? (
+                /* Active PvP Duel Screen */
+                <div className="space-y-3">
+                  <div className="border border-base-300 bg-base-200/35 px-3 py-1.5 flex items-center justify-between">
+                    <span className="font-semibold">
+                      // PvP Arena — Turn #{pvpMatch.turn} ({pvpMatch.status.toUpperCase()})
+                    </span>
+                    {pvpMatch.status === 'finished' ? (
+                      <button
+                        type="button"
+                        onClick={() => setPvpMatch(null)}
+                        className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px]"
+                      >
+                        [Return to Lobby]
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSubmitPvpTurn({ type: 'forfeit' })}
+                        className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] text-error"
+                      >
+                        [Forfeit]
+                      </button>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const yourMon = pvpMatch.you.party[pvpMatch.you.activeIndex];
+                    const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1">
+                          <div className="flex justify-between font-semibold text-info">
+                            <span>
+                              YOU ({pvpMatch.you.displayName}): {yourMon ? formatPokemonName(yourMon.name) : '—'} Lv.
+                              {yourMon?.level ?? 0}
+                            </span>
+                            <span>{pvpMatch.you.submittedTurn ? '[READY]' : '[PICKING]'}</span>
+                          </div>
+                          {yourMon && (
+                            <div className="text-[11px]">
+                              <span className="text-success">{buildHpBar(yourMon.hp, yourMon.maxHp)}</span>{' '}
+                              {yourMon.hp}/{yourMon.maxHp}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1">
+                          <div className="flex justify-between font-semibold text-warning">
+                            <span>
+                              OPP ({pvpMatch.opponent.displayName}): {oppMon ? formatPokemonName(oppMon.name) : '—'} Lv.
+                              {oppMon?.level ?? 0}
+                            </span>
+                            <span>{pvpMatch.opponent.submittedTurn ? '[READY]' : '[WAITING]'}</span>
+                          </div>
+                          {oppMon && (
+                            <div className="text-[11px]">
+                              <span className="text-warning">{buildHpBar(oppMon.hp, oppMon.maxHp)}</span>{' '}
+                              {oppMon.hp}/{oppMon.maxHp}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {pvpMatch.status === 'active' &&
+                    !pvpMatch.you.submittedTurn &&
+                    pvpMatch.you.party[pvpMatch.you.activeIndex] && (
+                      <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                        <div className="text-[10px] text-base-content/60">// Submit Turn Command:</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          {pvpMatch.you.party[pvpMatch.you.activeIndex].moves.map((mv, idx) => (
+                            <button
+                              key={`${mv.name}-${idx}`}
+                              type="button"
+                              onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
+                              className="text-left border border-base-300 bg-base-100 px-2 py-1 hover:border-info/70"
+                            >
+                              <div className="font-semibold truncate">{formatPokemonName(mv.name)}</div>
+                              <div className="text-[9px] text-base-content/60">
+                                [{mv.type}] pwr:{mv.power ?? '—'}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                        {pvpMatch.you.party.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                            <span className="text-[10px] text-base-content/60">SWITCH:</span>
+                            {pvpMatch.you.party.map((mon, idx) => (
+                              <button
+                                key={mon.uid}
+                                type="button"
+                                disabled={idx === pvpMatch.you.activeIndex || mon.hp <= 0}
+                                onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
+                                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] disabled:opacity-35"
+                              >
+                                {formatPokemonName(mon.name)} ({mon.hp}/{mon.maxHp})
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                  <div className="border border-base-300 bg-base-200/20 p-2">
+                    <div className="text-[10px] text-base-content/50 mb-1">// PvP Duel Log</div>
+                    <div className="space-y-0.5 text-[10px] max-h-36 overflow-y-auto">
+                      {pvpMatch.logs.map((line, i) => (
+                        <div key={i}>&gt; {line}</div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Online PvP Lobby */
+                <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                  <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
+                    <span>
+                      // PvP Lobby ({wsConnected ? 'CONNECTED' : 'RECONNECTING...'}) — Gạ đấu người chơi online
+                    </span>
+                    <span className="text-[10px] text-base-content/60">
+                      Record: {trainer.pvpWins}W / {trainer.pvpLosses}L
+                    </span>
+                  </div>
+
+                  {onlineTrainers.length === 0 ? (
+                    <div className="p-3 text-base-content/55">
+                      // Chưa có người chơi nào online trong PvP Lobby.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
+                      {onlineTrainers.map((t) => (
+                        <div key={t.ownerId} className="px-3 py-1.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-semibold">{t.displayName}</span>{' '}
+                            <span className="text-base-content/50">@{t.username}</span>
+                            <div className="text-[10px] text-base-content/60">
+                              Lead: {formatPokemonName(t.leadName)} Lv.{t.leadLevel} | Party: {t.partyCount} | W/L: {t.pvpWins}/{t.pvpLosses}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!wsConnected || t.inMatch || t.partyCount <= 0}
+                            onClick={() => {
+                              sendWs({ type: 'challenge_player', targetOwnerId: t.ownerId });
+                              setFeedback({ ok: true, text: `Đã gửi lời mời gạ PvP tới ${t.displayName}...` });
+                            }}
+                            className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] hover:bg-info/20 disabled:opacity-35"
+                          >
+                            {t.inMatch ? '[IN MATCH]' : '[Gạ PvP]'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : tab === 'party' ? (
+            /* Party & PC Box */
+            <div className="space-y-3 max-w-4xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="border-b border-base-300 pb-1 font-semibold">
+                  // Active Party ({trainer.party.length}/6)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {trainer.party.map((mon, idx) => (
+                    <div
+                      key={mon.uid}
+                      className={`border p-2 space-y-1 ${
+                        idx === trainer.activePartyIndex
+                          ? 'border-info/70 bg-info/10'
+                          : 'border-base-300 bg-base-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold">
+                          {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
+                        </span>
+                        {idx !== trainer.activePartyIndex && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runAction({ type: 'set_lead', partyIndex: idx })}
+                            className="border border-base-300 px-1.5 py-0 text-[10px]"
+                          >
+                            Set Lead
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-base-content/70">
+                        HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
+                      </div>
+                      <div className="text-[9px] text-base-content/55">
+                        {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="border-b border-base-300 pb-1 font-semibold">
+                  // PC Box Storage ({trainer.box.length})
+                </div>
+                {trainer.box.length === 0 ? (
+                  <div className="text-base-content/50 text-[10px]">// PC Box trống.</div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    {trainer.box.map((mon, bIdx) => (
+                      <div key={mon.uid} className="border border-base-300 bg-base-100 p-1.5 flex items-center justify-between">
+                        <div>
+                          <div className="font-semibold">{formatPokemonName(mon.name)}</div>
+                          <div className="text-[9px] text-base-content/60">Lv.{mon.level} [{mon.types.join('/')}]</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void runAction({
+                              type: 'swap_party_box',
+                              partyIndex: trainer.party.length >= 6 ? trainer.party.length - 1 : undefined,
+                              boxIndex: bIdx,
+                            })
+                          }
+                          className="border border-base-300 px-1.5 py-0.5 text-[10px]"
+                        >
+                          To Party
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* PokéMart & PokéCenter */
+            <div className="space-y-3 max-w-3xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold">// PokéCenter Nursing Station</div>
+                  <div className="text-[10px] text-base-content/60">Hồi phục miễn phí 100% HP & PP cho toàn bộ đội hình.</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runAction({ type: 'heal_center' })}
+                  className="border border-success/60 bg-success/15 px-3 py-1 text-success font-semibold"
+                >
+                  [Heal All Party (0 ¥)]
+                </button>
+              </div>
+
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="border-b border-base-300 pb-1 font-semibold">
+                  // PokéMart Supply (Balance: {trainer.yen.toLocaleString('en-US')} ¥)
+                </div>
+                <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
+                  {(
+                    [
+                      { id: 'redBall', label: 'Red Ball (Standard 1.0x)', owned: trainer.bag.redBall },
+                      { id: 'greatBall', label: 'Great Ball (1.5x Catch Rate)', owned: trainer.bag.greatBall },
+                      { id: 'potion', label: 'Potion (+25 HP in battle)', owned: trainer.bag.potion },
+                    ] as const
+                  ).map((item) => {
+                    const price = POKEMON_SHOP_PRICES[item.id];
+                    return (
+                      <div key={item.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold">{item.label}</div>
+                          <div className="text-[10px] text-base-content/60">
+                            Giá: {price} ¥ | Đang có: {item.owned}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy || trainer.yen < price}
+                            onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 1 })}
+                            className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                          >
+                            +1
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || trainer.yen < price * 5}
+                            onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 5 })}
+                            className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                          >
+                            +5
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* RIGHT 1/3: Collapsible Pokédex Reference */}
+      {showPokedex && (
+        <aside aria-label="Embedded Pokedex" className="hidden md:block md:w-1/3 min-w-[280px] min-h-0">
+          <Pokedex compact />
+        </aside>
+      )}
+    </div>
+  );
+}

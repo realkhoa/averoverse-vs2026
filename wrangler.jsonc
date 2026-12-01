@@ -41,6 +41,10 @@
       {
         "name": "GAME_SESSIONS",
         "class_name": "GameSessionDO"
+      },
+      {
+        "name": "POKEMON_ARENA",
+        "class_name": "PokemonArenaDO"
       }
     ]
   },
@@ -52,6 +56,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["GameSessionDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["PokemonArenaDO"]
     }
   ],
   "vars": {

@@ -444,6 +444,7 @@ export default function App() {
           dropbox: { name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx' },
           chat: { name: 'Chat.tsx', path: 'src/pages/Chat.tsx' },
           pokedex: { name: 'Pokedex.tsx', path: 'src/pokemon/Pokedex.tsx' },
+          pokemon: { name: 'pokemon.ts', path: 'src/pokemon/pokemon.ts' },
         };
         const target = pageMap[pageId];
         if (!target) return;
