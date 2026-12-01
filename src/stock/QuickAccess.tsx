@@ -14,23 +14,23 @@ import { getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
 import { StockAlertsBar, StockIndicesBar } from './StockExtras';
+import { useStockCollections } from './useStockCollections';
+import { WatchlistCollectionsBar } from './WatchlistCollectionsBar';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
  * @file src/stock/QuickAccess.tsx
- * @brief QuickAccess cockpit for favorited tickers with left-pane order book, ceiling/floor, volume, foreign flow, live indices, and price alerts.
+ * @brief QuickAccess cockpit for favorited tickers, Watchlist Collections ("Bộ sưu tập"), order book, volume, foreign flow, live indices, and price alerts.
  */
 
 export interface QuickAccessProps {
-  /** Signed-in user if authenticated (used by community discussions). */
+  /** Signed-in user if authenticated (used for D1 watchlist persistence & community discussions). */
   currentUser?: AuthUser | null;
-  /** Callback to open Auth modal when guest tries to comment. */
+  /** Callback to open Auth modal when guest tries to comment or sync collections. */
   onOpenAuthModal?: () => void;
   /** Optional notification dispatcher emitting IDE notifications on price alert triggers. */
   onNotify?: (notif: Omit<IdeNotification, 'id' | 'read'>) => void;
 }
-
-const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
 
 /**
  * @brief Derives 3-level bid/ask order book rows from a StockQuote.
@@ -60,14 +60,18 @@ function buildOrderBook(q: StockQuote) {
  * @return QuickAccess JSX element.
  */
 export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAccessProps = {}) {
-  const [watchlist, setWatchlist] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('averoverse_stock_watchlist');
-      return saved ? (JSON.parse(saved) as string[]) : DEFAULT_WATCHLIST;
-    } catch {
-      return DEFAULT_WATCHLIST;
-    }
-  });
+  const {
+    collections,
+    activeCollectionId,
+    watchlist,
+    syncStatus,
+    selectCollection,
+    createCollection,
+    renameCollection,
+    deleteCollection,
+    addSymbol,
+    removeSymbol,
+  } = useStockCollections(currentUser);
   const [quotes, setQuotes] = useState<StockQuote[]>(() => {
     try {
       const cached = localStorage.getItem('averoverse_stock_board_cache');
@@ -91,14 +95,6 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
   const [livePolling, setLivePolling] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [liveSource, setLiveSource] = useState<string>('Syncing...');
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('averoverse_stock_watchlist', JSON.stringify(watchlist));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [watchlist]);
 
   /**
    * @brief Loads fresh realtime price board quotes (all watchlist favorites) and inspected ticker telemetry.
@@ -175,30 +171,38 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
   }, [livePolling, loadData]);
 
   /**
-   * @brief Adds a ticker to favorites and selects it.
+   * @brief Adds a ticker to the active collection and selects it.
    * @param e Form submit event.
    */
   const handleAddFavorite = (e: React.FormEvent) => {
     e.preventDefault();
-    const sym = newTicker.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const sym = addSymbol(newTicker);
     if (!sym) return;
-    setWatchlist((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
     setSelectedSymbol(sym);
     setNewTicker('');
   };
 
   /**
-   * @brief Removes a ticker from favorites.
+   * @brief Removes a ticker from the active collection.
    * @param sym Ticker symbol to remove.
    */
   const removeFavorite = (sym: string) => {
-    setWatchlist((prev) => {
-      const next = prev.filter((s) => s !== sym);
-      if (selectedSymbol === sym && next.length > 0) {
-        setSelectedSymbol(next[0]);
-      }
-      return next;
-    });
+    const next = watchlist.filter((s) => s !== sym);
+    removeSymbol(sym);
+    if (selectedSymbol === sym && next.length > 0) {
+      setSelectedSymbol(next[0]);
+    }
+  };
+
+  /**
+   * @brief Switches the active collection and updates inspected ticker if needed.
+   */
+  const handleSelectCollection = (id: string) => {
+    selectCollection(id);
+    const targetCol = collections.find((c) => c.id === id);
+    if (targetCol && targetCol.symbols.length > 0 && !targetCol.symbols.includes(selectedSymbol)) {
+      setSelectedSymbol(targetCol.symbols[0]);
+    }
   };
 
   const activeQuote = inspectData?.quote ?? quotes.find((q) => q.symbol === selectedSymbol) ?? null;
@@ -206,6 +210,18 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-base-100 text-xs">
+      {/* Collections ("Bộ sưu tập") Bar synced with D1 */}
+      <WatchlistCollectionsBar
+        collections={collections}
+        activeCollectionId={activeCollectionId}
+        syncStatus={syncStatus}
+        onSelectCollection={handleSelectCollection}
+        onCreateCollection={(name) => void createCollection(name)}
+        onRenameCollection={renameCollection}
+        onDeleteCollection={deleteCollection}
+        onOpenAuthModal={onOpenAuthModal}
+      />
+
       {/* Top Tracking Favorites Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200/70 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -230,8 +246,18 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
                     : 'border-base-300 bg-base-100 hover:bg-base-300/60'
                 }`}
               >
-                <span>{sym}</span>
-                {q && <span className={color}>{q.price.toFixed(2)}</span>}
+                <div className="flex flex-col leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <span>{sym}</span>
+                    {q && <span className={color}>{q.price.toFixed(2)}</span>}
+                  </div>
+                  {q && (
+                    <span className={`text-[9px] tabular-nums ${color}`}>
+                      {q.changePct > 0 ? '+' : ''}
+                      {q.changePct.toFixed(2)}%
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={(e) => {

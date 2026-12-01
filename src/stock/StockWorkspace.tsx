@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2 } from 'lucide-react';
+import { RefreshCw, Search, TrendingUp, Star, X, LayoutGrid, Table2, Plus } from 'lucide-react';
 import {
   isValidStockTimeframe,
   type AuthUser,
@@ -15,6 +15,8 @@ import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
 import { SectorTreemap } from './SectorTreemap';
 import { PaperTradePanel, StockAlertsBar, StockIndicesBar } from './StockExtras';
+import { useStockCollections } from './useStockCollections';
+import { WatchlistCollectionsBar } from './WatchlistCollectionsBar';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
@@ -25,15 +27,13 @@ import { getQueryParam, setQueryParams } from '../utils/urlState';
 export interface StockWorkspaceProps {
   /** Initial sub-view ('overview' | 'treemap' | 'chart' | 'feed'). */
   initialView?: 'overview' | 'treemap' | 'chart' | 'feed';
-  /** Signed-in user record if logged in (used for Paper Trading & Community Discussion). */
+  /** Signed-in user record if logged in (used for Paper Trading, Watchlist Collections, & Community Discussion). */
   currentUser?: AuthUser | null;
   /** Callback to open Auth modal when guest interacts with authenticated panels. */
   onOpenAuthModal?: () => void;
   /** Optional notification dispatcher emitting IDE notifications for price alerts or trades. */
   onNotify?: (notif: Omit<IdeNotification, 'id' | 'read'>) => void;
 }
-
-const DEFAULT_WATCHLIST = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'];
 
 /**
  * @brief Renders the full Stock Market workspace inside AveroVerse.Web.
@@ -72,29 +72,23 @@ export function StockWorkspace({
   });
   const prevInitialViewRef = useRef(initialView);
   const [inspectData, setInspectData] = useState<StockInspectResponse | null>(null);
-  const [watchlist, setWatchlist] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('averoverse_stock_watchlist');
-      return saved ? (JSON.parse(saved) as string[]) : DEFAULT_WATCHLIST;
-    } catch {
-      return DEFAULT_WATCHLIST;
-    }
-  });
+  const {
+    collections,
+    activeCollectionId,
+    watchlist,
+    syncStatus,
+    selectCollection,
+    createCollection,
+    renameCollection,
+    deleteCollection,
+    addSymbol,
+    toggleSymbol,
+  } = useStockCollections(currentUser);
+  const [newWatchlistTicker, setNewWatchlistTicker] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [livePolling, setLivePolling] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [liveSource, setLiveSource] = useState<string>('Syncing...');
-
-  /**
-   * @brief Persists fixed watchlist changes to localStorage.
-   */
-  useEffect(() => {
-    try {
-      localStorage.setItem('averoverse_stock_watchlist', JSON.stringify(watchlist));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [watchlist]);
 
   /**
    * @brief Loads fresh realtime quotes for all watchlist + searched tickers alongside inspected candles.
@@ -179,14 +173,33 @@ export function StockWorkspace({
   }, [livePolling, loadBoardAndInspect]);
 
   /**
-   * @brief Toggles a ticker in the fixed Watchlist / Tracking bar.
+   * @brief Toggles a ticker in the active Watchlist collection.
    * @param symbol Ticker symbol to pin or unpin.
    */
   const toggleWatchlist = (symbol: string) => {
-    const clean = symbol.toUpperCase();
-    setWatchlist((prev) =>
-      prev.includes(clean) ? prev.filter((s) => s !== clean) : [...prev, clean],
-    );
+    toggleSymbol(symbol);
+  };
+
+  /**
+   * @brief Adds a new ticker directly to the active Watchlist collection.
+   */
+  const handleAddWatchlistTicker = (e: React.FormEvent) => {
+    e.preventDefault();
+    const sym = addSymbol(newWatchlistTicker);
+    if (!sym) return;
+    setSelectedSymbol(sym);
+    setNewWatchlistTicker('');
+  };
+
+  /**
+   * @brief Switches the active collection and focuses its first ticker if current ticker is absent.
+   */
+  const handleSelectCollection = (id: string) => {
+    selectCollection(id);
+    const targetCol = collections.find((c) => c.id === id);
+    if (targetCol && targetCol.symbols.length > 0 && !targetCol.symbols.includes(selectedSymbol)) {
+      setSelectedSymbol(targetCol.symbols[0]);
+    }
   };
 
   /**
@@ -305,49 +318,73 @@ export function StockWorkspace({
       {/* Live VN-Index / VN30 / HNX-Index Strip */}
       <StockIndicesBar indices={indices} />
 
-      {/* Fixed Watchlist / Tracking Bar */}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-sm border border-base-300 bg-base-200/40 px-2.5 py-1.5">
-        <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-75 mr-1">
-          <Star className="h-3 w-3 fill-warning text-warning" />
-          Tracking:
-        </span>
-        {watchlist.map((sym) => {
-          const q =
-            quotes.find((item) => item.symbol === sym) ??
-            (inspectData?.quote.symbol === sym ? inspectData.quote : undefined);
-          const isSelected = sym === selectedSymbol;
-          const color = q ? getVnPriceColor(q.price, q) : '';
-          return (
-            <div
-              key={sym}
-              onClick={() => setSelectedSymbol(sym)}
-              className={`group flex cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                isSelected
-                  ? 'border-primary bg-primary/15 font-semibold'
-                  : 'border-base-300 bg-base-100 hover:bg-base-200'
-              }`}
-            >
-              <span>{sym}</span>
-              {q && (
-                <span className={color}>
-                  {q.price.toFixed(2)} ({q.changePct >= 0 ? '+' : ''}
-                  {q.changePct.toFixed(1)}%)
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleWatchlist(sym);
-                }}
-                className="opacity-0 group-hover:opacity-70 hover:!opacity-100"
-                title={`Unpin ${sym}`}
+      {/* Watchlist Collections ("Bộ sưu tập") + Fixed Watchlist / Tracking Bar */}
+      <div className="rounded-sm border border-base-300 bg-base-200/40 overflow-hidden">
+        <WatchlistCollectionsBar
+          collections={collections}
+          activeCollectionId={activeCollectionId}
+          syncStatus={syncStatus}
+          onSelectCollection={handleSelectCollection}
+          onCreateCollection={(name) => void createCollection(name)}
+          onRenameCollection={renameCollection}
+          onDeleteCollection={deleteCollection}
+          onOpenAuthModal={onOpenAuthModal}
+        />
+        <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5">
+          <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-75 mr-1">
+            <Star className="h-3 w-3 fill-warning text-warning" />
+            Tracking:
+          </span>
+          {watchlist.map((sym) => {
+            const q =
+              quotes.find((item) => item.symbol === sym) ??
+              (inspectData?.quote.symbol === sym ? inspectData.quote : undefined);
+            const isSelected = sym === selectedSymbol;
+            const color = q ? getVnPriceColor(q.price, q) : '';
+            return (
+              <div
+                key={sym}
+                onClick={() => setSelectedSymbol(sym)}
+                className={`group flex cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                  isSelected
+                    ? 'border-primary bg-primary/15 font-semibold'
+                    : 'border-base-300 bg-base-100 hover:bg-base-200'
+                }`}
               >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </div>
-          );
-        })}
+                <span>{sym}</span>
+                {q && (
+                  <span className={color}>
+                    {q.price.toFixed(2)} ({q.changePct >= 0 ? '+' : ''}
+                    {q.changePct.toFixed(1)}%)
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleWatchlist(sym);
+                  }}
+                  className="opacity-0 group-hover:opacity-70 hover:!opacity-100"
+                  title={`Unpin ${sym}`}
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            );
+          })}
+          <form onSubmit={handleAddWatchlistTicker} className="flex items-center gap-1 ml-1">
+            <input
+              type="text"
+              value={newWatchlistTicker}
+              onChange={(e) => setNewWatchlistTicker(e.target.value)}
+              placeholder="+ Mã"
+              className="input input-xs h-5 w-16 rounded-sm border-base-300 bg-base-100 text-[10px] uppercase"
+            />
+            <button type="submit" className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Thêm mã vào bộ sưu tập">
+              <Plus className="h-3 w-3" />
+            </button>
+          </form>
+        </div>
       </div>
 
       {/* Inspected Ticker Technical & Fundamental Strip (Ở trên) */}

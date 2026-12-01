@@ -473,6 +473,8 @@ export async function executeUnifiedMarketTrade(
   world: GardenWorldInfo;
   state?: GardenState;
   boughtCount?: number;
+  boughtQtyTotal?: number;
+  failureReason?: string;
 }> {
   const [world, crops, worldItems] = await Promise.all([
     getSharedWorldInfo(db),
@@ -488,6 +490,7 @@ export async function executeUnifiedMarketTrade(
 
     let nextState = loaded.state;
     const boughtLines: Array<{ itemId: string; qty: number }> = [];
+    let boughtQtyTotal = 0;
 
     for (const entry of trades) {
       const qty = Math.max(1, Math.min(500, Math.round(Number(entry.qty) || 0)));
@@ -509,6 +512,7 @@ export async function executeUnifiedMarketTrade(
       };
       if (res.boughtQty > 0) {
         boughtLines.push({ itemId: entry.itemId, qty: res.boughtQty });
+        boughtQtyTotal += res.boughtQty;
       }
     }
 
@@ -521,7 +525,14 @@ export async function executeUnifiedMarketTrade(
         ? await recordMarketTrade(db, world.cycle, crops, worldItems, 'buy', boughtLines)
         : mkt;
 
-    return { overview, world, state: nextState, boughtCount: boughtLines.length };
+    return {
+      overview,
+      world,
+      state: nextState,
+      boughtCount: boughtLines.length,
+      boughtQtyTotal,
+      failureReason: boughtLines.length === 0 ? nextState.restaurant?.logs[0] : undefined,
+    };
   }
 
   const overview = await recordMarketTrade(db, world.cycle, crops, worldItems, side, trades);

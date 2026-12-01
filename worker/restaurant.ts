@@ -83,6 +83,7 @@ export async function executeRestaurantAction(
         { ownerId, username, displayName },
       );
       const bought = (unified.boughtCount ?? 0) > 0;
+      const boughtQty = unified.boughtQtyTotal ?? qty;
       const updatedState = unified.state ?? nextState;
       return {
         ok: bought,
@@ -90,8 +91,8 @@ export async function executeRestaurantAction(
         state: updatedState,
         market: unified.overview,
         actionLog: bought
-          ? `Bought ${qty}x ${action.itemId} via unified Market`
-          : updatedState.restaurant?.logs[0] ?? `Failed to buy ${action.itemId}`,
+          ? `Bought ${boughtQty}x ${action.itemId} via unified Market`
+          : unified.failureReason ?? updatedState.restaurant?.logs[0] ?? `Failed to buy ${action.itemId}`,
       };
     }
     case 'transfer_from_garden': {

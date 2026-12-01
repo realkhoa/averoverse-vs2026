@@ -1,12 +1,15 @@
 # Media Converter (`src/converter/`)
 
 ## 1. Overview & Purpose
-`src/converter/` powers the **100% pure client-side Media Converter (`Converter.tsx`)** inside AveroVerse.Web. It decodes, transforms, scales, extracts audio from, and re-encodes images, videos, GIFs, and audio files directly in browser memory via **FFmpeg WebAssembly (`@ffmpeg/ffmpeg`)** with **zero server or Cloudflare Worker traffic**.
+`src/converter/` powers the **100% pure client-side Media Converter (`Converter.tsx`)** inside AveroVerse.Web. It decodes, transforms, scales, extracts audio from, and re-encodes images, videos, GIFs, and audio files directly in browser memory with **zero server or Cloudflare Worker conversion traffic**, prioritizing:
+1. **Native Canvas (`fastEngine.ts`)**: Instant browser transcoding for still images (`png`, `jpg`, `webp`).
+2. **WebCodecs GPU & Stream Copy (`fastEngine.ts` via `mediabunny`)**: Hardware-accelerated video/audio transcoding and container remuxing (`-c copy`).
+3. **FFmpeg WebAssembly (`@ffmpeg/ffmpeg`)**: Multi-threaded (`core-mt`) or single-threaded (`core`) fallback for GIFs, exotic containers, and advanced filters.
 
 ## 2. Prerequisites & Dependencies
-- **`@ffmpeg/ffmpeg` (MIT License)** & **`@ffmpeg/util` (MIT License)** installed in `package.json`.
-- **Vite configuration** (`vite.config.ts`): excludes `@ffmpeg/ffmpeg` and `@ffmpeg/util` from `optimizeDeps` so browser Web Worker URLs resolve properly.
-- Uses single-threaded `@ffmpeg/core@0.12.10/dist/esm` loaded on demand into Blob URLs (`toBlobURL`) from jsDelivr / unpkg mirrors, requiring **no** `SharedArrayBuffer` / COOP-COEP isolation headers.
+- **`@ffmpeg/ffmpeg` (MIT License)**, **`@ffmpeg/util` (MIT License)**, and **`mediabunny` (MPL-2.0 License)** installed in `package.json`.
+- **Vite configuration** (`vite.config.ts`): excludes `@ffmpeg/ffmpeg`, `@ffmpeg/util`, and `mediabunny` from `optimizeDeps` so browser Web Worker URLs resolve properly, and configures COOP/COEP headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: credentialless`, mirrored in `public/_headers`).
+- Loads `@ffmpeg/core-mt@0.12.10/dist/esm` (when cross-origin isolated) or `@ffmpeg/core@0.12.10/dist/esm` on demand into Blob URLs (`toBlobURL`) from jsDelivr / unpkg mirrors.
 
 ## 3. CLI & Function Reference (`mediaFormats.ts`)
 - `detectMediaKind(fileName, mimeType)`: Detects `'image' | 'video' | 'audio' | 'unknown'`.
