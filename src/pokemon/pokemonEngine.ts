@@ -8,6 +8,7 @@
 import type {
   PokemonActionPayload,
   PokemonBattleMove,
+  PokemonEvolutionOption,
   PokemonOwnedInstance,
   PokemonStarterId,
   PokemonTrainerState,
@@ -22,6 +23,7 @@ export interface StarterPreset {
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
   nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+  evolutionBranches?: PokemonEvolutionOption[];
 }
 
 export const STARTER_PRESETS: Record<PokemonStarterId, StarterPreset> = {
@@ -93,7 +95,16 @@ export const STARTER_PRESETS: Record<PokemonStarterId, StarterPreset> = {
       { name: 'bite', type: 'dark', category: 'physical', power: 60, accuracy: 100, pp: 25, maxPp: 25 },
       { name: 'take-down', type: 'normal', category: 'physical', power: 90, accuracy: 85, pp: 20, maxPp: 20 },
     ],
-    nextEvolution: { dexId: 197, name: 'umbreon', types: ['dark'], minLevel: 20 },
+    evolutionBranches: [
+      { dexId: 134, name: 'vaporeon', types: ['water'], minLevel: 20, trigger: 'Water Stone' },
+      { dexId: 135, name: 'jolteon', types: ['electric'], minLevel: 20, trigger: 'Thunder Stone' },
+      { dexId: 136, name: 'flareon', types: ['fire'], minLevel: 20, trigger: 'Fire Stone' },
+      { dexId: 196, name: 'espeon', types: ['psychic'], minLevel: 20, trigger: 'Friendship (Day)' },
+      { dexId: 197, name: 'umbreon', types: ['dark'], minLevel: 20, trigger: 'Friendship (Night)' },
+      { dexId: 470, name: 'leafeon', types: ['grass'], minLevel: 20, trigger: 'Leaf Stone' },
+      { dexId: 471, name: 'glaceon', types: ['ice'], minLevel: 20, trigger: 'Ice Stone' },
+      { dexId: 700, name: 'sylveon', types: ['fairy'], minLevel: 20, trigger: 'Affection' },
+    ],
   },
 };
 
@@ -370,6 +381,7 @@ export function createStarterInstance(starterId: PokemonStarterId): PokemonOwned
     baseStats: { ...preset.baseStats },
     moves: preset.moves.map((m) => ({ ...m })),
     nextEvolution: preset.nextEvolution ? { ...preset.nextEvolution } : undefined,
+    evolutionBranches: preset.evolutionBranches?.map((b) => ({ ...b })),
   };
 }
 
@@ -539,6 +551,7 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     baseStats: { ...encounter.baseStats },
     moves: encounter.moves.map((m) => ({ ...m })),
     nextEvolution: encounter.nextEvolution ? { ...encounter.nextEvolution } : undefined,
+    evolutionBranches: encounter.evolutionBranches?.map((b) => ({ ...b })),
   };
 }
 
@@ -1097,6 +1110,60 @@ export function applyPokemonActionPure(
         return { ok: true, state: pushLogs({ ...prev, party, box }, log), actionLog: log };
       }
       return { ok: false, state: prev, actionLog: 'Đội hình đã đủ 6 Pokémon; hãy chọn 1 Pokémon để hoán đổi.' };
+    }
+
+    case 'evolve_pokemon': {
+      const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      const target = party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong đội hình.' };
+      }
+      const branches = target.evolutionBranches ?? (target.nextEvolution ? [target.nextEvolution] : []);
+      const choice = branches.find((b) => b.dexId === action.targetDexId);
+      if (!choice) {
+        return { ok: false, state: prev, actionLog: 'Nhánh tiến hóa không hợp lệ.' };
+      }
+      if (target.level < choice.minLevel) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần đạt Lv.${choice.minLevel} để tiến hóa thành ${choice.name.toUpperCase()}.`,
+        };
+      }
+      const prevName = target.name;
+      const nextBaseStats = {
+        hp: Math.round(target.baseStats.hp * 1.2),
+        atk: Math.round(target.baseStats.atk * 1.2),
+        def: Math.round(target.baseStats.def * 1.2),
+        spa: Math.round(target.baseStats.spa * 1.2),
+        spd: Math.round(target.baseStats.spd * 1.2),
+        spe: Math.round(target.baseStats.spe * 1.2),
+      };
+      const scaled = computeScaledStats(nextBaseStats, target.level);
+      const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+      party[action.partyIndex] = {
+        ...target,
+        dexId: choice.dexId,
+        name: choice.name,
+        types: [...choice.types],
+        baseStats: nextBaseStats,
+        maxHp: scaled.maxHp,
+        hp: Math.min(scaled.maxHp, target.hp + hpDiff),
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+        nextEvolution: undefined,
+        evolutionBranches: undefined,
+      };
+      const log = `${prevName.toUpperCase()} tiến hóa rẽ nhánh thành ${choice.name.toUpperCase()} [${choice.types.join('/')}]!`;
+      const next: PokemonTrainerState = {
+        ...prev,
+        party,
+        caughtDexIds: Array.from(new Set([...prev.caughtDexIds, choice.dexId])),
+      };
+      return { ok: true, state: pushLogs(next, log), actionLog: log };
     }
   }
 }

@@ -822,6 +822,14 @@ export interface PokemonBattleMove {
   maxPp: number;
 }
 
+export interface PokemonEvolutionOption {
+  dexId: number;
+  name: string;
+  types: string[];
+  minLevel: number;
+  trigger?: string;
+}
+
 /**
  * @brief Owned Pokémon instance in a trainer's party or PC Box.
  */
@@ -843,6 +851,7 @@ export interface PokemonOwnedInstance {
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
   nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+  evolutionBranches?: PokemonEvolutionOption[];
 }
 
 /**
@@ -866,6 +875,7 @@ export interface PokemonWildEncounter {
   catchRate: number;
   zoneId: string;
   nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+  evolutionBranches?: PokemonEvolutionOption[];
 }
 
 /**
@@ -920,7 +930,8 @@ export type PokemonActionPayload =
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
-  | { type: 'set_lead'; partyIndex: number };
+  | { type: 'set_lead'; partyIndex: number }
+  | { type: 'evolve_pokemon'; partyIndex: number; targetDexId: number };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.

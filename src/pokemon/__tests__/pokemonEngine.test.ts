@@ -254,4 +254,40 @@ describe('pokemonEngine', () => {
     expect(ambushed.state.activeEncounter?.name).toBe('pidgey');
     expect(ambushed.actionLog).toContain('AMBUSH');
   });
+
+  it('supports branched evolution choices (e.g., Eevee -> Sylveon or Vaporeon at Lv.20)', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'eevee',
+    }).state;
+
+    expect(start.party[0]?.evolutionBranches?.length).toBe(8);
+
+    // Blocked below Lv.20
+    const tooEarly = applyPokemonActionPure(start, {
+      type: 'evolve_pokemon',
+      partyIndex: 0,
+      targetDexId: 700,
+    });
+    expect(tooEarly.ok).toBe(false);
+
+    // Level up Eevee to >= 20 -> stays Eevee until player picks branch
+    const leveled = {
+      ...start,
+      party: [grantExpAndLevelUp(start.party[0]!, 30_000).mon],
+    };
+    expect(leveled.party[0]?.level).toBeGreaterThanOrEqual(20);
+    expect(leveled.party[0]?.name).toBe('eevee');
+
+    // Player evolves Eevee into Sylveon (#700, Fairy)
+    const evolved = applyPokemonActionPure(leveled, {
+      type: 'evolve_pokemon',
+      partyIndex: 0,
+      targetDexId: 700,
+    });
+    expect(evolved.ok).toBe(true);
+    expect(evolved.state.party[0]?.name).toBe('sylveon');
+    expect(evolved.state.party[0]?.types).toEqual(['fairy']);
+    expect(evolved.state.caughtDexIds).toContain(700);
+  });
 });

@@ -461,18 +461,41 @@ export function PokemonGame() {
         }
 
         let nextEvolution: PokemonWildEncounter['nextEvolution'];
+        let evolutionBranches: PokemonWildEncounter['evolutionBranches'];
+        const BRANCHED_DEX_IDS = new Set([44, 61, 79, 133, 236, 265, 281, 290, 361, 366, 840, 924]);
         const curEvoIdx = detail.evolutions.findIndex((e) => e.id === detail.id);
-        const nextEvoNode = curEvoIdx >= 0 ? detail.evolutions[curEvoIdx + 1] : undefined;
-        if (nextEvoNode) {
-          const nextDetail = await fetchPokemonDetail(nextEvoNode.id);
-          const lvMatch = nextEvoNode.trigger?.match(/Lv\s+(\d+)/i);
-          const minLevel = lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20);
-          nextEvolution = {
-            dexId: nextEvoNode.id,
-            name: nextEvoNode.name,
-            types: [...nextDetail.types],
-            minLevel,
-          };
+        if (curEvoIdx >= 0 && BRANCHED_DEX_IDS.has(detail.id)) {
+          const branchNodes = detail.evolutions.slice(curEvoIdx + 1, curEvoIdx + 9);
+          if (branchNodes.length > 1) {
+            const resolvedBranches = await Promise.all(
+              branchNodes.map(async (bn) => {
+                const bDetail = await fetchPokemonDetail(bn.id);
+                const lvMatch = bn.trigger?.match(/Lv\s+(\d+)/i);
+                return {
+                  dexId: bn.id,
+                  name: bn.name,
+                  types: [...bDetail.types],
+                  minLevel: lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20),
+                  trigger: bn.trigger,
+                };
+              }),
+            );
+            evolutionBranches = resolvedBranches;
+          }
+        }
+        if (!evolutionBranches) {
+          const nextEvoNode = curEvoIdx >= 0 ? detail.evolutions[curEvoIdx + 1] : undefined;
+          if (nextEvoNode) {
+            const nextDetail = await fetchPokemonDetail(nextEvoNode.id);
+            const lvMatch = nextEvoNode.trigger?.match(/Lv\s+(\d+)/i);
+            const minLevel = lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20);
+            nextEvolution = {
+              dexId: nextEvoNode.id,
+              name: nextEvoNode.name,
+              types: [...nextDetail.types],
+              minLevel,
+            };
+          }
         }
 
         candidates.push({
@@ -493,6 +516,7 @@ export function PokemonGame() {
           catchRate: detail.id > 140 ? 65 : 145,
           zoneId: selectedZone.id,
           nextEvolution,
+          evolutionBranches,
         });
       }
       return candidates;
@@ -1133,6 +1157,33 @@ export function PokemonGame() {
                       <div className="text-[9px] text-base-content/55">
                         {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}
                       </div>
+                      {(mon.evolutionBranches?.length ?? 0) > 0 && (
+                        <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
+                          <span className="text-[9px] text-warning">Branched Evo:</span>
+                          {mon.evolutionBranches!.map((br) => (
+                            <button
+                              key={br.dexId}
+                              type="button"
+                              disabled={busy || mon.level < br.minLevel}
+                              onClick={() =>
+                                void runAction({
+                                  type: 'evolve_pokemon',
+                                  partyIndex: idx,
+                                  targetDexId: br.dexId,
+                                })
+                              }
+                              title={
+                                mon.level < br.minLevel
+                                  ? `Cần Lv.${br.minLevel}`
+                                  : `Tiến hóa thành ${formatPokemonName(br.name)}`
+                              }
+                              className="border border-warning/60 bg-warning/10 px-1.5 py-0 text-[9px] text-warning disabled:opacity-40"
+                            >
+                              → {formatPokemonName(br.name)} (Lv.{br.minLevel})
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
