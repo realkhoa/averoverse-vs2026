@@ -1832,14 +1832,16 @@ export function applyPokemonActionPure(
           };
         }
         const prevName = target.name;
-        const nextBaseStats = {
-          hp: Math.round(target.baseStats.hp * 1.25),
-          atk: Math.round(target.baseStats.atk * 1.25),
-          def: Math.round(target.baseStats.def * 1.25),
-          spa: Math.round(target.baseStats.spa * 1.25),
-          spd: Math.round(target.baseStats.spd * 1.25),
-          spe: Math.round(target.baseStats.spe * 1.25),
-        };
+        const nextBaseStats = matchedBranch.baseStats
+          ? { ...matchedBranch.baseStats }
+          : {
+              hp: Math.round(target.baseStats.hp * 1.25),
+              atk: Math.round(target.baseStats.atk * 1.25),
+              def: Math.round(target.baseStats.def * 1.25),
+              spa: Math.round(target.baseStats.spa * 1.25),
+              spd: Math.round(target.baseStats.spd * 1.25),
+              spe: Math.round(target.baseStats.spe * 1.25),
+            };
         const scaled = computeScaledStats(nextBaseStats, target.level);
         const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
         party[action.partyIndex] = {
@@ -2207,14 +2209,16 @@ export function applyPokemonActionPure(
         };
       }
       const prevName = target.name;
-      const nextBaseStats = {
-        hp: Math.round(target.baseStats.hp * 1.2),
-        atk: Math.round(target.baseStats.atk * 1.2),
-        def: Math.round(target.baseStats.def * 1.2),
-        spa: Math.round(target.baseStats.spa * 1.2),
-        spd: Math.round(target.baseStats.spd * 1.2),
-        spe: Math.round(target.baseStats.spe * 1.2),
-      };
+      const nextBaseStats = choice.baseStats
+        ? { ...choice.baseStats }
+        : {
+            hp: Math.round(target.baseStats.hp * 1.2),
+            atk: Math.round(target.baseStats.atk * 1.2),
+            def: Math.round(target.baseStats.def * 1.2),
+            spa: Math.round(target.baseStats.spa * 1.2),
+            spd: Math.round(target.baseStats.spd * 1.2),
+            spe: Math.round(target.baseStats.spe * 1.2),
+          };
       const scaled = computeScaledStats(nextBaseStats, target.level);
       const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
       party[action.partyIndex] = {

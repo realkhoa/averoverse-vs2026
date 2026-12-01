@@ -828,6 +828,7 @@ export interface PokemonEvolutionOption {
   types: string[];
   minLevel: number;
   trigger?: string;
+  baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
 }
 
 export type PokemonRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical';
@@ -853,7 +854,13 @@ export interface PokemonOwnedInstance {
   spe: number;
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
-  nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+  nextEvolution?: {
+    dexId: number;
+    name: string;
+    types: string[];
+    minLevel: number;
+    baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  };
   evolutionBranches?: PokemonEvolutionOption[];
 }
 
@@ -880,7 +887,13 @@ export interface PokemonWildEncounter {
   rarity?: PokemonRarity;
   isBoss?: boolean;
   bossTitle?: string;
-  nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
+  nextEvolution?: {
+    dexId: number;
+    name: string;
+    types: string[];
+    minLevel: number;
+    baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  };
   evolutionBranches?: PokemonEvolutionOption[];
 }
 

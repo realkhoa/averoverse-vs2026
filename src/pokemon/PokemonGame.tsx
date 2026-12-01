@@ -500,8 +500,15 @@ export function PokemonGame() {
         const scaled = computeScaledStats(baseStats, lv);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
+        const levelUpMoves = damagingMoves
+          .filter((m) => m.level > 0 && m.level <= lv)
+          .sort((a, b) => b.level - a.level);
+        const movePool = [
+          ...levelUpMoves,
+          ...damagingMoves.filter((m) => !levelUpMoves.includes(m)),
+        ];
         const chosenMoves: PokemonBattleMove[] = (
-          damagingMoves.length > 0 ? damagingMoves : detail.moves
+          movePool.length > 0 ? movePool : detail.moves
         )
           .slice(0, 4)
           .map((m) => ({
@@ -537,12 +544,22 @@ export function PokemonGame() {
               branchNodes.map(async (bn) => {
                 const bDetail = await fetchPokemonDetail(bn.id);
                 const lvMatch = bn.trigger?.match(/Lv\s+(\d+)/i);
+                const bStatMap: Record<string, number> = {};
+                for (const s of bDetail.stats) bStatMap[s.shortName.trim()] = s.value;
                 return {
                   dexId: bn.id,
                   name: bn.name,
                   types: [...bDetail.types],
                   minLevel: lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20),
                   trigger: bn.trigger,
+                  baseStats: {
+                    hp: bStatMap.HP ?? 65,
+                    atk: bStatMap.ATK ?? 65,
+                    def: bStatMap.DEF ?? 65,
+                    spa: bStatMap.SPA ?? 65,
+                    spd: bStatMap.SPD ?? 65,
+                    spe: bStatMap.SPE ?? 65,
+                  },
                 };
               }),
             );
@@ -555,11 +572,21 @@ export function PokemonGame() {
             const nextDetail = await fetchPokemonDetail(nextEvoNode.id);
             const lvMatch = nextEvoNode.trigger?.match(/Lv\s+(\d+)/i);
             const minLevel = lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20);
+            const nStatMap: Record<string, number> = {};
+            for (const s of nextDetail.stats) nStatMap[s.shortName.trim()] = s.value;
             nextEvolution = {
               dexId: nextEvoNode.id,
               name: nextEvoNode.name,
               types: [...nextDetail.types],
               minLevel,
+              baseStats: {
+                hp: nStatMap.HP ?? 65,
+                atk: nStatMap.ATK ?? 65,
+                def: nStatMap.DEF ?? 65,
+                spa: nStatMap.SPA ?? 65,
+                spd: nStatMap.SPD ?? 65,
+                spe: nStatMap.SPE ?? 65,
+              },
             };
           }
         }
