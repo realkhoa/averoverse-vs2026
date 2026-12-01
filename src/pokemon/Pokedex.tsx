@@ -8,7 +8,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PokemonRarity } from '../../shared/types';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
+import { classifyPokemonRarity, RARITY_BADGE_CLASS, RARITY_CONFIG } from './pokemonEngine';
 import {
   ALL_POKEMON_TYPES,
   computeDefensiveTypeEffectiveness,
@@ -66,6 +68,26 @@ function VsTypeTag({ type }: { type: PokemonType }) {
   );
 }
 
+const ALL_RARITIES: PokemonRarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical'];
+
+/**
+ * @brief Renders a high-contrast, easy-to-read rarity badge for a Pokémon tier.
+ * @param props `{ rarity, compact }` where `compact` uses tighter padding for dense lists.
+ * @return Inline monospace badge element.
+ */
+function RarityBadge({ rarity, compact = false }: { rarity: PokemonRarity; compact?: boolean }) {
+  return (
+    <span
+      title={`Rarity: ${RARITY_CONFIG[rarity].label} (Catch Rate ${RARITY_CONFIG[rarity].catchRate}, Reward x${RARITY_CONFIG[rarity].rewardMultiplier})`}
+      className={`inline-flex items-center rounded-sm border font-bold uppercase tracking-wider leading-none shrink-0 ${
+        compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 text-[10px]'
+      } ${RARITY_BADGE_CLASS[rarity]}`}
+    >
+      {RARITY_CONFIG[rarity].label}
+    </span>
+  );
+}
+
 /**
  * @brief Formats a 3-letter abbreviated type code for the compact 18x18 matrix header.
  * @param type PokemonType string.
@@ -105,6 +127,7 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
   const [directoryLoaded, setDirectoryLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<PokemonType | 'all'>('all');
+  const [rarityFilter, setRarityFilter] = useState<PokemonRarity | 'all'>('all');
   const [page, setPage] = useState(0);
   const [showAsciiBuffer, setShowAsciiBuffer] = useState(true);
   const [viewMode, setViewMode] = useState<'inspector' | 'matrix' | 'skills' | 'traits' | 'items'>('inspector');
@@ -161,10 +184,11 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
     }
   }, [viewMode, allMoves, allAbilities, allItems, allNatures, allBerries]);
 
-  const filteredList = useMemo(
-    () => filterPokedexList(directory, query, typeFilter),
-    [directory, query, typeFilter],
-  );
+  const filteredList = useMemo(() => {
+    const base = filterPokedexList(directory, query, typeFilter);
+    if (rarityFilter === 'all') return base;
+    return base.filter((item) => classifyPokemonRarity(item.id, item.bst) === rarityFilter);
+  }, [directory, query, typeFilter, rarityFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredList.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
@@ -267,6 +291,10 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
     () => (detail ? detail.stats.reduce((sum, s) => sum + s.value, 0) : 0),
     [detail],
   );
+  const detailRarity = useMemo(
+    () => (detail ? classifyPokemonRarity(detail.id, statTotal) : null),
+    [detail, statTotal],
+  );
 
   const matrixTargetTypes = useMemo<PokemonType[]>(
     () => (matrixDef2 === 'none' || matrixDef2 === matrixDef1 ? [matrixDef1] : [matrixDef1, matrixDef2]),
@@ -359,6 +387,23 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                 {ALL_POKEMON_TYPES.map((t) => (
                   <option key={t} value={t}>
                     attr: {t}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by rarity"
+                value={rarityFilter}
+                onChange={(e) => {
+                  setRarityFilter(e.target.value as PokemonRarity | 'all');
+                  setPage(0);
+                }}
+                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] text-base-content/85 outline-none"
+              >
+                <option value="all">rarity: *</option>
+                {ALL_RARITIES.map((r) => (
+                  <option key={r} value={r}>
+                    rarity: {r}
                   </option>
                 ))}
               </select>
@@ -869,6 +914,7 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
               ) : (
                 pageItems.map((item) => {
                   const isSelected = item.id === selectedId;
+                  const itemRarity = classifyPokemonRarity(item.id, item.bst);
                   return (
                     <button
                       key={item.id}
@@ -886,7 +932,8 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                         <span className="text-info/80 shrink-0">record</span>
                         <span className="truncate font-medium">{formatPokemonName(item.name)}</span>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0 text-base-content/60">
+                      <div className="flex items-center gap-1.5 shrink-0 text-base-content/60">
+                        <RarityBadge rarity={itemRarity} compact />
                         <span className="text-success/60">//</span>
                         {item.types.length > 0 ? (
                           item.types.map((t) => <VsTypeTag key={t} type={t} />)
@@ -952,6 +999,7 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                         <span className="font-semibold text-base-content">
                           {formatPokemonName(detail.name)}
                         </span>
+                        {detailRarity && <RarityBadge rarity={detailRarity} />}
                         <span className="text-base-content/50">
                           ({formatDexId(detail.id)}) // {detail.genus}
                         </span>
@@ -1002,8 +1050,15 @@ export function Pokedex({ compact = false }: { compact?: boolean } = {}) {
                             <div className="font-semibold">{detail.baseExperience}</div>
                           </div>
                           <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
-                            <div className="text-[10px] text-base-content/50">source</div>
-                            <div className="text-base-content/80">static_bundle</div>
+                            <div className="text-[10px] text-base-content/50">rarity</div>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              {detailRarity && <RarityBadge rarity={detailRarity} compact />}
+                              {detailRarity && (
+                                <span className="text-[10px] text-base-content/60">
+                                  x{RARITY_CONFIG[detailRarity].rewardMultiplier}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 

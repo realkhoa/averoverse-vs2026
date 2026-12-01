@@ -41,6 +41,15 @@ export const RARITY_CONFIG: Record<
   mythical: { label: 'MYTHICAL', spawnWeight: 0.25, catchRate: 12, rewardMultiplier: 3.0 },
 };
 
+export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
+  common: 'border-base-content/30 bg-base-300/60 text-base-content/80',
+  uncommon: 'border-success/60 bg-success/15 text-success',
+  rare: 'border-info/70 bg-info/15 text-info',
+  epic: 'border-purple-400/75 bg-purple-500/20 text-purple-300',
+  legendary: 'border-warning/80 bg-warning/20 text-warning',
+  mythical: 'border-error/80 bg-error/20 text-error',
+};
+
 /**
  * @brief Classifies a Pokémon into a rarity tier based on official Mythical/Legendary status or Base Stat Total.
  * @param dexId National Pokédex ID.

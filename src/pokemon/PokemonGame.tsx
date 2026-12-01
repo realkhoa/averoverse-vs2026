@@ -47,6 +47,7 @@ import {
   normalizeTrainerState,
   pickWeightedWildIds,
   POKEMON_SHOP_PRICES,
+  RARITY_BADGE_CLASS,
   RARITY_CONFIG,
   STARTER_PRESETS,
 } from './pokemonEngine';
@@ -98,15 +99,6 @@ const WILD_ZONES: WildZoneSpec[] = [
     allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical']),
   },
 ];
-
-const RARITY_COLOR_CLASS: Record<PokemonRarity, string> = {
-  common: 'text-base-content/55 border-base-300',
-  uncommon: 'text-success/80 border-success/40',
-  rare: 'text-info border-info/50',
-  epic: 'text-purple-400 border-purple-500/50',
-  legendary: 'text-warning border-warning/70',
-  mythical: 'text-error border-error/70',
-};
 
 /**
  * @brief Returns or generates the persistent guest ID shared across AveroVerse modules.
@@ -853,7 +845,7 @@ export function PokemonGame() {
                               <span className="text-[10px] text-base-content/60">[{sp.types.join('/')}]</span>{' '}
                               {sp.rarity && (
                                 <span
-                                  className={`inline-block border px-1 text-[9px] uppercase ${RARITY_COLOR_CLASS[sp.rarity]}`}
+                                  className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[sp.rarity]}`}
                                 >
                                   {sp.rarity}
                                 </span>
@@ -909,7 +901,7 @@ export function PokemonGame() {
                         <div className="flex items-center gap-1">
                           {trainer.activeEncounter.rarity && (
                             <span
-                              className={`border px-1 text-[9px] uppercase ${RARITY_COLOR_CLASS[trainer.activeEncounter.rarity]}`}
+                              className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[trainer.activeEncounter.rarity]}`}
                             >
                               {trainer.activeEncounter.rarity}
                             </span>
