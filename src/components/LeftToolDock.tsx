@@ -1,4 +1,4 @@
-import { Cloud, GitBranch, Package, Server, Wrench, CheckCircle2 } from 'lucide-react';
+import { Cloud, GitBranch, Package, Server, Wrench, CheckCircle2, X } from 'lucide-react';
 import type { WorkerHealthResponse } from '../../shared/types';
 
 /**
@@ -17,6 +17,8 @@ export interface LeftToolDockProps {
   workerHealth: WorkerHealthResponse | null;
   /** Callback to re-ping the Worker health endpoint. */
   onPingWorker: () => void;
+  /** Optional callback to hide/collapse the left tool dock. */
+  onClose?: () => void;
 }
 
 const TOOLBOX_ITEMS = [
@@ -38,6 +40,7 @@ export function LeftToolDock({
   onChangeTab,
   workerHealth,
   onPingWorker,
+  onClose,
 }: LeftToolDockProps) {
   return (
     <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-base-300 bg-base-200">
@@ -48,6 +51,17 @@ export function LeftToolDock({
           {activeTab === 'server' && 'Server Explorer'}
           {activeTab === 'git' && 'Git Changes'}
         </span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm opacity-70 hover:opacity-100"
+            title="Ẩn bảng bên trái (mở lại ở thanh dọc bên trái)"
+            aria-label="Hide Left Tool Dock"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
       </div>
 
       {/* Content */}

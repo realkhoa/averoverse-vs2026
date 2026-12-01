@@ -775,3 +775,31 @@ export interface LinguaArticleDetail {
   /** ISO-8601 timestamp when fetched/parsed. */
   readonly fetchedAt: string;
 }
+
+/**
+ * @brief Named stock watchlist collection ("Bộ sưu tập") persisted per account in Cloudflare D1.
+ */
+export interface StockWatchlistCollection {
+  /** Stable collection identifier slug or UUID. */
+  readonly id: string;
+  /** User-defined collection title (e.g. 'Mặc định', 'Ngân hàng', 'Đánh T+'). */
+  readonly name: string;
+  /** Ordered uppercase ticker symbols tracked inside this collection. */
+  readonly symbols: readonly string[];
+  /** ISO-8601 last modified timestamp. */
+  readonly updatedAt: string;
+}
+
+/**
+ * @brief Full per-user stock watchlist collections state stored in Cloudflare D1 (`stock_watchlists`).
+ */
+export interface StockWatchlistState {
+  /** Owning user ID. */
+  readonly ownerId: string;
+  /** Currently selected collection ID. */
+  readonly activeCollectionId: string;
+  /** Ordered list of user watchlist collections. */
+  readonly collections: readonly StockWatchlistCollection[];
+  /** ISO-8601 last synced timestamp. */
+  readonly updatedAt: string;
+}

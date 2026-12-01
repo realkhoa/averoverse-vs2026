@@ -592,6 +592,7 @@ export default function App() {
             onChangeTab={setLeftTab}
             workerHealth={workerHealth}
             onPingWorker={() => void handlePingWorker()}
+            onClose={() => setLeftDockOpen(false)}
           />
         )}
 

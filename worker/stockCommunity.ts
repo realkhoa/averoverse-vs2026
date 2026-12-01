@@ -9,9 +9,14 @@ import type {
   StockPortfolioOrder,
   StockPortfolioPosition,
   StockPortfolioState,
+  StockWatchlistCollection,
+  StockWatchlistState,
 } from '../shared/types';
 
 export const PAPER_STARTING_CASH_VND = 100_000_000;
+export const DEFAULT_STOCK_WATCHLIST_SYMBOLS = ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'] as const;
+const MAX_WATCHLIST_COLLECTIONS = 15;
+const MAX_SYMBOLS_PER_COLLECTION = 30;
 
 interface CommentRow {
   id: string;
@@ -58,6 +63,17 @@ async function ensureStockCommunitySchema(db: D1Database): Promise<void> {
         cash_vnd REAL NOT NULL,
         positions_json TEXT NOT NULL,
         orders_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS stock_watchlists (
+        owner_id TEXT PRIMARY KEY,
+        active_collection_id TEXT NOT NULL,
+        collections_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
     )
@@ -293,6 +309,194 @@ export async function executePaperOrder(
       cashVnd: nextCash,
       positions,
       orders,
+      updatedAt,
+    },
+  };
+}
+
+interface WatchlistRow {
+  owner_id: string;
+  active_collection_id: string;
+  collections_json: string;
+  updated_at: string;
+}
+
+/**
+ * @brief Sanitizes and deduplicates an array of ticker symbols for storage inside a collection.
+ * @param rawSymbols Candidate symbol strings.
+ * @return Normalized uppercase ticker array capped at {@link MAX_SYMBOLS_PER_COLLECTION}.
+ */
+export function sanitizeWatchlistSymbols(rawSymbols: unknown): string[] {
+  if (!Array.isArray(rawSymbols)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawSymbols) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_SYMBOLS_PER_COLLECTION) break;
+  }
+  return out;
+}
+
+/**
+ * @brief Normalizes user-supplied watchlist collections and ensures at least one valid collection exists.
+ * @param rawCollections Candidate collection list.
+ * @param requestedActiveId Preferred active collection ID.
+ * @return Validated activeCollectionId and normalized collections array.
+ */
+export function normalizeWatchlistCollections(
+  rawCollections: unknown,
+  requestedActiveId?: string,
+): { activeCollectionId: string; collections: StockWatchlistCollection[] } {
+  const nowIso = new Date().toISOString();
+  const normalized: StockWatchlistCollection[] = [];
+  const seenIds = new Set<string>();
+
+  if (Array.isArray(rawCollections)) {
+    for (const entry of rawCollections) {
+      if (!entry || typeof entry !== 'object') continue;
+      const candidate = entry as Partial<StockWatchlistCollection>;
+      const rawId = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+      const cleanId =
+        rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || `col-${normalized.length + 1}`;
+      if (seenIds.has(cleanId)) continue;
+      const name = (typeof candidate.name === 'string' ? candidate.name : '').trim().slice(0, 32);
+      if (!name) continue;
+      seenIds.add(cleanId);
+      normalized.push({
+        id: cleanId,
+        name,
+        symbols: sanitizeWatchlistSymbols(candidate.symbols),
+        updatedAt: typeof candidate.updatedAt === 'string' && candidate.updatedAt ? candidate.updatedAt : nowIso,
+      });
+      if (normalized.length >= MAX_WATCHLIST_COLLECTIONS) break;
+    }
+  }
+
+  if (normalized.length === 0) {
+    normalized.push({
+      id: 'default',
+      name: 'Mặc định',
+      symbols: [...DEFAULT_STOCK_WATCHLIST_SYMBOLS],
+      updatedAt: nowIso,
+    });
+  }
+
+  const activeExists =
+    typeof requestedActiveId === 'string' &&
+    normalized.some((c) => c.id === requestedActiveId.trim());
+
+  return {
+    activeCollectionId: activeExists ? requestedActiveId!.trim() : normalized[0].id,
+    collections: normalized,
+  };
+}
+
+/**
+ * @brief Loads or initializes an authenticated user's stock watchlist collections from Cloudflare D1.
+ * @param db Cloudflare D1 database binding.
+ * @param user Authenticated user.
+ * @return Watchlist state and `isNew` flag indicating whether the user had no prior D1 watchlist row.
+ */
+export async function loadOrCreateWatchlistState(
+  db: D1Database,
+  user: AuthUser,
+): Promise<{ readonly state: StockWatchlistState; readonly isNew: boolean }> {
+  await ensureStockCommunitySchema(db);
+  const row = await db
+    .prepare(
+      `SELECT owner_id, active_collection_id, collections_json, updated_at
+       FROM stock_watchlists WHERE owner_id = ?1 LIMIT 1`,
+    )
+    .bind(user.id)
+    .first<WatchlistRow>();
+
+  if (row) {
+    let parsedCollections: unknown = [];
+    try {
+      parsedCollections = JSON.parse(row.collections_json);
+    } catch {
+      parsedCollections = [];
+    }
+    const norm = normalizeWatchlistCollections(parsedCollections, row.active_collection_id);
+    return {
+      isNew: false,
+      state: {
+        ownerId: row.owner_id,
+        activeCollectionId: norm.activeCollectionId,
+        collections: norm.collections,
+        updatedAt: row.updated_at,
+      },
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const initial = normalizeWatchlistCollections(undefined, 'default');
+  await db
+    .prepare(
+      `INSERT INTO stock_watchlists (owner_id, active_collection_id, collections_json, updated_at)
+       VALUES (?1, ?2, ?3, ?4)`,
+    )
+    .bind(user.id, initial.activeCollectionId, JSON.stringify(initial.collections), nowIso)
+    .run();
+
+  return {
+    isNew: true,
+    state: {
+      ownerId: user.id,
+      activeCollectionId: initial.activeCollectionId,
+      collections: initial.collections,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+/**
+ * @brief Persists an authenticated user's watchlist collections ("Bộ sưu tập") into Cloudflare D1.
+ * @param db Cloudflare D1 database binding.
+ * @param user Authenticated user.
+ * @param activeCollectionId Active collection ID.
+ * @param collections Raw collection array from client.
+ * @return Normalized persisted {@link StockWatchlistState} or validation error.
+ */
+export async function saveWatchlistState(
+  db: D1Database,
+  user: AuthUser,
+  activeCollectionId: string | undefined,
+  collections: unknown,
+): Promise<{ ok: true; state: StockWatchlistState } | { ok: false; error: string }> {
+  await ensureStockCommunitySchema(db);
+  if (!Array.isArray(collections) || collections.length === 0) {
+    return { ok: false, error: 'Cần tối thiểu 1 bộ sưu tập mã chứng khoán.' };
+  }
+
+  const norm = normalizeWatchlistCollections(collections, activeCollectionId);
+  if (norm.collections.length === 0) {
+    return { ok: false, error: 'Tên bộ sưu tập không hợp lệ.' };
+  }
+
+  const updatedAt = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO stock_watchlists (owner_id, active_collection_id, collections_json, updated_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(owner_id) DO UPDATE SET
+         active_collection_id = excluded.active_collection_id,
+         collections_json = excluded.collections_json,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(user.id, norm.activeCollectionId, JSON.stringify(norm.collections), updatedAt)
+    .run();
+
+  return {
+    ok: true,
+    state: {
+      ownerId: user.id,
+      activeCollectionId: norm.activeCollectionId,
+      collections: norm.collections,
       updatedAt,
     },
   };

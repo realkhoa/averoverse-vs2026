@@ -24,6 +24,8 @@ import {
   executePaperOrder,
   listStockComments,
   loadOrCreatePortfolio,
+  loadOrCreateWatchlistState,
+  saveWatchlistState,
 } from './stockCommunity';
 import {
   buyMutantMarketListing,
@@ -1316,6 +1318,40 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       return jsonResponse({ error: result.error }, 400, request);
     }
     return jsonResponse(result, 200, request);
+  }
+
+  if (url.pathname === '/api/stock/watchlists' && request.method === 'GET') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Authentication required to load saved stock watchlists.' }, 401, request);
+    }
+    const { state, isNew } = await loadOrCreateWatchlistState(env.DB, authUser);
+    return jsonResponse({ watchlists: state, isNew }, 200, request);
+  }
+
+  if (url.pathname === '/api/stock/watchlists' && request.method === 'PUT') {
+    const token = extractAuthToken(request);
+    const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
+    if (!authUser) {
+      return jsonResponse({ error: 'Vui lòng đăng nhập để lưu bộ sưu tập mã.' }, 401, request);
+    }
+    let body: { activeCollectionId?: string; collections?: unknown };
+    try {
+      body = (await request.json()) as { activeCollectionId?: string; collections?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const result = await saveWatchlistState(
+      env.DB,
+      authUser,
+      body.activeCollectionId,
+      body.collections,
+    );
+    if (!result.ok) {
+      return jsonResponse({ error: result.error }, 400, request);
+    }
+    return jsonResponse({ watchlists: result.state }, 200, request);
   }
 
   if (url.pathname === '/api/leaderboard' && request.method === 'GET') {

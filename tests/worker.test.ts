@@ -15,6 +15,8 @@ import {
   computeSmaSeries,
 } from '../src/stock/StockChart';
 import { evaluateStockAlerts } from '../src/stock/StockExtras';
+import { hasCustomizedLocalCollections } from '../src/stock/useStockCollections';
+import { normalizeWatchlistCollections } from '../worker/stockCommunity';
 import { collectFileNodes } from '../src/components/QuickOpenModal';
 import { parseVpsIndexItem } from '../shared/vpsParser';
 import {
@@ -294,6 +296,15 @@ function createMockD1(): D1Database {
       updated_at: string;
     }
   >();
+  const stockWatchlists = new Map<
+    string,
+    {
+      owner_id: string;
+      active_collection_id: string;
+      collections_json: string;
+      updated_at: string;
+    }
+  >();
   const mutantMarketListings = new Map<
     string,
     {
@@ -447,6 +458,10 @@ function createMockD1(): D1Database {
           if (q.includes('FROM stock_portfolios WHERE owner_id = ?1')) {
             const [ownerId] = bound as [string];
             return (stockPortfolios.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM stock_watchlists WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            return (stockWatchlists.get(ownerId) ?? null) as unknown as T | null;
           }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -608,6 +623,15 @@ function createMockD1(): D1Database {
             const [owner_id, cash_vnd, positions_json, orders_json, updated_at] =
               bound as [string, number, string, string, string];
             stockPortfolios.set(owner_id, { owner_id, cash_vnd, positions_json, orders_json, updated_at });
+          } else if (query.includes('INSERT INTO stock_watchlists')) {
+            const [owner_id, active_collection_id, collections_json, updated_at] =
+              bound as [string, string, string, string];
+            stockWatchlists.set(owner_id, {
+              owner_id,
+              active_collection_id,
+              collections_json,
+              updated_at,
+            });
           } else if (query.startsWith('INSERT INTO mutant_market_listings')) {
             const [id, seller_id, seller_name, seed_id, qty, price_coins, created_at] =
               bound as [string, string, string, string, number, number, string];
@@ -4765,5 +4789,136 @@ describe('Lingua B1+ Reader API', () => {
       fetchSpy.mockRestore();
       resetLinguaCaches();
     }
+  });
+});
+
+describe('Stock Watchlist Collections API', () => {
+  it('requires auth, persists collections across logins in D1, and detects guest customizations', async () => {
+    const env = createMockEnv();
+
+    const unauthGet = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists'),
+      env,
+    );
+    expect(unauthGet.status).toBe(401);
+
+    const unauthPut = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activeCollectionId: 'default', collections: [] }),
+      }),
+      env,
+    );
+    expect(unauthPut.status).toBe(401);
+
+    // Register & obtain signed token
+    const regRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'stocktrader',
+          email: 'trader@example.com',
+          password: 'password123',
+        }),
+      }),
+      env,
+    );
+    expect(regRes.status).toBe(201);
+    const { token } = (await regRes.json()) as { token: string };
+
+    // First fetch reports isNew: true
+    const firstGet = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    );
+    expect(firstGet.status).toBe(200);
+    const firstJson = (await firstGet.json()) as {
+      isNew: boolean;
+      watchlists: { activeCollectionId: string; collections: Array<{ id: string; symbols: string[] }> };
+    };
+    expect(firstJson.isNew).toBe(true);
+    expect(firstJson.watchlists.activeCollectionId).toBe('default');
+
+    // Empty collections rejected with 400
+    const badPut = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ activeCollectionId: 'default', collections: [] }),
+      }),
+      env,
+    );
+    expect(badPut.status).toBe(400);
+
+    // Save custom collections (sanitizing symbols & deduplicating)
+    const putRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          activeCollectionId: 'banks',
+          collections: [
+            { id: 'default', name: 'Mặc định', symbols: ['fpt', 'FPT', 'vcb!'] },
+            { id: 'banks', name: 'Ngân hàng', symbols: ['tcb', 'mbb', 'acb'] },
+          ],
+        }),
+      }),
+      env,
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as {
+      watchlists: {
+        activeCollectionId: string;
+        collections: Array<{ id: string; name: string; symbols: string[] }>;
+      };
+    };
+    expect(putJson.watchlists.activeCollectionId).toBe('banks');
+    expect(putJson.watchlists.collections[0].symbols).toEqual(['FPT', 'VCB']);
+    expect(putJson.watchlists.collections[1].symbols).toEqual(['TCB', 'MBB', 'ACB']);
+
+    // Next login GET restores saved D1 state with isNew: false
+    const secondGet = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/stock/watchlists', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    );
+    expect(secondGet.status).toBe(200);
+    const secondJson = (await secondGet.json()) as {
+      isNew: boolean;
+      watchlists: {
+        activeCollectionId: string;
+        collections: Array<{ id: string; name: string; symbols: string[] }>;
+      };
+    };
+    expect(secondJson.isNew).toBe(false);
+    expect(secondJson.watchlists.activeCollectionId).toBe('banks');
+    expect(secondJson.watchlists.collections).toHaveLength(2);
+
+    // Local customization detection & normalization helpers
+    expect(
+      hasCustomizedLocalCollections({
+        activeCollectionId: 'default',
+        collections: [
+          { id: 'default', name: 'Mặc định', symbols: ['FPT', 'VCB', 'HPG', 'SSI', 'MWG'], updatedAt: '' },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      hasCustomizedLocalCollections({
+        activeCollectionId: 'default',
+        collections: [
+          { id: 'default', name: 'Mặc định', symbols: ['FPT', 'TCB'], updatedAt: '' },
+        ],
+      }),
+    ).toBe(true);
+
+    const normalized = normalizeWatchlistCollections([{ id: 'c1', name: '  T+  ', symbols: ['ssi', 'SSI'] }], 'missing');
+    expect(normalized.activeCollectionId).toBe('c1');
+    expect(normalized.collections[0].symbols).toEqual(['SSI']);
   });
 });
