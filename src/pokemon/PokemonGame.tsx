@@ -408,12 +408,10 @@ export function PokemonGame() {
     [guestId],
   );
 
-  const handleExploreZone = async () => {
-    setBusy(true);
-    try {
+  const buildWildCandidates = useCallback(
+    async (count: number): Promise<PokemonWildEncounter[]> => {
       const dir = await fetchPokedexDirectory();
       const pool = dir.filter((p) => p.id <= selectedZone.maxDexId);
-      const count = 3;
       const candidates: PokemonWildEncounter[] = [];
 
       for (let i = 0; i < count; i += 1) {
@@ -481,7 +479,31 @@ export function PokemonGame() {
           zoneId: selectedZone.id,
         });
       }
+      return candidates;
+    },
+    [selectedZone],
+  );
 
+  const handleQuickWildBattle = async () => {
+    setBusy(true);
+    try {
+      const [encounter] = await buildWildCandidates(1);
+      if (encounter) {
+        await runAction({ type: 'start_pve', encounter });
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Không thể tạo trận PvE.',
+      });
+      setBusy(false);
+    }
+  };
+
+  const handleExploreZone = async () => {
+    setBusy(true);
+    try {
+      const candidates = await buildWildCandidates(3);
       await runAction({ type: 'explore_zone', zoneId: selectedZone.id, candidates });
     } catch (err) {
       setFeedback({
@@ -525,7 +547,7 @@ export function PokemonGame() {
               <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
                 {(
                   [
-                    { id: 'pve', label: 'PvE Explorer' },
+                    { id: 'pve', label: 'PvE Wild' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'bag', label: 'Bag' },
@@ -687,10 +709,18 @@ export function PokemonGame() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleExploreZone()}
+                      onClick={() => void handleQuickWildBattle()}
                       className="border border-info/70 bg-info/15 px-3 py-1.5 font-semibold text-base-content hover:bg-info/25 disabled:opacity-40"
                     >
-                      [1] World Explorer ({selectedZone.label})
+                      [1] Quick Wild Battle ({selectedZone.label})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleExploreZone()}
+                      className="border border-success/70 bg-success/15 px-3 py-1.5 font-semibold text-success hover:bg-success/25 disabled:opacity-40"
+                    >
+                      [2] World Explorer (List + Berry + EXP)
                     </button>
                     <button
                       type="button"
