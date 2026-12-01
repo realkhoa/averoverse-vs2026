@@ -290,4 +290,66 @@ describe('pokemonEngine', () => {
     expect(evolved.state.party[0]?.types).toEqual(['fairy']);
     expect(evolved.state.caughtDexIds).toContain(700);
   });
+
+  it('dispatches Pokémon for EXP while still allowing the same Pokémon to battle in PvE/PvP', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'pikachu',
+    }).state;
+    const pikachu = start.party[0]!;
+    const t0 = 1_000_000;
+
+    const dispatched = applyPokemonActionPure(
+      start,
+      { type: 'start_dispatch', pokemonUid: pikachu.uid, missionId: 'training-5m' },
+      Math.random,
+      t0,
+    );
+    expect(dispatched.ok).toBe(true);
+    expect(dispatched.state.dispatches).toHaveLength(1);
+    const job = dispatched.state.dispatches![0]!;
+
+    // Dispatched Pokémon can still start and fight PvE battles!
+    const encounter: PokemonWildEncounter = {
+      uid: 'wild-19',
+      dexId: 19,
+      name: 'rattata',
+      types: ['normal'],
+      level: 3,
+      hp: 10,
+      maxHp: 10,
+      atk: 5,
+      def: 5,
+      spa: 5,
+      spd: 5,
+      spe: 5,
+      baseStats: { hp: 30, atk: 56, def: 35, spa: 25, spd: 35, spe: 72 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+    };
+    const inBattle = applyPokemonActionPure(dispatched.state, { type: 'start_pve', encounter });
+    expect(inBattle.ok).toBe(true);
+
+    // Cannot claim before duration ends
+    const earlyClaim = applyPokemonActionPure(
+      inBattle.state,
+      { type: 'claim_dispatch', jobId: job.id },
+      Math.random,
+      t0 + 60_000,
+    );
+    expect(earlyClaim.ok).toBe(false);
+
+    // Claim after 5 minutes -> grants +140 EXP and +450 Yen
+    const claimed = applyPokemonActionPure(
+      inBattle.state,
+      { type: 'claim_dispatch', jobId: job.id },
+      Math.random,
+      t0 + 300_000,
+    );
+    expect(claimed.ok).toBe(true);
+    expect(claimed.state.dispatches).toHaveLength(0);
+    expect(claimed.state.yen).toBe(start.yen + 450);
+    expect(claimed.state.party[0]!.exp).toBe(140);
+  });
 });

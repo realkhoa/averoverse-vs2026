@@ -892,6 +892,20 @@ export interface PokemonTrainerBag {
   items?: Record<string, number>;
 }
 
+export interface PokemonDispatchJob {
+  id: string;
+  pokemonUid: string;
+  dexId: number;
+  pokemonName: string;
+  missionId: string;
+  missionName: string;
+  startedAtMs: number;
+  durationMs: number;
+  endsAtMs: number;
+  rewardExp: number;
+  rewardYen: number;
+}
+
 /**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
@@ -905,6 +919,7 @@ export interface PokemonTrainerState {
   activePartyIndex: number;
   activeEncounter: PokemonWildEncounter | null;
   spottedWild?: PokemonWildEncounter[];
+  dispatches?: PokemonDispatchJob[];
   pveWins: number;
   pvpWins: number;
   pvpLosses: number;
@@ -931,7 +946,9 @@ export type PokemonActionPayload =
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
   | { type: 'set_lead'; partyIndex: number }
-  | { type: 'evolve_pokemon'; partyIndex: number; targetDexId: number };
+  | { type: 'evolve_pokemon'; partyIndex: number; targetDexId: number }
+  | { type: 'start_dispatch'; pokemonUid: string; missionId: string }
+  | { type: 'claim_dispatch'; jobId: string };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.

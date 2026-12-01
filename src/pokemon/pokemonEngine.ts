@@ -108,6 +108,23 @@ export const STARTER_PRESETS: Record<PokemonStarterId, StarterPreset> = {
   },
 };
 
+export interface DispatchMissionSpec {
+  id: string;
+  name: string;
+  durationMs: number;
+  rewardExp: number;
+  rewardYen: number;
+}
+
+export const MAX_ACTIVE_DISPATCHES = 3;
+
+export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
+  { id: 'patrol-1m', name: 'Route Patrol (1m)', durationMs: 60_000, rewardExp: 35, rewardYen: 150 },
+  { id: 'training-5m', name: 'Dojo Sparring (5m)', durationMs: 300_000, rewardExp: 140, rewardYen: 450 },
+  { id: 'expedition-15m', name: 'Mt. Silver Expedition (15m)', durationMs: 900_000, rewardExp: 420, rewardYen: 1_200 },
+  { id: 'league-30m', name: 'League Simulation (30m)', durationMs: 1_800_000, rewardExp: 950, rewardYen: 2_800 },
+];
+
 export const POKEMON_SHOP_PRICES: Record<
   'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive',
   number
@@ -242,6 +259,7 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
   return {
     ...state,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
+    dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
     bag: {
       redBall: state.bag?.redBall ?? 0,
       masterBall: state.bag?.masterBall ?? 0,
@@ -566,6 +584,7 @@ export function applyPokemonActionPure(
   rawPrev: PokemonTrainerState,
   action: PokemonActionPayload,
   rng: () => number = Math.random,
+  nowMs: number = Date.now(),
 ): { ok: boolean; state: PokemonTrainerState; actionLog: string } {
   const prev = normalizeTrainerState(rawPrev);
   const pushLogs = (state: PokemonTrainerState, msg: string): PokemonTrainerState => ({
@@ -1164,6 +1183,98 @@ export function applyPokemonActionPure(
         caughtDexIds: Array.from(new Set([...prev.caughtDexIds, choice.dexId])),
       };
       return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'start_dispatch': {
+      const mission = DISPATCH_MISSIONS.find((m) => m.id === action.missionId);
+      if (!mission) {
+        return { ok: false, state: prev, actionLog: 'Nhiệm vụ Dispatch không hợp lệ.' };
+      }
+      const currentDispatches = prev.dispatches ?? [];
+      if (currentDispatches.length >= MAX_ACTIVE_DISPATCHES) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Đã đạt tối đa ${MAX_ACTIVE_DISPATCHES} Pokémon đang Dispatch cùng lúc.`,
+        };
+      }
+      if (currentDispatches.some((d) => d.pokemonUid === action.pokemonUid)) {
+        return { ok: false, state: prev, actionLog: 'Pokémon này đang thực hiện một nhiệm vụ Dispatch khác.' };
+      }
+      const target =
+        prev.party.find((m) => m.uid === action.pokemonUid) ??
+        prev.box.find((m) => m.uid === action.pokemonUid);
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon để Dispatch.' };
+      }
+      const job = {
+        id: `dsp-${target.dexId}-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        pokemonUid: target.uid,
+        dexId: target.dexId,
+        pokemonName: target.name,
+        missionId: mission.id,
+        missionName: mission.name,
+        startedAtMs: nowMs,
+        durationMs: mission.durationMs,
+        endsAtMs: nowMs + mission.durationMs,
+        rewardExp: mission.rewardExp,
+        rewardYen: mission.rewardYen,
+      };
+      const log = `Đã cử ${target.name.toUpperCase()} đi ${mission.name} (+${mission.rewardExp} EXP). Vẫn có thể dùng đi PvE/PvP!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, dispatches: [...currentDispatches, job] }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_dispatch': {
+      const currentDispatches = prev.dispatches ?? [];
+      const job = currentDispatches.find((d) => d.id === action.jobId);
+      if (!job) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy nhiệm vụ Dispatch này.' };
+      }
+      if (nowMs < job.endsAtMs) {
+        const remSec = Math.ceil((job.endsAtMs - nowMs) / 1000);
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${job.pokemonName.toUpperCase()} chưa hoàn thành Dispatch (còn ${remSec}s).`,
+        };
+      }
+
+      const party = prev.party.map((m) => ({ ...m }));
+      const box = prev.box.map((m) => ({ ...m }));
+      let evoLog: string | null = null;
+      const pIdx = party.findIndex((m) => m.uid === job.pokemonUid);
+      if (pIdx >= 0) {
+        const res = grantExpAndLevelUp(party[pIdx]!, job.rewardExp);
+        party[pIdx] = res.mon;
+        evoLog = res.log;
+      } else {
+        const bIdx = box.findIndex((m) => m.uid === job.pokemonUid);
+        if (bIdx >= 0) {
+          const res = grantExpAndLevelUp(box[bIdx]!, job.rewardExp);
+          box[bIdx] = res.mon;
+          evoLog = res.log;
+        }
+      }
+
+      const remaining = currentDispatches.filter((d) => d.id !== action.jobId);
+      const baseLog = `Nhận thưởng Dispatch ${job.pokemonName.toUpperCase()}: +${job.rewardExp} EXP, +${job.rewardYen.toLocaleString('en-US')} ¥!`;
+      const logs = evoLog ? [evoLog, baseLog, ...prev.logs] : [baseLog, ...prev.logs];
+      return {
+        ok: true,
+        state: {
+          ...prev,
+          yen: prev.yen + job.rewardYen,
+          party,
+          box,
+          dispatches: remaining,
+          logs: logs.slice(0, 30),
+        },
+        actionLog: evoLog ?? baseLog,
+      };
     }
   }
 }

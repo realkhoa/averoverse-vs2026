@@ -39,7 +39,9 @@ import {
   BAG_ITEM_CATALOG,
   computeScaledStats,
   createInitialTrainerState,
+  DISPATCH_MISSIONS,
   getBattleTypeMultiplier,
+  MAX_ACTIVE_DISPATCHES,
   normalizeTrainerState,
   POKEMON_SHOP_PRICES,
   STARTER_PRESETS,
@@ -47,7 +49,7 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'bag' | 'mart';
+type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -211,6 +213,9 @@ export function PokemonGame() {
   const [tab, setTab] = useState<GameTab>('pve');
   const [selectedZone, setSelectedZone] = useState<WildZoneSpec>(WILD_ZONES[0]);
   const [bagTargetIdx, setBagTargetIdx] = useState(0);
+  const [dispatchUid, setDispatchUid] = useState('');
+  const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRev, setAuthRev] = useState(0);
 
@@ -265,6 +270,12 @@ export function PokemonGame() {
     window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
   }, []);
+
+  useEffect(() => {
+    if (tab !== 'dispatch' || (trainer.dispatches?.length ?? 0) === 0) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, trainer.dispatches?.length]);
 
   const sendWs = useCallback((msg: PokemonArenaClientMessage) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -590,6 +601,7 @@ export function PokemonGame() {
                     { id: 'pve', label: 'PvE Wild' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
+                    { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
                     { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
@@ -1219,6 +1231,128 @@ export function PokemonGame() {
                         </button>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : tab === 'dispatch' ? (
+            /* Dispatch Missions (Non-blocking EXP farming) */
+            <div className="space-y-3 max-w-4xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                  <span className="font-semibold">
+                    // Dispatch Center ({trainer.dispatches?.length ?? 0}/{MAX_ACTIVE_DISPATCHES} slots)
+                  </span>
+                  <span className="text-[10px] text-success">
+                    * Pokémon đang Dispatch vẫn đi PvE &amp; PvP bình thường!
+                  </span>
+                </div>
+
+                {(() => {
+                  const allOwned = [...trainer.party, ...trainer.box];
+                  const activeUids = new Set((trainer.dispatches ?? []).map((d) => d.pokemonUid));
+                  const available = allOwned.filter((m) => !activeUids.has(m.uid));
+                  const chosenUid = available.some((m) => m.uid === dispatchUid)
+                    ? dispatchUid
+                    : available[0]?.uid ?? '';
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Select Pokemon to dispatch"
+                        value={chosenUid}
+                        onChange={(e) => setDispatchUid(e.target.value)}
+                        className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
+                      >
+                        {available.length === 0 ? (
+                          <option value="">Tất cả Pokémon đang Dispatch</option>
+                        ) : (
+                          available.map((m) => (
+                            <option key={m.uid} value={m.uid}>
+                              {formatPokemonName(m.name)} Lv.{m.level}
+                            </option>
+                          ))
+                        )}
+                      </select>
+
+                      <select
+                        aria-label="Select dispatch mission"
+                        value={dispatchMissionId}
+                        onChange={(e) => setDispatchMissionId(e.target.value)}
+                        className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
+                      >
+                        {DISPATCH_MISSIONS.map((ms) => (
+                          <option key={ms.id} value={ms.id}>
+                            {ms.name} (+{ms.rewardExp} EXP, +{ms.rewardYen} ¥)
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        disabled={
+                          busy ||
+                          !chosenUid ||
+                          (trainer.dispatches?.length ?? 0) >= MAX_ACTIVE_DISPATCHES
+                        }
+                        onClick={() =>
+                          void runAction({
+                            type: 'start_dispatch',
+                            pokemonUid: chosenUid,
+                            missionId: dispatchMissionId,
+                          })
+                        }
+                        className="border border-info/70 bg-info/15 px-3 py-1 font-semibold text-base-content disabled:opacity-40"
+                      >
+                        [Start Dispatch]
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="border-b border-base-300 pb-1 font-semibold">
+                  // Active Dispatches
+                </div>
+                {(trainer.dispatches?.length ?? 0) === 0 ? (
+                  <div className="text-[10px] text-base-content/55">
+                    // Chưa có Pokémon nào đang đi Dispatch.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
+                    {trainer.dispatches?.map((job) => {
+                      const remMs = Math.max(0, job.endsAtMs - nowMs);
+                      const ready = remMs <= 0;
+                      const mins = Math.floor(remMs / 60_000);
+                      const secs = Math.floor((remMs % 60_000) / 1000);
+                      return (
+                        <div key={job.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold">
+                              {formatDexId(job.dexId)} {formatPokemonName(job.pokemonName)} — {job.missionName}
+                            </div>
+                            <div className="text-[10px] text-base-content/65">
+                              Reward: +{job.rewardExp} EXP, +{job.rewardYen} ¥ |{' '}
+                              {ready ? (
+                                <span className="text-success font-semibold">READY TO CLAIM!</span>
+                              ) : (
+                                <span>
+                                  Còn {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy || !ready}
+                            onClick={() => void runAction({ type: 'claim_dispatch', jobId: job.id })}
+                            className="border border-success/60 bg-success/15 px-2.5 py-1 text-[10px] text-success font-semibold disabled:opacity-35"
+                          >
+                            [Claim EXP + ¥]
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
