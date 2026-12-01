@@ -1082,4 +1082,35 @@ describe('pokemonEngine', () => {
     expect(switched.ok).toBe(true);
     expect(switched.state.party[0]!.ability).not.toBe(prevAb);
   });
+
+  it('caps Pokémon level-up at getTrainerLevelCap until World Boss is defeated', () => {
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const cap = getTrainerLevelCap(state);
+    expect(cap).toBe(12);
+
+    state = { ...state, yen: 500_000 };
+    state = applyPokemonActionPure(state, { type: 'buy_item', itemId: 'exp-candy-xl', qty: 4 }).state;
+    let cur = state;
+    for (let i = 0; i < 3; i += 1) {
+      const res = applyPokemonActionPure(cur, {
+        type: 'use_bag_item',
+        itemKey: 'exp-candy-xl',
+        partyIndex: 0,
+      });
+      if (res.ok) cur = res.state;
+    }
+    expect(cur.party[0]!.level).toBe(cap);
+    expect(cur.party[0]!.exp).toBeLessThan(cur.party[0]!.nextLevelExp);
+
+    // Using another candy at the cap is blocked cleanly
+    const blocked = applyPokemonActionPure(cur, {
+      type: 'use_bag_item',
+      itemKey: 'exp-candy-xl',
+      partyIndex: 0,
+    });
+    expect(blocked.ok).toBe(false);
+  });
 });

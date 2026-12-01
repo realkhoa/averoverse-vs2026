@@ -1546,11 +1546,13 @@ function resolveLevelUpUnlocks(
  * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, skill unlocks, and automatic evolution.
  * @param mon Owned Pokémon instance.
  * @param gainedExp EXP awarded.
+ * @param maxLevel Optional maximum level cap (defaults to 100; pass `getTrainerLevelCap(state)` during gameplay).
  * @return Updated Pokémon instance and optional event log message.
  */
 export function grantExpAndLevelUp(
   mon: PokemonOwnedInstance,
   gainedExp: number,
+  maxLevel: number = 100,
 ): { mon: PokemonOwnedInstance; log: string | null } {
   const prevMaxHp = mon.maxHp;
   const prevAtk = mon.atk;
@@ -1558,6 +1560,7 @@ export function grantExpAndLevelUp(
   const prevSpa = mon.spa;
   const prevSpd = mon.spd;
   const prevSpe = mon.spe;
+  const cap = Math.max(1, Math.min(100, Math.floor(maxLevel)));
 
   let next: PokemonOwnedInstance = {
     ...mon,
@@ -1573,7 +1576,7 @@ export function grantExpAndLevelUp(
     ...(next.unlockedMoves ?? []).map((m) => m.name),
   ]);
 
-  while (next.exp >= next.nextLevelExp && next.level < 100) {
+  while (next.exp >= next.nextLevelExp && next.level < cap) {
     next.exp -= next.nextLevelExp;
     next.level += 1;
     next.nextLevelExp = expForNextLevel(next.level);
@@ -1616,6 +1619,10 @@ export function grantExpAndLevelUp(
         next.unlockedMoves = [...(next.unlockedMoves ?? []), mv];
       }
     }
+  }
+
+  if (next.level >= cap && next.exp >= next.nextLevelExp) {
+    next.exp = Math.max(0, next.nextLevelExp - 1);
   }
 
   const statDeltaText = [
@@ -1804,9 +1811,10 @@ export function applyPokemonActionPure(
 
       // Small exploration EXP (5-12) shared across all alive party members
       const exploreExp = 5 + Math.floor(rng() * 8);
+      const exploreCap = getTrainerLevelCap(prev);
       const nextParty = prev.party.map((member) => {
         if (member.hp <= 0) return member;
-        return grantExpAndLevelUp(member, exploreExp).mon;
+        return grantExpAndLevelUp(member, exploreExp, exploreCap).mon;
       });
 
       const log = `Explore ${action.zoneId}: phát hiện ${candidates.length} Pokémon hoang dã${foundItemText} (+${exploreExp} EXP/team)!`;
@@ -2091,7 +2099,7 @@ export function applyPokemonActionPure(
           if (i !== prev.activePartyIndex && member.hp <= 0) continue;
           const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
           if (i !== prev.activePartyIndex) sharedCount += 1;
-          const lvl = grantExpAndLevelUp(member, amount);
+          const lvl = grantExpAndLevelUp(member, amount, levelCap);
           party[i] = lvl.mon;
           if (lvl.log) logs.push(lvl.log);
         }
@@ -2655,11 +2663,27 @@ export function applyPokemonActionPure(
         }));
         log = `Dùng ${spec.name} hồi +${spec.restorePp} PP cho các chiêu của ${target.name.toUpperCase()}!`;
       } else if (spec.expGrant) {
-        const lvl = grantExpAndLevelUp(target, spec.expGrant);
+        const cap = getTrainerLevelCap(prev);
+        if (target.level >= cap) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${target.name.toUpperCase()} đã đạt giới hạn Lv.${cap}! Hãy hạ World Boss để mở khóa cấp tiếp theo.`,
+          };
+        }
+        const lvl = grantExpAndLevelUp(target, spec.expGrant, cap);
         party[action.partyIndex] = lvl.mon;
         log = lvl.log ?? `Dùng ${spec.name} (+${spec.expGrant.toLocaleString('en-US')} EXP) cho ${target.name.toUpperCase()}!`;
       } else if (spec.levelUp) {
-        const lvl = grantExpAndLevelUp(target, target.nextLevelExp - target.exp);
+        const cap = getTrainerLevelCap(prev);
+        if (target.level >= cap) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${target.name.toUpperCase()} đã đạt giới hạn Lv.${cap}! Hãy hạ World Boss để mở khóa cấp tiếp theo.`,
+          };
+        }
+        const lvl = grantExpAndLevelUp(target, target.nextLevelExp - target.exp, cap);
         party[action.partyIndex] = lvl.mon;
         log = lvl.log ?? `Dùng ${spec.name} giúp ${target.name.toUpperCase()} tăng cấp!`;
       } else if (spec.vitaminStat) {
@@ -3387,15 +3411,16 @@ export function applyPokemonActionPure(
       const party = prev.party.map((m) => ({ ...m }));
       const box = prev.box.map((m) => ({ ...m }));
       let evoLog: string | null = null;
+      const dispatchCap = getTrainerLevelCap(prev);
       const pIdx = party.findIndex((m) => m.uid === job.pokemonUid);
       if (pIdx >= 0) {
-        const res = grantExpAndLevelUp(party[pIdx]!, gainedExp);
+        const res = grantExpAndLevelUp(party[pIdx]!, gainedExp, dispatchCap);
         party[pIdx] = res.mon;
         evoLog = res.log;
       } else {
         const bIdx = box.findIndex((m) => m.uid === job.pokemonUid);
         if (bIdx >= 0) {
-          const res = grantExpAndLevelUp(box[bIdx]!, gainedExp);
+          const res = grantExpAndLevelUp(box[bIdx]!, gainedExp, dispatchCap);
           box[bIdx] = res.mon;
           evoLog = res.log;
         }
