@@ -150,4 +150,104 @@ describe('pokemonEngine', () => {
     expect(won.state.party[0]!.exp).toBe(120);
     expect(won.state.party[1]!.exp).toBe(60);
   });
+
+  it('supports World Explorer (spotted list + berry/item loot + ambush) and Bag item usage/selling', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'bulbasaur',
+    }).state;
+
+    const candidates: PokemonWildEncounter[] = [
+      {
+        uid: 'wild-16',
+        dexId: 16,
+        name: 'pidgey',
+        types: ['normal', 'flying'],
+        level: 4,
+        hp: 16,
+        maxHp: 16,
+        atk: 7,
+        def: 6,
+        spa: 6,
+        spd: 6,
+        spe: 8,
+        baseStats: { hp: 40, atk: 45, def: 40, spa: 35, spd: 35, spe: 56 },
+        moves: [{ name: 'gust', type: 'flying', category: 'special', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+        catchRate: 255,
+        zoneId: 'route-1',
+      },
+      {
+        uid: 'wild-19',
+        dexId: 19,
+        name: 'rattata',
+        types: ['normal'],
+        level: 3,
+        hp: 14,
+        maxHp: 14,
+        atk: 8,
+        def: 5,
+        spa: 5,
+        spd: 5,
+        spe: 9,
+        baseStats: { hp: 30, atk: 56, def: 35, spa: 25, spd: 35, spe: 72 },
+        moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+        catchRate: 255,
+        zoneId: 'route-1',
+      },
+    ];
+
+    // 1. Explore without ambush (rng = 0.5 -> not ambush, <0.7 -> drops Oran Berry at index 0 with rng=0.0 -> wait: first rng=0.5, second rng=0.5, third rng=0.0)
+    let callIdx = 0;
+    const seq = [0.5, 0.5, 0.0];
+    const explored = applyPokemonActionPure(
+      start,
+      { type: 'explore_zone', zoneId: 'route-1', candidates },
+      () => seq[callIdx++] ?? 0.5,
+    );
+    expect(explored.ok).toBe(true);
+    expect(explored.state.activeEncounter).toBeNull();
+    expect(explored.state.spottedWild).toHaveLength(2);
+    expect(explored.state.bag.berries?.['oran-berry']).toBe(1);
+
+    // 2. Use Oran Berry on damaged Pokémon & sell Potion
+    const damaged = {
+      ...explored.state,
+      party: [{ ...explored.state.party[0]!, hp: 5 }],
+    };
+    const healed = applyPokemonActionPure(damaged, {
+      type: 'use_bag_item',
+      itemKey: 'oran-berry',
+      partyIndex: 0,
+    });
+    expect(healed.ok).toBe(true);
+    expect(healed.state.party[0]!.hp).toBe(20);
+    expect(healed.state.bag.berries?.['oran-berry']).toBe(0);
+
+    const sold = applyPokemonActionPure(healed.state, {
+      type: 'sell_bag_item',
+      itemKey: 'potion',
+      qty: 1,
+    });
+    expect(sold.ok).toBe(true);
+    expect(sold.state.yen).toBe(5_150);
+
+    // 3. Engage spotted Pokémon manually
+    const engaged = applyPokemonActionPure(sold.state, {
+      type: 'engage_spotted',
+      uid: 'wild-19',
+    });
+    expect(engaged.ok).toBe(true);
+    expect(engaged.state.activeEncounter?.name).toBe('rattata');
+    expect(engaged.state.spottedWild).toHaveLength(1);
+
+    // 4. Ambush on explore (rng < 0.22)
+    const ambushed = applyPokemonActionPure(
+      start,
+      { type: 'explore_zone', zoneId: 'route-1', candidates },
+      () => 0.1,
+    );
+    expect(ambushed.ok).toBe(true);
+    expect(ambushed.state.activeEncounter?.name).toBe('pidgey');
+    expect(ambushed.actionLog).toContain('AMBUSH');
+  });
 });

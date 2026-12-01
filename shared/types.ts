@@ -868,13 +868,17 @@ export interface PokemonWildEncounter {
 }
 
 /**
- * @brief Trainer inventory bag containing Pokéballs and healing items.
+ * @brief Trainer inventory bag containing Pokéballs, medicines, berries, and loot items.
  */
 export interface PokemonTrainerBag {
   redBall: number;
   masterBall: number;
   greatBall: number;
   potion: number;
+  superPotion?: number;
+  revive?: number;
+  berries?: Record<string, number>;
+  items?: Record<string, number>;
 }
 
 /**
@@ -889,6 +893,7 @@ export interface PokemonTrainerState {
   box: PokemonOwnedInstance[];
   activePartyIndex: number;
   activeEncounter: PokemonWildEncounter | null;
+  spottedWild?: PokemonWildEncounter[];
   pveWins: number;
   pvpWins: number;
   pvpLosses: number;
@@ -901,6 +906,8 @@ export interface PokemonTrainerState {
  */
 export type PokemonActionPayload =
   | { type: 'choose_starter'; starterId: PokemonStarterId }
+  | { type: 'explore_zone'; zoneId: string; candidates: PokemonWildEncounter[] }
+  | { type: 'engage_spotted'; uid: string }
   | { type: 'start_pve'; encounter: PokemonWildEncounter }
   | { type: 'pve_fight'; moveIndex: number }
   | { type: 'pve_throw_ball'; ballType: 'redBall' | 'greatBall' | 'masterBall' }
@@ -908,7 +915,9 @@ export type PokemonActionPayload =
   | { type: 'pve_switch'; partyIndex: number }
   | { type: 'pve_run' }
   | { type: 'heal_center' }
-  | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion'; qty: number }
+  | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive'; qty: number }
+  | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
+  | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
   | { type: 'set_lead'; partyIndex: number };
 

@@ -7,6 +7,7 @@ import type { PokemonActionPayload, PokemonTrainerState } from '../shared/types'
 import {
   applyPokemonActionPure,
   createInitialTrainerState,
+  normalizeTrainerState,
 } from '../src/pokemon/pokemonEngine';
 
 interface PokemonTrainerRow {
@@ -69,7 +70,7 @@ export async function loadOrCreatePokemonTrainer(
   }
 
   try {
-    return JSON.parse(row.state_json) as PokemonTrainerState;
+    return normalizeTrainerState(JSON.parse(row.state_json) as PokemonTrainerState);
   } catch {
     return createInitialTrainerState();
   }

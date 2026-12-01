@@ -36,16 +36,18 @@ import {
   renderSpriteToAscii,
 } from './pokedexData';
 import {
+  BAG_ITEM_CATALOG,
   computeScaledStats,
   createInitialTrainerState,
   getBattleTypeMultiplier,
+  normalizeTrainerState,
   POKEMON_SHOP_PRICES,
   STARTER_PRESETS,
 } from './pokemonEngine';
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'mart';
+type GameTab = 'pve' | 'pvp' | 'party' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -208,6 +210,7 @@ export function PokemonGame() {
   const [showPokedex, setShowPokedex] = useState(true);
   const [tab, setTab] = useState<GameTab>('pve');
   const [selectedZone, setSelectedZone] = useState<WildZoneSpec>(WILD_ZONES[0]);
+  const [bagTargetIdx, setBagTargetIdx] = useState(0);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRev, setAuthRev] = useState(0);
 
@@ -246,7 +249,7 @@ export function PokemonGame() {
   const loadTrainer = useCallback(async () => {
     try {
       const state = await fetchPokemonTrainerState(guestId);
-      setTrainer(state);
+      setTrainer(normalizeTrainerState(state));
       setHydrated(true);
     } catch {
       setHydrated(true);
@@ -405,79 +408,85 @@ export function PokemonGame() {
     [guestId],
   );
 
-  const handleStartWildEncounter = async () => {
+  const handleExploreZone = async () => {
     setBusy(true);
     try {
       const dir = await fetchPokedexDirectory();
       const pool = dir.filter((p) => p.id <= selectedZone.maxDexId);
-      const picked = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
-      const detail = await fetchPokemonDetail(picked.id);
-      const lv =
-        selectedZone.minLv +
-        Math.floor(Math.random() * (selectedZone.maxLv - selectedZone.minLv + 1));
+      const count = 3;
+      const candidates: PokemonWildEncounter[] = [];
 
-      const statMap: Record<string, number> = {};
-      for (const s of detail.stats) statMap[s.shortName.trim()] = s.value;
-      const baseStats = {
-        hp: statMap.HP ?? 50,
-        atk: statMap.ATK ?? 55,
-        def: statMap.DEF ?? 50,
-        spa: statMap.SPA ?? 55,
-        spd: statMap.SPD ?? 50,
-        spe: statMap.SPE ?? 55,
-      };
-      const scaled = computeScaledStats(baseStats, lv);
+      for (let i = 0; i < count; i += 1) {
+        const picked = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+        const detail = await fetchPokemonDetail(picked.id);
+        const lv =
+          selectedZone.minLv +
+          Math.floor(Math.random() * (selectedZone.maxLv - selectedZone.minLv + 1));
 
-      const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
-      const chosenMoves: PokemonBattleMove[] = (
-        damagingMoves.length > 0 ? damagingMoves : detail.moves
-      )
-        .slice(0, 4)
-        .map((m) => ({
-          name: m.name,
-          type: m.type ?? detail.types[0] ?? 'normal',
-          category: m.category ?? 'physical',
-          power: m.power ?? 40,
-          accuracy: m.accuracy ?? 100,
-          pp: m.pp ?? 20,
-          maxPp: m.pp ?? 20,
-        }));
+        const statMap: Record<string, number> = {};
+        for (const s of detail.stats) statMap[s.shortName.trim()] = s.value;
+        const baseStats = {
+          hp: statMap.HP ?? 50,
+          atk: statMap.ATK ?? 55,
+          def: statMap.DEF ?? 50,
+          spa: statMap.SPA ?? 55,
+          spd: statMap.SPD ?? 50,
+          spe: statMap.SPE ?? 55,
+        };
+        const scaled = computeScaledStats(baseStats, lv);
 
-      if (chosenMoves.length === 0) {
-        chosenMoves.push({
-          name: 'tackle',
-          type: 'normal',
-          category: 'physical',
-          power: 40,
-          accuracy: 100,
-          pp: 35,
-          maxPp: 35,
+        const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
+        const chosenMoves: PokemonBattleMove[] = (
+          damagingMoves.length > 0 ? damagingMoves : detail.moves
+        )
+          .slice(0, 4)
+          .map((m) => ({
+            name: m.name,
+            type: m.type ?? detail.types[0] ?? 'normal',
+            category: m.category ?? 'physical',
+            power: m.power ?? 40,
+            accuracy: m.accuracy ?? 100,
+            pp: m.pp ?? 20,
+            maxPp: m.pp ?? 20,
+          }));
+
+        if (chosenMoves.length === 0) {
+          chosenMoves.push({
+            name: 'tackle',
+            type: 'normal',
+            category: 'physical',
+            power: 40,
+            accuracy: 100,
+            pp: 35,
+            maxPp: 35,
+          });
+        }
+
+        candidates.push({
+          uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
+          dexId: detail.id,
+          name: detail.name,
+          types: [...detail.types],
+          level: lv,
+          hp: scaled.maxHp,
+          maxHp: scaled.maxHp,
+          atk: scaled.atk,
+          def: scaled.def,
+          spa: scaled.spa,
+          spd: scaled.spd,
+          spe: scaled.spe,
+          baseStats,
+          moves: chosenMoves,
+          catchRate: detail.id > 140 ? 65 : 145,
+          zoneId: selectedZone.id,
         });
       }
 
-      const encounter: PokemonWildEncounter = {
-        uid: `wild-${detail.id}-${Date.now().toString(36)}`,
-        dexId: detail.id,
-        name: detail.name,
-        types: [...detail.types],
-        level: lv,
-        hp: scaled.maxHp,
-        maxHp: scaled.maxHp,
-        atk: scaled.atk,
-        def: scaled.def,
-        spa: scaled.spa,
-        spd: scaled.spd,
-        spe: scaled.spe,
-        baseStats,
-        moves: chosenMoves,
-        catchRate: detail.id > 140 ? 65 : 145,
-        zoneId: selectedZone.id,
-      };
-      await runAction({ type: 'start_pve', encounter });
+      await runAction({ type: 'explore_zone', zoneId: selectedZone.id, candidates });
     } catch (err) {
       setFeedback({
         ok: false,
-        text: err instanceof Error ? err.message : 'Không thể tạo trận PvE.',
+        text: err instanceof Error ? err.message : 'Không thể Explore khu vực.',
       });
       setBusy(false);
     }
@@ -516,9 +525,10 @@ export function PokemonGame() {
               <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
                 {(
                   [
-                    { id: 'pve', label: 'PvE Wild' },
+                    { id: 'pve', label: 'PvE Explorer' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
+                    { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
                 ).map((item, idx) => (
@@ -677,10 +687,10 @@ export function PokemonGame() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleStartWildEncounter()}
+                      onClick={() => void handleExploreZone()}
                       className="border border-info/70 bg-info/15 px-3 py-1.5 font-semibold text-base-content hover:bg-info/25 disabled:opacity-40"
                     >
-                      [1] Scan Wild Grass ({selectedZone.label})
+                      [1] World Explorer ({selectedZone.label})
                     </button>
                     <button
                       type="button"
@@ -691,6 +701,36 @@ export function PokemonGame() {
                       [PokéCenter Heal All]
                     </button>
                   </div>
+
+                  {/* Spotted Wild Pokémon List from World Explorer */}
+                  {(trainer.spottedWild?.length ?? 0) > 0 && (
+                    <div className="border border-base-300 bg-base-100 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between text-[10px] text-base-content/65">
+                        <span>// Spotted Entities ({trainer.spottedWild?.length ?? 0}) — Chọn Pokémon để đánh:</span>
+                        <span>22% Ambush Risk on Explore</span>
+                      </div>
+                      <div className="divide-y divide-base-300/50 border border-base-300">
+                        {trainer.spottedWild?.map((sp) => (
+                          <div key={sp.uid} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-base-content/50">{formatDexId(sp.dexId)}</span>{' '}
+                              <span className="font-semibold">{formatPokemonName(sp.name)}</span>{' '}
+                              <span className="text-info">Lv.{sp.level}</span>{' '}
+                              <span className="text-[10px] text-base-content/60">[{sp.types.join('/')}]</span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runAction({ type: 'engage_spotted', uid: sp.uid })}
+                              className="border border-warning/60 bg-warning/10 px-2.5 py-0.5 text-[10px] text-warning font-semibold hover:bg-warning/20 disabled:opacity-40"
+                            >
+                              [Battle]
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 /* Active PvE Battle Console */
@@ -1080,6 +1120,114 @@ export function PokemonGame() {
                 )}
               </div>
             </div>
+          ) : tab === 'bag' ? (
+            /* Inventory Bag (PokéBalls, Medicine, Berries, Loot) */
+            <div className="space-y-3 max-w-4xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                  <span className="font-semibold">// Trainer Bag Inventory</span>
+                  <label className="flex items-center gap-1.5 text-[10px]">
+                    <span className="text-base-content/60">Target Pokémon:</span>
+                    <select
+                      aria-label="Select target Pokemon for bag item"
+                      value={bagTargetIdx}
+                      onChange={(e) => setBagTargetIdx(Number(e.target.value))}
+                      className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                    >
+                      {trainer.party.map((mon, idx) => (
+                        <option key={mon.uid} value={idx}>
+                          {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp} HP)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* PokéBalls */}
+                <div className="grid grid-cols-3 gap-2 text-[10px]">
+                  <div className="border border-base-300 bg-base-100 p-2">
+                    <div className="text-base-content/60">Red Ball</div>
+                    <div className="font-semibold text-sm">{trainer.bag.redBall}</div>
+                  </div>
+                  <div className="border border-base-300 bg-base-100 p-2">
+                    <div className="text-base-content/60">Great Ball</div>
+                    <div className="font-semibold text-sm">{trainer.bag.greatBall}</div>
+                  </div>
+                  <div className="border border-warning/40 bg-warning/5 p-2">
+                    <div className="text-warning">Master Ball (100%)</div>
+                    <div className="font-semibold text-sm">{trainer.bag.masterBall}</div>
+                  </div>
+                </div>
+
+                {/* Usable Medicine, Berries & Loot */}
+                {(() => {
+                  const entries: Array<{ key: string; qty: number }> = [
+                    { key: 'potion', qty: trainer.bag.potion },
+                    { key: 'superPotion', qty: trainer.bag.superPotion ?? 0 },
+                    { key: 'revive', qty: trainer.bag.revive ?? 0 },
+                    ...Object.entries(trainer.bag.berries ?? {}).map(([key, qty]) => ({ key, qty })),
+                    ...Object.entries(trainer.bag.items ?? {}).map(([key, qty]) => ({ key, qty })),
+                  ].filter((e) => e.qty > 0 && BAG_ITEM_CATALOG[e.key]);
+
+                  if (entries.length === 0) {
+                    return (
+                      <div className="border border-base-300 bg-base-100 p-3 text-[10px] text-base-content/55">
+                        // Túi Berry & Loot đang trống — hãy đi World Explorer để nhặt thêm!
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
+                      {entries.map(({ key, qty }) => {
+                        const spec = BAG_ITEM_CATALOG[key]!;
+                        const canUse = Boolean(
+                          spec.healHp || spec.restorePp || spec.reviveHalf || spec.levelUp,
+                        );
+                        return (
+                          <div key={key} className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-semibold">{spec.name}</span>{' '}
+                              <span className="text-info">x{qty}</span>{' '}
+                              <span className="text-[9px] uppercase text-base-content/50">[{spec.kind}]</span>
+                              <div className="text-[10px] text-base-content/65">{spec.description}</div>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {canUse && (
+                                <button
+                                  type="button"
+                                  disabled={busy || trainer.party.length === 0}
+                                  onClick={() =>
+                                    void runAction({
+                                      type: 'use_bag_item',
+                                      itemKey: key,
+                                      partyIndex: bagTargetIdx,
+                                    })
+                                  }
+                                  className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
+                                >
+                                  [Use]
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction({ type: 'sell_bag_item', itemKey: key, qty: 1 })
+                                }
+                                className="border border-base-300 px-2 py-0.5 text-[10px] text-base-content/75 disabled:opacity-35"
+                              >
+                                Sell (+{spec.sellYen} ¥)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           ) : (
             /* PokéMart & PokéCenter */
             <div className="space-y-3 max-w-3xl">
@@ -1107,7 +1255,9 @@ export function PokemonGame() {
                     [
                       { id: 'redBall', label: 'Red Ball (Standard 1.0x)', owned: trainer.bag.redBall },
                       { id: 'greatBall', label: 'Great Ball (1.5x Catch Rate)', owned: trainer.bag.greatBall },
-                      { id: 'potion', label: 'Potion (+25 HP in battle)', owned: trainer.bag.potion },
+                      { id: 'potion', label: 'Potion (+25 HP)', owned: trainer.bag.potion },
+                      { id: 'superPotion', label: 'Super Potion (+60 HP)', owned: trainer.bag.superPotion ?? 0 },
+                      { id: 'revive', label: 'Revive (Revive 50% HP)', owned: trainer.bag.revive ?? 0 },
                     ] as const
                   ).map((item) => {
                     const price = POKEMON_SHOP_PRICES[item.id];
