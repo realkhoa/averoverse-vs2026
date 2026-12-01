@@ -102,4 +102,52 @@ describe('pokemonEngine', () => {
     expect(evolved.mon.name).toBe('wartortle');
     expect(evolved.mon.dexId).toBe(8);
   });
+
+  it('shares PvE victory EXP with all alive party members, not just the active lead', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+
+    // Add a second alive party member via Master Ball catch
+    const weakTarget: PokemonWildEncounter = {
+      uid: 'wild-10',
+      dexId: 10,
+      name: 'caterpie',
+      types: ['bug'],
+      level: 4,
+      hp: 15,
+      maxHp: 15,
+      atk: 6,
+      def: 6,
+      spa: 6,
+      spd: 6,
+      spe: 5,
+      baseStats: { hp: 45, atk: 30, def: 35, spa: 20, spd: 20, spe: 45 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+    };
+    const caught = applyPokemonActionPure(
+      applyPokemonActionPure(start, { type: 'start_pve', encounter: weakTarget }).state,
+      { type: 'pve_throw_ball', ballType: 'masterBall' },
+    ).state;
+    expect(caught.party).toHaveLength(2);
+
+    // Defeat a 1-HP wild Pokémon with lead Charmander
+    const oneHpEnemy: PokemonWildEncounter = {
+      ...weakTarget,
+      uid: 'wild-10-b',
+      level: 10,
+      hp: 1,
+      maxHp: 30,
+    };
+    const inFight = applyPokemonActionPure(caught, { type: 'start_pve', encounter: oneHpEnemy }).state;
+    const won = applyPokemonActionPure(inFight, { type: 'pve_fight', moveIndex: 1 }, () => 0.5);
+    expect(won.ok).toBe(true);
+    expect(won.state.activeEncounter).toBeNull();
+    // Lead gets 120 EXP and benched Caterpie also gets 60 EXP
+    expect(won.state.party[0]!.exp).toBe(120);
+    expect(won.state.party[1]!.exp).toBe(60);
+  });
 });

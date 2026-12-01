@@ -481,11 +481,23 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const gainedExp = Math.max(15, nextEnc.level * 12);
+        const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
         const rewardYen = Math.max(80, nextEnc.level * 25);
-        const lvl = grantExpAndLevelUp(playerMon, gainedExp);
-        party[prev.activePartyIndex] = lvl.mon;
-        if (lvl.log) logs.push(lvl.log);
-        logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP, +${rewardYen} ¥.`);
+        let sharedCount = 0;
+
+        for (let i = 0; i < party.length; i += 1) {
+          const member = party[i];
+          if (!member) continue;
+          if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+          const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
+          if (i !== prev.activePartyIndex) sharedCount += 1;
+          const lvl = grantExpAndLevelUp(member, amount);
+          party[i] = lvl.mon;
+          if (lvl.log) logs.push(lvl.log);
+        }
+
+        const shareText = sharedCount > 0 ? ` (+${benchExp} EXP/đồng đội)` : '';
+        logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥.`);
         const next: PokemonTrainerState = {
           ...prev,
           yen: prev.yen + rewardYen,
