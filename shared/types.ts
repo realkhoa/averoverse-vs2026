@@ -830,6 +830,8 @@ export interface PokemonEvolutionOption {
   trigger?: string;
 }
 
+export type PokemonRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical';
+
 /**
  * @brief Owned Pokémon instance in a trainer's party or PC Box.
  */
@@ -838,6 +840,7 @@ export interface PokemonOwnedInstance {
   dexId: number;
   name: string;
   types: string[];
+  rarity?: PokemonRarity;
   level: number;
   exp: number;
   nextLevelExp: number;
@@ -874,6 +877,7 @@ export interface PokemonWildEncounter {
   moves: PokemonBattleMove[];
   catchRate: number;
   zoneId: string;
+  rarity?: PokemonRarity;
   nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
   evolutionBranches?: PokemonEvolutionOption[];
 }

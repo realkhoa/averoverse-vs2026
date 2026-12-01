@@ -10,10 +10,89 @@ import type {
   PokemonBattleMove,
   PokemonEvolutionOption,
   PokemonOwnedInstance,
+  PokemonRarity,
   PokemonStarterId,
   PokemonTrainerState,
   PokemonWildEncounter,
 } from '../../shared/types';
+
+export const MYTHICAL_DEX_IDS = new Set([
+  151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
+  719, 720, 721, 801, 802, 807, 808, 809, 893, 1025,
+]);
+
+export const LEGENDARY_DEX_IDS = new Set([
+  144, 145, 146, 150, 243, 244, 245, 249, 250, 377, 378, 379, 380, 381, 382, 383, 384,
+  480, 481, 482, 483, 484, 485, 486, 487, 488, 638, 639, 640, 641, 642, 643, 644, 645, 646,
+  716, 717, 718, 772, 773, 785, 786, 787, 788, 789, 790, 791, 792, 800, 888, 889, 890,
+  891, 892, 894, 895, 896, 897, 898, 905, 1001, 1002, 1003, 1004, 1007, 1008, 1014, 1015,
+  1016, 1017, 1024,
+]);
+
+export const RARITY_CONFIG: Record<
+  PokemonRarity,
+  { label: string; spawnWeight: number; catchRate: number; rewardMultiplier: number }
+> = {
+  common: { label: 'COMMON', spawnWeight: 55, catchRate: 210, rewardMultiplier: 1.0 },
+  uncommon: { label: 'UNCOMMON', spawnWeight: 28, catchRate: 145, rewardMultiplier: 1.15 },
+  rare: { label: 'RARE', spawnWeight: 12, catchRate: 90, rewardMultiplier: 1.35 },
+  epic: { label: 'EPIC', spawnWeight: 4, catchRate: 50, rewardMultiplier: 1.6 },
+  legendary: { label: 'LEGENDARY', spawnWeight: 0.7, catchRate: 20, rewardMultiplier: 2.3 },
+  mythical: { label: 'MYTHICAL', spawnWeight: 0.25, catchRate: 12, rewardMultiplier: 3.0 },
+};
+
+/**
+ * @brief Classifies a Pokémon into a rarity tier based on official Mythical/Legendary status or Base Stat Total.
+ * @param dexId National Pokédex ID.
+ * @param baseStatTotal Optional sum of the 6 base stats (defaults to tier estimate when omitted).
+ * @return PokemonRarity tier.
+ */
+export function classifyPokemonRarity(dexId: number, baseStatTotal?: number): PokemonRarity {
+  if (MYTHICAL_DEX_IDS.has(dexId)) return 'mythical';
+  if (LEGENDARY_DEX_IDS.has(dexId)) return 'legendary';
+  const bst = baseStatTotal ?? 420;
+  if (bst >= 530) return 'epic';
+  if (bst >= 440) return 'rare';
+  if (bst >= 350) return 'uncommon';
+  return 'common';
+}
+
+/**
+ * @brief Selects `count` Pokémon IDs from a weighted rarity pool without uniform legendary inflation.
+ * @param pool Candidate entries with `id` and `rarity`.
+ * @param count Number of picks requested.
+ * @param allowedRarities Set of allowed rarities for the zone.
+ * @param rng Random generator in `[0, 1)`.
+ * @return Array of selected Pokédex IDs.
+ */
+export function pickWeightedWildIds(
+  pool: Array<{ id: number; rarity: PokemonRarity }>,
+  count: number,
+  allowedRarities: ReadonlySet<PokemonRarity>,
+  rng: () => number = Math.random,
+): number[] {
+  const eligible = pool.filter((p) => allowedRarities.has(p.rarity));
+  const source = eligible.length > 0 ? eligible : pool;
+  if (source.length === 0) return [];
+
+  const weights = source.map((p) => RARITY_CONFIG[p.rarity].spawnWeight);
+  const totalWeight = weights.reduce((s, w) => s + w, 0);
+  const picked: number[] = [];
+
+  for (let k = 0; k < count; k += 1) {
+    let r = rng() * totalWeight;
+    let chosen = source[0]!.id;
+    for (let i = 0; i < source.length; i += 1) {
+      r -= weights[i]!;
+      if (r <= 0) {
+        chosen = source[i]!.id;
+        break;
+      }
+    }
+    picked.push(chosen);
+  }
+  return picked;
+}
 
 export interface StarterPreset {
   id: PokemonStarterId;
@@ -556,6 +635,7 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     dexId: encounter.dexId,
     name: encounter.name,
     types: [...encounter.types],
+    rarity: encounter.rarity,
     level: encounter.level,
     exp: 0,
     nextLevelExp: expForNextLevel(encounter.level),
@@ -796,9 +876,10 @@ export function applyPokemonActionPure(
       }
 
       if (nextEnc.hp <= 0) {
-        const gainedExp = Math.max(15, nextEnc.level * 12);
+        const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
+        const gainedExp = Math.max(15, Math.round(nextEnc.level * 12 * mult));
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
-        const rewardYen = Math.max(80, nextEnc.level * 25);
+        const rewardYen = Math.max(80, Math.round(nextEnc.level * 25 * mult));
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {

@@ -8,9 +8,11 @@ import type { PokemonWildEncounter } from '../../../shared/types';
 import {
   applyPokemonActionPure,
   attemptCatchWildPokemon,
+  classifyPokemonRarity,
   computeBattleDamage,
   createInitialTrainerState,
   grantExpAndLevelUp,
+  pickWeightedWildIds,
 } from '../pokemonEngine';
 
 describe('pokemonEngine', () => {
@@ -351,5 +353,44 @@ describe('pokemonEngine', () => {
     expect(claimed.state.dispatches).toHaveLength(0);
     expect(claimed.state.yen).toBe(start.yen + 450);
     expect(claimed.state.party[0]!.exp).toBe(140);
+  });
+
+  it('classifies Pokemon rarities and weights wild spawns against mythical/legendary', () => {
+    expect(classifyPokemonRarity(150)).toBe('legendary');
+    expect(classifyPokemonRarity(151)).toBe('mythical');
+    expect(classifyPokemonRarity(149, 600)).toBe('epic');
+    expect(classifyPokemonRarity(10, 195)).toBe('common');
+
+    const pool = [
+      { id: 10, rarity: 'common' as const },
+      { id: 25, rarity: 'uncommon' as const },
+      { id: 149, rarity: 'epic' as const },
+      { id: 150, rarity: 'legendary' as const },
+      { id: 151, rarity: 'mythical' as const },
+    ];
+
+    const route01Allowed = new Set(['common', 'uncommon', 'rare'] as const);
+    for (let i = 0; i < 30; i++) {
+      const picks = pickWeightedWildIds(pool, 3, route01Allowed, Math.random);
+      expect(picks.length).toBeGreaterThan(0);
+      for (const id of picks) {
+        expect([10, 25]).toContain(id);
+      }
+    }
+
+    const allAllowed = new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical'] as const);
+    let commonCount = 0;
+    let mythicalCount = 0;
+    let seed = 42;
+    const seededRng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 400; i++) {
+      const [first] = pickWeightedWildIds(pool, 1, allAllowed, seededRng);
+      if (first === 10) commonCount++;
+      if (first === 151) mythicalCount++;
+    }
+    expect(commonCount).toBeGreaterThan(mythicalCount * 10);
   });
 });

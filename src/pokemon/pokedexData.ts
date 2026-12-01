@@ -31,6 +31,8 @@ export interface PokemonSummary {
   name: string;
   /** One or two elemental types. */
   types: PokemonType[];
+  /** Base Stat Total (sum of 6 base stats). */
+  bst?: number;
 }
 
 export interface PokemonStat {
@@ -758,6 +760,7 @@ export async function fetchPokedexDirectory(): Promise<PokemonSummary[]> {
       id: rec.id,
       name: rec.n,
       types: rec.tp.filter((t): t is PokemonType => Boolean(TYPE_CHART[t as PokemonType])),
+      bst: rec.st.reduce((sum, s) => sum + s.v, 0),
     }));
     cachedFullIndex = mapped.length > 0 ? mapped : STARTER_POKEDEX_LIST;
     return cachedFullIndex;

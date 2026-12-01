@@ -15,6 +15,7 @@ import type {
   PokemonOnlineTrainer,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
+  PokemonRarity,
   PokemonStarterId,
   PokemonTrainerState,
   PokemonWildEncounter,
@@ -37,13 +38,16 @@ import {
 } from './pokedexData';
 import {
   BAG_ITEM_CATALOG,
+  classifyPokemonRarity,
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   getBattleTypeMultiplier,
   MAX_ACTIVE_DISPATCHES,
   normalizeTrainerState,
+  pickWeightedWildIds,
   POKEMON_SHOP_PRICES,
+  RARITY_CONFIG,
   STARTER_PRESETS,
 } from './pokemonEngine';
 
@@ -57,14 +61,52 @@ interface WildZoneSpec {
   minLv: number;
   maxLv: number;
   maxDexId: number;
+  allowedRarities: ReadonlySet<PokemonRarity>;
 }
 
 const WILD_ZONES: WildZoneSpec[] = [
-  { id: 'route-1', label: 'Route 01 (Lv.3-10)', minLv: 3, maxLv: 10, maxDexId: 251 },
-  { id: 'cerulean', label: 'Cerulean Sector (Lv.11-24)', minLv: 11, maxLv: 24, maxDexId: 493 },
-  { id: 'mt-silver', label: 'Mt. Silver Node (Lv.25-44)', minLv: 25, maxLv: 44, maxDexId: 809 },
-  { id: 'victory-road', label: 'Victory Road (Lv.45-70)', minLv: 45, maxLv: 70, maxDexId: 1025 },
+  {
+    id: 'route-1',
+    label: 'Route 01 (Lv.3-10)',
+    minLv: 3,
+    maxLv: 10,
+    maxDexId: 251,
+    allowedRarities: new Set(['common', 'uncommon', 'rare']),
+  },
+  {
+    id: 'cerulean',
+    label: 'Cerulean Sector (Lv.11-24)',
+    minLv: 11,
+    maxLv: 24,
+    maxDexId: 493,
+    allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic']),
+  },
+  {
+    id: 'mt-silver',
+    label: 'Mt. Silver Node (Lv.25-44)',
+    minLv: 25,
+    maxLv: 44,
+    maxDexId: 809,
+    allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic', 'legendary']),
+  },
+  {
+    id: 'victory-road',
+    label: 'Victory Road (Lv.45-70)',
+    minLv: 45,
+    maxLv: 70,
+    maxDexId: 1025,
+    allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical']),
+  },
 ];
+
+const RARITY_COLOR_CLASS: Record<PokemonRarity, string> = {
+  common: 'text-base-content/55 border-base-300',
+  uncommon: 'text-success/80 border-success/40',
+  rare: 'text-info border-info/50',
+  epic: 'text-purple-400 border-purple-500/50',
+  legendary: 'text-warning border-warning/70',
+  mythical: 'text-error border-error/70',
+};
 
 /**
  * @brief Returns or generates the persistent guest ID shared across AveroVerse modules.
@@ -422,12 +464,18 @@ export function PokemonGame() {
   const buildWildCandidates = useCallback(
     async (count: number): Promise<PokemonWildEncounter[]> => {
       const dir = await fetchPokedexDirectory();
-      const pool = dir.filter((p) => p.id <= selectedZone.maxDexId);
+      const pool = dir
+        .filter((p) => p.id <= selectedZone.maxDexId)
+        .map((p) => ({
+          id: p.id,
+          rarity: classifyPokemonRarity(p.id, p.bst),
+        }));
+      const pickedIds = pickWeightedWildIds(pool, count, selectedZone.allowedRarities);
       const candidates: PokemonWildEncounter[] = [];
 
-      for (let i = 0; i < count; i += 1) {
-        const picked = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
-        const detail = await fetchPokemonDetail(picked.id);
+      for (let i = 0; i < pickedIds.length; i += 1) {
+        const pickedId = pickedIds[i]!;
+        const detail = await fetchPokemonDetail(pickedId);
         const lv =
           selectedZone.minLv +
           Math.floor(Math.random() * (selectedZone.maxLv - selectedZone.minLv + 1));
@@ -509,11 +557,15 @@ export function PokemonGame() {
           }
         }
 
+        const bst =
+          baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
+        const rarity = classifyPokemonRarity(detail.id, bst);
         candidates.push({
           uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
           dexId: detail.id,
           name: detail.name,
           types: [...detail.types],
+          rarity,
           level: lv,
           hp: scaled.maxHp,
           maxHp: scaled.maxHp,
@@ -524,7 +576,7 @@ export function PokemonGame() {
           spe: scaled.spe,
           baseStats,
           moves: chosenMoves,
-          catchRate: detail.id > 140 ? 65 : 145,
+          catchRate: RARITY_CONFIG[rarity].catchRate,
           zoneId: selectedZone.id,
           nextEvolution,
           evolutionBranches,
@@ -798,7 +850,14 @@ export function PokemonGame() {
                               <span className="text-base-content/50">{formatDexId(sp.dexId)}</span>{' '}
                               <span className="font-semibold">{formatPokemonName(sp.name)}</span>{' '}
                               <span className="text-info">Lv.{sp.level}</span>{' '}
-                              <span className="text-[10px] text-base-content/60">[{sp.types.join('/')}]</span>
+                              <span className="text-[10px] text-base-content/60">[{sp.types.join('/')}]</span>{' '}
+                              {sp.rarity && (
+                                <span
+                                  className={`inline-block border px-1 text-[9px] uppercase ${RARITY_COLOR_CLASS[sp.rarity]}`}
+                                >
+                                  {sp.rarity}
+                                </span>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -843,13 +902,22 @@ export function PokemonGame() {
 
                     {/* Wild Enemy */}
                     <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-warning">
                           WILD: {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
                         </span>
-                        <span className="text-[10px] text-base-content/60">
-                          [{trainer.activeEncounter.types.join('/')}]
-                        </span>
+                        <div className="flex items-center gap-1">
+                          {trainer.activeEncounter.rarity && (
+                            <span
+                              className={`border px-1 text-[9px] uppercase ${RARITY_COLOR_CLASS[trainer.activeEncounter.rarity]}`}
+                            >
+                              {trainer.activeEncounter.rarity}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-base-content/60">
+                            [{trainer.activeEncounter.types.join('/')}]
+                          </span>
+                        </div>
                       </div>
                       <div className="text-[11px]">
                         <span className="text-warning">
