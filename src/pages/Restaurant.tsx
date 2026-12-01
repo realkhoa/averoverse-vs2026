@@ -126,6 +126,7 @@ export function Restaurant() {
   } | null>(null);
   const [visitingState, setVisitingState] = useState<GardenState | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRevision, setAuthRevision] = useState(0);
 
   const latestGardenStateRef = useRef<GardenState>(gardenState);
@@ -299,8 +300,16 @@ export function Restaurant() {
           }
           setMarketByItem(map);
         }
-      } catch {
-        // Ignore transient network errors
+        if (action.type !== 'tick') {
+          const fallbackLog = res.state.restaurant?.logs?.[0];
+          const text = res.ok
+            ? res.actionLog || fallbackLog || 'Thao tác thành công.'
+            : res.actionLog || fallbackLog || 'Không thể thực hiện thao tác.';
+          setActionFeedback({ ok: res.ok, text });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.';
+        setActionFeedback({ ok: false, text: message });
       } finally {
         mutatingRef.current = false;
         setActionBusy(false);
@@ -1300,6 +1309,41 @@ export function Restaurant() {
 
         {tab === 'fridge' && (
           <div className="space-y-3">
+            {actionFeedback && (
+              <div
+                role="status"
+                className={`rounded-sm border px-3 py-1.5 text-[11px] flex items-center justify-between gap-2 ${
+                  actionFeedback.ok
+                    ? 'border-success/40 bg-success/10 text-success'
+                    : 'border-error/40 bg-error/10 text-error'
+                }`}
+              >
+                <span>{actionFeedback.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionFeedback(null)}
+                  className="opacity-70 hover:opacity-100 text-[10px]"
+                >
+                  Đóng
+                </button>
+              </div>
+            )}
+
+            {fridgeUsed >= restaurant.fridgeCapacity && (
+              <div className="rounded-sm border border-error/40 bg-error/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-error">
+                <span>
+                  ⚠️ Tủ lạnh đã đầy ({fridgeUsed}/{restaurant.fridgeCapacity} kg) — không thể nhập thêm hàng cho đến khi bán bớt hoặc nâng cấp sức chứa.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab('upgrades')}
+                  className="btn btn-xs btn-error btn-outline h-6 min-h-0"
+                >
+                  Nâng cấp Tủ lạnh →
+                </button>
+              </div>
+            )}
+
             {/* Farm-to-Table Transfer Card */}
             <div className="rounded-sm border border-success/40 bg-success/5 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
@@ -1378,6 +1422,7 @@ export function Restaurant() {
                   {ingredientCatalog.map((entry) => {
                     const mkt = marketByItem[entry.itemId];
                     const buyPrice = mkt?.buyPriceVnd ?? 50_000;
+                    const fridgeFull = fridgeUsed >= restaurant.fridgeCapacity;
                     return (
                       <tr key={entry.itemId} className="hover:bg-base-200/50">
                         <td className="font-medium">
@@ -1418,7 +1463,8 @@ export function Restaurant() {
                           <div className="inline-flex gap-1">
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice}
+                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice}
+                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 1 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.1 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 1)}
                               className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -1426,7 +1472,8 @@ export function Restaurant() {
                             </button>
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 5}
+                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice * 5}
+                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 5 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.5 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 5)}
                               className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -1434,7 +1481,8 @@ export function Restaurant() {
                             </button>
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 10}
+                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice * 10}
+                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 10 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (1 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 10)}
                               className="btn btn-xs btn-warning h-5 min-h-0 px-1.5 text-[10px]"
                             >
