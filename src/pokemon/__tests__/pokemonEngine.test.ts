@@ -622,9 +622,17 @@ describe('pokemonEngine', () => {
       rarity: 'common',
     };
     const inBattle = applyPokemonActionPure(start, { type: 'start_pve', encounter: wild }).state;
-    const won = applyPokemonActionPure(inBattle, { type: 'pve_fight', moveIndex: 0 }, () => 0.05);
+    const won = applyPokemonActionPure(inBattle, { type: 'pve_fight', moveIndex: 0 }, () => 0.005);
     expect(won.ok).toBe(true);
+    expect(won.state.bag.masterBall).toBe(start.bag.masterBall);
     expect((won.state.bag.berries?.['oran-berry'] ?? 0) + Object.keys(won.state.bag.items ?? {}).length).toBeGreaterThan(0);
+
+    // Legendary defeat with rng < 0.01 drops +1 Master Ball
+    const legWild: PokemonWildEncounter = { ...wild, uid: 'wild-leg', dexId: 144, name: 'articuno', rarity: 'legendary' };
+    const inLeg = applyPokemonActionPure(won.state, { type: 'start_pve', encounter: legWild }).state;
+    const wonLeg = applyPokemonActionPure(inLeg, { type: 'pve_fight', moveIndex: 0 }, () => 0.005);
+    expect(wonLeg.ok).toBe(true);
+    expect(wonLeg.state.bag.masterBall).toBe(start.bag.masterBall + 1);
 
     // 2. Berry Farm: plant -> water -> harvest (+3 berries)
     const withBerry = {

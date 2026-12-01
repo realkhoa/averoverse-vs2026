@@ -448,7 +448,7 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
     durationMs: 1_800_000,
     rewardExp: 3_500,
     rewardYen: 10_000,
-    bonusLootText: '+2 Rare Candy, +1 Super Potion & 25% Master Ball',
+    bonusLootText: '+2 Rare Candy, +1 Super Potion & +1 Evolution Stone',
   },
 ];
 
@@ -1430,6 +1430,10 @@ export function applyPokemonActionPure(
             nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
             lootDropped.push(`+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`);
           }
+          if (nextEnc.rarity === 'legendary' && rng() < 0.01) {
+            nextBag.masterBall += 1;
+            lootDropped.push('+1 Master Ball (1%!)');
+          }
         }
 
         const lootStr = lootDropped.length > 0 ? ` | Loot: ${lootDropped.join(', ')}` : '';
@@ -2351,11 +2355,9 @@ export function applyPokemonActionPure(
       } else if (job.missionId === 'league-30m') {
         nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
         nextBag.superPotion = (nextBag.superPotion ?? 0) + 1;
-        bonusParts.push('+2 Rare Candy', '+1 Super Potion');
-        if (rng() < 0.25) {
-          nextBag.masterBall += 1;
-          bonusParts.push('+1 Master Ball!');
-        }
+        const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+        nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+        bonusParts.push('+2 Rare Candy', '+1 Super Potion', `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`);
       }
 
       const remaining = currentDispatches.filter((d) => d.id !== action.jobId);
