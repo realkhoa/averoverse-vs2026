@@ -37,6 +37,7 @@ import {
   renderSpriteToAscii,
 } from './pokedexData';
 import {
+  ALL_SHOP_ITEM_KEYS,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
@@ -44,7 +45,6 @@ import {
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
-  EVOLUTION_STONE_KEYS,
   getBattleTypeMultiplier,
   getDispatchedUidSet,
   getDispatchDailyStatus,
@@ -270,6 +270,9 @@ export function PokemonGame() {
   const [pcSort, setPcSort] = useState<'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex'>('recent');
   const [presetName, setPresetName] = useState('');
   const [martSearch, setMartSearch] = useState('');
+  const [martCategory, setMartCategory] = useState<
+    'all' | 'ball' | 'medicine' | 'vitamin' | 'stone' | 'held' | 'berry' | 'tm'
+  >('all');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1190,6 +1193,19 @@ export function PokemonGame() {
                         >
                           Master Ball ({trainer.bag.masterBall})
                         </button>
+                        {Object.entries(trainer.bag.items ?? {})
+                          .filter(([k, qty]) => qty > 0 && BAG_ITEM_CATALOG[k]?.kind === 'ball')
+                          .map(([k, qty]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              disabled={busy || Boolean(trainer.activeEncounter?.isBoss)}
+                              onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
+                              className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                            >
+                              {BAG_ITEM_CATALOG[k]!.name} ({qty})
+                            </button>
+                          ))}
                         <button
                           type="button"
                           disabled={busy || trainer.bag.potion <= 0 || activeLead.hp >= activeLead.maxHp}
@@ -1228,6 +1244,20 @@ export function PokemonGame() {
                             Sitrus ({trainer.bag.berries?.['sitrus-berry']})
                           </button>
                         )}
+                        {Object.entries(trainer.bag.items ?? {})
+                          .filter(([k, qty]) => qty > 0 && (BAG_ITEM_CATALOG[k]?.healHp || BAG_ITEM_CATALOG[k]?.restorePp))
+                          .slice(0, 6)
+                          .map(([k, qty]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runAction({ type: 'pve_use_item', itemKey: k })}
+                              className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
+                            >
+                              {BAG_ITEM_CATALOG[k]!.name} ({qty})
+                            </button>
+                          ))}
                         <button
                           type="button"
                           disabled={busy}
@@ -1657,6 +1687,23 @@ export function PokemonGame() {
                             ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
                             : ''}
                         </div>
+                        {mon.heldItem && (
+                          <div className="flex items-center gap-1.5 text-[9px]">
+                            <span className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-warning font-semibold">
+                              Held: {BAG_ITEM_CATALOG[mon.heldItem]?.name ?? mon.heldItem}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction({ type: 'equip_held_item', partyIndex: idx, itemKey: null })
+                              }
+                              className="border border-base-300 px-1 py-0 text-[9px] text-base-content/75 hover:border-error/60"
+                            >
+                              [Tháo]
+                            </button>
+                          </div>
+                        )}
                         <div className="pt-0.5 space-y-1">
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="text-[9px] text-base-content/55">Skills (bấm để đổi):</span>
@@ -2338,7 +2385,15 @@ export function PokemonGame() {
                         const alreadyKnowsTm =
                           tmSpec && targetMon ? targetMon.moves.some((m) => m.name === tmSpec.move.name) : false;
                         const canUse = Boolean(
-                          spec.healHp || spec.restorePp || spec.reviveHalf || spec.levelUp || spec.kind === 'stone',
+                          spec.healHp ||
+                            spec.restorePp ||
+                            spec.reviveHalf ||
+                            spec.reviveFull ||
+                            spec.levelUp ||
+                            spec.expGrant ||
+                            spec.vitaminStat ||
+                            spec.kind === 'stone' ||
+                            spec.kind === 'held',
                         );
                         return (
                           <div key={key} className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -2397,7 +2452,7 @@ export function PokemonGame() {
                                   }
                                   className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                                 >
-                                  {spec.kind === 'stone' ? '[Đột biến]' : '[Use]'}
+                                  {spec.kind === 'stone' ? '[Đột biến]' : spec.kind === 'held' ? '[Trang bị]' : '[Use]'}
                                 </button>
                               )}
                               {spec.sellYen > 0 && (
@@ -2443,73 +2498,109 @@ export function PokemonGame() {
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">
-                    // PokéMart Supply (Balance: {trainer.yen.toLocaleString('en-US')} ¥) — {TM_HM_KEYS.length} TM/HM
+                    // PokéMart Supply (Balance: {trainer.yen.toLocaleString('en-US')} ¥) — {ALL_SHOP_ITEM_KEYS.length} Items &{' '}
+                    {TM_HM_KEYS.length} TM/HM
                   </span>
                   <input
                     type="text"
                     value={martSearch}
                     onChange={(e) => setMartSearch(e.target.value)}
-                    placeholder="tìm ball, đá, TM/HM, hệ..."
-                    className="w-48 border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] outline-none"
+                    placeholder="tìm ball, thuốc, vitamin, held, berry, TM/HM..."
+                    className="w-56 border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] outline-none"
                   />
                 </div>
-                <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100 max-h-96 overflow-y-auto">
+                <div className="flex flex-wrap gap-1 text-[10px]">
                   {(
                     [
-                      { id: 'redBall', label: 'Red Ball (Standard 1.0x)', owned: trainer.bag.redBall },
-                      { id: 'greatBall', label: 'Great Ball (1.5x Catch Rate)', owned: trainer.bag.greatBall },
-                      { id: 'potion', label: 'Potion (+25 HP)', owned: trainer.bag.potion },
-                      { id: 'superPotion', label: 'Super Potion (+60 HP)', owned: trainer.bag.superPotion ?? 0 },
-                      { id: 'revive', label: 'Revive (Revive 50% HP)', owned: trainer.bag.revive ?? 0 },
-                      ...EVOLUTION_STONE_KEYS.map((sk) => ({
-                        id: sk,
-                        label: `${BAG_ITEM_CATALOG[sk]?.name ?? sk} (Đá Đột Biến)`,
-                        owned: trainer.bag.items?.[sk] ?? 0,
-                      })),
-                      ...TM_HM_KEYS.map((tk) => ({
-                        id: tk,
-                        label: `${TM_HM_CATALOG[tk]!.name} [${TM_HM_CATALOG[tk]!.move.type.toUpperCase()} PWR:${TM_HM_CATALOG[tk]!.move.power ?? 0}] (${TM_HM_CATALOG[tk]!.isHm ? 'HM Vĩnh viễn' : 'TM 1 lần'})`,
-                        owned: trainer.bag.items?.[tk] ?? 0,
-                      })),
+                      ['all', 'All'],
+                      ['ball', 'Balls'],
+                      ['medicine', 'Medicine'],
+                      ['vitamin', 'Vitamins/Candy'],
+                      ['stone', 'Stones'],
+                      ['held', 'Held Items'],
+                      ['berry', 'Berries'],
+                      ['tm', 'TM/HM'],
                     ] as const
-                  )
+                  ).map(([cat, label]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setMartCategory(cat)}
+                      className={`border px-2 py-0.5 ${
+                        martCategory === cat
+                          ? 'border-info bg-info/15 text-info font-semibold'
+                          : 'border-base-300 text-base-content/70'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100 max-h-96 overflow-y-auto">
+                  {[
+                    { id: 'redBall', cat: 'ball', label: 'Red Ball (Standard 1.0x)', owned: trainer.bag.redBall },
+                    { id: 'greatBall', cat: 'ball', label: 'Great Ball (1.5x Catch Rate)', owned: trainer.bag.greatBall },
+                    { id: 'potion', cat: 'medicine', label: 'Potion (+25 HP)', owned: trainer.bag.potion },
+                    { id: 'superPotion', cat: 'medicine', label: 'Super Potion (+60 HP)', owned: trainer.bag.superPotion ?? 0 },
+                    { id: 'revive', cat: 'medicine', label: 'Revive (Revive 50% HP)', owned: trainer.bag.revive ?? 0 },
+                    ...ALL_SHOP_ITEM_KEYS.filter((k) => !TM_HM_CATALOG[k]).map((k) => {
+                      const sp = BAG_ITEM_CATALOG[k]!;
+                      return {
+                        id: k,
+                        cat: sp.kind,
+                        label: `${sp.name} — ${sp.description}`,
+                        owned:
+                          sp.kind === 'berry'
+                            ? (trainer.bag.berries?.[k] ?? 0)
+                            : (trainer.bag.items?.[k] ?? 0),
+                      };
+                    }),
+                    ...TM_HM_KEYS.map((tk) => ({
+                      id: tk,
+                      cat: 'tm',
+                      label: `${TM_HM_CATALOG[tk]!.name} [${TM_HM_CATALOG[tk]!.move.type.toUpperCase()} PWR:${TM_HM_CATALOG[tk]!.move.power ?? 0}] (${TM_HM_CATALOG[tk]!.isHm ? 'HM Vĩnh viễn' : 'TM 1 lần'})`,
+                      owned: trainer.bag.items?.[tk] ?? 0,
+                    })),
+                  ]
+                    .filter((item) => martCategory === 'all' || item.cat === martCategory)
                     .filter((item) => {
                       const q = martSearch.trim().toLowerCase();
                       if (!q) return true;
                       return item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q);
                     })
-                    .slice(0, martSearch.trim() ? 100 : 40)
+                    .slice(0, martSearch.trim() || martCategory !== 'all' ? 120 : 50)
                     .map((item) => {
-                    const price = POKEMON_SHOP_PRICES[item.id];
-                    return (
-                      <div key={item.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-semibold">{item.label}</div>
-                          <div className="text-[10px] text-base-content/60">
-                            Giá: {price} ¥ | Đang có: {item.owned}
+                      const price = POKEMON_SHOP_PRICES[item.id];
+                      if (!price) return null;
+                      return (
+                        <div key={item.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold">{item.label}</div>
+                            <div className="text-[10px] text-base-content/60">
+                              Giá: {price.toLocaleString('en-US')} ¥ | Đang có: {item.owned}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busy || trainer.yen < price}
+                              onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 1 })}
+                              className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || trainer.yen < price * 5}
+                              onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 5 })}
+                              className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                            >
+                              +5
+                            </button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={busy || trainer.yen < price}
-                            onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 1 })}
-                            className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
-                          >
-                            +1
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy || trainer.yen < price * 5}
-                            onClick={() => void runAction({ type: 'buy_item', itemId: item.id, qty: 5 })}
-                            className="border border-base-300 px-2 py-0.5 text-[10px] disabled:opacity-35"
-                          >
-                            +5
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </div>
             </div>

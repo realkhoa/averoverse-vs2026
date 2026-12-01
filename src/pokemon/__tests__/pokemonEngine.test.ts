@@ -6,8 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import type { PokemonWildEncounter } from '../../../shared/types';
 import {
+  ALL_SHOP_ITEM_KEYS,
   applyPokemonActionPure,
   attemptCatchWildPokemon,
+  BAG_ITEM_CATALOG,
+  BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
@@ -872,5 +875,100 @@ describe('pokemonEngine', () => {
     expect(equipped.ok).toBe(true);
     expect(equipped.state.party[0]!.moves[0]!.name).toBe(unlockedName);
     expect(equipped.state.party[0]!.unlockedMoves?.some((m) => m.name === oldSlot0Name)).toBe(true);
+  });
+
+  it('loads all compiled items and berries and supports balls, vitamins, candies, max-revive, and held items', () => {
+    expect(ALL_SHOP_ITEM_KEYS.length).toBeGreaterThanOrEqual(500);
+    expect(Object.keys(BERRY_GROWTH_SPECS).length).toBeGreaterThanOrEqual(68);
+    expect(BAG_ITEM_CATALOG['ultra-ball']?.kind).toBe('ball');
+    expect(BAG_ITEM_CATALOG['choice-band']?.kind).toBe('held');
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    state = { ...state, yen: 1_000_000 };
+
+    // Buy & throw Ultra Ball
+    const boughtBall = applyPokemonActionPure(state, { type: 'buy_item', itemId: 'ultra-ball', qty: 2 });
+    expect(boughtBall.ok).toBe(true);
+    expect(boughtBall.state.bag.items?.['ultra-ball']).toBe(2);
+
+    const enc: PokemonWildEncounter = {
+      uid: 'wild-pidgey-test',
+      dexId: 16,
+      name: 'pidgey',
+      level: 3,
+      hp: 5,
+      maxHp: 20,
+      atk: 10,
+      def: 8,
+      spa: 10,
+      spd: 8,
+      spe: 12,
+      baseStats: { hp: 40, atk: 45, def: 40, spa: 35, spd: 35, spe: 56 },
+      catchRate: 255,
+      types: ['normal', 'flying'],
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      zoneId: 'pallet-route-1',
+    };
+    const threwBall = applyPokemonActionPure(
+      { ...boughtBall.state, activeEncounter: enc },
+      { type: 'pve_throw_ball', ballType: 'ultra-ball' },
+      () => 0.01,
+    );
+    expect(threwBall.ok).toBe(true);
+    expect(threwBall.state.bag.items?.['ultra-ball']).toBe(1);
+    expect(threwBall.state.party.length).toBe(2);
+
+    // Buy & use Exp Candy L, Protein, Max Revive
+    let s2 = applyPokemonActionPure(state, { type: 'buy_item', itemId: 'exp-candy-l', qty: 1 }).state;
+    s2 = applyPokemonActionPure(s2, { type: 'buy_item', itemId: 'protein', qty: 1 }).state;
+    s2 = applyPokemonActionPure(s2, { type: 'buy_item', itemId: 'max-revive', qty: 1 }).state;
+    s2 = applyPokemonActionPure(s2, { type: 'buy_item', itemId: 'choice-band', qty: 1 }).state;
+
+    const baseAtkBefore = s2.party[0]!.baseStats.atk;
+    const afterProtein = applyPokemonActionPure(s2, { type: 'use_bag_item', itemKey: 'protein', partyIndex: 0 });
+    expect(afterProtein.ok).toBe(true);
+    expect(afterProtein.state.party[0]!.baseStats.atk).toBe(baseAtkBefore + 5);
+
+    const afterCandy = applyPokemonActionPure(afterProtein.state, {
+      type: 'use_bag_item',
+      itemKey: 'exp-candy-l',
+      partyIndex: 0,
+    });
+    expect(afterCandy.ok).toBe(true);
+    expect(afterCandy.state.party[0]!.level).toBeGreaterThan(5);
+
+    // Max Revive on fainted Pokémon
+    const faintedState = {
+      ...afterCandy.state,
+      party: [{ ...afterCandy.state.party[0]!, hp: 0 }],
+    };
+    const revived = applyPokemonActionPure(faintedState, { type: 'use_bag_item', itemKey: 'max-revive', partyIndex: 0 });
+    expect(revived.ok).toBe(true);
+    expect(revived.state.party[0]!.hp).toBe(revived.state.party[0]!.maxHp);
+
+    // Held Item: Choice Band boosts physical damage & can be unequipped
+    const physMove = { name: 'scratch', type: 'normal', category: 'physical' as const, power: 50, accuracy: 100, pp: 35, maxPp: 35 };
+    const noItemDmg = computeBattleDamage(revived.state.party[0]!, enc, physMove, () => 0.5).damage;
+    const equipped = applyPokemonActionPure(revived.state, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: 'choice-band',
+    });
+    expect(equipped.ok).toBe(true);
+    expect(equipped.state.party[0]!.heldItem).toBe('choice-band');
+    const bandDmg = computeBattleDamage(equipped.state.party[0]!, enc, physMove, () => 0.5).damage;
+    expect(bandDmg).toBeGreaterThan(noItemDmg);
+
+    const unequipped = applyPokemonActionPure(equipped.state, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: null,
+    });
+    expect(unequipped.ok).toBe(true);
+    expect(unequipped.state.party[0]!.heldItem).toBeUndefined();
+    expect(unequipped.state.bag.items?.['choice-band']).toBe(1);
   });
 });

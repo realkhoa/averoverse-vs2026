@@ -855,6 +855,7 @@ export interface PokemonOwnedInstance {
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
   unlockedMoves?: PokemonBattleMove[];
+  heldItem?: string;
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -981,8 +982,9 @@ export type PokemonActionPayload =
   | { type: 'start_pve'; encounter: PokemonWildEncounter }
   | { type: 'pve_fight'; moveIndex: number }
   | { type: 'pve_guard' }
-  | { type: 'pve_use_item'; itemKey: 'potion' | 'superPotion' | 'oran-berry' | 'sitrus-berry' }
-  | { type: 'pve_throw_ball'; ballType: 'redBall' | 'greatBall' | 'masterBall' }
+  | { type: 'pve_use_item'; itemKey: 'potion' | 'superPotion' | 'oran-berry' | 'sitrus-berry' | (string & {}) }
+  | { type: 'pve_throw_ball'; ballType: 'redBall' | 'greatBall' | 'masterBall' | string }
+  | { type: 'equip_held_item'; partyIndex: number; itemKey: string | null }
   | { type: 'pve_use_potion' }
   | { type: 'pve_switch'; partyIndex: number }
   | { type: 'pve_run' }

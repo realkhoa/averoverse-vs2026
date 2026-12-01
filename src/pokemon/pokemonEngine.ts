@@ -17,6 +17,7 @@ import type {
 } from '../../shared/types';
 import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
+import itemsCatalogRaw from './itemsCatalogStatic.json';
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -531,14 +532,22 @@ export const POKEMON_SHOP_PRICES: Record<string, number> = {
 export interface BagItemSpec {
   key: string;
   name: string;
-  kind: 'medicine' | 'berry' | 'loot' | 'stone' | 'tm' | 'hm';
+  kind: 'ball' | 'medicine' | 'berry' | 'vitamin' | 'held' | 'loot' | 'stone' | 'tm' | 'hm';
   description: string;
+  buyYen?: number;
   sellYen: number;
+  catchMult?: number;
   healHp?: number;
   restorePp?: number;
   reviveHalf?: boolean;
+  reviveFull?: boolean;
   levelUp?: boolean;
+  expGrant?: number;
+  vitaminStat?: 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe' | 'pp';
   stoneTypes?: string[];
+  heldBoostType?: string;
+  heldCategory?: 'physical' | 'special' | 'all' | 'leftovers';
+  heldMult?: number;
 }
 
 export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
@@ -721,6 +730,71 @@ export const BERRY_GROWTH_SPECS: Record<string, { name: string; durationMs: numb
   'pinap-berry': { name: 'Pinap Berry', durationMs: 120_000, baseYield: 2 },
   'sitrus-berry': { name: 'Sitrus Berry', durationMs: 120_000, baseYield: 2 },
 };
+
+interface CompiledItemRecord {
+  key: string;
+  name: string;
+  category: string;
+  kind: 'ball' | 'medicine' | 'berry' | 'vitamin' | 'stone' | 'held' | 'loot';
+  description: string;
+  buyYen: number;
+  sellYen: number;
+  catchMult?: number;
+  healHp?: number;
+  restorePp?: number;
+  reviveHalf?: boolean;
+  reviveFull?: boolean;
+  levelUp?: boolean;
+  expGrant?: number;
+  vitaminStat?: 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe' | 'pp';
+  stoneTypes?: string[];
+  heldBoostType?: string;
+  heldCategory?: 'physical' | 'special' | 'all' | 'leftovers';
+  heldMult?: number;
+  berryGrowthMs?: number;
+  berryBaseYield?: number;
+}
+
+const COMPILED_ITEMS = itemsCatalogRaw as unknown as CompiledItemRecord[];
+export const ALL_SHOP_ITEM_KEYS: string[] = [];
+
+for (const item of COMPILED_ITEMS) {
+  if (!BAG_ITEM_CATALOG[item.key]) {
+    BAG_ITEM_CATALOG[item.key] = {
+      key: item.key,
+      name: item.name,
+      kind: item.kind,
+      description: item.description,
+      buyYen: item.buyYen,
+      sellYen: item.sellYen,
+      catchMult: item.catchMult,
+      healHp: item.healHp,
+      restorePp: item.restorePp,
+      reviveHalf: item.reviveHalf,
+      reviveFull: item.reviveFull,
+      levelUp: item.levelUp,
+      expGrant: item.expGrant,
+      vitaminStat: item.vitaminStat,
+      stoneTypes: item.stoneTypes,
+      heldBoostType: item.heldBoostType,
+      heldCategory: item.heldCategory,
+      heldMult: item.heldMult,
+    };
+  }
+  if (item.buyYen > 0 && !(item.key in POKEMON_SHOP_PRICES)) {
+    (POKEMON_SHOP_PRICES as Record<string, number>)[item.key] = item.buyYen;
+  }
+  if (item.buyYen > 0) {
+    ALL_SHOP_ITEM_KEYS.push(item.key);
+  }
+  if (item.kind === 'berry' && !BERRY_GROWTH_SPECS[item.key]) {
+    BERRY_GROWTH_SPECS[item.key] = {
+      name: item.name,
+      durationMs: item.berryGrowthMs ?? 120_000,
+      baseYield: item.berryBaseYield ?? 2,
+    };
+  }
+}
 
 export const MAX_BERRY_PLOTS = 4;
 export const MAX_TEAM_PRESETS = 10;
@@ -971,7 +1045,7 @@ export function createStarterInstance(starterId: PokemonStarterId): PokemonOwned
  * @return Damage result with hit flag, effectiveness multiplier, and log note.
  */
 export function computeBattleDamage(
-  attacker: { level: number; types: string[]; atk: number; spa: number },
+  attacker: { level: number; types: string[]; atk: number; spa: number; heldItem?: string },
   defender: { types: string[]; def: number; spd: number },
   move: PokemonBattleMove,
   rng: () => number = Math.random,
@@ -992,12 +1066,25 @@ export function computeBattleDamage(
     return { hit: true, damage: 0, effectiveness: 0, stab, critical: false };
   }
 
+  let heldMult = 1;
+  const heldSpec = attacker.heldItem ? BAG_ITEM_CATALOG[attacker.heldItem] : undefined;
+  if (heldSpec?.kind === 'held' && heldSpec.heldMult) {
+    if (
+      heldSpec.heldCategory === 'all' ||
+      (heldSpec.heldCategory === 'physical' && move.category === 'physical') ||
+      (heldSpec.heldCategory === 'special' && move.category === 'special') ||
+      (heldSpec.heldBoostType && heldSpec.heldBoostType === move.type)
+    ) {
+      heldMult = heldSpec.heldMult;
+    }
+  }
+
   const critical = rng() < 0.0625;
   const randomFactor = 0.85 + rng() * 0.15;
   const baseDamage = (((2 * attacker.level) / 5 + 2) * move.power * (atkStat / defStat)) / 50 + 2;
   const finalDamage = Math.max(
     1,
-    Math.floor(baseDamage * (stab ? 1.5 : 1) * effectiveness * (critical ? 1.5 : 1) * randomFactor),
+    Math.floor(baseDamage * (stab ? 1.5 : 1) * effectiveness * (critical ? 1.5 : 1) * heldMult * randomFactor),
   );
   return { hit: true, damage: finalDamage, effectiveness, stab, critical };
 }
@@ -1011,13 +1098,18 @@ export function computeBattleDamage(
  */
 export function attemptCatchWildPokemon(
   encounter: PokemonWildEncounter,
-  ballType: 'redBall' | 'greatBall' | 'masterBall',
+  ballType: string,
   rng: () => number = Math.random,
 ): { caught: boolean; probability: number } {
-  if (ballType === 'masterBall') {
+  if (ballType === 'masterBall' || ballType === 'master-ball') {
     return { caught: true, probability: 1 };
   }
-  const ballBonus = ballType === 'greatBall' ? 1.5 : 1.0;
+  const ballBonus =
+    ballType === 'greatBall'
+      ? 1.5
+      : ballType === 'redBall'
+        ? 1.0
+        : (BAG_ITEM_CATALOG[ballType]?.catchMult ?? 1.0);
   const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
   const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
   const probability = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * ballBonus) / 255));
@@ -1574,6 +1666,15 @@ export function applyPokemonActionPure(
         executePlayerTurn();
       }
 
+      if (nextEnc.hp > 0 && playerMon.hp > 0 && playerMon.heldItem) {
+        const heldSpec = BAG_ITEM_CATALOG[playerMon.heldItem];
+        if (heldSpec?.heldCategory === 'leftovers' && playerMon.hp < playerMon.maxHp) {
+          const healAmt = Math.max(1, Math.round(playerMon.maxHp * 0.08));
+          playerMon.hp = Math.min(playerMon.maxHp, playerMon.hp + healAmt);
+          logs.push(`${playerMon.name.toUpperCase()} hồi +${healAmt} HP nhờ ${heldSpec.name}!`);
+        }
+      }
+
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
@@ -1716,11 +1817,18 @@ export function applyPokemonActionPure(
       if (enc.isBoss) {
         return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball để bắt World Boss!' };
       }
-      const count = prev.bag[action.ballType] ?? 0;
+      const isLegacyBall =
+        action.ballType === 'redBall' || action.ballType === 'greatBall' || action.ballType === 'masterBall';
+      const count = isLegacyBall
+        ? (prev.bag[action.ballType as 'redBall' | 'greatBall' | 'masterBall'] ?? 0)
+        : (prev.bag.items?.[action.ballType] ?? 0);
+      const ballLabel = BAG_ITEM_CATALOG[action.ballType]?.name ?? action.ballType;
       if (count <= 0) {
-        return { ok: false, state: prev, actionLog: `Bạn đã hết ${action.ballType}!` };
+        return { ok: false, state: prev, actionLog: `Bạn đã hết ${ballLabel}!` };
       }
-      const nextBag = { ...prev.bag, [action.ballType]: count - 1 };
+      const nextBag = isLegacyBall
+        ? { ...prev.bag, [action.ballType]: count - 1 }
+        : { ...prev.bag, items: { ...(prev.bag.items ?? {}), [action.ballType]: count - 1 } };
       const catchRes = attemptCatchWildPokemon(enc, action.ballType, rng);
 
       if (catchRes.caught) {
@@ -1868,6 +1976,20 @@ export function applyPokemonActionPure(
         bag.berries['sitrus-berry'] -= 1;
         healAmount = 60;
         label = 'Sitrus Berry';
+      } else {
+        const spec = BAG_ITEM_CATALOG[action.itemKey];
+        if (!spec || (!spec.healHp && !spec.restorePp)) {
+          return { ok: false, state: prev, actionLog: 'Vật phẩm này không dùng hồi phục trong trận được.' };
+        }
+        const owned = spec.kind === 'berry' ? (bag.berries[spec.key] ?? 0) : (bag.items[spec.key] ?? 0);
+        if (owned <= 0) return { ok: false, state: prev, actionLog: `Đã hết ${spec.name}!` };
+        if (spec.kind === 'berry') bag.berries[spec.key] = owned - 1;
+        else bag.items[spec.key] = owned - 1;
+        healAmount = spec.healHp ?? 0;
+        if (spec.restorePp) {
+          mon.moves = mon.moves.map((mv) => ({ ...mv, pp: Math.min(mv.maxPp, mv.pp + spec.restorePp!) }));
+        }
+        label = spec.name;
       }
 
       mon.hp = Math.min(mon.maxHp, mon.hp + healAmount);
@@ -1990,7 +2112,16 @@ export function applyPokemonActionPure(
         berries: { ...(prev.bag.berries ?? {}) },
         items: { ...(prev.bag.items ?? {}) },
       };
-      if (spec?.kind === 'stone' || spec?.kind === 'loot' || spec?.kind === 'tm' || spec?.kind === 'hm') {
+      const isLegacyDirectKey =
+        action.itemId === 'redBall' ||
+        action.itemId === 'greatBall' ||
+        action.itemId === 'masterBall' ||
+        action.itemId === 'potion' ||
+        action.itemId === 'superPotion' ||
+        action.itemId === 'revive';
+      if (spec?.kind === 'berry') {
+        nextBag.berries[action.itemId] = (nextBag.berries[action.itemId] ?? 0) + qty;
+      } else if (!isLegacyDirectKey) {
         nextBag.items[action.itemId] = (nextBag.items[action.itemId] ?? 0) + qty;
       } else {
         (nextBag as Record<string, unknown>)[action.itemId] =
@@ -2021,16 +2152,18 @@ export function applyPokemonActionPure(
         berries: { ...(prev.bag.berries ?? {}) },
         items: { ...(prev.bag.items ?? {}) },
       };
+      const isLegacyDirectItem =
+        spec.key === 'potion' || spec.key === 'superPotion' || spec.key === 'revive';
       const currentQty =
         spec.kind === 'berry'
           ? bag.berries[spec.key] ?? 0
-          : spec.kind === 'loot' || spec.kind === 'stone'
-            ? bag.items[spec.key] ?? 0
-            : spec.key === 'potion'
+          : isLegacyDirectItem
+            ? spec.key === 'potion'
               ? bag.potion
               : spec.key === 'superPotion'
                 ? bag.superPotion ?? 0
-                : bag.revive ?? 0;
+                : bag.revive ?? 0
+            : bag.items[spec.key] ?? 0;
 
       if (currentQty <= 0) {
         return { ok: false, state: prev, actionLog: `Bạn đã hết ${spec.name}!` };
@@ -2089,6 +2222,18 @@ export function applyPokemonActionPure(
         };
         extraDexId = matchedBranch.dexId;
         log = `ĐỘT BIẾN THÀNH CÔNG! ${prevName.toUpperCase()} dùng ${spec.name} tiến hóa thành ${matchedBranch.name.toUpperCase()} (+25% chỉ số)!`;
+      } else if (spec.kind === 'held') {
+        if (target.heldItem) {
+          bag.items[target.heldItem] = (bag.items[target.heldItem] ?? 0) + 1;
+        }
+        target.heldItem = spec.key;
+        log = `${target.name.toUpperCase()} đã trang bị Held Item: ${spec.name}!`;
+      } else if (spec.reviveFull) {
+        if (target.hp > 0) {
+          return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} vẫn còn tỉnh táo!` };
+        }
+        target.hp = target.maxHp;
+        log = `Dùng ${spec.name} hồi sinh 100% HP cho ${target.name.toUpperCase()} (${target.hp}/${target.maxHp} HP)!`;
       } else if (spec.reviveHalf) {
         if (target.hp > 0) {
           return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} vẫn còn tỉnh táo!` };
@@ -2107,19 +2252,45 @@ export function applyPokemonActionPure(
           pp: Math.min(mv.maxPp, mv.pp + spec.restorePp!),
         }));
         log = `Dùng ${spec.name} hồi +${spec.restorePp} PP cho các chiêu của ${target.name.toUpperCase()}!`;
+      } else if (spec.expGrant) {
+        const lvl = grantExpAndLevelUp(target, spec.expGrant);
+        party[action.partyIndex] = lvl.mon;
+        log = lvl.log ?? `Dùng ${spec.name} (+${spec.expGrant.toLocaleString('en-US')} EXP) cho ${target.name.toUpperCase()}!`;
       } else if (spec.levelUp) {
         const lvl = grantExpAndLevelUp(target, target.nextLevelExp - target.exp);
         party[action.partyIndex] = lvl.mon;
         log = lvl.log ?? `Dùng ${spec.name} giúp ${target.name.toUpperCase()} tăng cấp!`;
+      } else if (spec.vitaminStat) {
+        if (spec.vitaminStat === 'pp') {
+          target.moves = target.moves.map((mv) => ({
+            ...mv,
+            maxPp: mv.maxPp + 2,
+            pp: mv.pp + 2,
+          }));
+          log = `Dùng ${spec.name} tăng +2 Max PP cho mọi chiêu của ${target.name.toUpperCase()}!`;
+        } else {
+          const statKey = spec.vitaminStat;
+          target.baseStats = { ...target.baseStats, [statKey]: target.baseStats[statKey] + 5 };
+          const scaled = computeScaledStats(target.baseStats, target.level);
+          const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+          target.maxHp = scaled.maxHp;
+          target.hp = Math.min(scaled.maxHp, target.hp + hpDiff);
+          target.atk = scaled.atk;
+          target.def = scaled.def;
+          target.spa = scaled.spa;
+          target.spd = scaled.spd;
+          target.spe = scaled.spe;
+          log = `Dùng ${spec.name} tăng +5 Base ${statKey.toUpperCase()} cho ${target.name.toUpperCase()}!`;
+        }
       } else {
-        return { ok: false, state: prev, actionLog: `${spec.name} chỉ có thể bán lấy PokéYen.` };
+        return { ok: false, state: prev, actionLog: `${spec.name} chỉ có thể bán lấy PokéYen hoặc dùng trong trận.` };
       }
 
       if (spec.kind === 'berry') bag.berries[spec.key] = currentQty - 1;
-      else if (spec.kind === 'loot' || spec.kind === 'stone') bag.items[spec.key] = currentQty - 1;
       else if (spec.key === 'potion') bag.potion = currentQty - 1;
       else if (spec.key === 'superPotion') bag.superPotion = currentQty - 1;
       else if (spec.key === 'revive') bag.revive = currentQty - 1;
+      else bag.items[spec.key] = currentQty - 1;
 
       const caughtDexIds = extraDexId
         ? Array.from(new Set([...prev.caughtDexIds, extraDexId]))
@@ -2138,16 +2309,18 @@ export function applyPokemonActionPure(
         berries: { ...(prev.bag.berries ?? {}) },
         items: { ...(prev.bag.items ?? {}) },
       };
+      const isLegacyDirectSell =
+        spec.key === 'potion' || spec.key === 'superPotion' || spec.key === 'revive';
       const owned =
         spec.kind === 'berry'
           ? bag.berries[spec.key] ?? 0
-          : spec.kind === 'loot' || spec.kind === 'stone' || spec.kind === 'tm' || spec.kind === 'hm'
-            ? bag.items[spec.key] ?? 0
-            : spec.key === 'potion'
+          : isLegacyDirectSell
+            ? spec.key === 'potion'
               ? bag.potion
               : spec.key === 'superPotion'
                 ? bag.superPotion ?? 0
-                : bag.revive ?? 0;
+                : bag.revive ?? 0
+            : bag.items[spec.key] ?? 0;
 
       const sellQty = Math.min(qty, owned);
       if (sellQty <= 0) {
@@ -2155,10 +2328,10 @@ export function applyPokemonActionPure(
       }
 
       if (spec.kind === 'berry') bag.berries[spec.key] = owned - sellQty;
-      else if (spec.kind === 'loot' || spec.kind === 'stone' || spec.kind === 'tm' || spec.kind === 'hm') bag.items[spec.key] = owned - sellQty;
       else if (spec.key === 'potion') bag.potion = owned - sellQty;
       else if (spec.key === 'superPotion') bag.superPotion = owned - sellQty;
       else if (spec.key === 'revive') bag.revive = owned - sellQty;
+      else bag.items[spec.key] = owned - sellQty;
 
       const earned = spec.sellYen * sellQty;
       const log = `Đã bán ${sellQty}x ${spec.name} (+${earned.toLocaleString('en-US')} ¥).`;
@@ -2167,6 +2340,46 @@ export function applyPokemonActionPure(
         state: pushLogs({ ...prev, yen: prev.yen + earned, bag }, log),
         actionLog: log,
       };
+    }
+
+    case 'equip_held_item': {
+      const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      const target = party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon mục tiêu.' };
+      }
+      const bag = {
+        ...prev.bag,
+        berries: { ...(prev.bag.berries ?? {}) },
+        items: { ...(prev.bag.items ?? {}) },
+      };
+
+      if (action.itemKey === null) {
+        if (!target.heldItem) {
+          return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} không trang bị Held Item nào.` };
+        }
+        const prevItem = target.heldItem;
+        bag.items[prevItem] = (bag.items[prevItem] ?? 0) + 1;
+        target.heldItem = undefined;
+        const log = `Đã tháo ${BAG_ITEM_CATALOG[prevItem]?.name ?? prevItem} khỏi ${target.name.toUpperCase()}.`;
+        return { ok: true, state: pushLogs({ ...prev, bag, party }, log), actionLog: log };
+      }
+
+      const spec = BAG_ITEM_CATALOG[action.itemKey];
+      if (!spec || spec.kind !== 'held') {
+        return { ok: false, state: prev, actionLog: 'Vật phẩm này không phải Held Item.' };
+      }
+      const owned = bag.items[spec.key] ?? 0;
+      if (owned <= 0) {
+        return { ok: false, state: prev, actionLog: `Bạn đã hết ${spec.name}!` };
+      }
+      if (target.heldItem) {
+        bag.items[target.heldItem] = (bag.items[target.heldItem] ?? 0) + 1;
+      }
+      bag.items[spec.key] = owned - 1;
+      target.heldItem = spec.key;
+      const log = `${target.name.toUpperCase()} đã trang bị ${spec.name}!`;
+      return { ok: true, state: pushLogs({ ...prev, bag, party }, log), actionLog: log };
     }
 
     case 'teach_tm_hm': {
