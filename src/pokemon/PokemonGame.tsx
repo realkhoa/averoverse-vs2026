@@ -45,6 +45,7 @@ import {
   getBattleTypeMultiplier,
   getTrainerLevelCap,
   getWorldBoss,
+  isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
   normalizeTrainerState,
   pickWeightedWildIds,
@@ -796,22 +797,41 @@ export function PokemonGame() {
                     {WILD_ZONES.map((z) => {
                       const boss = getWorldBoss(z.id);
                       const bossDefeated = defeatedBossSet.has(z.id);
+                      const unlocked = isZoneUnlocked(trainer, z.id);
+                      const reqBoss = boss?.requiresZoneId ? getWorldBoss(boss.requiresZoneId) : undefined;
                       return (
                         <button
                           key={z.id}
                           type="button"
-                          onClick={() => setSelectedZone(z)}
+                          disabled={!unlocked}
+                          onClick={() => unlocked && setSelectedZone(z)}
+                          title={
+                            unlocked
+                              ? z.label
+                              : `Chưa mở khóa — hãy hạ ${reqBoss?.bossName ?? 'Boss trước đó'} tại ${reqBoss?.zoneName ?? ''}`
+                          }
                           className={`text-left border p-2 ${
-                            selectedZone.id === z.id
-                              ? 'border-info/70 bg-info/10 text-base-content font-semibold'
-                              : 'border-base-300 bg-base-100 text-base-content/75'
+                            !unlocked
+                              ? 'border-base-300/60 bg-base-200/40 text-base-content/40 cursor-not-allowed'
+                              : selectedZone.id === z.id
+                                ? 'border-info/70 bg-info/10 text-base-content font-semibold'
+                                : 'border-base-300 bg-base-100 text-base-content/75'
                           }`}
                         >
-                          <div>{z.label}</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span>{z.label}</span>
+                            {!unlocked && (
+                              <span className="border border-error/50 bg-error/10 px-1 text-[9px] font-bold text-error uppercase">
+                                LOCKED
+                              </span>
+                            )}
+                          </div>
                           {boss && (
                             <div className="mt-0.5 text-[10px] font-normal flex items-center justify-between gap-2">
                               <span className="text-base-content/65">
-                                Boss: {boss.bossName} ({formatPokemonName(boss.pokemonName)} Lv.{boss.level})
+                                {!unlocked
+                                  ? `Cần hạ ${reqBoss?.bossName ?? 'Boss trước'} (${reqBoss?.zoneName ?? ''})`
+                                  : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
                               </span>
                               <span className={bossDefeated ? 'text-success font-semibold' : 'text-warning'}>
                                 {bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`}
@@ -826,7 +846,7 @@ export function PokemonGame() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !isZoneUnlocked(trainer, selectedZone.id)}
                       onClick={() => void handleQuickWildBattle()}
                       className="border border-info/70 bg-info/15 px-3 py-1.5 font-semibold text-base-content hover:bg-info/25 disabled:opacity-40"
                     >
@@ -834,7 +854,7 @@ export function PokemonGame() {
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !isZoneUnlocked(trainer, selectedZone.id)}
                       onClick={() => void handleExploreZone()}
                       className="border border-success/70 bg-success/15 px-3 py-1.5 font-semibold text-success hover:bg-success/25 disabled:opacity-40"
                     >

@@ -166,6 +166,21 @@ export function getWorldBoss(zoneId: string): WorldBossSpec | undefined {
 }
 
 /**
+ * @brief Checks whether a wild zone is unlocked based on prior World Boss defeats.
+ * @param state Trainer state containing `defeatedBossZones`.
+ * @param zoneId Target zone ID.
+ * @return True if the zone has no prerequisite boss or its prerequisite boss was defeated.
+ */
+export function isZoneUnlocked(
+  state: Pick<PokemonTrainerState, 'defeatedBossZones'>,
+  zoneId: string,
+): boolean {
+  const boss = getWorldBoss(zoneId);
+  if (!boss || !boss.requiresZoneId) return true;
+  return new Set(state.defeatedBossZones ?? []).has(boss.requiresZoneId);
+}
+
+/**
  * @brief Computes the trainer's current obedience/usage level cap based on defeated World Bosses.
  * @param state Trainer state (or subset containing `defeatedBossZones`).
  * @return Maximum Pokémon level allowed in party and combat (12..100).
@@ -912,6 +927,15 @@ export function applyPokemonActionPure(
       if (!prev.starterChosen || prev.party.length === 0) {
         return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi Explore.' };
       }
+      if (!isZoneUnlocked(prev, action.zoneId)) {
+        const reqZone = getWorldBoss(action.zoneId)?.requiresZoneId;
+        const reqBoss = reqZone ? getWorldBoss(reqZone) : undefined;
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Khu vực chưa mở khóa! Hãy hạ Boss ${reqBoss?.bossName ?? reqZone ?? 'trước đó'} trước.`,
+        };
+      }
       if (prev.party.every((m) => m.hp <= 0)) {
         return { ok: false, state: prev, actionLog: 'Đội hình đã kiệt sức! Hãy hồi máu tại PokéCenter trước.' };
       }
@@ -997,6 +1021,13 @@ export function applyPokemonActionPure(
       if (!target) {
         return { ok: false, state: prev, actionLog: 'Pokémon này đã bỏ đi, hãy Explore lại.' };
       }
+      if (target.zoneId && !isZoneUnlocked(prev, target.zoneId)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Khu vực của Pokémon này chưa mở khóa! Hãy hạ Boss map trước đó.',
+        };
+      }
       const curLead = prev.party[prev.activePartyIndex];
       const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
         ? prev.activePartyIndex
@@ -1020,6 +1051,15 @@ export function applyPokemonActionPure(
     case 'start_pve': {
       if (!prev.starterChosen || prev.party.length === 0) {
         return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi săn PvE.' };
+      }
+      if (action.encounter.zoneId && !isZoneUnlocked(prev, action.encounter.zoneId)) {
+        const reqZone = getWorldBoss(action.encounter.zoneId)?.requiresZoneId;
+        const reqBoss = reqZone ? getWorldBoss(reqZone) : undefined;
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Khu vực chưa mở khóa! Hãy hạ Boss ${reqBoss?.bossName ?? reqZone ?? 'trước đó'} trước.`,
+        };
       }
       const levelCap = getTrainerLevelCap(prev);
       const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);

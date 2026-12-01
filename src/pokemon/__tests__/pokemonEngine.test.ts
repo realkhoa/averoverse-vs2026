@@ -431,7 +431,14 @@ describe('pokemonEngine', () => {
     expect(blockedWithdraw.ok).toBe(false);
     expect(blockedWithdraw.state.party).toHaveLength(1);
 
-    // 3. Catching a high-level wild Pokemon with Master Ball sends it straight to PC Box
+    // 3. Cannot explore or start PvE in locked higher worlds before defeating Route 01 Boss
+    const lockedExplore = applyPokemonActionPure(normalized, {
+      type: 'explore_zone',
+      zoneId: 'cerulean',
+      candidates: [],
+    });
+    expect(lockedExplore.ok).toBe(false);
+
     const highWild: PokemonWildEncounter = {
       uid: 'wild-lv20',
       dexId: 25,
@@ -451,7 +458,12 @@ describe('pokemonEngine', () => {
       zoneId: 'cerulean',
       rarity: 'uncommon',
     };
-    const inWild = applyPokemonActionPure(normalized, { type: 'start_pve', encounter: highWild }).state;
+    const lockedStartPve = applyPokemonActionPure(normalized, { type: 'start_pve', encounter: highWild });
+    expect(lockedStartPve.ok).toBe(false);
+
+    // Also verify Master Ball catch of an over-cap encounter sends straight to PC Box (via route-1 encounter scaled up)
+    const overCapRouteWild: PokemonWildEncounter = { ...highWild, zoneId: 'route-1' };
+    const inWild = applyPokemonActionPure(normalized, { type: 'start_pve', encounter: overCapRouteWild }).state;
     const caughtHigh = applyPokemonActionPure(inWild, { type: 'pve_throw_ball', ballType: 'masterBall' });
     expect(caughtHigh.ok).toBe(true);
     expect(caughtHigh.state.party).toHaveLength(1);
