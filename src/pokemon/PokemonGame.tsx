@@ -460,6 +460,21 @@ export function PokemonGame() {
           });
         }
 
+        let nextEvolution: PokemonWildEncounter['nextEvolution'];
+        const curEvoIdx = detail.evolutions.findIndex((e) => e.id === detail.id);
+        const nextEvoNode = curEvoIdx >= 0 ? detail.evolutions[curEvoIdx + 1] : undefined;
+        if (nextEvoNode) {
+          const nextDetail = await fetchPokemonDetail(nextEvoNode.id);
+          const lvMatch = nextEvoNode.trigger?.match(/Lv\s+(\d+)/i);
+          const minLevel = lvMatch ? Number(lvMatch[1]) : Math.max(lv + 5, 20);
+          nextEvolution = {
+            dexId: nextEvoNode.id,
+            name: nextEvoNode.name,
+            types: [...nextDetail.types],
+            minLevel,
+          };
+        }
+
         candidates.push({
           uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
           dexId: detail.id,
@@ -477,6 +492,7 @@ export function PokemonGame() {
           moves: chosenMoves,
           catchRate: detail.id > 140 ? 65 : 145,
           zoneId: selectedZone.id,
+          nextEvolution,
         });
       }
       return candidates;
@@ -1105,8 +1121,14 @@ export function PokemonGame() {
                           </button>
                         )}
                       </div>
-                      <div className="text-[10px] text-base-content/70">
+                      <div className="text-[10px] text-base-content/75">
                         HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
+                      </div>
+                      <div className="text-[9px] text-info/80">
+                        ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
+                        {mon.nextEvolution
+                          ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
+                          : ''}
                       </div>
                       <div className="text-[9px] text-base-content/55">
                         {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}

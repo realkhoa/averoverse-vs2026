@@ -445,6 +445,13 @@ export function grantExpAndLevelUp(
   mon: PokemonOwnedInstance,
   gainedExp: number,
 ): { mon: PokemonOwnedInstance; log: string | null } {
+  const prevMaxHp = mon.maxHp;
+  const prevAtk = mon.atk;
+  const prevDef = mon.def;
+  const prevSpa = mon.spa;
+  const prevSpd = mon.spd;
+  const prevSpe = mon.spe;
+
   let next = { ...mon, exp: mon.exp + Math.max(0, Math.floor(gainedExp)) };
   let leveledUp = false;
   let evolvedFrom: string | null = null;
@@ -482,11 +489,28 @@ export function grantExpAndLevelUp(
     next.spe = scaled.spe;
   }
 
+  const statDeltaText = [
+    next.maxHp > prevMaxHp ? `HP +${next.maxHp - prevMaxHp}` : '',
+    next.atk > prevAtk ? `ATK +${next.atk - prevAtk}` : '',
+    next.def > prevDef ? `DEF +${next.def - prevDef}` : '',
+    next.spa > prevSpa ? `SPA +${next.spa - prevSpa}` : '',
+    next.spd > prevSpd ? `SPD +${next.spd - prevSpd}` : '',
+    next.spe > prevSpe ? `SPE +${next.spe - prevSpe}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   if (evolvedFrom) {
-    return { mon: next, log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!` };
+    return {
+      mon: next,
+      log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!${statDeltaText ? ` [${statDeltaText}]` : ''}`,
+    };
   }
   if (leveledUp) {
-    return { mon: next, log: `${next.name.toUpperCase()} lên Lv.${next.level}!` };
+    return {
+      mon: next,
+      log: `${next.name.toUpperCase()} lên Lv.${next.level}!${statDeltaText ? ` [${statDeltaText}]` : ''}`,
+    };
   }
   return { mon: next, log: null };
 }
@@ -514,6 +538,7 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     spe: encounter.spe,
     baseStats: { ...encounter.baseStats },
     moves: encounter.moves.map((m) => ({ ...m })),
+    nextEvolution: encounter.nextEvolution ? { ...encounter.nextEvolution } : undefined,
   };
 }
 

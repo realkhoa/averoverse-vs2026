@@ -865,6 +865,7 @@ export interface PokemonWildEncounter {
   moves: PokemonBattleMove[];
   catchRate: number;
   zoneId: string;
+  nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
 }
 
 /**
