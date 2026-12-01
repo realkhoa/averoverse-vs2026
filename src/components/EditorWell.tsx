@@ -22,6 +22,7 @@ const Leaderboard = lazy(() => import('../pages/Leaderboard').then((m) => ({ def
 const Dropbox = lazy(() => import('../pages/Dropbox').then((m) => ({ default: m.Dropbox })));
 const Converter = lazy(() => import('../pages/Converter').then((m) => ({ default: m.Converter })));
 const DevTools = lazy(() => import('../pages/DevTools').then((m) => ({ default: m.DevTools })));
+const Lingua = lazy(() => import('../pages/Lingua').then((m) => ({ default: m.Lingua })));
 const Restaurant = lazy(() => import('../pages/Restaurant').then((m) => ({ default: m.Restaurant })));
 const Market = lazy(() => import('../pages/Market').then((m) => ({ default: m.Market })));
 const Wiki = lazy(() => import('../pages/Wiki').then((m) => ({ default: m.Wiki })));
@@ -43,6 +44,8 @@ const DESIGNABLE_TAB_IDS = new Set([
   'nav-converter',
   'file-page-devtools',
   'nav-devtools',
+  'file-page-lingua',
+  'nav-lingua',
   'file-page-restaurant',
   'nav-restaurant',
   'file-page-market',
@@ -428,6 +431,7 @@ export function EditorWell({
                   <Converter currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} />
                 )}
                 {(activeTab.id === 'file-page-devtools' || activeTab.id === 'nav-devtools') && <DevTools />}
+                {(activeTab.id === 'file-page-lingua' || activeTab.id === 'nav-lingua') && <Lingua />}
                 {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
                 {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
                 {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}

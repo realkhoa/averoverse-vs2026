@@ -11,6 +11,9 @@ import type {
   GardenNeighborSummary,
   GardenWorldInfo,
   LeaderboardSnapshot,
+  LinguaArticleDetail,
+  LinguaArticleSummary,
+  LinguaCefrLevel,
   MutantMarketListing,
   ServerLogItem,
   SolutionResponse,
@@ -994,4 +997,71 @@ export async function buyMutantMarketOffer(listingId: string): Promise<string> {
     throw new Error(data.error ?? `Trade failed (${response.status})`);
   }
   return data.message ?? 'Giao dịch thành công!';
+}
+
+/**
+ * @brief Fetches public B1+ reading article summaries from Lingua.com via Worker API.
+ * @param lang Lingua language track (defaults to `'english'`).
+ * @param minLevel Minimum CEFR level (`'B1' | 'B2' | 'C1' | 'C2'`).
+ * @param fresh When true, bypasses the Worker isolate cache.
+ * @return Article list payload with metadata.
+ */
+export async function fetchLinguaArticles(
+  lang = 'english',
+  minLevel: LinguaCefrLevel = 'B1',
+  fresh = false,
+): Promise<{
+  language: string;
+  minLevel: LinguaCefrLevel;
+  sourceUrl: string;
+  articles: LinguaArticleSummary[];
+  cachedAt: string;
+}> {
+  const params = new URLSearchParams({ lang, minLevel });
+  if (fresh) params.set('fresh', '1');
+  const response = await fetch(`/api/lingua/articles?${params.toString()}`, {
+    cache: fresh ? 'no-store' : 'default',
+  });
+  const data = (await response.json()) as {
+    language?: string;
+    minLevel?: LinguaCefrLevel;
+    sourceUrl?: string;
+    articles?: LinguaArticleSummary[];
+    cachedAt?: string;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(data.error ?? `Failed to load Lingua articles (${response.status})`);
+  }
+  return {
+    language: data.language ?? lang,
+    minLevel: data.minLevel ?? minLevel,
+    sourceUrl: data.sourceUrl ?? `https://lingua.com/${lang}/reading/`,
+    articles: data.articles ?? [],
+    cachedAt: data.cachedAt ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * @brief Fetches full parsed reading passage and comprehension questions for a single Lingua article.
+ * @param lang Lingua language track (defaults to `'english'`).
+ * @param slug Article URL slug (e.g. `'supermarket'`).
+ * @param fresh When true, bypasses the Worker isolate cache.
+ * @return Parsed LinguaArticleDetail.
+ */
+export async function fetchLinguaArticle(
+  lang = 'english',
+  slug: string,
+  fresh = false,
+): Promise<LinguaArticleDetail> {
+  const params = new URLSearchParams({ lang, slug });
+  if (fresh) params.set('fresh', '1');
+  const response = await fetch(`/api/lingua/article?${params.toString()}`, {
+    cache: fresh ? 'no-store' : 'default',
+  });
+  const data = (await response.json()) as { article?: LinguaArticleDetail; error?: string };
+  if (!response.ok || !data.article) {
+    throw new Error(data.error ?? `Failed to load article (${response.status})`);
+  }
+  return data.article;
 }

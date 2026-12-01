@@ -56,6 +56,13 @@ import type {
   WorkerHealthResponse,
 } from '../shared/types';
 import { computeCursorLineCol } from '../src/components/EditorWell';
+import { LINGUA_HOME_URL, normalizeLinguaUrl } from '../src/pages/Lingua';
+import {
+  parseLinguaArticleHtml,
+  parseLinguaIndexHtml,
+  resetLinguaCaches,
+  sanitizeLinguaSlug,
+} from '../worker/lingua';
 import { findNode } from '../src/App';
 import { buildQueryString } from '../src/utils/urlState';
 import {
@@ -765,9 +772,18 @@ describe('Visual Studio 2026 Shell Helpers', () => {
     expect(found?.name).toBe('index.ts');
 
     expect(findNode(data.root, (n) => n.id === 'file-page-chat')?.name).toBe('Chat.tsx');
+    expect(findNode(data.root, (n) => n.id === 'file-page-lingua')?.name).toBe('Lingua.tsx');
     expect(findNode(data.root, (n) => n.id === 'file-page-garden')?.name).toBe('Garden.tsx');
     expect(findNode(data.root, (n) => n.id === 'file-page-restaurant')?.name).toBe('Restaurant.tsx');
     expect(findNode(data.root, (n) => n.id === 'file-stock-workspace')?.name).toBe('StockWorkspace.tsx');
+  });
+
+  it('normalizes and restricts Lingua URLs to https://lingua.com', () => {
+    expect(normalizeLinguaUrl('')).toBe(LINGUA_HOME_URL);
+    expect(normalizeLinguaUrl('lingua.com/home/')).toBe('https://lingua.com/home/');
+    expect(normalizeLinguaUrl('https://sub.lingua.com/practice')).toBe('https://sub.lingua.com/practice');
+    expect(normalizeLinguaUrl('https://evil.example.com/phish')).toBe(LINGUA_HOME_URL);
+    expect(normalizeLinguaUrl('javascript:alert(1)')).toBe(LINGUA_HOME_URL);
   });
 });
 
@@ -3837,6 +3853,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       'file-page-dropbox',
       'file-page-converter',
       'file-page-devtools',
+      'file-page-lingua',
     ]);
     expect(findNode(solJson.root, (n) => n.id === 'file-page-converter')?.name).toBe('Converter.tsx');
 
@@ -4448,5 +4465,117 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       ]).length;
     }
     expect(weatherRichCount).toBeLessThanOrEqual(weatherPlainCount);
+  });
+});
+
+describe('Lingua B1+ Reader API', () => {
+  it('filters CEFR B1+ cards, deduplicates slugs, and skips locked premium items', () => {
+    const sampleHtml = `
+      <a class="lg-card" href="intro/"><span class="lg-card__title-text">Basic Intro</span><span class="lg-card__sub">Easy text</span><span class="lg-card__level">A1</span></a>
+      <a class="lg-card" href="daily-routine/"><span class="lg-card__title-text">Routine</span><span class="lg-card__sub">Daily</span><span class="lg-card__level">A2</span></a>
+      <a class="lg-card" href="supermarket/"><span class="lg-card__title-text">Going to the Supermarket</span><span class="lg-card__sub">Keith&#039;s trip</span><span class="lg-card__level">B1</span><span class="lg-badge--popular">Popular</span></a>
+      <a class="lg-card" href="supermarket/"><span class="lg-card__title-text">Going to the Supermarket</span><span class="lg-card__sub">Duplicate</span><span class="lg-card__level">B1</span></a>
+      <a class="lg-card" href="chicago/"><span class="lg-card__title-text">Chicago</span><span class="lg-card__sub">City tour</span><span class="lg-card__level">B2</span></a>
+      <a class="lg-card" href="quantum/"><span class="lg-card__title-text">Quantum Physics</span><span class="lg-card__sub">Deep read</span><span class="lg-card__level">C1</span></a>
+      <a class="lg-card" href="../../premium/?origin=card"><span class="lg-card__title-text">Locked</span><span class="lg-card__sub">Paywall</span><span class="lg-card__level">B2</span></a>
+    `;
+
+    const allB1Plus = parseLinguaIndexHtml(sampleHtml, 'english', 'B1');
+    expect(allB1Plus.map((a) => `${a.level}:${a.slug}`)).toEqual([
+      'B1:supermarket',
+      'B2:chicago',
+      'C1:quantum',
+    ]);
+    expect(allB1Plus[0].subtitle).toBe("Keith's trip");
+    expect(allB1Plus[0].isPopular).toBe(true);
+
+    const onlyB2Plus = parseLinguaIndexHtml(sampleHtml, 'english', 'B2');
+    expect(onlyB2Plus.map((a) => a.slug)).toEqual(['chicago', 'quantum']);
+  });
+
+  it('extracts clean reading paragraphs, word count, and quiz questions from article HTML', () => {
+    const sampleArticleHtml = `
+      <div class="content lg-read__summary"><p>Short summary of Keith&#039;s trip.</p></div>
+      <div class="exercise-reading" id="exercise"><div class="lg-read__text">
+        <h1>Going to the Supermarket</h1>
+        <div class="lg-read__meta"><span class="lg-read__meta-item">READING_MINUTES</span><span class="lg-read__meta-item">287 words</span></div>
+        <p>First paragraph here.</p>
+        <p>- 6 apples<br>- 1 bag of cherries</p>
+      </div>
+      <div class="player-box lg-player--locked"><span class="lg-player__lock-text">Don’t just read – listen too!</span></div>
+      <div class="question-box"><div class="question-number">1</div><div class="question">What did Martha buy?</div><div class="answers"><div class="answer"><span class="mc_number">a</span> Three bananas </div><div class="answer"><span class="mc_number">b</span> Six apples </div></div></div>
+      </div>
+    `;
+
+    const parsed = parseLinguaArticleHtml(sampleArticleHtml, 'supermarket', 'english', 'B1');
+    expect(parsed.title).toBe('Going to the Supermarket');
+    expect(parsed.level).toBe('B1');
+    expect(parsed.wordCountText).toBe('287 words');
+    expect(parsed.summary).toBe("Short summary of Keith's trip.");
+    expect(parsed.paragraphs).toEqual(['First paragraph here.', '- 6 apples\n- 1 bag of cherries']);
+    expect(parsed.questions.length).toBe(1);
+    expect(parsed.questions[0].prompt).toBe('What did Martha buy?');
+    expect(parsed.questions[0].options).toEqual([
+      { key: 'a', text: 'Three bananas' },
+      { key: 'b', text: 'Six apples' },
+    ]);
+  });
+
+  it('validates slugs and serves /api/lingua/articles and /api/lingua/article cleanly', async () => {
+    expect(sanitizeLinguaSlug('supermarket/')).toBe('supermarket');
+    expect(sanitizeLinguaSlug('../etc/passwd')).toBeNull();
+    expect(sanitizeLinguaSlug('https://evil.com')).toBeNull();
+
+    resetLinguaCaches();
+    const env = createMockEnv();
+
+    const badSlugRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/lingua/article?slug=../secret'),
+      env,
+    );
+    expect(badSlugRes.status).toBe(400);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const target = typeof input === 'string' ? input : input.url;
+      if (target === 'https://lingua.com/english/reading/') {
+        return new Response(
+          `<a class="lg-card" href="chicago/"><span class="lg-card__title-text">Chicago</span><span class="lg-card__sub">Trip</span><span class="lg-card__level">B2</span></a>
+           <a class="lg-card" href="easy/"><span class="lg-card__title-text">Easy</span><span class="lg-card__sub">A1</span><span class="lg-card__level">A1</span></a>`,
+          { status: 200 },
+        );
+      }
+      if (target === 'https://lingua.com/english/reading/chicago/') {
+        return new Response(
+          `<div class="content lg-read__summary"><p>Chicago summary.</p></div><div class="lg-read__text"><h1>Chicago</h1><div class="lg-read__meta"><span class="lg-read__meta-item">190 words</span></div><p>Chicago is a great city.</p></div>`,
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    try {
+      const listRes = await handleRequest(
+        new Request('https://averoverse.workers.dev/api/lingua/articles?lang=english&minLevel=B1'),
+        env,
+      );
+      expect(listRes.status).toBe(200);
+      const listData = (await listRes.json()) as { articles: Array<{ slug: string; level: string }> };
+      expect(listData.articles.map((a) => a.slug)).toEqual(['chicago']);
+
+      const detailRes = await handleRequest(
+        new Request('https://averoverse.workers.dev/api/lingua/article?lang=english&slug=chicago'),
+        env,
+      );
+      expect(detailRes.status).toBe(200);
+      const detailData = (await detailRes.json()) as {
+        article: { title: string; level: string; paragraphs: string[] };
+      };
+      expect(detailData.article.title).toBe('Chicago');
+      expect(detailData.article.level).toBe('B2');
+      expect(detailData.article.paragraphs).toEqual(['Chicago is a great city.']);
+    } finally {
+      fetchSpy.mockRestore();
+      resetLinguaCaches();
+    }
   });
 });
