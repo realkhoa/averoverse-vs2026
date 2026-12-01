@@ -1103,6 +1103,32 @@ export function PokemonGame() {
                         <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
                           {playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
                         </pre>
+                        {trainer.party.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                            <span className="text-[9px] text-base-content/60">Đổi:</span>
+                            {trainer.party.map((mon, idx) => (
+                              <button
+                                key={mon.uid}
+                                type="button"
+                                disabled={
+                                  busy ||
+                                  idx === trainer.activePartyIndex ||
+                                  mon.hp <= 0 ||
+                                  mon.level > levelCap ||
+                                  getDispatchedUidSet(trainer).has(mon.uid)
+                                }
+                                onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
+                                className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-35 ${
+                                  idx === trainer.activePartyIndex
+                                    ? 'border-info bg-info/15 text-info font-semibold'
+                                    : 'border-base-300 bg-base-100 hover:border-info/60'
+                                }`}
+                              >
+                                {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1400,6 +1426,26 @@ export function PokemonGame() {
                               {yourMon.hp}/{yourMon.maxHp}
                             </div>
                           )}
+                          {pvpMatch.you.party.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                              <span className="text-[9px] text-base-content/60">Đổi Pokémon:</span>
+                              {pvpMatch.you.party.map((mon, idx) => (
+                                <button
+                                  key={mon.uid}
+                                  type="button"
+                                  disabled={!isYourTurn || idx === pvpMatch.you.activeIndex || mon.hp <= 0}
+                                  onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
+                                  className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-40 ${
+                                    idx === pvpMatch.you.activeIndex
+                                      ? 'border-info bg-info/20 text-info font-semibold'
+                                      : 'border-base-300 bg-base-100 hover:border-info/60'
+                                  }`}
+                                >
+                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         <div
@@ -1422,6 +1468,28 @@ export function PokemonGame() {
                             <div className="text-[11px]">
                               <span className="text-warning">{buildHpBar(oppMon.hp, oppMon.maxHp)}</span>{' '}
                               {oppMon.hp}/{oppMon.maxHp}
+                            </div>
+                          )}
+                          {pvpMatch.opponent.party.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                              <span className="text-[9px] text-base-content/60">
+                                Đội hình ({pvpMatch.opponent.party.filter((m) => m.hp > 0).length}/
+                                {pvpMatch.opponent.party.length}):
+                              </span>
+                              {pvpMatch.opponent.party.map((mon, idx) => (
+                                <span
+                                  key={mon.uid}
+                                  className={`border px-1.5 py-0.5 text-[9px] ${
+                                    mon.hp <= 0
+                                      ? 'border-base-300 bg-base-200/40 text-base-content/40 line-through'
+                                      : idx === pvpMatch.opponent.activeIndex
+                                        ? 'border-warning bg-warning/20 text-warning font-semibold'
+                                        : 'border-base-300 bg-base-100 text-base-content/80'
+                                  }`}
+                                >
+                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                </span>
+                              ))}
                             </div>
                           )}
                         </div>
@@ -1450,22 +1518,6 @@ export function PokemonGame() {
                               />
                             ))}
                           </div>
-                          {pvpMatch.you.party.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
-                              <span className="text-[10px] text-base-content/60">SWITCH:</span>
-                              {pvpMatch.you.party.map((mon, idx) => (
-                                <button
-                                  key={mon.uid}
-                                  type="button"
-                                  disabled={idx === pvpMatch.you.activeIndex || mon.hp <= 0}
-                                  onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
-                                  className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] disabled:opacity-35"
-                                >
-                                  {formatPokemonName(mon.name)} ({mon.hp}/{mon.maxHp})
-                                </button>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       )}
 
