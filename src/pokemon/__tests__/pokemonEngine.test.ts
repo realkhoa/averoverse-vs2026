@@ -8,6 +8,7 @@ import type { PokemonWildEncounter } from '../../../shared/types';
 import {
   ABILITY_KEYS,
   ALL_SHOP_ITEM_KEYS,
+  applyEndOfTurnEffects,
   applyPokemonActionPure,
   attemptCatchWildPokemon,
   BAG_ITEM_CATALOG,
@@ -16,11 +17,15 @@ import {
   computeBattleDamage,
   computeDispatchSuccessRate,
   computeScaledStats,
+  createBattleFieldForMatch,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  getEffectiveSpeed,
+  getMovePriority,
   getNatureMultiplier,
   getTrainerLevelCap,
   grantExpAndLevelUp,
+  MEGA_STONE_KEYS,
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
@@ -1182,5 +1187,231 @@ describe('pokemonEngine', () => {
       () => 0.5,
     );
     expect(victoryExplore.state.party[0]!.level).toBeGreaterThan(route1Explore.state.party[0]!.level);
+  });
+
+  it('implements Status Conditions, Stat Stages, Priority, Multi-hit, Drain/Recoil, Protect, Weather & Terrain', () => {
+    // 1. Status Conditions (Burn & Paralysis) + Cure Item
+    const physMove = {
+      name: 'tackle',
+      type: 'normal',
+      category: 'physical' as const,
+      power: 80,
+      accuracy: 100,
+      pp: 20,
+      maxPp: 20,
+    };
+    const normalDmg = computeBattleDamage(
+      { level: 50, types: ['normal'], atk: 120, spa: 60 },
+      { types: ['normal'], def: 100, spd: 100 },
+      physMove,
+      () => 0.5,
+    ).damage;
+    const burnedDmg = computeBattleDamage(
+      { level: 50, types: ['normal'], atk: 120, spa: 60, status: 'burn' },
+      { types: ['normal'], def: 100, spd: 100 },
+      physMove,
+      () => 0.5,
+    ).damage;
+    expect(burnedDmg).toBeLessThan(normalDmg * 0.6);
+
+    const wisp = computeBattleDamage(
+      { level: 50, types: ['fire'], atk: 60, spa: 100 },
+      { types: ['normal'], def: 80, spd: 80 },
+      { name: 'will-o-wisp', type: 'fire', category: 'status', power: null, accuracy: 85, pp: 15, maxPp: 15 },
+      () => 0.1,
+    );
+    expect(wisp.appliedStatus).toBe('burn');
+
+    const burnMon = {
+      name: 'snorlax',
+      hp: 160,
+      maxHp: 160,
+      types: ['normal'],
+      status: 'burn' as const,
+    };
+    const eotLogs = applyEndOfTurnEffects(burnMon, undefined, 'none', 'none');
+    expect(burnMon.hp).toBeLessThan(160);
+    expect(eotLogs.length).toBeGreaterThan(0);
+
+    const fastSpe = getEffectiveSpeed({ spe: 100, status: null }, undefined, 'none', 'none');
+    const paraSpe = getEffectiveSpeed({ spe: 100, status: 'paralysis' }, undefined, 'none', 'none');
+    expect(paraSpe).toBe(50);
+    expect(fastSpe).toBe(100);
+
+    // 2. Stat Stages & Entry Abilities
+    const fieldRes = createBattleFieldForMatch(
+      { name: 'gyarados', ability: 'intimidate' },
+      { name: 'charizard', ability: 'drought' },
+    );
+    expect(fieldRes.field.enemyStages.atk).toBe(-1);
+    expect(fieldRes.field.weather).toBe('sun');
+
+    const boostedDmg = computeBattleDamage(
+      { level: 50, types: ['normal'], atk: 100, spa: 60, stages: { atk: 2, def: 0, spa: 0, spd: 0, spe: 0 } },
+      { types: ['normal'], def: 100, spd: 100 },
+      physMove,
+      () => 0.5,
+    ).damage;
+    expect(boostedDmg).toBeGreaterThan(normalDmg * 1.4);
+
+    // 3. Priority, Protect, Multi-hit, Drain, Recoil
+    expect(getMovePriority({ name: 'quick-attack', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 30, maxPp: 30 })).toBe(1);
+    expect(getMovePriority({ name: 'protect', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 })).toBe(4);
+
+    const blocked = computeBattleDamage(
+      { level: 50, types: ['normal'], atk: 120, spa: 60 },
+      { types: ['normal'], def: 80, spd: 80 },
+      physMove,
+      () => 0.5,
+      { defenderProtected: true },
+    );
+    expect(blocked.blockedByProtect).toBe(true);
+    expect(blocked.damage).toBe(0);
+
+    const multi = computeBattleDamage(
+      { level: 50, types: ['grass'], atk: 100, spa: 60 },
+      { types: ['water'], def: 80, spd: 80 },
+      { name: 'bullet-seed', type: 'grass', category: 'physical', power: 25, accuracy: 100, pp: 30, maxPp: 30 },
+      () => 0.9,
+    );
+    expect(multi.hitsCount).toBe(5);
+
+    const drain = computeBattleDamage(
+      { level: 50, types: ['grass'], atk: 60, spa: 120, hp: 50, maxHp: 120 },
+      { types: ['water'], def: 80, spd: 80 },
+      { name: 'giga-drain', type: 'grass', category: 'special', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+      () => 0.5,
+    );
+    expect(drain.drainHeal).toBeGreaterThan(0);
+
+    const flareMove = { name: 'flare-blitz', type: 'fire', category: 'physical' as const, power: 120, accuracy: 100, pp: 15, maxPp: 15 };
+    const recoil = computeBattleDamage(
+      { level: 50, types: ['fire'], atk: 120, spa: 60 },
+      { types: ['grass'], def: 80, spd: 80 },
+      flareMove,
+      () => 0.5,
+    );
+    expect(recoil.recoilDamage).toBeGreaterThan(0);
+    const noRecoil = computeBattleDamage(
+      { level: 50, types: ['fire'], atk: 120, spa: 60, ability: 'rock-head' },
+      { types: ['grass'], def: 80, spd: 80 },
+      flareMove,
+      () => 0.5,
+    );
+    expect(noRecoil.recoilDamage).toBe(0);
+
+    // 4. Weather & Terrain multipliers
+    const fireMove = { name: 'flamethrower', type: 'fire', category: 'special' as const, power: 90, accuracy: 100, pp: 15, maxPp: 15 };
+    const sunFire = computeBattleDamage(
+      { level: 50, types: ['fire'], atk: 60, spa: 100 },
+      { types: ['normal'], def: 80, spd: 80 },
+      fireMove,
+      () => 0.5,
+      { weather: 'sun' },
+    ).damage;
+    const rainFire = computeBattleDamage(
+      { level: 50, types: ['fire'], atk: 60, spa: 100 },
+      { types: ['normal'], def: 80, spd: 80 },
+      fireMove,
+      () => 0.5,
+      { weather: 'rain' },
+    ).damage;
+    expect(sunFire).toBeGreaterThan(rainFire * 2.5);
+    expect(getEffectiveSpeed({ spe: 80, ability: 'swift-swim' }, undefined, 'rain', 'none')).toBe(160);
+  });
+
+  it('supports Mega Evolution in PvE with auto-revert, IV/EV growth, and Daycare Breeding & Eggs', () => {
+    expect(MEGA_STONE_KEYS.length).toBe(92);
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    // Give Lv.36 Charizard + Mega Stone + a 2nd Pokémon Lv.15 + items
+    const baseZard = {
+      ...state.party[0]!,
+      dexId: 6,
+      name: 'charizard',
+      types: ['fire', 'flying'],
+      level: 36,
+      baseStats: { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+    };
+    const partnerMon = {
+      ...applyPokemonActionPure(createInitialTrainerState(), { type: 'choose_starter', starterId: 'pikachu' }).state.party[0]!,
+      level: 15,
+      nature: 'timid',
+      heldItem: 'everstone',
+      ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+    };
+    state = {
+      ...state,
+      yen: 500_000,
+      defeatedBossZones: ['route-1', 'cerulean'],
+      bag: { ...state.bag, items: { ...(state.bag.items ?? {}), 'charizardite-x': 1, 'full-heal': 1 } },
+      party: [{ ...baseZard, status: 'burn' }, partnerMon],
+    };
+
+    // Status cure item in Bag
+    const cured = applyPokemonActionPure(state, { type: 'use_bag_item', itemKey: 'full-heal', partyIndex: 0 });
+    expect(cured.ok).toBe(true);
+    expect(cured.state.party[0]!.status).toBeNull();
+
+    // Equip Charizardite X, enter battle, Mega Evolve, then Run -> reverts cleanly
+    const equippedMega = applyPokemonActionPure(cured.state, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: 'charizardite-x',
+    }).state;
+
+    const wildTarget: PokemonWildEncounter = {
+      uid: 'wild-mega-test',
+      dexId: 19,
+      name: 'rattata',
+      level: 5,
+      hp: 30,
+      maxHp: 30,
+      atk: 10,
+      def: 10,
+      spa: 10,
+      spd: 10,
+      spe: 10,
+      baseStats: { hp: 30, atk: 56, def: 35, spa: 25, spd: 35, spe: 72 },
+      catchRate: 255,
+      types: ['normal'],
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      zoneId: 'route-1',
+    };
+    const inBattle = applyPokemonActionPure(equippedMega, { type: 'start_pve', encounter: wildTarget }).state;
+    const megaRes = applyPokemonActionPure(inBattle, { type: 'pve_mega_evolve' });
+    expect(megaRes.ok).toBe(true);
+    expect(megaRes.state.party[0]!.isMega).toBe(true);
+    expect(megaRes.state.party[0]!.types).toEqual(['fire', 'dragon']);
+    expect(megaRes.state.party[0]!.ability).toBe('tough-claws');
+
+    const afterRun = applyPokemonActionPure(megaRes.state, { type: 'pve_run' });
+    expect(afterRun.ok).toBe(true);
+    expect(afterRun.state.party[0]!.isMega).toBe(false);
+    expect(afterRun.state.party[0]!.name).toBe('charizard');
+    expect(afterRun.state.party[0]!.types).toEqual(['fire', 'flying']);
+
+    // Breeding & Hatching Egg
+    const now = 1_000_000;
+    const bred = applyPokemonActionPure(
+      afterRun.state,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      now,
+    );
+    expect(bred.ok).toBe(true);
+    expect(bred.state.eggs?.length).toBe(1);
+    expect(bred.state.eggs![0]!.nature).toBe('timid');
+
+    const tooEarly = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 10_000);
+    expect(tooEarly.ok).toBe(false);
+
+    const hatched = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 100_000);
+    expect(hatched.ok).toBe(true);
+    expect(hatched.state.eggs?.length).toBe(0);
+    expect(hatched.state.party.length).toBe(3);
   });
 });

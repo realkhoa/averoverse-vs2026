@@ -833,6 +833,54 @@ export interface PokemonEvolutionOption {
 
 export type PokemonRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical';
 
+export type PokemonStatusCondition = 'burn' | 'paralysis' | 'poison' | 'toxic' | 'sleep' | 'freeze';
+
+export interface PokemonStatSpread {
+  hp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+}
+
+export interface PokemonStatStages {
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+}
+
+export type PokemonWeather = 'none' | 'sun' | 'rain' | 'sandstorm' | 'snow';
+export type PokemonTerrain = 'none' | 'electric' | 'grassy' | 'psychic' | 'misty';
+
+export interface PokemonBattleFieldState {
+  weather: PokemonWeather;
+  weatherTurns: number;
+  terrain: PokemonTerrain;
+  terrainTurns: number;
+  playerStages: PokemonStatStages;
+  enemyStages: PokemonStatStages;
+  playerProtected?: boolean;
+  enemyProtected?: boolean;
+}
+
+export interface PokemonEgg {
+  id: string;
+  speciesDexId: number;
+  speciesName: string;
+  types: string[];
+  baseStats: PokemonStatSpread;
+  eggMoves: PokemonBattleMove[];
+  ivs: PokemonStatSpread;
+  nature: string;
+  ability: string;
+  isShiny: boolean;
+  hatchAtMs: number;
+  createdAtMs: number;
+}
+
 /**
  * @brief Owned Pokémon instance in a trainer's party or PC Box.
  */
@@ -858,6 +906,18 @@ export interface PokemonOwnedInstance {
   moves: PokemonBattleMove[];
   unlockedMoves?: PokemonBattleMove[];
   heldItem?: string;
+  status?: PokemonStatusCondition | null;
+  statusTurns?: number;
+  isShiny?: boolean;
+  ivs?: PokemonStatSpread;
+  evs?: PokemonStatSpread;
+  isMega?: boolean;
+  megaBaseBackup?: {
+    name: string;
+    types: string[];
+    baseStats: PokemonStatSpread;
+    ability?: string;
+  };
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -891,6 +951,10 @@ export interface PokemonWildEncounter {
   rarity?: PokemonRarity;
   nature?: string;
   ability?: string;
+  status?: PokemonStatusCondition | null;
+  statusTurns?: number;
+  isShiny?: boolean;
+  ivs?: PokemonStatSpread;
   isBoss?: boolean;
   bossTitle?: string;
   nextEvolution?: {
@@ -960,10 +1024,12 @@ export interface PokemonTrainerState {
   box: PokemonOwnedInstance[];
   activePartyIndex: number;
   activeEncounter: PokemonWildEncounter | null;
+  battleField?: PokemonBattleFieldState | null;
   spottedWild?: PokemonWildEncounter[];
   dispatches?: PokemonDispatchJob[];
   berryPlots?: PokemonBerryPlot[];
   teamPresets?: PokemonTeamPreset[];
+  eggs?: PokemonEgg[];
   pveWins: number;
   pvpWins: number;
   pvpLosses: number;
@@ -1013,7 +1079,10 @@ export type PokemonActionPayload =
   | { type: 'set_lead'; partyIndex: number }
   | { type: 'evolve_pokemon'; partyIndex: number; targetDexId: number }
   | { type: 'start_dispatch'; pokemonUid: string; missionId: string }
-  | { type: 'claim_dispatch'; jobId: string };
+  | { type: 'claim_dispatch'; jobId: string }
+  | { type: 'pve_mega_evolve' }
+  | { type: 'breed_pokemon'; parentAIndex: number; parentBIndex: number }
+  | { type: 'hatch_egg'; eggId: string };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.
@@ -1036,6 +1105,7 @@ export interface PokemonOnlineTrainer {
 export type PokemonPvpTurnAction =
   | { type: 'move'; moveIndex: number }
   | { type: 'switch'; partyIndex: number }
+  | { type: 'mega_evolve' }
   | { type: 'forfeit' };
 
 /**
@@ -1049,6 +1119,12 @@ export interface PokemonPvpMatchSnapshot {
   currentTurnOwnerId: string;
   turnDeadlineMs: number;
   serverNowMs: number;
+  weather?: PokemonWeather;
+  weatherTurns?: number;
+  terrain?: PokemonTerrain;
+  terrainTurns?: number;
+  youStages?: PokemonStatStages;
+  oppStages?: PokemonStatStages;
   you: {
     ownerId: string;
     username: string;

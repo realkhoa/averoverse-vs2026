@@ -51,6 +51,7 @@ import {
   getBattleTypeMultiplier,
   getDispatchedUidSet,
   getDispatchDailyStatus,
+  getMatchingMegaStone,
   getTrainerLevelCap,
   getWorldBoss,
   isZoneUnlocked,
@@ -64,6 +65,8 @@ import {
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
   rollAbilityForDex,
+  rollIsShiny,
+  rollRandomIvs,
   rollRandomNature,
   STARTER_PRESETS,
   TM_HM_CATALOG,
@@ -72,7 +75,30 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'bag' | 'mart';
+type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
+
+function formatStatusLabel(status?: string | null): string | null {
+  if (!status) return null;
+  const map: Record<string, string> = {
+    burn: 'BRN',
+    paralysis: 'PAR',
+    poison: 'PSN',
+    toxic: 'TOX',
+    sleep: 'SLP',
+    freeze: 'FRZ',
+  };
+  return map[status] ?? status.toUpperCase();
+}
+
+function formatStagesList(stages?: { atk: number; def: number; spa: number; spd: number; spe: number }): string[] {
+  if (!stages) return [];
+  const out: string[] = [];
+  for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) {
+    const v = stages[k];
+    if (v !== 0) out.push(`${k.toUpperCase()}${v > 0 ? `+${v}` : v}`);
+  }
+  return out;
+}
 
 interface WildZoneSpec {
   id: string;
@@ -280,6 +306,8 @@ export function PokemonGame() {
   >('all');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
+  const [breedParentA, setBreedParentA] = useState(0);
+  const [breedParentB, setBreedParentB] = useState(1);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRev, setAuthRev] = useState(0);
@@ -562,7 +590,9 @@ export function PokemonGame() {
         };
         const nature = rollRandomNature();
         const ability = rollAbilityForDex(detail.id);
-        const scaled = computeScaledStats(baseStats, lv, nature);
+        const ivs = rollRandomIvs();
+        const isShiny = rollIsShiny();
+        const scaled = computeScaledStats(baseStats, lv, nature, ivs);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
         const levelUpMoves = damagingMoves
@@ -667,6 +697,8 @@ export function PokemonGame() {
           rarity,
           nature,
           ability,
+          ivs,
+          isShiny,
           level: lv,
           hp: scaled.maxHp,
           maxHp: scaled.maxHp,
@@ -771,6 +803,7 @@ export function PokemonGame() {
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
                     { id: 'farm', label: 'Berry Farm' },
+                    { id: 'daycare', label: `Daycare (${trainer.eggs?.length ?? 0})` },
                     { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
@@ -1072,17 +1105,53 @@ export function PokemonGame() {
                     </div>
                   )}
 
+                  {trainer.battleField &&
+                    (trainer.battleField.weather !== 'none' || trainer.battleField.terrain !== 'none') && (
+                      <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
+                        {trainer.battleField.weather !== 'none' && (
+                          <span className="font-semibold text-warning">
+                            Weather: {trainer.battleField.weather.toUpperCase()} ({trainer.battleField.weatherTurns}t)
+                          </span>
+                        )}
+                        {trainer.battleField.terrain !== 'none' && (
+                          <span className="font-semibold text-success">
+                            Terrain: {trainer.battleField.terrain.toUpperCase()} ({trainer.battleField.terrainTurns}t)
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Player Active Pokemon */}
                     {activeLead && (
                       <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="font-semibold text-info">
                             YOU: {formatPokemonName(activeLead.name)} Lv.{activeLead.level}
+                            {activeLead.isShiny && (
+                              <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                ★ SHINY
+                              </span>
+                            )}
                           </span>
-                          <span className="text-[10px] text-base-content/60">
-                            [{activeLead.types.join('/')}]
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {formatStatusLabel(activeLead.status) && (
+                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
+                                {formatStatusLabel(activeLead.status)}
+                              </span>
+                            )}
+                            {formatStagesList(trainer.battleField?.playerStages).map((st) => (
+                              <span
+                                key={st}
+                                className="border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
+                              >
+                                {st}
+                              </span>
+                            ))}
+                            <span className="text-[10px] text-base-content/60">
+                              [{activeLead.types.join('/')}]
+                            </span>
+                          </div>
                         </div>
                         <div className="text-[11px]">
                           <span
@@ -1140,8 +1209,26 @@ export function PokemonGame() {
                             ? `BOSS (${trainer.activeEncounter.bossTitle}): `
                             : 'WILD: '}
                           {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          {trainer.activeEncounter.isShiny && (
+                            <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                              ★ SHINY
+                            </span>
+                          )}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {formatStatusLabel(trainer.activeEncounter.status) && (
+                            <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
+                              {formatStatusLabel(trainer.activeEncounter.status)}
+                            </span>
+                          )}
+                          {formatStagesList(trainer.battleField?.enemyStages).map((st) => (
+                            <span
+                              key={st}
+                              className="border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
+                            >
+                              {st}
+                            </span>
+                          ))}
                           {trainer.activeEncounter.rarity && (
                             <span
                               className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[trainer.activeEncounter.rarity]}`}
@@ -1226,6 +1313,20 @@ export function PokemonGame() {
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
                         <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
+                        {(() => {
+                          const megaSpec = getMatchingMegaStone(activeLead);
+                          if (!megaSpec) return null;
+                          return (
+                            <button
+                              type="button"
+                              disabled={busy || activeLead.hp <= 0}
+                              onClick={() => void runAction({ type: 'pve_mega_evolve' })}
+                              className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30 disabled:opacity-35"
+                            >
+                              ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                            </button>
+                          );
+                        })()}
                         <button
                           type="button"
                           disabled={busy || activeLead.hp <= 0}
@@ -1311,7 +1412,13 @@ export function PokemonGame() {
                           </button>
                         )}
                         {Object.entries(trainer.bag.items ?? {})
-                          .filter(([k, qty]) => qty > 0 && (BAG_ITEM_CATALOG[k]?.healHp || BAG_ITEM_CATALOG[k]?.restorePp))
+                          .filter(
+                            ([k, qty]) =>
+                              qty > 0 &&
+                              (BAG_ITEM_CATALOG[k]?.healHp ||
+                                BAG_ITEM_CATALOG[k]?.restorePp ||
+                                BAG_ITEM_CATALOG[k]?.cureStatus),
+                          )
                           .slice(0, 6)
                           .map(([k, qty]) => (
                             <button
@@ -1407,16 +1514,50 @@ export function PokemonGame() {
                         )}
                       </div>
 
+                      {((pvpMatch.weather && pvpMatch.weather !== 'none') ||
+                        (pvpMatch.terrain && pvpMatch.terrain !== 'none')) && (
+                        <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
+                          {pvpMatch.weather && pvpMatch.weather !== 'none' && (
+                            <span className="font-semibold text-warning">
+                              Weather: {pvpMatch.weather.toUpperCase()} ({pvpMatch.weatherTurns ?? 0}t)
+                            </span>
+                          )}
+                          {pvpMatch.terrain && pvpMatch.terrain !== 'none' && (
+                            <span className="font-semibold text-success">
+                              Terrain: {pvpMatch.terrain.toUpperCase()} ({pvpMatch.terrainTurns ?? 0}t)
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div
                           className={`border p-2.5 space-y-1 ${
                             isYourTurn ? 'border-info bg-info/10' : 'border-base-300 bg-base-200/25'
                           }`}
                         >
-                          <div className="flex justify-between font-semibold text-info">
+                          <div className="flex flex-wrap justify-between gap-1 font-semibold text-info">
                             <span>
                               YOU ({pvpMatch.you.displayName}): {yourMon ? formatPokemonName(yourMon.name) : '—'} Lv.
                               {yourMon?.level ?? 0}
+                              {yourMon?.isShiny && (
+                                <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                  ★ SHINY
+                                </span>
+                              )}
+                              {formatStatusLabel(yourMon?.status) && (
+                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
+                                  {formatStatusLabel(yourMon?.status)}
+                                </span>
+                              )}
+                              {formatStagesList(pvpMatch.youStages).map((st) => (
+                                <span
+                                  key={st}
+                                  className="ml-1 border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
+                                >
+                                  {st}
+                                </span>
+                              ))}
                             </span>
                             <span>{pvpMatch.status === 'finished' ? '' : isYourTurn ? '[LƯỢT CỦA BẠN]' : '[ĐANG CHỜ]'}</span>
                           </div>
@@ -1455,10 +1596,28 @@ export function PokemonGame() {
                               : 'border-base-300 bg-base-200/25'
                           }`}
                         >
-                          <div className="flex justify-between font-semibold text-warning">
+                          <div className="flex flex-wrap justify-between gap-1 font-semibold text-warning">
                             <span>
                               OPP ({pvpMatch.opponent.displayName}): {oppMon ? formatPokemonName(oppMon.name) : '—'} Lv.
                               {oppMon?.level ?? 0}
+                              {oppMon?.isShiny && (
+                                <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                  ★ SHINY
+                                </span>
+                              )}
+                              {formatStatusLabel(oppMon?.status) && (
+                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
+                                  {formatStatusLabel(oppMon?.status)}
+                                </span>
+                              )}
+                              {formatStagesList(pvpMatch.oppStages).map((st) => (
+                                <span
+                                  key={st}
+                                  className="ml-1 border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
+                                >
+                                  {st}
+                                </span>
+                              ))}
                             </span>
                             <span>
                               {pvpMatch.status === 'finished' ? '' : !isYourTurn ? '[LƯỢT ĐỐI THỦ]' : '[ĐANG CHỜ]'}
@@ -1503,8 +1662,21 @@ export function PokemonGame() {
 
                       {isYourTurn && yourMon && (
                         <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
-                          <div className="text-[10px] text-info font-semibold">
-                            // Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-info font-semibold">
+                            <span>// Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):</span>
+                            {(() => {
+                              const megaSpec = getMatchingMegaStone(yourMon);
+                              if (!megaSpec) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSubmitPvpTurn({ type: 'mega_evolve' })}
+                                  className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30"
+                                >
+                                  ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                                </button>
+                              );
+                            })()}
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                             {yourMon.moves.map((mv, idx) => (
@@ -1725,6 +1897,16 @@ export function PokemonGame() {
                             >
                               {monRarity}
                             </span>
+                            {mon.isShiny && (
+                              <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                ★ SHINY
+                              </span>
+                            )}
+                            {formatStatusLabel(mon.status) && (
+                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
+                                {formatStatusLabel(mon.status)}
+                              </span>
+                            )}
                             {isLead && (
                               <span className="border border-info/60 bg-info/15 px-1 text-[8px] font-bold text-info uppercase">
                                 LEAD
@@ -1821,8 +2003,19 @@ export function PokemonGame() {
                             </>
                           )}
                         </div>
-                        <div className="text-[9px] text-info/80">
+                        <div
+                          className="text-[9px] text-info/80"
+                          title={
+                            mon.ivs
+                              ? `IVs: HP ${mon.ivs.hp} / ATK ${mon.ivs.atk} / DEF ${mon.ivs.def} / SPA ${mon.ivs.spa} / SPD ${mon.ivs.spd} / SPE ${mon.ivs.spe}`
+                              : 'IVs: Default'
+                          }
+                        >
                           ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
+                          {mon.ivs &&
+                            ` | IV:${mon.ivs.hp + mon.ivs.atk + mon.ivs.def + mon.ivs.spa + mon.ivs.spd + mon.ivs.spe}/186`}
+                          {mon.evs &&
+                            ` EV:${mon.evs.hp + mon.evs.atk + mon.evs.def + mon.evs.spa + mon.evs.spd + mon.evs.spe}/510`}
                           {mon.nextEvolution
                             ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
                             : ''}
@@ -2452,6 +2645,124 @@ export function PokemonGame() {
                 })()}
               </div>
             </div>
+          ) : tab === 'daycare' ? (
+            /* Daycare Breeding & Egg Incubator */
+            <div className="space-y-3 max-w-4xl">
+              <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                  <span className="font-semibold">// Pokémon Daycare & Breeding Incubator</span>
+                  <span className="text-[10px] text-base-content/60">
+                    Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian | Shiny: 1/64–1/128
+                  </span>
+                </div>
+
+                {trainer.party.length < 2 ? (
+                  <div className="text-[10px] text-base-content/60">
+                    // Cần ít nhất 2 Pokémon (Lv.10+) trong Party để lai tạo!
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                    <label className="flex items-center gap-1">
+                      <span className="text-base-content/60">Bố/Mẹ A (Loài):</span>
+                      <select
+                        value={breedParentA}
+                        onChange={(e) => setBreedParentA(Number(e.target.value))}
+                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                      >
+                        {trainer.party.map((m, idx) => (
+                          <option key={m.uid} value={idx}>
+                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span className="text-base-content/60">Bố/Mẹ B (Egg Moves/IV):</span>
+                      <select
+                        value={breedParentB}
+                        onChange={(e) => setBreedParentB(Number(e.target.value))}
+                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                      >
+                        {trainer.party.map((m, idx) => (
+                          <option key={m.uid} value={idx}>
+                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy || breedParentA === breedParentB || (trainer.eggs?.length ?? 0) >= 6}
+                      onClick={() =>
+                        void runAction({
+                          type: 'breed_pokemon',
+                          parentAIndex: breedParentA,
+                          parentBIndex: breedParentB,
+                        })
+                      }
+                      className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
+                    >
+                      🥚 Đặt Trứng (Breed)
+                    </button>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-base-300/60 space-y-1.5">
+                  <div className="text-[10px] font-semibold text-info">
+                    // Tủ Ấp Trứng ({trainer.eggs?.length ?? 0}/6):
+                  </div>
+                  {(trainer.eggs?.length ?? 0) === 0 ? (
+                    <div className="text-[10px] text-base-content/55">
+                      Chưa có Trứng nào đang ấp. Hãy chọn cặp Pokémon Lv.10+ ở trên để tạo Trứng!
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {(trainer.eggs ?? []).map((egg) => {
+                        const remMs = Math.max(0, egg.hatchAtMs - nowMs);
+                        const ready = remMs === 0;
+                        const ivTotal =
+                          egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
+                        return (
+                          <div
+                            key={egg.id}
+                            className="border border-base-300 bg-base-100 p-2.5 flex items-center justify-between gap-2 text-[10px]"
+                          >
+                            <div>
+                              <div className="font-semibold">
+                                🥚 Trứng {formatPokemonName(egg.speciesName)}
+                                {egg.isShiny && (
+                                  <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                    ★ SHINY
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9px] text-base-content/65">
+                                {formatNatureTag(egg.nature)} | {formatAbilityName(egg.ability)} | IV {ivTotal}/186
+                              </div>
+                              <div className="text-[9px] text-info/80">
+                                Moves: {egg.eggMoves.map((m) => formatPokemonName(m.name)).join(', ')}
+                              </div>
+                            </div>
+                            {ready ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
+                                className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
+                              >
+                                🐣 Ấp nở!
+                              </button>
+                            ) : (
+                              <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           ) : tab === 'bag' ? (
             /* Inventory Bag (PokéBalls, Medicine, Berries, Loot) */
             <div className="space-y-3 max-w-4xl">
@@ -2545,6 +2856,7 @@ export function PokemonGame() {
                         const canUse = Boolean(
                           spec.healHp ||
                             spec.restorePp ||
+                            spec.cureStatus ||
                             spec.reviveHalf ||
                             spec.reviveFull ||
                             spec.levelUp ||

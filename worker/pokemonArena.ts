@@ -1,8 +1,9 @@
 /**
  * @file worker/pokemonArena.ts
  * @brief Cloudflare Durable Object managing real-time PvP lobby presence, duel challenges, and alternating turn-based battles.
- * @details Supports strict alternating turns (faster Pokémon goes first), 30-second AFK turn timeout via Durable Object alarms,
- *          and instant forfeit at any moment regardless of turn ownership.
+ * @details Supports strict alternating turns (faster Pokémon goes first via effective Speed & abilities),
+ *          full Status Conditions, Stat Stages (-6..+6), Weather & Terrain, Protect, Drain/Recoil, Multi-Hit,
+ *          Mega Evolution, 30-second AFK turn timeout via Durable Object alarms, and instant forfeit.
  */
 
 import type {
@@ -12,8 +13,23 @@ import type {
   PokemonOwnedInstance,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
+  PokemonStatStages,
+  PokemonTerrain,
+  PokemonWeather,
 } from '../shared/types';
-import { ABILITY_CATALOG, BAG_ITEM_CATALOG, computeBattleDamage, formatAbilityName } from '../src/pokemon/pokemonEngine';
+import {
+  ABILITY_CATALOG,
+  applyEndOfTurnEffects,
+  applyMegaEvolution,
+  applyStageDeltas,
+  clampStage,
+  computeBattleDamage,
+  createBattleFieldForMatch,
+  createEmptyStages,
+  formatAbilityName,
+  getEffectiveSpeed,
+  resolvePreMoveStatus,
+} from '../src/pokemon/pokemonEngine';
 import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome } from './pokemon';
 
 const PVP_TURN_TIMEOUT_MS = 30_000;
@@ -52,6 +68,14 @@ interface ActivePvpMatch {
   winnerOwnerId: string | null;
   currentTurnOwnerId: string;
   turnDeadlineMs: number;
+  weather: PokemonWeather;
+  weatherTurns: number;
+  terrain: PokemonTerrain;
+  terrainTurns: number;
+  p1Stages: PokemonStatStages;
+  p2Stages: PokemonStatStages;
+  p1Protected?: boolean;
+  p2Protected?: boolean;
   p1: ActiveFighterState;
   p2: ActiveFighterState;
   logs: string[];
@@ -91,6 +115,12 @@ export class PokemonArenaDO {
     if (Array.isArray(stored)) {
       for (const m of stored) {
         if (m && m.matchId && m.status === 'active') {
+          m.weather = m.weather ?? 'none';
+          m.weatherTurns = m.weatherTurns ?? 0;
+          m.terrain = m.terrain ?? 'none';
+          m.terrainTurns = m.terrainTurns ?? 0;
+          m.p1Stages = m.p1Stages ?? createEmptyStages();
+          m.p2Stages = m.p2Stages ?? createEmptyStages();
           this.matches.set(m.matchId, m);
         }
       }
@@ -176,8 +206,9 @@ export class PokemonArenaDO {
    * @return PokemonPvpMatchSnapshot.
    */
   private toMatchSnapshot(match: ActivePvpMatch, viewerOwnerId: string): PokemonPvpMatchSnapshot {
-    const you = match.p1.ownerId === viewerOwnerId ? match.p1 : match.p2;
-    const opp = match.p1.ownerId === viewerOwnerId ? match.p2 : match.p1;
+    const isP1 = match.p1.ownerId === viewerOwnerId;
+    const you = isP1 ? match.p1 : match.p2;
+    const opp = isP1 ? match.p2 : match.p1;
     return {
       matchId: match.matchId,
       turn: match.turn,
@@ -186,6 +217,12 @@ export class PokemonArenaDO {
       currentTurnOwnerId: match.currentTurnOwnerId,
       turnDeadlineMs: match.turnDeadlineMs,
       serverNowMs: Date.now(),
+      weather: match.weather,
+      weatherTurns: match.weatherTurns,
+      terrain: match.terrain,
+      terrainTurns: match.terrainTurns,
+      youStages: isP1 ? match.p1Stages : match.p2Stages,
+      oppStages: isP1 ? match.p2Stages : match.p1Stages,
       you: {
         ownerId: you.ownerId,
         username: you.username,
@@ -286,6 +323,14 @@ export class PokemonArenaDO {
     action: Extract<PokemonPvpTurnAction, { type: 'move' | 'switch' }>,
   ): Promise<void> {
     const turnLogs: string[] = [];
+    const actorIsP1 = actor === match.p1;
+    const actorStages = actorIsP1 ? match.p1Stages : match.p2Stages;
+    const oppStages = actorIsP1 ? match.p2Stages : match.p1Stages;
+    const oppProtected = actorIsP1 ? Boolean(match.p2Protected) : Boolean(match.p1Protected);
+
+    // Clear actor's own Protect when their new turn executes
+    if (actorIsP1) match.p1Protected = false;
+    else match.p2Protected = false;
 
     if (action.type === 'switch') {
       const target = actor.party[action.partyIndex];
@@ -293,8 +338,33 @@ export class PokemonArenaDO {
         this.emit({ type: 'pvp_error', error: 'Không thể đổi sang Pokémon này.' }, actor.ownerId);
         return;
       }
+      const outgoing = actor.party[actor.activeIndex];
+      if (outgoing && outgoing.ability === 'natural-cure') {
+        outgoing.status = null;
+        outgoing.statusTurns = 0;
+      }
       actor.activeIndex = action.partyIndex;
-      turnLogs.push(`${actor.displayName} đổi ra ${target.name.toUpperCase()}!`);
+      if (actorIsP1) match.p1Stages = createEmptyStages();
+      else match.p2Stages = createEmptyStages();
+
+      const oppMon = opponent.party[opponent.activeIndex];
+      let entryNote = '';
+      if (oppMon) {
+        const entry = createBattleFieldForMatch(target, oppMon);
+        if (entry.field.weather !== 'none') {
+          match.weather = entry.field.weather;
+          match.weatherTurns = 5;
+        }
+        if (entry.field.terrain !== 'none') {
+          match.terrain = entry.field.terrain;
+          match.terrainTurns = 5;
+        }
+        if (entry.field.enemyStages.atk < 0) {
+          oppStages.atk = clampStage(oppStages.atk + entry.field.enemyStages.atk);
+        }
+        if (entry.entryLogs.length > 0) entryNote = ` | ${entry.entryLogs[0]}`;
+      }
+      turnLogs.push(`${actor.displayName} đổi ra ${target.name.toUpperCase()}!${entryNote}`);
     } else {
       const atkMon = actor.party[actor.activeIndex];
       const defMon = opponent.party[opponent.activeIndex];
@@ -303,61 +373,131 @@ export class PokemonArenaDO {
       const move = atkMon.moves[action.moveIndex] ?? atkMon.moves[0];
       if (!move) return;
 
-      const res = computeBattleDamage(atkMon, defMon, move);
-      if (!res.hit) {
-        turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
-      } else if (res.absorbedHeal && res.absorbedHeal > 0) {
-        defMon.hp = Math.min(defMon.maxHp, defMon.hp + res.absorbedHeal);
-        turnLogs.push(
-          `${opponent.displayName}'s ${defMon.name.toUpperCase()} hấp thụ ${move.name} hồi +${res.absorbedHeal} HP [${formatAbilityName(defMon.ability)}]!`,
-        );
-      } else {
-        defMon.hp = Math.max(0, defMon.hp - res.damage);
-        const eff =
-          res.effectiveness >= 2
-            ? ' (Siêu hiệu quả!)'
-            : res.effectiveness === 0
-              ? ' (Vô hiệu!)'
-              : res.effectiveness < 1
-                ? ' (Giảm dmg)'
-                : '';
-        const sturdyNote = res.sturdyTriggered ? ' [Sturdy 1 HP!]' : '';
-        turnLogs.push(
-          `${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${eff}${sturdyNote}.`,
-        );
+      const pre = resolvePreMoveStatus(atkMon, move);
+      atkMon.status = pre.statusAfter;
+      atkMon.statusTurns = pre.turnsAfter;
+      turnLogs.push(...pre.logs);
 
-        if (res.contactRecoil && res.contactRecoil > 0) {
-          atkMon.hp = Math.max(0, atkMon.hp - res.contactRecoil);
+      if (pre.canAct) {
+        const res = computeBattleDamage(
+          { ...atkMon, stages: actorStages },
+          { ...defMon, stages: oppStages },
+          move,
+          Math.random,
+          { weather: match.weather, terrain: match.terrain, defenderProtected: oppProtected },
+        );
+        if (!res.hit) {
+          turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
+        } else if (res.blockedByProtect) {
+          turnLogs.push(`🛡 ${opponent.displayName}'s ${defMon.name.toUpperCase()} đỡ hoàn toàn ${move.name} bằng Protect!`);
+        } else if (res.protectedSelf) {
+          if (actorIsP1) match.p1Protected = true;
+          else match.p2Protected = true;
+          turnLogs.push(`🛡 ${actor.displayName}'s ${atkMon.name.toUpperCase()} dựng khiên Protect!`);
+        } else if (res.absorbedHeal && res.absorbedHeal > 0) {
+          defMon.hp = Math.min(defMon.maxHp, defMon.hp + res.absorbedHeal);
           turnLogs.push(
-            `${actor.displayName}'s ${atkMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(defMon.ability)}!`,
+            `${opponent.displayName}'s ${defMon.name.toUpperCase()} hấp thụ ${move.name} hồi +${res.absorbedHeal} HP [${formatAbilityName(defMon.ability)}]!`,
           );
-        }
+        } else {
+          if (res.selfHeal && res.selfHeal > 0) {
+            atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + res.selfHeal);
+            turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} hồi +${res.selfHeal} HP!`);
+          }
+          if (res.weatherSet) {
+            match.weather = res.weatherSet;
+            match.weatherTurns = 5;
+            turnLogs.push(`🌤 Thời tiết chuyển sang ${res.weatherSet.toUpperCase()}!`);
+          }
+          if (res.terrainSet) {
+            match.terrain = res.terrainSet;
+            match.terrainTurns = 5;
+            turnLogs.push(`🌍 Địa hình chuyển sang ${res.terrainSet.toUpperCase()} Terrain!`);
+          }
+          if (res.damage > 0) {
+            defMon.hp = Math.max(0, defMon.hp - res.damage);
+            const eff =
+              res.effectiveness >= 2
+                ? ' (Siêu hiệu quả!)'
+                : res.effectiveness === 0
+                  ? ' (Vô hiệu!)'
+                  : res.effectiveness < 1
+                    ? ' (Giảm dmg)'
+                    : '';
+            const hitTag = res.hitsCount ? ` [${res.hitsCount} hits]` : '';
+            const sturdyNote = res.sturdyTriggered ? ' [Sturdy 1 HP!]' : '';
+            turnLogs.push(
+              `${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${hitTag}${eff}${sturdyNote}.`,
+            );
+          } else if (move.category === 'status' && !res.selfHeal && !res.weatherSet && !res.terrainSet && !res.selfStageDeltas && !res.targetStageDeltas && !res.appliedStatus) {
+            turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name}!`);
+          }
 
-        if (defMon.hp <= 0) {
-          turnLogs.push(`${opponent.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
-          const nextAlive = opponent.party.findIndex((p) => p.hp > 0);
-          if (nextAlive >= 0) {
-            opponent.activeIndex = nextAlive;
-            turnLogs.push(`${opponent.displayName} tung ra ${opponent.party[nextAlive]!.name.toUpperCase()}!`);
+          const sLog = applyStageDeltas(atkMon, actorStages, res.selfStageDeltas, false);
+          if (sLog) turnLogs.push(`📈 ${sLog}`);
+          const tLog = applyStageDeltas(defMon, oppStages, res.targetStageDeltas, true);
+          if (tLog) turnLogs.push(`📉 ${tLog}`);
+
+          if (res.appliedStatus && defMon.hp > 0) {
+            defMon.status = res.appliedStatus;
+            defMon.statusTurns = res.appliedStatus === 'sleep' ? 2 : 0;
+            turnLogs.push(`⚡ ${defMon.name.toUpperCase()} dính ${res.appliedStatus.toUpperCase()}!`);
+          }
+          if (res.drainHeal && res.drainHeal > 0) {
+            atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + res.drainHeal);
+            turnLogs.push(`💉 ${atkMon.name.toUpperCase()} hút +${res.drainHeal} HP!`);
+          }
+          if (res.drainBackfire && res.drainBackfire > 0) {
+            atkMon.hp = Math.max(0, atkMon.hp - res.drainBackfire);
+            turnLogs.push(`☣ ${atkMon.name.toUpperCase()} mất -${res.drainBackfire} HP (Liquid Ooze)!`);
+          }
+          if (res.recoilDamage && res.recoilDamage > 0) {
+            atkMon.hp = Math.max(0, atkMon.hp - res.recoilDamage);
+            turnLogs.push(`💥 ${atkMon.name.toUpperCase()} chịu -${res.recoilDamage} dmg phản lực!`);
+          }
+          if (res.contactRecoil && res.contactRecoil > 0) {
+            atkMon.hp = Math.max(0, atkMon.hp - res.contactRecoil);
+            turnLogs.push(
+              `${actor.displayName}'s ${atkMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(defMon.ability)}!`,
+            );
+          }
+
+          if (defMon.hp <= 0) {
+            turnLogs.push(`${opponent.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
+            if (atkMon.hp > 0 && (atkMon.ability === 'moxie' || atkMon.ability === 'chilling-neigh')) {
+              actorStages.atk = clampStage(actorStages.atk + 1);
+              turnLogs.push(`📈 ${atkMon.name.toUpperCase()} [${formatAbilityName(atkMon.ability)}] +1 ATK!`);
+            } else if (atkMon.hp > 0 && atkMon.ability === 'grim-neigh') {
+              actorStages.spa = clampStage(actorStages.spa + 1);
+              turnLogs.push(`📈 ${atkMon.name.toUpperCase()} [Grim Neigh] +1 SPA!`);
+            }
+            const nextAlive = opponent.party.findIndex((p) => p.hp > 0);
+            if (nextAlive >= 0) {
+              opponent.activeIndex = nextAlive;
+              if (actorIsP1) match.p2Stages = createEmptyStages();
+              else match.p1Stages = createEmptyStages();
+              turnLogs.push(`${opponent.displayName} tung ra ${opponent.party[nextAlive]!.name.toUpperCase()}!`);
+            }
           }
         }
       }
 
       if (atkMon.hp > 0) {
-        const heldSpec = atkMon.heldItem ? BAG_ITEM_CATALOG[atkMon.heldItem] : undefined;
-        if (heldSpec?.heldCategory === 'leftovers' && atkMon.hp < atkMon.maxHp) {
-          const heal = Math.max(1, Math.round(atkMon.maxHp * 0.08));
-          atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + heal);
-          turnLogs.push(`${atkMon.name.toUpperCase()} hồi +${heal} HP nhờ ${heldSpec.name}.`);
-        }
-        const abSpec = atkMon.ability ? ABILITY_CATALOG[atkMon.ability] : undefined;
-        if (abSpec?.endTurnHealFraction && atkMon.hp < atkMon.maxHp) {
-          const heal = Math.max(1, Math.round(atkMon.maxHp * abSpec.endTurnHealFraction));
-          atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + heal);
-          turnLogs.push(`${atkMon.name.toUpperCase()} hồi +${heal} HP nhờ ${abSpec.name}.`);
-        }
+        turnLogs.push(...applyEndOfTurnEffects(atkMon, actorStages, match.weather, match.terrain));
+      }
+      if (match.weather !== 'none') {
+        match.weatherTurns = Math.max(0, match.weatherTurns - 1);
+        if (match.weatherTurns === 0) match.weather = 'none';
+      }
+      if (match.terrain !== 'none') {
+        match.terrainTurns = Math.max(0, match.terrainTurns - 1);
+        if (match.terrainTurns === 0) match.terrain = 'none';
       }
     }
+
+    // Clear opponent protect flag after turn closes if unused, or keep until opponent acts
+    if (actorIsP1) match.p2Protected = false;
+    else match.p1Protected = false;
 
     const actorAlive = actor.party.some((p) => p.hp > 0);
     const oppAlive = opponent.party.some((p) => p.hp > 0);
@@ -551,16 +691,19 @@ export class PokemonArenaDO {
         party.map((m) => ({
           ...m,
           hp: m.maxHp,
+          status: null,
+          statusTurns: 0,
           moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
         }));
 
       const p1Ready = healCopy(p1Party);
       const p2Ready = healCopy(p2Party);
+      const initField = createBattleFieldForMatch(p1Ready[0]!, p2Ready[0]!);
       const p1Spe =
-        (p1Ready[0]?.spe ?? 0) +
+        getEffectiveSpeed(p1Ready[0]!, initField.field.playerStages, initField.field.weather, initField.field.terrain) +
         (p1Ready[0]?.ability ? (ABILITY_CATALOG[p1Ready[0].ability]?.speedPriorityBonus ?? 0) * 1000 : 0);
       const p2Spe =
-        (p2Ready[0]?.spe ?? 0) +
+        getEffectiveSpeed(p2Ready[0]!, initField.field.enemyStages, initField.field.weather, initField.field.terrain) +
         (p2Ready[0]?.ability ? (ABILITY_CATALOG[p2Ready[0].ability]?.speedPriorityBonus ?? 0) * 1000 : 0);
       const firstOwnerId = p1Spe >= p2Spe ? challenger.ownerId : att.ownerId;
       const firstDisplay = firstOwnerId === challenger.ownerId ? challenger.displayName : att.displayName;
@@ -573,6 +716,12 @@ export class PokemonArenaDO {
         winnerOwnerId: null,
         currentTurnOwnerId: firstOwnerId,
         turnDeadlineMs: Date.now() + PVP_TURN_TIMEOUT_MS,
+        weather: initField.field.weather,
+        weatherTurns: initField.field.weatherTurns,
+        terrain: initField.field.terrain,
+        terrainTurns: initField.field.terrainTurns,
+        p1Stages: initField.field.playerStages,
+        p2Stages: initField.field.enemyStages,
         p1: {
           ownerId: challenger.ownerId,
           username: challenger.username,
@@ -587,7 +736,10 @@ export class PokemonArenaDO {
           party: p2Ready,
           activeIndex: 0,
         },
-        logs: [`Trận PvP bắt đầu: ${challenger.displayName} vs ${att.displayName}! ${firstDisplay} đi trước!`],
+        logs: [
+          `Trận PvP bắt đầu: ${challenger.displayName} vs ${att.displayName}! ${firstDisplay} đi trước!`,
+          ...initField.entryLogs,
+        ],
       };
       this.matches.set(matchId, match);
       this.setOwnerInMatch(ch.fromOwnerId, true);
@@ -634,6 +786,31 @@ export class PokemonArenaDO {
 
       if (match.currentTurnOwnerId !== att.ownerId) {
         this.emit({ type: 'pvp_error', error: 'Chưa tới lượt của bạn! Hãy chờ đối thủ hành động.' }, att.ownerId);
+        return;
+      }
+
+      if (msg.action.type === 'mega_evolve') {
+        const activeMon = actor.party[actor.activeIndex];
+        if (!activeMon) return;
+        const megaRes = applyMegaEvolution(activeMon);
+        if (!megaRes.ok) {
+          this.emit({ type: 'pvp_error', error: megaRes.log }, att.ownerId);
+          return;
+        }
+        actor.party[actor.activeIndex] = megaRes.mon;
+        const oppMon = opponent.party[opponent.activeIndex];
+        let extraNote = '';
+        if (oppMon) {
+          const entry = createBattleFieldForMatch(megaRes.mon, oppMon);
+          if (entry.field.weather !== 'none') {
+            match.weather = entry.field.weather;
+            match.weatherTurns = 5;
+          }
+          if (entry.entryLogs.length > 0) extraNote = ` | ${entry.entryLogs[0]}`;
+        }
+        match.logs = [`${megaRes.log}${extraNote}`, ...match.logs].slice(0, 30);
+        await this.persistAndScheduleAlarm();
+        this.broadcastMatch(match);
         return;
       }
 
