@@ -712,3 +712,66 @@ export interface MutantMarketListing {
   readonly priceCoins: number;
   readonly createdAt: string;
 }
+
+/**
+ * @brief Supported CEFR reading levels at or above B1 on Lingua.com.
+ */
+export type LinguaCefrLevel = 'B1' | 'B2' | 'C1' | 'C2';
+
+/**
+ * @brief Summary metadata for a single B1+ reading article scraped from Lingua.com.
+ */
+export interface LinguaArticleSummary {
+  /** URL slug identifier (e.g. 'supermarket'). */
+  readonly slug: string;
+  /** Full canonical article URL on lingua.com. */
+  readonly url: string;
+  /** Article headline. */
+  readonly title: string;
+  /** Short subtitle/description shown on the index card. */
+  readonly subtitle: string;
+  /** CEFR proficiency badge ('B1' | 'B2' | 'C1' | 'C2'). */
+  readonly level: LinguaCefrLevel;
+  /** Lingua reading track (e.g. 'english', 'german', 'french', 'spanish'). */
+  readonly language: string;
+  /** Whether the card carries Lingua's Popular badge. */
+  readonly isPopular?: boolean;
+}
+
+/**
+ * @brief Comprehension question parsed from a Lingua reading exercise page.
+ */
+export interface LinguaQuizQuestion {
+  /** 1-based question number. */
+  readonly number: number;
+  /** Question text prompt. */
+  readonly prompt: string;
+  /** Multiple-choice options (`a`, `b`, `c`, `d`). */
+  readonly options: ReadonlyArray<{ readonly key: string; readonly text: string }>;
+}
+
+/**
+ * @brief Full reading article content extracted by the Cloudflare Worker for in-page display.
+ */
+export interface LinguaArticleDetail {
+  /** Article slug. */
+  readonly slug: string;
+  /** Canonical Lingua.com URL. */
+  readonly url: string;
+  /** Lingua reading track (e.g. 'english'). */
+  readonly language: string;
+  /** Article title. */
+  readonly title: string;
+  /** CEFR level (`B1`..`C2`). */
+  readonly level: LinguaCefrLevel;
+  /** Intro summary paragraph from `.lg-read__summary`. */
+  readonly summary: string;
+  /** Word count string (e.g. '287 words'). */
+  readonly wordCountText: string;
+  /** Ordered body paragraphs with preserved line breaks. */
+  readonly paragraphs: readonly string[];
+  /** Extracted comprehension questions for self-practice. */
+  readonly questions: readonly LinguaQuizQuestion[];
+  /** ISO-8601 timestamp when fetched/parsed. */
+  readonly fetchedAt: string;
+}

@@ -708,6 +708,7 @@ export default function App() {
                 { id: 'converter', name: 'Converter.tsx', path: 'src/pages/Converter.tsx', label: 'Convert', emoji: '🎞️' },
                 { id: 'chat', name: 'Chat.tsx', path: 'src/pages/Chat.tsx', label: 'Chat', emoji: '💬' },
                 { id: 'stock', name: 'Stock.tsx', path: 'src/pages/Stock.tsx', label: 'Stock', emoji: '📊' },
+                { id: 'lingua', name: 'Lingua.tsx', path: 'src/pages/Lingua.tsx', label: 'Lingua', emoji: '🌐' },
               ] as const
             ).map((item) => {
               const tabId = `nav-${item.id}`;
@@ -850,6 +851,18 @@ export default function App() {
           }
         }}
         commands={[
+          {
+            id: 'open-lingua',
+            label: 'Open: Lingua.com Companion (https://lingua.com/home/)',
+            detail: 'Lingua.tsx',
+            run: () => {
+              const linguaNode = findNode(solutionRoot, (n) => n.id === 'file-page-lingua');
+              if (linguaNode) {
+                openFileNode(linguaNode);
+                setSelectedNode(linguaNode);
+              }
+            },
+          },
           {
             id: 'toggle-output',
             label: bottomDockOpen ? 'View: Hide Output Panel' : 'View: Show Output Panel',

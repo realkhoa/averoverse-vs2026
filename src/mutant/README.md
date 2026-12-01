@@ -7,7 +7,7 @@ Adapted from **DynoFreeChat** (`MIT License, Copyright (c) 2026 Nguyen Ba Khoa`)
 
 ## 2. Prerequisites & Dependencies
 - **Runtime**: Node / Bun (`>= 1.1`), Vite + React 19, TypeScript (`tsc -b`), Cloudflare Workers (`wrangler`), Vitest.
-- **Zero external UI libraries required** for the plot renderer: all cells render cleanly via fixed-width 10-character Unicode/ASCII string composition in [`mutantAscii.ts`](file:///E:/sourcecode/AveroVerse/src/mutant/mutantAscii.ts).
+- **Zero external UI libraries required** for the plot renderer: all cells render cleanly via fixed-width 10-character Unicode/ASCII string composition in [`mutantAscii.ts`](mutantAscii.ts).
 
 ## 3. API & CLI / Socket Interface Reference
 ### HTTP REST Endpoints (`worker/index.ts`)
@@ -32,9 +32,9 @@ state = applyMutantGardenAction(state, { kind: 'water', slot: 0, tree: false }, 
 ```
 
 ## 5. Module Layout & Output Schema
-- [`mutantCatalog.ts`](file:///E:/sourcecode/AveroVerse/src/mutant/mutantCatalog.ts): Data catalogs (`SEEDS`, `TREES`, `EFFECTS`, `EVENTS`, `FERTILIZERS`, `SPRAYS`, `TOOLS`, `PRESTIGE_SHOP`), Vietnamese label maps, and state/action interfaces.
-- [`mutantEngine.ts`](file:///E:/sourcecode/AveroVerse/src/mutant/mutantEngine.ts): Pure deterministic simulation (`dayPhaseAt`, `phaseEvents`, `seasonAt`, `weatherEffects`, `plotSynergyAt`, `cropSellPrice`, `settleMutantGarden`, `applyMutantGardenAction`).
-- [`mutantAscii.ts`](file:///E:/sourcecode/AveroVerse/src/mutant/mutantAscii.ts): Fixed 10x6 ASCII cell renderer (`CELL_WIDTH = 10`, `CELL_INNER = 8`) for outdoor patches, trees, and 9x9 greenhouse plots.
+- [`mutantCatalog.ts`](mutantCatalog.ts): Data catalogs (`SEEDS`, `TREES`, `EFFECTS`, `EVENTS`, `FERTILIZERS`, `SPRAYS`, `TOOLS`, `PRESTIGE_SHOP`), Vietnamese label maps, and state/action interfaces.
+- [`mutantEngine.ts`](mutantEngine.ts): Pure deterministic simulation (`dayPhaseAt`, `phaseEvents`, `seasonAt`, `weatherEffects`, `plotSynergyAt`, `cropSellPrice`, `settleMutantGarden`, `applyMutantGardenAction`).
+- [`mutantAscii.ts`](mutantAscii.ts): Fixed 10x6 ASCII cell renderer (`CELL_WIDTH = 10`, `CELL_INNER = 8`) for outdoor patches, trees, and 9x9 greenhouse plots.
 - **D1 Persistence (`mutant_gardens`)**: Stores `(owner_id TEXT PRIMARY KEY, username TEXT, display_name TEXT, state_json TEXT, rev INTEGER, updated_at TEXT)` idempotently initialized by `ensureMutantGardenSchema`.
 
 ## 6. Troubleshooting & Edge Cases

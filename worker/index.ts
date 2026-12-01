@@ -63,6 +63,7 @@ import {
   listMutantMarketListings as listMutantSeedMarketListings,
   loadOrCreateMutantGarden,
 } from './mutantGarden';
+import { fetchLinguaArticleDetail, fetchLinguaArticles } from './lingua';
 import type {
   GardenActionPayload,
   MutantGardenActionPayload,
@@ -235,6 +236,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Pure Client Visual Studio DevTools (JSON, JWT, Base64, Regex)\nexport function DevTools() {\n  return <div className="p-4">Pure Frontend Developer Toolbox</div>;\n}`,
+              },
+              {
+                id: 'file-page-lingua',
+                name: 'Lingua.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pages/Lingua.tsx',
+                properties: {
+                  'File Name': 'Lingua.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pages',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Lingua Companion & Vocabulary Notes Module\nexport const LINGUA_HOME_URL = 'https://lingua.com/home/';\n\nexport function Lingua() {\n  return <div className="p-4">Lingua Companion ({LINGUA_HOME_URL})</div>;\n}`,
               },
             ],
           },
@@ -1164,6 +1179,36 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       200,
       request,
     );
+  }
+
+  if (url.pathname === '/api/lingua/articles' && request.method === 'GET') {
+    const lang = url.searchParams.get('lang') ?? 'english';
+    const minLevel = url.searchParams.get('minLevel') ?? 'B1';
+    const fresh = url.searchParams.get('fresh') === '1';
+    try {
+      const data = await fetchLinguaArticles(lang, minLevel, fresh);
+      return jsonResponse(data, 200, request);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to fetch Lingua articles.' },
+        502,
+        request,
+      );
+    }
+  }
+
+  if (url.pathname === '/api/lingua/article' && request.method === 'GET') {
+    const lang = url.searchParams.get('lang') ?? 'english';
+    const slug = url.searchParams.get('slug') ?? '';
+    const fresh = url.searchParams.get('fresh') === '1';
+    try {
+      const article = await fetchLinguaArticleDetail(lang, slug, fresh);
+      return jsonResponse({ article }, 200, request);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to load Lingua article.';
+      const status = message === 'Invalid article slug.' ? 400 : 502;
+      return jsonResponse({ error: message }, status, request);
+    }
   }
 
   if (url.pathname === '/api/stock/board' && request.method === 'GET') {
