@@ -1695,6 +1695,14 @@ export function PokemonGame() {
                   {trainer.party.map((mon, idx) => {
                     const isLead = idx === trainer.activePartyIndex;
                     const isSwapSource = swapPartySlot === idx;
+                    const monBst =
+                      mon.baseStats.hp +
+                      mon.baseStats.atk +
+                      mon.baseStats.def +
+                      mon.baseStats.spa +
+                      mon.baseStats.spd +
+                      mon.baseStats.spe;
+                    const monRarity = mon.rarity ?? classifyPokemonRarity(mon.dexId, monBst);
                     return (
                       <div
                         key={mon.uid}
@@ -1711,6 +1719,11 @@ export function PokemonGame() {
                             <span className="text-[10px] text-base-content/50 font-semibold">#{idx + 1}</span>
                             <span className="font-semibold truncate">
                               {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
+                            </span>
+                            <span
+                              className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[monRarity]}`}
+                            >
+                              {monRarity}
                             </span>
                             {isLead && (
                               <span className="border border-info/60 bg-info/15 px-1 text-[8px] font-bold text-info uppercase">
