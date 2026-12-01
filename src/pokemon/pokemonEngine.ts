@@ -1591,7 +1591,7 @@ export function applyPokemonActionPure(
     case 'transfer_pc': {
       const bMon = prev.box[action.boxIndex];
       if (!bMon) {
-        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong PC Box để Transfer.' };
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong PC Box để Release.' };
       }
       const box = [...prev.box];
       box.splice(action.boxIndex, 1);
@@ -1606,7 +1606,7 @@ export function applyPokemonActionPure(
         nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 1;
       }
       const candyText = bonusCandy ? ' & +1 Rare Candy' : '';
-      const log = `Đã Transfer ${bMon.name.toUpperCase()} (Lv.${bMon.level}) nhận +${yenReward.toLocaleString('en-US')} ¥${candyText}.`;
+      const log = `Đã Release ${bMon.name.toUpperCase()} (Lv.${bMon.level}) nhận +${yenReward.toLocaleString('en-US')} ¥${candyText}.`;
       return {
         ok: true,
         state: pushLogs({ ...prev, yen: prev.yen + yenReward, bag: nextBag, box }, log),

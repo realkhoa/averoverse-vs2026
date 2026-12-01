@@ -1412,7 +1412,7 @@ export function PokemonGame() {
                   <div className="flex items-center gap-2">
                     <span className="font-semibold">// PC Box Storage ({trainer.box.length})</span>
                     <span className="text-[10px] text-base-content/60">
-                      ≤ Lv.{levelCap} | Transfer nhận ¥ + Rare Candy
+                      ≤ Lv.{levelCap} | Release nhận ¥ + Rare Candy
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -1564,10 +1564,10 @@ export function PokemonGame() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void runAction({ type: 'transfer_pc', boxIndex: originalIdx })}
-                                title="Transfer vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
+                                title="Release vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
                                 className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning disabled:opacity-35"
                               >
-                                Transfer
+                                Release
                               </button>
                             </div>
                           </div>
