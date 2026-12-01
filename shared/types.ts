@@ -1046,6 +1046,9 @@ export interface PokemonPvpMatchSnapshot {
   turn: number;
   status: 'active' | 'finished';
   winnerOwnerId: string | null;
+  currentTurnOwnerId: string;
+  turnDeadlineMs: number;
+  serverNowMs: number;
   you: {
     ownerId: string;
     username: string;
@@ -1099,4 +1102,5 @@ export type PokemonArenaClientMessage =
     }
   | { type: 'challenge_player'; targetOwnerId: string }
   | { type: 'respond_challenge'; challengeId: string; accept: boolean }
-  | { type: 'submit_turn'; matchId: string; action: PokemonPvpTurnAction };
+  | { type: 'submit_turn'; matchId: string; action: PokemonPvpTurnAction }
+  | { type: 'claim_afk_timeout'; matchId: string };

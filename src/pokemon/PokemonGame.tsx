@@ -314,6 +314,8 @@ export function PokemonGame() {
     leadLevel: number;
   } | null>(null);
   const [pvpMatch, setPvpMatch] = useState<PokemonPvpMatchSnapshot | null>(null);
+  const pvpClockOffsetRef = useRef(0);
+  const pvpTimeoutClaimedTurnRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
   const loadTrainer = useCallback(async () => {
@@ -421,6 +423,7 @@ export function PokemonGame() {
                 text: `${msg.targetDisplayName} đã từ chối lời mời PvP.`,
               });
             } else if (msg.type === 'pvp_match_state') {
+              pvpClockOffsetRef.current = (msg.match.serverNowMs ?? Date.now()) - Date.now();
               setPvpMatch(msg.match);
               setTab('pvp');
               if (msg.match.status === 'finished') {
@@ -719,6 +722,21 @@ export function PokemonGame() {
     if (!pvpMatch || pvpMatch.status !== 'active') return;
     sendWs({ type: 'submit_turn', matchId: pvpMatch.matchId, action });
   };
+
+  useEffect(() => {
+    if (!pvpMatch || pvpMatch.status !== 'active') return;
+    pvpTimeoutClaimedTurnRef.current = null;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const serverNow = now + pvpClockOffsetRef.current;
+      if (serverNow >= pvpMatch.turnDeadlineMs && pvpTimeoutClaimedTurnRef.current !== pvpMatch.turn) {
+        pvpTimeoutClaimedTurnRef.current = pvpMatch.turn;
+        sendWs({ type: 'claim_afk_timeout', matchId: pvpMatch.matchId });
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [pvpMatch?.matchId, pvpMatch?.status, pvpMatch?.turn, pvpMatch?.turnDeadlineMs, sendWs]);
 
   const starterList = useMemo(() => Object.values(STARTER_PRESETS), []);
 
@@ -1326,42 +1344,55 @@ export function PokemonGame() {
             <div className="space-y-3 max-w-4xl">
               {pvpMatch ? (
                 /* Active PvP Duel Screen */
-                <div className="space-y-3">
-                  <div className="border border-base-300 bg-base-200/35 px-3 py-1.5 flex items-center justify-between">
-                    <span className="font-semibold">
-                      // PvP Arena — Turn #{pvpMatch.turn} ({pvpMatch.status.toUpperCase()})
-                    </span>
-                    {pvpMatch.status === 'finished' ? (
-                      <button
-                        type="button"
-                        onClick={() => setPvpMatch(null)}
-                        className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px]"
-                      >
-                        [Return to Lobby]
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleSubmitPvpTurn({ type: 'forfeit' })}
-                        className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] text-error"
-                      >
-                        [Forfeit]
-                      </button>
-                    )}
-                  </div>
+                (() => {
+                  const isYourTurn =
+                    pvpMatch.status === 'active' && pvpMatch.currentTurnOwnerId === pvpMatch.you.ownerId;
+                  const remainingSec =
+                    pvpMatch.status === 'active'
+                      ? Math.max(0, Math.ceil((pvpMatch.turnDeadlineMs - (nowMs + pvpClockOffsetRef.current)) / 1000))
+                      : 0;
+                  const yourMon = pvpMatch.you.party[pvpMatch.you.activeIndex];
+                  const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
+                  return (
+                    <div className="space-y-3">
+                      <div className="border border-base-300 bg-base-200/35 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          // PvP Arena — Turn #{pvpMatch.turn}{' '}
+                          {pvpMatch.status === 'active'
+                            ? `| ⏱ ${remainingSec}s | ${isYourTurn ? 'LƯỢT CỦA BẠN' : `CHỜ ${pvpMatch.opponent.displayName}`}`
+                            : '(FINISHED)'}
+                        </span>
+                        {pvpMatch.status === 'finished' ? (
+                          <button
+                            type="button"
+                            onClick={() => setPvpMatch(null)}
+                            className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px]"
+                          >
+                            [Return to Lobby]
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSubmitPvpTurn({ type: 'forfeit' })}
+                            className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] text-error"
+                          >
+                            [Forfeit]
+                          </button>
+                        )}
+                      </div>
 
-                  {(() => {
-                    const yourMon = pvpMatch.you.party[pvpMatch.you.activeIndex];
-                    const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
-                    return (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1">
+                        <div
+                          className={`border p-2.5 space-y-1 ${
+                            isYourTurn ? 'border-info bg-info/10' : 'border-base-300 bg-base-200/25'
+                          }`}
+                        >
                           <div className="flex justify-between font-semibold text-info">
                             <span>
                               YOU ({pvpMatch.you.displayName}): {yourMon ? formatPokemonName(yourMon.name) : '—'} Lv.
                               {yourMon?.level ?? 0}
                             </span>
-                            <span>{pvpMatch.you.submittedTurn ? '[READY]' : '[PICKING]'}</span>
+                            <span>{pvpMatch.status === 'finished' ? '' : isYourTurn ? '[LƯỢT CỦA BẠN]' : '[ĐANG CHỜ]'}</span>
                           </div>
                           {yourMon && (
                             <div className="text-[11px]">
@@ -1371,13 +1402,21 @@ export function PokemonGame() {
                           )}
                         </div>
 
-                        <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1">
+                        <div
+                          className={`border p-2.5 space-y-1 ${
+                            pvpMatch.status === 'active' && !isYourTurn
+                              ? 'border-warning bg-warning/10'
+                              : 'border-base-300 bg-base-200/25'
+                          }`}
+                        >
                           <div className="flex justify-between font-semibold text-warning">
                             <span>
                               OPP ({pvpMatch.opponent.displayName}): {oppMon ? formatPokemonName(oppMon.name) : '—'} Lv.
                               {oppMon?.level ?? 0}
                             </span>
-                            <span>{pvpMatch.opponent.submittedTurn ? '[READY]' : '[WAITING]'}</span>
+                            <span>
+                              {pvpMatch.status === 'finished' ? '' : !isYourTurn ? '[LƯỢT ĐỐI THỦ]' : '[ĐANG CHỜ]'}
+                            </span>
                           </div>
                           {oppMon && (
                             <div className="text-[11px]">
@@ -1387,58 +1426,60 @@ export function PokemonGame() {
                           )}
                         </div>
                       </div>
-                    );
-                  })()}
 
-                  {pvpMatch.status === 'active' &&
-                    !pvpMatch.you.submittedTurn &&
-                    pvpMatch.you.party[pvpMatch.you.activeIndex] && (
-                      <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
-                        <div className="text-[10px] text-base-content/60">// Submit Turn Command:</div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                          {pvpMatch.you.party[pvpMatch.you.activeIndex].moves.map((mv, idx) => {
-                            const yourMon = pvpMatch.you.party[pvpMatch.you.activeIndex];
-                            const oppMon = pvpMatch.opponent.party[pvpMatch.opponent.activeIndex];
-                            return (
+                      {pvpMatch.status === 'active' && !isYourTurn && (
+                        <div className="border border-warning/40 bg-warning/10 px-3 py-2 text-[10px] text-warning">
+                          // Đang chờ {pvpMatch.opponent.displayName} ra chiêu ({remainingSec}s nữa hết giờ AFK)...
+                        </div>
+                      )}
+
+                      {isYourTurn && yourMon && (
+                        <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                          <div className="text-[10px] text-info font-semibold">
+                            // Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {yourMon.moves.map((mv, idx) => (
                               <BattleSkillButton
                                 key={`${mv.name}-${idx}`}
                                 move={mv}
-                                attackerTypes={yourMon?.types ?? []}
+                                attackerTypes={yourMon.types ?? []}
                                 opponentTypes={oppMon?.types ?? []}
                                 effectText={moveEffects[mv.name]}
                                 onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
                               />
-                            );
-                          })}
-                        </div>
-                        {pvpMatch.you.party.length > 1 && (
-                          <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
-                            <span className="text-[10px] text-base-content/60">SWITCH:</span>
-                            {pvpMatch.you.party.map((mon, idx) => (
-                              <button
-                                key={mon.uid}
-                                type="button"
-                                disabled={idx === pvpMatch.you.activeIndex || mon.hp <= 0}
-                                onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
-                                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] disabled:opacity-35"
-                              >
-                                {formatPokemonName(mon.name)} ({mon.hp}/{mon.maxHp})
-                              </button>
                             ))}
                           </div>
-                        )}
-                      </div>
-                    )}
+                          {pvpMatch.you.party.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                              <span className="text-[10px] text-base-content/60">SWITCH:</span>
+                              {pvpMatch.you.party.map((mon, idx) => (
+                                <button
+                                  key={mon.uid}
+                                  type="button"
+                                  disabled={idx === pvpMatch.you.activeIndex || mon.hp <= 0}
+                                  onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
+                                  className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] disabled:opacity-35"
+                                >
+                                  {formatPokemonName(mon.name)} ({mon.hp}/{mon.maxHp})
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-                  <div className="border border-base-300 bg-base-200/20 p-2">
-                    <div className="text-[10px] text-base-content/50 mb-1">// PvP Duel Log</div>
-                    <div className="space-y-0.5 text-[10px] max-h-36 overflow-y-auto">
-                      {pvpMatch.logs.map((line, i) => (
-                        <div key={i}>&gt; {line}</div>
-                      ))}
+                      <div className="border border-base-300 bg-base-200/20 p-2">
+                        <div className="text-[10px] text-base-content/50 mb-1">// PvP Duel Log</div>
+                        <div className="space-y-0.5 text-[10px] max-h-36 overflow-y-auto">
+                          {pvpMatch.logs.map((line, i) => (
+                            <div key={i}>&gt; {line}</div>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()
               ) : (
                 /* Online PvP Lobby */
                 <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">

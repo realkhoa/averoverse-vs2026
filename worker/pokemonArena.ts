@@ -1,6 +1,8 @@
 /**
  * @file worker/pokemonArena.ts
- * @brief Cloudflare Durable Object managing real-time PvP lobby presence, duel challenges, and turn-based battles.
+ * @brief Cloudflare Durable Object managing real-time PvP lobby presence, duel challenges, and alternating turn-based battles.
+ * @details Supports strict alternating turns (faster Pokémon goes first), 30-second AFK turn timeout via Durable Object alarms,
+ *          and instant forfeit at any moment regardless of turn ownership.
  */
 
 import type {
@@ -11,8 +13,10 @@ import type {
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
 } from '../shared/types';
-import { computeBattleDamage } from '../src/pokemon/pokemonEngine';
+import { ABILITY_CATALOG, BAG_ITEM_CATALOG, computeBattleDamage, formatAbilityName } from '../src/pokemon/pokemonEngine';
 import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome } from './pokemon';
+
+const PVP_TURN_TIMEOUT_MS = 30_000;
 
 interface SocketAttachment {
   ownerId: string;
@@ -39,7 +43,6 @@ interface ActiveFighterState {
   displayName: string;
   party: PokemonOwnedInstance[];
   activeIndex: number;
-  pendingAction: PokemonPvpTurnAction | null;
 }
 
 interface ActivePvpMatch {
@@ -47,6 +50,8 @@ interface ActivePvpMatch {
   turn: number;
   status: 'active' | 'finished';
   winnerOwnerId: string | null;
+  currentTurnOwnerId: string;
+  turnDeadlineMs: number;
   p1: ActiveFighterState;
   p2: ActiveFighterState;
   logs: string[];
@@ -57,13 +62,14 @@ interface ArenaEnv {
 }
 
 /**
- * @brief Durable Object hub for real-time Pokémon PvP Lobby & Turn-Based Duels.
+ * @brief Durable Object hub for real-time Pokémon PvP Lobby & Alternating Turn-Based Duels.
  */
 export class PokemonArenaDO {
   private readonly state: DurableObjectState;
   private readonly env: ArenaEnv;
   private readonly challenges = new Map<string, PendingChallenge>();
   private readonly matches = new Map<string, ActivePvpMatch>();
+  private hydrated = false;
 
   /**
    * @brief Constructs a PokemonArenaDO instance.
@@ -73,6 +79,36 @@ export class PokemonArenaDO {
   constructor(state: DurableObjectState, env: ArenaEnv) {
     this.state = state;
     this.env = env;
+  }
+
+  /**
+   * @brief Restores persisted active PvP matches from Durable Object storage after hibernation/restart.
+   */
+  private async ensureHydrated(): Promise<void> {
+    if (this.hydrated) return;
+    this.hydrated = true;
+    const stored = await this.state.storage.get<ActivePvpMatch[]>('active_matches');
+    if (Array.isArray(stored)) {
+      for (const m of stored) {
+        if (m && m.matchId && m.status === 'active') {
+          this.matches.set(m.matchId, m);
+        }
+      }
+    }
+  }
+
+  /**
+   * @brief Persists active PvP matches and updates the Durable Object alarm for the earliest 30s turn deadline.
+   */
+  private async persistAndScheduleAlarm(): Promise<void> {
+    const active = Array.from(this.matches.values()).filter((m) => m.status === 'active');
+    await this.state.storage.put('active_matches', active);
+    if (active.length === 0) {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
+    const earliest = Math.min(...active.map((m) => m.turnDeadlineMs));
+    await this.state.storage.setAlarm(earliest);
   }
 
   /**
@@ -147,13 +183,16 @@ export class PokemonArenaDO {
       turn: match.turn,
       status: match.status,
       winnerOwnerId: match.winnerOwnerId,
+      currentTurnOwnerId: match.currentTurnOwnerId,
+      turnDeadlineMs: match.turnDeadlineMs,
+      serverNowMs: Date.now(),
       you: {
         ownerId: you.ownerId,
         username: you.username,
         displayName: you.displayName,
         party: you.party,
         activeIndex: you.activeIndex,
-        submittedTurn: you.pendingAction !== null,
+        submittedTurn: match.status === 'active' && match.currentTurnOwnerId !== you.ownerId,
       },
       opponent: {
         ownerId: opp.ownerId,
@@ -161,7 +200,7 @@ export class PokemonArenaDO {
         displayName: opp.displayName,
         party: opp.party,
         activeIndex: opp.activeIndex,
-        submittedTurn: opp.pendingAction !== null,
+        submittedTurn: match.status === 'active' && match.currentTurnOwnerId !== opp.ownerId,
       },
       logs: match.logs,
     };
@@ -177,106 +216,165 @@ export class PokemonArenaDO {
   }
 
   /**
-   * @brief Resolves one simultaneous PvP turn once both players have submitted their commands.
-   * @param match ActivePvpMatch.
+   * @brief Finalizes an active match due to forfeit, KO, or 30-second AFK timeout.
+   * @param match ActivePvpMatch to finish.
+   * @param winner Winning fighter.
+   * @param loser Losing fighter.
+   * @param reasonLog Descriptive finish log line.
    */
-  private async resolveTurn(match: ActivePvpMatch): Promise<void> {
-    const a1 = match.p1.pendingAction;
-    const a2 = match.p2.pendingAction;
-    if (!a1 || !a2 || match.status !== 'active') return;
+  private async finishMatch(
+    match: ActivePvpMatch,
+    winner: ActiveFighterState,
+    loser: ActiveFighterState,
+    reasonLog: string,
+  ): Promise<void> {
+    if (match.status === 'finished') return;
+    match.status = 'finished';
+    match.winnerOwnerId = winner.ownerId;
+    match.logs = [reasonLog, ...match.logs].slice(0, 30);
+    this.setOwnerInMatch(match.p1.ownerId, false);
+    this.setOwnerInMatch(match.p2.ownerId, false);
+    this.matches.delete(match.matchId);
+    await this.persistAndScheduleAlarm();
+    await recordPokemonPvpOutcome(this.env.DB, winner.ownerId, loser.ownerId);
+    this.broadcastMatch(match);
+    this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
+  }
 
-    match.p1.pendingAction = null;
-    match.p2.pendingAction = null;
+  /**
+   * @brief Checks and resolves any active match whose 30-second turn deadline has expired.
+   * @param targetMatchId Optional specific match ID to check immediately.
+   */
+  private async checkAndResolveTimeouts(targetMatchId?: string): Promise<void> {
+    const now = Date.now();
+    for (const match of Array.from(this.matches.values())) {
+      if (match.status !== 'active') continue;
+      if (targetMatchId && match.matchId !== targetMatchId) continue;
+      if (now < match.turnDeadlineMs) continue;
+
+      const afkPlayer = match.currentTurnOwnerId === match.p1.ownerId ? match.p1 : match.p2;
+      const winner = afkPlayer === match.p1 ? match.p2 : match.p1;
+      await this.finishMatch(
+        match,
+        winner,
+        afkPlayer,
+        `⏰ ${afkPlayer.displayName} quá 30s không hành động (AFK)! ${winner.displayName} chiến thắng!`,
+      );
+    }
+  }
+
+  /**
+   * @brief Durable Object alarm handler enforcing 30-second AFK turn timeouts.
+   */
+  async alarm(): Promise<void> {
+    await this.ensureHydrated();
+    await this.checkAndResolveTimeouts();
+    await this.persistAndScheduleAlarm();
+  }
+
+  /**
+   * @brief Executes one alternating turn action (attack or switch) for the active turn owner.
+   * @param match ActivePvpMatch.
+   * @param actor Fighter taking their turn.
+   * @param opponent Opposing fighter.
+   * @param action Move or switch command.
+   */
+  private async executeAlternatingTurn(
+    match: ActivePvpMatch,
+    actor: ActiveFighterState,
+    opponent: ActiveFighterState,
+    action: Extract<PokemonPvpTurnAction, { type: 'move' | 'switch' }>,
+  ): Promise<void> {
     const turnLogs: string[] = [];
 
-    if (a1.type === 'forfeit' || a2.type === 'forfeit') {
-      const winner = a1.type === 'forfeit' ? match.p2 : match.p1;
-      const loser = a1.type === 'forfeit' ? match.p1 : match.p2;
-      match.status = 'finished';
-      match.winnerOwnerId = winner.ownerId;
-      turnLogs.push(`${loser.displayName} đã đầu hàng! ${winner.displayName} chiến thắng!`);
+    if (action.type === 'switch') {
+      const target = actor.party[action.partyIndex];
+      if (!target || target.hp <= 0) {
+        this.emit({ type: 'pvp_error', error: 'Không thể đổi sang Pokémon này.' }, actor.ownerId);
+        return;
+      }
+      actor.activeIndex = action.partyIndex;
+      turnLogs.push(`${actor.displayName} đổi ra ${target.name.toUpperCase()}!`);
+    } else {
+      const atkMon = actor.party[actor.activeIndex];
+      const defMon = opponent.party[opponent.activeIndex];
+      if (!atkMon || !defMon || atkMon.hp <= 0 || defMon.hp <= 0) return;
+
+      const move = atkMon.moves[action.moveIndex] ?? atkMon.moves[0];
+      if (!move) return;
+
+      const res = computeBattleDamage(atkMon, defMon, move);
+      if (!res.hit) {
+        turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
+      } else if (res.absorbedHeal && res.absorbedHeal > 0) {
+        defMon.hp = Math.min(defMon.maxHp, defMon.hp + res.absorbedHeal);
+        turnLogs.push(
+          `${opponent.displayName}'s ${defMon.name.toUpperCase()} hấp thụ ${move.name} hồi +${res.absorbedHeal} HP [${formatAbilityName(defMon.ability)}]!`,
+        );
+      } else {
+        defMon.hp = Math.max(0, defMon.hp - res.damage);
+        const eff =
+          res.effectiveness >= 2
+            ? ' (Siêu hiệu quả!)'
+            : res.effectiveness === 0
+              ? ' (Vô hiệu!)'
+              : res.effectiveness < 1
+                ? ' (Giảm dmg)'
+                : '';
+        const sturdyNote = res.sturdyTriggered ? ' [Sturdy 1 HP!]' : '';
+        turnLogs.push(
+          `${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${eff}${sturdyNote}.`,
+        );
+
+        if (res.contactRecoil && res.contactRecoil > 0) {
+          atkMon.hp = Math.max(0, atkMon.hp - res.contactRecoil);
+          turnLogs.push(
+            `${actor.displayName}'s ${atkMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(defMon.ability)}!`,
+          );
+        }
+
+        if (defMon.hp <= 0) {
+          turnLogs.push(`${opponent.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
+          const nextAlive = opponent.party.findIndex((p) => p.hp > 0);
+          if (nextAlive >= 0) {
+            opponent.activeIndex = nextAlive;
+            turnLogs.push(`${opponent.displayName} tung ra ${opponent.party[nextAlive]!.name.toUpperCase()}!`);
+          }
+        }
+      }
+
+      if (atkMon.hp > 0) {
+        const heldSpec = atkMon.heldItem ? BAG_ITEM_CATALOG[atkMon.heldItem] : undefined;
+        if (heldSpec?.heldCategory === 'leftovers' && atkMon.hp < atkMon.maxHp) {
+          const heal = Math.max(1, Math.round(atkMon.maxHp * 0.08));
+          atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + heal);
+          turnLogs.push(`${atkMon.name.toUpperCase()} hồi +${heal} HP nhờ ${heldSpec.name}.`);
+        }
+        const abSpec = atkMon.ability ? ABILITY_CATALOG[atkMon.ability] : undefined;
+        if (abSpec?.endTurnHealFraction && atkMon.hp < atkMon.maxHp) {
+          const heal = Math.max(1, Math.round(atkMon.maxHp * abSpec.endTurnHealFraction));
+          atkMon.hp = Math.min(atkMon.maxHp, atkMon.hp + heal);
+          turnLogs.push(`${atkMon.name.toUpperCase()} hồi +${heal} HP nhờ ${abSpec.name}.`);
+        }
+      }
+    }
+
+    const actorAlive = actor.party.some((p) => p.hp > 0);
+    const oppAlive = opponent.party.some((p) => p.hp > 0);
+    if (!actorAlive || !oppAlive) {
+      const winner = oppAlive ? opponent : actor;
+      const loser = oppAlive ? actor : opponent;
       match.logs = [...turnLogs, ...match.logs].slice(0, 30);
-      this.setOwnerInMatch(match.p1.ownerId, false);
-      this.setOwnerInMatch(match.p2.ownerId, false);
-      await recordPokemonPvpOutcome(this.env.DB, winner.ownerId, loser.ownerId);
-      this.broadcastMatch(match);
-      this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
+      await this.finishMatch(match, winner, loser, `Trận PvP kết thúc! ${winner.displayName} chiến thắng!`);
       return;
     }
 
-    // Switches resolve before attacks
-    const handleSwitch = (fighter: ActiveFighterState, action: PokemonPvpTurnAction) => {
-      if (action.type !== 'switch') return;
-      const target = fighter.party[action.partyIndex];
-      if (target && target.hp > 0) {
-        fighter.activeIndex = action.partyIndex;
-        turnLogs.push(`${fighter.displayName} đổi ra ${target.name.toUpperCase()}!`);
-      }
-    };
-    handleSwitch(match.p1, a1);
-    handleSwitch(match.p2, a2);
-
-    const m1 = match.p1.party[match.p1.activeIndex];
-    const m2 = match.p2.party[match.p2.activeIndex];
-
-    const execMove = (
-      atkOwner: ActiveFighterState,
-      defOwner: ActiveFighterState,
-      action: PokemonPvpTurnAction,
-    ) => {
-      if (action.type !== 'move') return;
-      const atkMon = atkOwner.party[atkOwner.activeIndex];
-      const defMon = defOwner.party[defOwner.activeIndex];
-      if (!atkMon || !defMon || atkMon.hp <= 0 || defMon.hp <= 0) return;
-      const move = atkMon.moves[action.moveIndex] ?? atkMon.moves[0];
-      if (!move) return;
-      const res = computeBattleDamage(atkMon, defMon, move);
-      if (!res.hit) {
-        turnLogs.push(`${atkOwner.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
-        return;
-      }
-      defMon.hp = Math.max(0, defMon.hp - res.damage);
-      const eff = res.effectiveness >= 2 ? ' (Siêu hiệu quả!)' : res.effectiveness === 0 ? ' (Vô hiệu!)' : res.effectiveness < 1 ? ' (Giảm dmg)' : '';
-      turnLogs.push(`${atkOwner.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${eff}.`);
-      if (defMon.hp <= 0) {
-        turnLogs.push(`${defOwner.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
-        const nextAlive = defOwner.party.findIndex((p) => p.hp > 0);
-        if (nextAlive >= 0) {
-          defOwner.activeIndex = nextAlive;
-          turnLogs.push(`${defOwner.displayName} tung ra ${defOwner.party[nextAlive].name.toUpperCase()}!`);
-        }
-      }
-    };
-
-    const p1First = (m1?.spe ?? 0) >= (m2?.spe ?? 0);
-    if (p1First) {
-      execMove(match.p1, match.p2, a1);
-      execMove(match.p2, match.p1, a2);
-    } else {
-      execMove(match.p2, match.p1, a2);
-      execMove(match.p1, match.p2, a1);
-    }
-
-    const p1Alive = match.p1.party.some((p) => p.hp > 0);
-    const p2Alive = match.p2.party.some((p) => p.hp > 0);
-    if (!p1Alive || !p2Alive) {
-      const winner = p1Alive ? match.p1 : match.p2;
-      const loser = p1Alive ? match.p2 : match.p1;
-      match.status = 'finished';
-      match.winnerOwnerId = winner.ownerId;
-      turnLogs.push(`Trận PvP kết thúc! ${winner.displayName} chiến thắng!`);
-      this.setOwnerInMatch(match.p1.ownerId, false);
-      this.setOwnerInMatch(match.p2.ownerId, false);
-      await recordPokemonPvpOutcome(this.env.DB, winner.ownerId, loser.ownerId);
-    } else {
-      match.turn += 1;
-    }
-
+    match.turn += 1;
+    match.currentTurnOwnerId = opponent.ownerId;
+    match.turnDeadlineMs = Date.now() + PVP_TURN_TIMEOUT_MS;
     match.logs = [...turnLogs, ...match.logs].slice(0, 30);
+    await this.persistAndScheduleAlarm();
     this.broadcastMatch(match);
-    if (match.status === 'finished') {
-      this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
-    }
   }
 
   /**
@@ -288,6 +386,9 @@ export class PokemonArenaDO {
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
     }
+    await this.ensureHydrated();
+    await this.checkAndResolveTimeouts();
+
     const ownerId = request.headers.get('X-Pokemon-OwnerId') || 'guest';
     const username = request.headers.get('X-Pokemon-Username') || 'guest';
     const displayName = request.headers.get('X-Pokemon-DisplayName') || 'Trainer';
@@ -304,6 +405,11 @@ export class PokemonArenaDO {
       (trainer.party[trainer.activePartyIndex] && !dispatchedUids.has(trainer.party[trainer.activePartyIndex]!.uid)
         ? trainer.party[trainer.activePartyIndex]
         : availableParty[0]) ?? availableParty[0];
+
+    const activeMatch = Array.from(this.matches.values()).find(
+      (m) => m.status === 'active' && (m.p1.ownerId === ownerId || m.p2.ownerId === ownerId),
+    );
+
     const att: SocketAttachment = {
       ownerId,
       username,
@@ -313,9 +419,18 @@ export class PokemonArenaDO {
       partyCount: availableParty.length,
       pvpWins: trainer.pvpWins,
       pvpLosses: trainer.pvpLosses,
-      inMatch: false,
+      inMatch: Boolean(activeMatch),
     };
     server.serializeAttachment(att);
+
+    if (activeMatch) {
+      server.send(
+        JSON.stringify({
+          type: 'pvp_match_state',
+          match: this.toMatchSnapshot(activeMatch, ownerId),
+        } satisfies PokemonArenaServerEvent),
+      );
+    }
 
     this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
     return new Response(null, { status: 101, webSocket: client });
@@ -327,17 +442,21 @@ export class PokemonArenaDO {
    * @param rawMessage Serialized JSON payload.
    */
   async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
+    await this.ensureHydrated();
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att) return;
 
     let msg: PokemonArenaClientMessage;
     try {
-      msg = JSON.parse(typeof rawMessage === 'string' ? rawMessage : new TextDecoder().decode(rawMessage)) as PokemonArenaClientMessage;
+      msg = JSON.parse(
+        typeof rawMessage === 'string' ? rawMessage : new TextDecoder().decode(rawMessage),
+      ) as PokemonArenaClientMessage;
     } catch {
       return;
     }
 
     if (msg.type === 'ping') {
+      await this.checkAndResolveTimeouts();
       ws.send(JSON.stringify({ type: 'pong', serverTimeMs: Date.now() } satisfies PokemonArenaServerEvent));
       return;
     }
@@ -435,52 +554,90 @@ export class PokemonArenaDO {
           moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
         }));
 
+      const p1Ready = healCopy(p1Party);
+      const p2Ready = healCopy(p2Party);
+      const p1Spe =
+        (p1Ready[0]?.spe ?? 0) +
+        (p1Ready[0]?.ability ? (ABILITY_CATALOG[p1Ready[0].ability]?.speedPriorityBonus ?? 0) * 1000 : 0);
+      const p2Spe =
+        (p2Ready[0]?.spe ?? 0) +
+        (p2Ready[0]?.ability ? (ABILITY_CATALOG[p2Ready[0].ability]?.speedPriorityBonus ?? 0) * 1000 : 0);
+      const firstOwnerId = p1Spe >= p2Spe ? challenger.ownerId : att.ownerId;
+      const firstDisplay = firstOwnerId === challenger.ownerId ? challenger.displayName : att.displayName;
+
       const matchId = `match-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const match: ActivePvpMatch = {
         matchId,
         turn: 1,
         status: 'active',
         winnerOwnerId: null,
+        currentTurnOwnerId: firstOwnerId,
+        turnDeadlineMs: Date.now() + PVP_TURN_TIMEOUT_MS,
         p1: {
           ownerId: challenger.ownerId,
           username: challenger.username,
           displayName: challenger.displayName,
-          party: healCopy(p1Party),
+          party: p1Ready,
           activeIndex: 0,
-          pendingAction: null,
         },
         p2: {
           ownerId: att.ownerId,
           username: att.username,
           displayName: att.displayName,
-          party: healCopy(p2Party),
+          party: p2Ready,
           activeIndex: 0,
-          pendingAction: null,
         },
-        logs: [`Trận PvP bắt đầu: ${challenger.displayName} vs ${att.displayName}!`],
+        logs: [`Trận PvP bắt đầu: ${challenger.displayName} vs ${att.displayName}! ${firstDisplay} đi trước!`],
       };
       this.matches.set(matchId, match);
       this.setOwnerInMatch(ch.fromOwnerId, true);
       this.setOwnerInMatch(att.ownerId, true);
+      await this.persistAndScheduleAlarm();
       this.broadcastMatch(match);
       this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
       return;
     }
 
+    if (msg.type === 'claim_afk_timeout') {
+      await this.checkAndResolveTimeouts(msg.matchId);
+      return;
+    }
+
     if (msg.type === 'submit_turn') {
       const match = this.matches.get(msg.matchId);
-      if (!match || match.status !== 'active') return;
-      const fighter = match.p1.ownerId === att.ownerId ? match.p1 : match.p2.ownerId === att.ownerId ? match.p2 : null;
-      if (!fighter) return;
-      fighter.pendingAction = msg.action;
+      if (!match) {
+        if (msg.action.type === 'forfeit') {
+          this.setOwnerInMatch(att.ownerId, false);
+          this.emit({ type: 'pvp_error', error: 'Trận đấu đã kết thúc hoặc hết hạn. Đã đưa bạn về Lobby.' }, att.ownerId);
+          this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
+        }
+        return;
+      }
+      if (match.status !== 'active') return;
+
+      const actor = match.p1.ownerId === att.ownerId ? match.p1 : match.p2.ownerId === att.ownerId ? match.p2 : null;
+      if (!actor) return;
+      const opponent = actor === match.p1 ? match.p2 : match.p1;
+
       if (msg.action.type === 'forfeit') {
-        const opp = match.p1.ownerId === att.ownerId ? match.p2 : match.p1;
-        opp.pendingAction = opp.pendingAction ?? { type: 'move', moveIndex: 0 };
+        await this.finishMatch(
+          match,
+          opponent,
+          actor,
+          `${actor.displayName} đã đầu hàng! ${opponent.displayName} chiến thắng!`,
+        );
+        return;
       }
-      this.broadcastMatch(match);
-      if (match.p1.pendingAction && match.p2.pendingAction) {
-        await this.resolveTurn(match);
+
+      await this.checkAndResolveTimeouts(match.matchId);
+      if (match.status !== 'active') return;
+
+      if (match.currentTurnOwnerId !== att.ownerId) {
+        this.emit({ type: 'pvp_error', error: 'Chưa tới lượt của bạn! Hãy chờ đối thủ hành động.' }, att.ownerId);
+        return;
       }
+
+      await this.executeAlternatingTurn(match, actor, opponent, msg.action);
     }
   }
 
