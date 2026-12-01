@@ -50,6 +50,162 @@ export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
   mythical: 'border-error/80 bg-error/20 text-error',
 };
 
+export const BASE_LEVEL_CAP = 12;
+
+export interface WorldBossSpec {
+  zoneId: string;
+  zoneName: string;
+  bossName: string;
+  unlocksCap: number;
+  requiresZoneId: string | null;
+  rewardYen: number;
+  rewardExp: number;
+  dexId: number;
+  pokemonName: string;
+  types: string[];
+  level: number;
+  rarity: PokemonRarity;
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+}
+
+export const WORLD_BOSSES: WorldBossSpec[] = [
+  {
+    zoneId: 'route-1',
+    zoneName: 'Route 01',
+    bossName: 'Leader Brock',
+    unlocksCap: 25,
+    requiresZoneId: null,
+    rewardYen: 1_500,
+    rewardExp: 180,
+    dexId: 95,
+    pokemonName: 'onix',
+    types: ['rock', 'ground'],
+    level: 12,
+    rarity: 'rare',
+    baseStats: { hp: 35, atk: 45, def: 160, spa: 30, spd: 45, spe: 70 },
+    moves: [
+      { name: 'rock-throw', type: 'rock', category: 'physical', power: 50, accuracy: 90, pp: 15, maxPp: 15 },
+      { name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 },
+    ],
+  },
+  {
+    zoneId: 'cerulean',
+    zoneName: 'Cerulean Sector',
+    bossName: 'Leader Misty',
+    unlocksCap: 45,
+    requiresZoneId: 'route-1',
+    rewardYen: 3_500,
+    rewardExp: 450,
+    dexId: 121,
+    pokemonName: 'starmie',
+    types: ['water', 'psychic'],
+    level: 25,
+    rarity: 'epic',
+    baseStats: { hp: 60, atk: 75, def: 85, spa: 100, spd: 85, spe: 115 },
+    moves: [
+      { name: 'water-pulse', type: 'water', category: 'special', power: 60, accuracy: 100, pp: 20, maxPp: 20 },
+      { name: 'psybeam', type: 'psychic', category: 'special', power: 65, accuracy: 100, pp: 20, maxPp: 20 },
+    ],
+  },
+  {
+    zoneId: 'mt-silver',
+    zoneName: 'Mt. Silver Node',
+    bossName: 'Trainer Red',
+    unlocksCap: 70,
+    requiresZoneId: 'cerulean',
+    rewardYen: 8_000,
+    rewardExp: 1_200,
+    dexId: 143,
+    pokemonName: 'snorlax',
+    types: ['normal'],
+    level: 45,
+    rarity: 'epic',
+    baseStats: { hp: 160, atk: 110, def: 65, spa: 65, spd: 110, spe: 30 },
+    moves: [
+      { name: 'body-slam', type: 'normal', category: 'physical', power: 85, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+  },
+  {
+    zoneId: 'victory-road',
+    zoneName: 'Victory Road',
+    bossName: 'Champion Lance',
+    unlocksCap: 100,
+    requiresZoneId: 'mt-silver',
+    rewardYen: 20_000,
+    rewardExp: 2_800,
+    dexId: 149,
+    pokemonName: 'dragonite',
+    types: ['dragon', 'flying'],
+    level: 70,
+    rarity: 'epic',
+    baseStats: { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 },
+    moves: [
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'wing-attack', type: 'flying', category: 'physical', power: 60, accuracy: 100, pp: 35, maxPp: 35 },
+    ],
+  },
+];
+
+/**
+ * @brief Returns the WorldBossSpec for a given wild zone ID, if defined.
+ * @param zoneId Zone identifier (`route-1`, `cerulean`, `mt-silver`, `victory-road`).
+ * @return Matching WorldBossSpec or undefined.
+ */
+export function getWorldBoss(zoneId: string): WorldBossSpec | undefined {
+  return WORLD_BOSSES.find((b) => b.zoneId === zoneId);
+}
+
+/**
+ * @brief Computes the trainer's current obedience/usage level cap based on defeated World Bosses.
+ * @param state Trainer state (or subset containing `defeatedBossZones`).
+ * @return Maximum Pokémon level allowed in party and combat (12..100).
+ */
+export function getTrainerLevelCap(state: Pick<PokemonTrainerState, 'defeatedBossZones'>): number {
+  const defeated = new Set(state.defeatedBossZones ?? []);
+  let cap = BASE_LEVEL_CAP;
+  for (const boss of WORLD_BOSSES) {
+    if (defeated.has(boss.zoneId) && boss.unlocksCap > cap) {
+      cap = boss.unlocksCap;
+    }
+  }
+  return cap;
+}
+
+/**
+ * @brief Builds a PvE encounter snapshot for a World Boss battle.
+ * @param zoneId Target zone ID.
+ * @return Boss PokemonWildEncounter or null if zoneId has no boss.
+ */
+export function buildWorldBossEncounter(zoneId: string): PokemonWildEncounter | null {
+  const boss = getWorldBoss(zoneId);
+  if (!boss) return null;
+  const scaled = computeScaledStats(boss.baseStats, boss.level);
+  const bossHp = Math.round(scaled.maxHp * 1.25);
+  return {
+    uid: `boss-${boss.zoneId}-${Date.now()}`,
+    dexId: boss.dexId,
+    name: boss.pokemonName,
+    types: [...boss.types],
+    level: boss.level,
+    hp: bossHp,
+    maxHp: bossHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
+    baseStats: { ...boss.baseStats },
+    moves: boss.moves.map((m) => ({ ...m })),
+    catchRate: 0,
+    zoneId: boss.zoneId,
+    rarity: boss.rarity,
+    isBoss: true,
+    bossTitle: `${boss.bossName} (${boss.zoneName})`,
+  };
+}
+
 /**
  * @brief Classifies a Pokémon into a rarity tier based on official Mythical/Legendary status or Base Stat Total.
  * @param dexId National Pokédex ID.
@@ -339,13 +495,43 @@ const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBal
 ];
 
 /**
- * @brief Normalizes a loaded PokemonTrainerState to guarantee all bag and explorer fields exist.
+ * @brief Normalizes a loaded PokemonTrainerState to guarantee all bag, explorer, boss, and level-cap fields exist.
+ * @details Any party Pokémon exceeding the trainer's unlocked level cap is automatically moved into the PC Box
+ *          whenever at least one compliant Pokémon remains in the party.
  * @param state Raw PokemonTrainerState from D1 or local cache.
  * @return Normalized PokemonTrainerState.
  */
 export function normalizeTrainerState(state: PokemonTrainerState): PokemonTrainerState {
+  const defeatedBossZones = Array.isArray(state.defeatedBossZones) ? [...state.defeatedBossZones] : [];
+  const cap = getTrainerLevelCap({ defeatedBossZones });
+  const rawParty = Array.isArray(state.party) ? state.party : [];
+  const rawBox = Array.isArray(state.box) ? state.box : [];
+
+  const compliantParty = rawParty.filter((m) => m.level <= cap);
+  const overCapParty = rawParty.filter((m) => m.level > cap);
+
+  let party = rawParty;
+  let box = rawBox;
+  let activePartyIndex = state.activePartyIndex ?? 0;
+
+  if (overCapParty.length > 0 && compliantParty.length > 0) {
+    const existingBoxUids = new Set(rawBox.map((m) => m.uid));
+    const moved = overCapParty.filter((m) => !existingBoxUids.has(m.uid));
+    party = compliantParty;
+    box = [...rawBox, ...moved];
+    if (activePartyIndex >= party.length) {
+      activePartyIndex = 0;
+    }
+  } else if (activePartyIndex >= party.length) {
+    activePartyIndex = 0;
+  }
+
   return {
     ...state,
+    party,
+    box,
+    activePartyIndex,
+    defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
     dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
     bag: {
@@ -789,24 +975,31 @@ export function applyPokemonActionPure(
     }
 
     case 'engage_spotted': {
-      if (prev.party.every((m) => m.hp <= 0)) {
-        return { ok: false, state: prev, actionLog: 'Đội hình đã kiệt sức! Hãy hồi máu tại PokéCenter trước.' };
+      const levelCap = getTrainerLevelCap(prev);
+      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      if (compliantAliveIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để chiến đấu!`,
+        };
       }
       const list = prev.spottedWild ?? [];
       const target = list.find((c) => c.uid === action.uid);
       if (!target) {
         return { ok: false, state: prev, actionLog: 'Pokémon này đã bỏ đi, hãy Explore lại.' };
       }
-      const leadIdx = prev.party[prev.activePartyIndex]?.hp > 0
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
         ? prev.activePartyIndex
-        : prev.party.findIndex((m) => m.hp > 0);
+        : compliantAliveIdx;
       const log = `Khiêu chiến ${target.name.toUpperCase()} (Lv.${target.level})!`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
-            activePartyIndex: Math.max(0, leadIdx),
+            activePartyIndex: leadIdx,
             activeEncounter: target,
             spottedWild: list.filter((c) => c.uid !== action.uid),
           },
@@ -820,19 +1013,71 @@ export function applyPokemonActionPure(
       if (!prev.starterChosen || prev.party.length === 0) {
         return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi săn PvE.' };
       }
-      if (prev.party.every((m) => m.hp <= 0)) {
-        return { ok: false, state: prev, actionLog: 'Đội hình đã kiệt sức! Hãy hồi máu tại PokéCenter trước.' };
+      const levelCap = getTrainerLevelCap(prev);
+      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      if (compliantAliveIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để chiến đấu!`,
+        };
       }
-      const leadIdx = prev.party[prev.activePartyIndex]?.hp > 0
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
         ? prev.activePartyIndex
-        : prev.party.findIndex((m) => m.hp > 0);
+        : compliantAliveIdx;
       const next: PokemonTrainerState = {
         ...prev,
-        activePartyIndex: Math.max(0, leadIdx),
+        activePartyIndex: leadIdx,
         activeEncounter: action.encounter,
       };
       const log = `Gặp ${action.encounter.name.toUpperCase()} hoang dã (Lv.${action.encounter.level})!`;
       return { ok: true, state: pushLogs(next, log), actionLog: log };
+    }
+
+    case 'challenge_boss': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi khiêu chiến Boss.' };
+      }
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu hiện tại trước khi khiêu chiến Boss.' };
+      }
+      const boss = getWorldBoss(action.zoneId);
+      if (!boss) {
+        return { ok: false, state: prev, actionLog: 'Khu vực này không có World Boss.' };
+      }
+      const defeated = new Set(prev.defeatedBossZones ?? []);
+      if (boss.requiresZoneId && !defeated.has(boss.requiresZoneId)) {
+        const reqBoss = getWorldBoss(boss.requiresZoneId);
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần hạ Boss ${reqBoss?.bossName ?? boss.requiresZoneId} ở ${reqBoss?.zoneName ?? boss.requiresZoneId} trước!`,
+        };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      if (compliantAliveIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để đấu Boss!`,
+        };
+      }
+      const encounter = buildWorldBossEncounter(action.zoneId);
+      if (!encounter) {
+        return { ok: false, state: prev, actionLog: 'Không thể khởi tạo World Boss.' };
+      }
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
+        ? prev.activePartyIndex
+        : compliantAliveIdx;
+      const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${boss.pokemonName.toUpperCase()} (Lv.${boss.level})!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, activePartyIndex: leadIdx, activeEncounter: encounter }, log),
+        actionLog: log,
+      };
     }
 
     case 'pve_fight': {
@@ -841,6 +1086,14 @@ export function applyPokemonActionPure(
       const playerMon = party[prev.activePartyIndex];
       if (!enc || !playerMon || playerMon.hp <= 0) {
         return { ok: false, state: prev, actionLog: 'Không có trận PvE hợp lệ hoặc Pokémon đã gục.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      if (playerMon.level > levelCap) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${playerMon.name.toUpperCase()} (Lv.${playerMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss hoặc đổi Pokémon hợp lệ.`,
+        };
       }
       const move = playerMon.moves[action.moveIndex] ?? playerMon.moves[0];
       if (!move || move.pp <= 0) {
@@ -885,10 +1138,11 @@ export function applyPokemonActionPure(
       }
 
       if (nextEnc.hp <= 0) {
+        const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
-        const gainedExp = Math.max(15, Math.round(nextEnc.level * 12 * mult));
+        const gainedExp = bossSpec ? bossSpec.rewardExp : Math.max(15, Math.round(nextEnc.level * 12 * mult));
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
-        const rewardYen = Math.max(80, Math.round(nextEnc.level * 25 * mult));
+        const rewardYen = bossSpec ? bossSpec.rewardYen : Math.max(80, Math.round(nextEnc.level * 25 * mult));
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {
@@ -903,12 +1157,24 @@ export function applyPokemonActionPure(
         }
 
         const shareText = sharedCount > 0 ? ` (+${benchExp} EXP/đồng đội)` : '';
-        logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥.`);
+        let defeatedBossZones = [...(prev.defeatedBossZones ?? [])];
+        if (nextEnc.isBoss && !defeatedBossZones.includes(nextEnc.zoneId)) {
+          defeatedBossZones.push(nextEnc.zoneId);
+        }
+        const nextCap = getTrainerLevelCap({ defeatedBossZones });
+        if (nextEnc.isBoss) {
+          logs.push(
+            `HẠ GỤC BOSS ${nextEnc.bossTitle ?? nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥. Mở khóa Level Cap: Lv.${nextCap}!`,
+          );
+        } else {
+          logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥.`);
+        }
         const next: PokemonTrainerState = {
           ...prev,
           yen: prev.yen + rewardYen,
           party,
           activeEncounter: null,
+          defeatedBossZones,
           pveWins: prev.pveWins + 1,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         };
@@ -945,6 +1211,9 @@ export function applyPokemonActionPure(
       if (!enc) {
         return { ok: false, state: prev, actionLog: 'Không có Pokémon hoang dã để bắt.' };
       }
+      if (enc.isBoss) {
+        return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball để bắt World Boss!' };
+      }
       const count = prev.bag[action.ballType] ?? 0;
       if (count <= 0) {
         return { ok: false, state: prev, actionLog: `Bạn đã hết ${action.ballType}!` };
@@ -956,14 +1225,20 @@ export function applyPokemonActionPure(
         const caughtMon = encounterToOwned(enc);
         const party = [...prev.party];
         const box = [...prev.box];
+        const levelCap = getTrainerLevelCap(prev);
         let dest = 'đội hình';
-        if (party.length < 6) {
+        let capNote = '';
+        if (caughtMon.level > levelCap) {
+          box.push(caughtMon);
+          dest = 'PC Box';
+          capNote = ` (Vượt giới hạn Lv.${levelCap}, cần hạ Boss để sử dụng!)`;
+        } else if (party.length < 6) {
           party.push(caughtMon);
         } else {
           box.push(caughtMon);
           dest = 'PC Box';
         }
-        const log = `Bắt thành công ${caughtMon.name.toUpperCase()} (Lv.${caughtMon.level}) bằng ${action.ballType}! Đã chuyển vào ${dest}.`;
+        const log = `Bắt thành công ${caughtMon.name.toUpperCase()} (Lv.${caughtMon.level}) bằng ${action.ballType}! Đã chuyển vào ${dest}.${capNote}`;
         const next: PokemonTrainerState = {
           ...prev,
           bag: nextBag,
@@ -1025,6 +1300,14 @@ export function applyPokemonActionPure(
       const target = prev.party[action.partyIndex];
       if (!target || target.hp <= 0) {
         return { ok: false, state: prev, actionLog: 'Không thể đổi sang Pokémon này.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      if (target.level > levelCap) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} (Lv.${target.level}) vượt giới hạn Lv.${levelCap}, hãy hạ Boss để sử dụng!`,
+        };
       }
       const log = `Đổi ra ${target.name.toUpperCase()} (Lv.${target.level})!`;
       return {
@@ -1185,10 +1468,19 @@ export function applyPokemonActionPure(
     }
 
     case 'set_lead': {
-      if (!prev.party[action.partyIndex]) {
+      const target = prev.party[action.partyIndex];
+      if (!target) {
         return { ok: false, state: prev, actionLog: 'Vị trí đội hình không hợp lệ.' };
       }
-      const log = `Đã đặt ${prev.party[action.partyIndex].name.toUpperCase()} làm Lead.`;
+      const levelCap = getTrainerLevelCap(prev);
+      if (target.level > levelCap) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} (Lv.${target.level}) vượt giới hạn Lv.${levelCap}, chưa thể đặt làm Lead!`,
+        };
+      }
+      const log = `Đã đặt ${target.name.toUpperCase()} làm Lead.`;
       return {
         ok: true,
         state: pushLogs({ ...prev, activePartyIndex: action.partyIndex }, log),
@@ -1196,14 +1488,98 @@ export function applyPokemonActionPure(
       };
     }
 
+    case 'deposit_pc': {
+      if (prev.party.length <= 1) {
+        return { ok: false, state: prev, actionLog: 'Phải giữ ít nhất 1 Pokémon trong đội hình!' };
+      }
+      const target = prev.party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Vị trí đội hình không hợp lệ.' };
+      }
+      const party = [...prev.party];
+      party.splice(action.partyIndex, 1);
+      const box = [...prev.box, target];
+      let activePartyIndex = prev.activePartyIndex;
+      if (action.partyIndex < activePartyIndex || activePartyIndex >= party.length) {
+        activePartyIndex = Math.max(0, Math.min(party.length - 1, activePartyIndex - 1));
+      }
+      const log = `Đã cất ${target.name.toUpperCase()} (Lv.${target.level}) vào PC Box.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, box, activePartyIndex }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'withdraw_pc': {
+      if (prev.party.length >= 6) {
+        return { ok: false, state: prev, actionLog: 'Đội hình đã đủ 6 Pokémon! Hãy cất bớt vào PC hoặc Swap.' };
+      }
+      const bMon = prev.box[action.boxIndex];
+      if (!bMon) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong PC Box.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      if (bMon.level > levelCap) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${bMon.name.toUpperCase()} (Lv.${bMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss để mở khóa.`,
+        };
+      }
+      const box = [...prev.box];
+      box.splice(action.boxIndex, 1);
+      const party = [...prev.party, bMon];
+      const log = `Đã rút ${bMon.name.toUpperCase()} (Lv.${bMon.level}) từ PC Box vào đội hình.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, box }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'transfer_pc': {
+      const bMon = prev.box[action.boxIndex];
+      if (!bMon) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong PC Box để Transfer.' };
+      }
+      const box = [...prev.box];
+      box.splice(action.boxIndex, 1);
+      const mult = bMon.rarity ? RARITY_CONFIG[bMon.rarity].rewardMultiplier : 1;
+      const yenReward = Math.max(60, Math.round(bMon.level * 25 * mult));
+      const bonusCandy = bMon.level >= 20 || (bMon.rarity && bMon.rarity !== 'common' && bMon.rarity !== 'uncommon');
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}) },
+      };
+      if (bonusCandy) {
+        nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 1;
+      }
+      const candyText = bonusCandy ? ' & +1 Rare Candy' : '';
+      const log = `Đã Transfer ${bMon.name.toUpperCase()} (Lv.${bMon.level}) nhận +${yenReward.toLocaleString('en-US')} ¥${candyText}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, yen: prev.yen + yenReward, bag: nextBag, box }, log),
+        actionLog: log,
+      };
+    }
+
     case 'swap_party_box': {
       const party = [...prev.party];
       const box = [...prev.box];
+      const levelCap = getTrainerLevelCap(prev);
       if (action.partyIndex !== undefined && action.boxIndex !== undefined) {
         const pMon = party[action.partyIndex];
         const bMon = box[action.boxIndex];
         if (!pMon || !bMon) {
           return { ok: false, state: prev, actionLog: 'Vị trí Party/Box không hợp lệ.' };
+        }
+        if (bMon.level > levelCap) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${bMon.name.toUpperCase()} (Lv.${bMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss để sử dụng.`,
+          };
         }
         party[action.partyIndex] = bMon;
         box[action.boxIndex] = pMon;
@@ -1213,6 +1589,13 @@ export function applyPokemonActionPure(
       if (action.boxIndex !== undefined && party.length < 6) {
         const bMon = box[action.boxIndex];
         if (!bMon) return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong Box.' };
+        if (bMon.level > levelCap) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `${bMon.name.toUpperCase()} (Lv.${bMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss để sử dụng.`,
+          };
+        }
         box.splice(action.boxIndex, 1);
         party.push(bMon);
         const log = `Đã chuyển ${bMon.name.toUpperCase()} từ PC Box vào đội hình.`;

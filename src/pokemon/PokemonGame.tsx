@@ -43,6 +43,8 @@ import {
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   getBattleTypeMultiplier,
+  getTrainerLevelCap,
+  getWorldBoss,
   MAX_ACTIVE_DISPATCHES,
   normalizeTrainerState,
   pickWeightedWildIds,
@@ -401,6 +403,8 @@ export function PokemonGame() {
   }, [wsConnected, trainer.party, trainer.activePartyIndex, trainer.pvpWins, trainer.pvpLosses, sendWs]);
 
   const activeLead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0] ?? null;
+  const levelCap = getTrainerLevelCap(trainer);
+  const defeatedBossSet = useMemo(() => new Set(trainer.defeatedBossZones ?? []), [trainer.defeatedBossZones]);
 
   // Render ASCII sprites for active PvE encounter & lead
   useEffect(() => {
@@ -632,7 +636,7 @@ export function PokemonGame() {
             <span className="font-semibold">PokemonRuntime.Main()</span>
             {trainer.starterChosen && (
               <span className="text-base-content/60">
-                // ¥{trainer.yen.toLocaleString('en-US')} | Red:{trainer.bag.redBall} | Master:{trainer.bag.masterBall} | W/L:{trainer.pvpWins}/{trainer.pvpLosses}
+                // ¥{trainer.yen.toLocaleString('en-US')} | Cap: Lv.{levelCap} | Red:{trainer.bag.redBall} | Master:{trainer.bag.masterBall} | W/L:{trainer.pvpWins}/{trainer.pvpLosses}
               </span>
             )}
           </div>
@@ -785,20 +789,34 @@ export function PokemonGame() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {WILD_ZONES.map((z) => (
-                      <button
-                        key={z.id}
-                        type="button"
-                        onClick={() => setSelectedZone(z)}
-                        className={`text-left border p-2 ${
-                          selectedZone.id === z.id
-                            ? 'border-info/70 bg-info/10 text-base-content font-semibold'
-                            : 'border-base-300 bg-base-100 text-base-content/75'
-                        }`}
-                      >
-                        {z.label}
-                      </button>
-                    ))}
+                    {WILD_ZONES.map((z) => {
+                      const boss = getWorldBoss(z.id);
+                      const bossDefeated = defeatedBossSet.has(z.id);
+                      return (
+                        <button
+                          key={z.id}
+                          type="button"
+                          onClick={() => setSelectedZone(z)}
+                          className={`text-left border p-2 ${
+                            selectedZone.id === z.id
+                              ? 'border-info/70 bg-info/10 text-base-content font-semibold'
+                              : 'border-base-300 bg-base-100 text-base-content/75'
+                          }`}
+                        >
+                          <div>{z.label}</div>
+                          {boss && (
+                            <div className="mt-0.5 text-[10px] font-normal flex items-center justify-between gap-2">
+                              <span className="text-base-content/65">
+                                Boss: {boss.bossName} ({formatPokemonName(boss.pokemonName)} Lv.{boss.level})
+                              </span>
+                              <span className={bossDefeated ? 'text-success font-semibold' : 'text-warning'}>
+                                {bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`}
+                              </span>
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -818,6 +836,27 @@ export function PokemonGame() {
                     >
                       [2] World Explorer (List + Berry + EXP)
                     </button>
+                    {(() => {
+                      const zBoss = getWorldBoss(selectedZone.id);
+                      if (!zBoss) return null;
+                      const reqMissing = Boolean(zBoss.requiresZoneId && !defeatedBossSet.has(zBoss.requiresZoneId));
+                      const alreadyDefeated = defeatedBossSet.has(selectedZone.id);
+                      return (
+                        <button
+                          type="button"
+                          disabled={busy || reqMissing}
+                          onClick={() => void runAction({ type: 'challenge_boss', zoneId: selectedZone.id })}
+                          title={
+                            reqMissing
+                              ? `Cần hạ Boss ở ${getWorldBoss(zBoss.requiresZoneId!)?.zoneName ?? zBoss.requiresZoneId} trước`
+                              : `Thách đấu ${zBoss.bossName} để mở khóa Lv.${zBoss.unlocksCap}`
+                          }
+                          className="border border-error/70 bg-error/15 px-3 py-1.5 font-semibold text-error hover:bg-error/25 disabled:opacity-40"
+                        >
+                          [3] {alreadyDefeated ? `Re-Challenge ${zBoss.bossName}` : `Boss: ${zBoss.bossName} (Lv.${zBoss.level})`}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       disabled={busy}
@@ -896,7 +935,10 @@ export function PokemonGame() {
                     <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-warning">
-                          WILD: {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          {trainer.activeEncounter.isBoss
+                            ? `BOSS (${trainer.activeEncounter.bossTitle}): `
+                            : 'WILD: '}
+                          {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
                         </span>
                         <div className="flex items-center gap-1">
                           {trainer.activeEncounter.rarity && (
@@ -951,7 +993,7 @@ export function PokemonGame() {
                         <span className="text-[10px] text-base-content/60">BAG/ACTION:</span>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.redBall <= 0}
+                          disabled={busy || trainer.bag.redBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
                           className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -959,7 +1001,7 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.greatBall <= 0}
+                          disabled={busy || trainer.bag.greatBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
                           className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -967,7 +1009,7 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.masterBall <= 0}
+                          disabled={busy || trainer.bag.masterBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
                           className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
                         >
@@ -1189,8 +1231,9 @@ export function PokemonGame() {
             /* Party & PC Box */
             <div className="space-y-3 max-w-4xl">
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
-                <div className="border-b border-base-300 pb-1 font-semibold">
-                  // Active Party ({trainer.party.length}/6)
+                <div className="border-b border-base-300 pb-1 font-semibold flex items-center justify-between">
+                  <span>// Active Party ({trainer.party.length}/6)</span>
+                  <span className="text-[10px] text-warning">Level Cap: Lv.{levelCap}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {trainer.party.map((mon, idx) => (
@@ -1202,20 +1245,31 @@ export function PokemonGame() {
                           : 'border-base-300 bg-base-100'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <span className="font-semibold">
                           {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
                         </span>
-                        {idx !== trainer.activePartyIndex && (
+                        <div className="flex items-center gap-1">
+                          {idx !== trainer.activePartyIndex && (
+                            <button
+                              type="button"
+                              disabled={busy || mon.level > levelCap}
+                              onClick={() => void runAction({ type: 'set_lead', partyIndex: idx })}
+                              className="border border-base-300 px-1.5 py-0 text-[10px] disabled:opacity-40"
+                            >
+                              Set Lead
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={busy}
-                            onClick={() => void runAction({ type: 'set_lead', partyIndex: idx })}
-                            className="border border-base-300 px-1.5 py-0 text-[10px]"
+                            disabled={busy || trainer.party.length <= 1}
+                            onClick={() => void runAction({ type: 'deposit_pc', partyIndex: idx })}
+                            title="Cất Pokémon vào PC Box"
+                            className="border border-info/50 bg-info/10 px-1.5 py-0 text-[10px] text-info disabled:opacity-35"
                           >
-                            Set Lead
+                            To PC
                           </button>
-                        )}
+                        </div>
                       </div>
                       <div className="text-[10px] text-base-content/75">
                         HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
@@ -1262,35 +1316,78 @@ export function PokemonGame() {
               </div>
 
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
-                <div className="border-b border-base-300 pb-1 font-semibold">
-                  // PC Box Storage ({trainer.box.length})
+                <div className="border-b border-base-300 pb-1 font-semibold flex flex-wrap items-center justify-between gap-2">
+                  <span>// PC Box Storage ({trainer.box.length})</span>
+                  <span className="text-[10px] text-base-content/60">
+                    Giới hạn rút hiện tại: ≤ Lv.{levelCap} | Transfer để nhận ¥ + Rare Candy
+                  </span>
                 </div>
                 {trainer.box.length === 0 ? (
                   <div className="text-base-content/50 text-[10px]">// PC Box trống.</div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                    {trainer.box.map((mon, bIdx) => (
-                      <div key={mon.uid} className="border border-base-300 bg-base-100 p-1.5 flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold">{formatPokemonName(mon.name)}</div>
-                          <div className="text-[9px] text-base-content/60">Lv.{mon.level} [{mon.types.join('/')}]</div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void runAction({
-                              type: 'swap_party_box',
-                              partyIndex: trainer.party.length >= 6 ? trainer.party.length - 1 : undefined,
-                              boxIndex: bIdx,
-                            })
-                          }
-                          className="border border-base-300 px-1.5 py-0.5 text-[10px]"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {trainer.box.map((mon, bIdx) => {
+                      const isOverCap = mon.level > levelCap;
+                      return (
+                        <div
+                          key={mon.uid}
+                          className={`border p-2 flex items-center justify-between gap-2 ${
+                            isOverCap ? 'border-error/40 bg-error/5' : 'border-base-300 bg-base-100'
+                          }`}
                         >
-                          To Party
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold truncate">{formatPokemonName(mon.name)}</span>
+                              {mon.rarity && (
+                                <span
+                                  className={`inline-flex items-center rounded-sm border px-1 py-0.5 text-[8px] font-bold uppercase leading-none ${RARITY_BADGE_CLASS[mon.rarity]}`}
+                                >
+                                  {mon.rarity}
+                                </span>
+                              )}
+                              {isOverCap && (
+                                <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
+                                  LOCKED &gt; Lv.{levelCap}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[9px] text-base-content/60">
+                              Lv.{mon.level} [{mon.types.join('/')}]
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy || isOverCap}
+                              onClick={() =>
+                                void runAction(
+                                  trainer.party.length < 6
+                                    ? { type: 'withdraw_pc', boxIndex: bIdx }
+                                    : {
+                                        type: 'swap_party_box',
+                                        partyIndex: trainer.party.length - 1,
+                                        boxIndex: bIdx,
+                                      },
+                                )
+                              }
+                              title={isOverCap ? `Cần hạ Boss để mở khóa Lv.${mon.level}` : 'Đưa vào đội hình'}
+                              className="border border-info/50 bg-info/10 px-1.5 py-0.5 text-[10px] text-info disabled:opacity-35"
+                            >
+                              {trainer.party.length < 6 ? 'To Party' : 'Swap'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runAction({ type: 'transfer_pc', boxIndex: bIdx })}
+                              title="Transfer vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
+                              className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning disabled:opacity-35"
+                            >
+                              Transfer
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

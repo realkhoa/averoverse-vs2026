@@ -11,7 +11,9 @@ import {
   classifyPokemonRarity,
   computeBattleDamage,
   createInitialTrainerState,
+  getTrainerLevelCap,
   grantExpAndLevelUp,
+  normalizeTrainerState,
   pickWeightedWildIds,
 } from '../pokemonEngine';
 
@@ -65,10 +67,13 @@ describe('pokemonEngine', () => {
     expect(attemptCatchWildPokemon(encounter, 'masterBall', () => 0.999).caught).toBe(true);
     expect(attemptCatchWildPokemon(encounter, 'redBall', () => 0.99).caught).toBe(false);
 
-    const start = applyPokemonActionPure(createInitialTrainerState(), {
-      type: 'choose_starter',
-      starterId: 'pikachu',
-    }).state;
+    const start = {
+      ...applyPokemonActionPure(createInitialTrainerState(), {
+        type: 'choose_starter',
+        starterId: 'pikachu',
+      }).state,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver'],
+    };
     const battled = applyPokemonActionPure(start, { type: 'start_pve', encounter }).state;
     const caught = applyPokemonActionPure(battled, {
       type: 'pve_throw_ball',
@@ -294,10 +299,13 @@ describe('pokemonEngine', () => {
   });
 
   it('dispatches Pokémon for EXP while still allowing the same Pokémon to battle in PvE/PvP', () => {
-    const start = applyPokemonActionPure(createInitialTrainerState(), {
-      type: 'choose_starter',
-      starterId: 'pikachu',
-    }).state;
+    const start = {
+      ...applyPokemonActionPure(createInitialTrainerState(), {
+        type: 'choose_starter',
+        starterId: 'pikachu',
+      }).state,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver'],
+    };
     const pikachu = start.party[0]!;
     const t0 = 1_000_000;
 
@@ -392,5 +400,98 @@ describe('pokemonEngine', () => {
       if (first === 151) mythicalCount++;
     }
     expect(commonCount).toBeGreaterThan(mythicalCount * 10);
+  });
+
+  it('enforces World Boss level caps, auto-moves over-cap Pokemon to PC, and supports deposit/withdraw/transfer', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'squirtle',
+    }).state;
+    expect(getTrainerLevelCap(start)).toBe(12);
+
+    // 1. Existing over-cap Pokemon in party gets auto-moved to PC Box on normalize
+    const overCapMon = {
+      ...start.party[0]!,
+      uid: 'overcap-dragonite',
+      dexId: 149,
+      name: 'dragonite',
+      level: 50,
+      rarity: 'epic' as const,
+    };
+    const normalized = normalizeTrainerState({
+      ...start,
+      party: [start.party[0]!, overCapMon],
+    });
+    expect(normalized.party).toHaveLength(1);
+    expect(normalized.box).toHaveLength(1);
+    expect(normalized.box[0]!.uid).toBe('overcap-dragonite');
+
+    // 2. Withdraw over-cap Pokemon from PC is blocked while cap is 12
+    const blockedWithdraw = applyPokemonActionPure(normalized, { type: 'withdraw_pc', boxIndex: 0 });
+    expect(blockedWithdraw.ok).toBe(false);
+    expect(blockedWithdraw.state.party).toHaveLength(1);
+
+    // 3. Catching a high-level wild Pokemon with Master Ball sends it straight to PC Box
+    const highWild: PokemonWildEncounter = {
+      uid: 'wild-lv20',
+      dexId: 25,
+      name: 'pikachu',
+      types: ['electric'],
+      level: 20,
+      hp: 45,
+      maxHp: 45,
+      atk: 30,
+      def: 25,
+      spa: 35,
+      spd: 30,
+      spe: 50,
+      baseStats: { hp: 35, atk: 55, def: 40, spa: 50, spd: 50, spe: 90 },
+      moves: [{ name: 'thunder-shock', type: 'electric', category: 'special', power: 40, accuracy: 100, pp: 30, maxPp: 30 }],
+      catchRate: 190,
+      zoneId: 'cerulean',
+      rarity: 'uncommon',
+    };
+    const inWild = applyPokemonActionPure(normalized, { type: 'start_pve', encounter: highWild }).state;
+    const caughtHigh = applyPokemonActionPure(inWild, { type: 'pve_throw_ball', ballType: 'masterBall' });
+    expect(caughtHigh.ok).toBe(true);
+    expect(caughtHigh.state.party).toHaveLength(1);
+    expect(caughtHigh.state.box).toHaveLength(2);
+
+    // 4. Cannot challenge Cerulean Boss before Route 01 Boss
+    const skipBoss = applyPokemonActionPure(caughtHigh.state, { type: 'challenge_boss', zoneId: 'cerulean' });
+    expect(skipBoss.ok).toBe(false);
+
+    // 5. Challenge Route 01 Boss, cannot throw Poke Ball, defeat boss to unlock Lv.25 cap
+    const bossStart = applyPokemonActionPure(caughtHigh.state, { type: 'challenge_boss', zoneId: 'route-1' });
+    expect(bossStart.ok).toBe(true);
+    expect(bossStart.state.activeEncounter?.isBoss).toBe(true);
+
+    const ballOnBoss = applyPokemonActionPure(bossStart.state, { type: 'pve_throw_ball', ballType: 'redBall' });
+    expect(ballOnBoss.ok).toBe(false);
+
+    // Set boss HP to 1 to finish it cleanly
+    const almostDeadBossState = {
+      ...bossStart.state,
+      activeEncounter: { ...bossStart.state.activeEncounter!, hp: 1 },
+    };
+    const bossWin = applyPokemonActionPure(almostDeadBossState, { type: 'pve_fight', moveIndex: 1 }, () => 0.1);
+    expect(bossWin.ok).toBe(true);
+    expect(bossWin.state.defeatedBossZones).toContain('route-1');
+    expect(getTrainerLevelCap(bossWin.state)).toBe(25);
+
+    // 6. Now Lv.20 Pikachu in box (index 1) can be withdrawn to party, then deposited back, then transferred for Yen + Rare Candy
+    const withdrawn = applyPokemonActionPure(bossWin.state, { type: 'withdraw_pc', boxIndex: 1 });
+    expect(withdrawn.ok).toBe(true);
+    expect(withdrawn.state.party).toHaveLength(2);
+
+    const deposited = applyPokemonActionPure(withdrawn.state, { type: 'deposit_pc', partyIndex: 1 });
+    expect(deposited.ok).toBe(true);
+    expect(deposited.state.party).toHaveLength(1);
+
+    const yenBeforeTransfer = deposited.state.yen;
+    const transferred = applyPokemonActionPure(deposited.state, { type: 'transfer_pc', boxIndex: 1 });
+    expect(transferred.ok).toBe(true);
+    expect(transferred.state.yen).toBeGreaterThan(yenBeforeTransfer);
+    expect(transferred.state.bag.items?.['rare-candy']).toBe(1);
   });
 });

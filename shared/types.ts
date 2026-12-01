@@ -878,6 +878,8 @@ export interface PokemonWildEncounter {
   catchRate: number;
   zoneId: string;
   rarity?: PokemonRarity;
+  isBoss?: boolean;
+  bossTitle?: string;
   nextEvolution?: { dexId: number; name: string; types: string[]; minLevel: number };
   evolutionBranches?: PokemonEvolutionOption[];
 }
@@ -928,6 +930,7 @@ export interface PokemonTrainerState {
   pvpWins: number;
   pvpLosses: number;
   caughtDexIds: number[];
+  defeatedBossZones?: string[];
   logs: string[];
 }
 
@@ -949,6 +952,10 @@ export type PokemonActionPayload =
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
+  | { type: 'deposit_pc'; partyIndex: number }
+  | { type: 'withdraw_pc'; boxIndex: number }
+  | { type: 'transfer_pc'; boxIndex: number }
+  | { type: 'challenge_boss'; zoneId: string }
   | { type: 'set_lead'; partyIndex: number }
   | { type: 'evolve_pokemon'; partyIndex: number; targetDexId: number }
   | { type: 'start_dispatch'; pokemonUid: string; missionId: string }
