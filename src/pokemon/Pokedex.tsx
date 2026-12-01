@@ -1,9 +1,10 @@
 /**
  * @file src/pokemon/Pokedex.tsx
- * @brief Stealth Visual Studio 2026 themed ASCII Pokédex styled as a C# Struct & Debugger Watch Inspector.
- * @details Blends seamlessly into the Visual Studio IDE workspace palette (`base-100`/`base-200`/`base-300`),
- *          displaying only line numbers, entity identifiers, and muted comment-style type tags in the list,
- *          and expanding a full debugger-style ASCII inspection view upon click.
+ * @brief Stealth Visual Studio 2026 themed ASCII Pokédex with Skill Inspector and 18x18 Type Interaction Matrix.
+ * @details Blends into the Visual Studio IDE palette (`base-100`/`base-200`/`base-300`).
+ *          The symbol list shows only ID, Name, and Types; clicking any entry opens full data
+ *          including a complete Skill/Move table (Type, Category, Power, Accuracy, PP, Effect, STAB coverage)
+ *          plus an interactive 18x18 Type Matchup Matrix & dual-type calculator.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +12,7 @@ import { getQueryParam, setQueryParams } from '../utils/urlState';
 import {
   ALL_POKEMON_TYPES,
   computeDefensiveTypeEffectiveness,
+  computeOffensiveTypeEffectiveness,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   fetchPokemonTypes,
@@ -18,9 +20,11 @@ import {
   formatDexId,
   formatPokemonName,
   getFallbackAsciiPortrait,
+  getTypeMultiplier,
   renderSpriteToAscii,
   STARTER_POKEDEX_LIST,
   type PokemonDetail,
+  type PokemonMoveInfo,
   type PokemonSummary,
   type PokemonType,
 } from './pokedexData';
@@ -40,7 +44,7 @@ function buildAsciiBar(value: number, max = 180, width = 18): string {
 }
 
 /**
- * @brief Renders a muted VS-comment style type tag like `electric`.
+ * @brief Renders a muted VS-comment style type tag.
  * @param type PokemonType string.
  * @return Inline monospace tag.
  */
@@ -50,6 +54,35 @@ function VsTypeTag({ type }: { type: PokemonType }) {
       {type}
     </span>
   );
+}
+
+/**
+ * @brief Formats a 3-letter abbreviated type code for the compact 18x18 matrix header.
+ * @param type PokemonType string.
+ * @return Uppercase 3-character abbreviation.
+ */
+function shortTypeCode(type: PokemonType): string {
+  const map: Record<PokemonType, string> = {
+    normal: 'NOR',
+    fire: 'FIR',
+    water: 'WAT',
+    grass: 'GRS',
+    electric: 'ELC',
+    ice: 'ICE',
+    fighting: 'FIG',
+    poison: 'POI',
+    ground: 'GND',
+    flying: 'FLY',
+    psychic: 'PSY',
+    bug: 'BUG',
+    rock: 'RCK',
+    ghost: 'GHO',
+    dragon: 'DRG',
+    dark: 'DRK',
+    steel: 'STL',
+    fairy: 'FAI',
+  };
+  return map[type];
 }
 
 /**
@@ -63,6 +96,7 @@ export function Pokedex() {
   const [typeFilter, setTypeFilter] = useState<PokemonType | 'all'>('all');
   const [page, setPage] = useState(0);
   const [showAsciiBuffer, setShowAsciiBuffer] = useState(true);
+  const [viewMode, setViewMode] = useState<'inspector' | 'matrix'>('inspector');
 
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const raw = getQueryParam('poke');
@@ -72,6 +106,14 @@ export function Pokedex() {
   const [detail, setDetail] = useState<PokemonDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [asciiPortrait, setAsciiPortrait] = useState<string | null>(null);
+  const [selectedSkill, setSelectedSkill] = useState<PokemonMoveInfo | null>(null);
+  const [skillFilter, setSkillFilter] = useState<'all' | 'damage' | 'status'>('all');
+
+  // Interactive 18x18 Matrix Calculator State
+  const [matrixAtk, setMatrixAtk] = useState<PokemonType>('electric');
+  const [matrixDef1, setMatrixDef1] = useState<PokemonType>('water');
+  const [matrixDef2, setMatrixDef2] = useState<PokemonType | 'none'>('flying');
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -130,6 +172,8 @@ export function Pokedex() {
 
   const handleSelectPokemon = useCallback((id: number) => {
     setSelectedId(id);
+    setViewMode('inspector');
+    setSelectedSkill(null);
     setQueryParams({ poke: String(id) });
   }, []);
 
@@ -137,6 +181,7 @@ export function Pokedex() {
     setSelectedId(null);
     setDetail(null);
     setAsciiPortrait(null);
+    setSelectedSkill(null);
     setQueryParams({ poke: null });
   }, []);
 
@@ -145,6 +190,7 @@ export function Pokedex() {
     let active = true;
     setDetailLoading(true);
     setAsciiPortrait(null);
+    setSelectedSkill(null);
 
     void fetchPokemonDetail(selectedId).then(async (loaded) => {
       if (!active) return;
@@ -153,6 +199,9 @@ export function Pokedex() {
       setDirectory((prev) =>
         prev.map((p) => (p.id === loaded.id && p.types.length === 0 ? { ...p, types: loaded.types } : p)),
       );
+      if (loaded.moves.length > 0) {
+        setSelectedSkill(loaded.moves[0]);
+      }
       const art = await renderSpriteToAscii(loaded.spriteUrl, 36);
       if (active) {
         setAsciiPortrait(art);
@@ -169,9 +218,30 @@ export function Pokedex() {
     [detail],
   );
 
+  const selectedSkillCoverage = useMemo(
+    () => (selectedSkill?.type ? computeOffensiveTypeEffectiveness(selectedSkill.type) : null),
+    [selectedSkill],
+  );
+
+  const filteredMoves = useMemo(() => {
+    if (!detail) return [];
+    if (skillFilter === 'all') return detail.moves;
+    if (skillFilter === 'status') return detail.moves.filter((m) => m.category === 'status');
+    return detail.moves.filter((m) => m.category !== 'status');
+  }, [detail, skillFilter]);
+
   const statTotal = useMemo(
     () => (detail ? detail.stats.reduce((sum, s) => sum + s.value, 0) : 0),
     [detail],
+  );
+
+  const matrixTargetTypes = useMemo<PokemonType[]>(
+    () => (matrixDef2 === 'none' || matrixDef2 === matrixDef1 ? [matrixDef1] : [matrixDef1, matrixDef2]),
+    [matrixDef1, matrixDef2],
+  );
+  const matrixCalcMult = useMemo(
+    () => getTypeMultiplier(matrixAtk, matrixTargetTypes),
+    [matrixAtk, matrixTargetTypes],
   );
 
   const handlePlayCry = () => {
@@ -195,366 +265,667 @@ export function Pokedex() {
           <span className="text-info/80">namespace</span>
           <span className="text-base-content font-semibold">Avero.Registry.Entities</span>
           <span className="text-base-content/40">
-            // {directoryLoaded ? `${directory.length} symbols` : `${directory.length} cached`}
+            // {directoryLoaded ? `${directory.length} symbols` : `${directory.length} static`}
           </span>
+          <div className="flex items-center border border-base-300 bg-base-100 ml-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('inspector')}
+              className={`px-2 py-0.5 text-[10px] ${
+                viewMode === 'inspector' ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+              }`}
+            >
+              Watch Inspector
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('matrix')}
+              className={`px-2 py-0.5 text-[10px] border-l border-base-300 ${
+                viewMode === 'matrix' ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+              }`}
+            >
+              Matrix 18x18
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1 border border-base-300 bg-base-100 px-2 py-0.5">
-            <span className="text-base-content/50">grep:</span>
-            <input
-              type="text"
-              aria-label="Filter entity symbol or ID"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-              }}
-              placeholder="symbol or id..."
-              className="w-40 bg-transparent text-[11px] text-base-content outline-none placeholder:text-base-content/35"
-            />
-          </label>
+          {viewMode === 'inspector' && (
+            <>
+              <label className="flex items-center gap-1 border border-base-300 bg-base-100 px-2 py-0.5">
+                <span className="text-base-content/50">grep:</span>
+                <input
+                  type="text"
+                  aria-label="Filter entity symbol or ID"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder="symbol or id..."
+                  className="w-40 bg-transparent text-[11px] text-base-content outline-none placeholder:text-base-content/35"
+                />
+              </label>
 
-          <select
-            aria-label="Filter by attribute"
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value as PokemonType | 'all');
-              setPage(0);
-            }}
-            className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] text-base-content/85 outline-none"
-          >
-            <option value="all">attr: *</option>
-            {ALL_POKEMON_TYPES.map((t) => (
-              <option key={t} value={t}>
-                attr: {t}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Filter by attribute"
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value as PokemonType | 'all');
+                  setPage(0);
+                }}
+                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] text-base-content/85 outline-none"
+              >
+                <option value="all">attr: *</option>
+                {ALL_POKEMON_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    attr: {t}
+                  </option>
+                ))}
+              </select>
 
-          {selectedId !== null && (
-            <button
-              type="button"
-              onClick={handleClearSelection}
-              className="border border-base-300 bg-base-100 px-2 py-0.5 text-[11px] text-base-content/75 hover:bg-base-300/60"
-            >
-              Close Watch
-            </button>
+              {selectedId !== null && (
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="border border-base-300 bg-base-100 px-2 py-0.5 text-[11px] text-base-content/75 hover:bg-base-300/60"
+                >
+                  Close Watch
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {/* Main Split IDE Editor + Watch Window */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left: Code-style Symbol List (Only ID + Name + Attributes) */}
-        <section
-          aria-label="Entity Symbol Table"
-          className={`flex flex-col border-r border-base-300 bg-base-100 min-h-0 ${
-            selectedId !== null ? 'hidden md:flex md:w-[370px] shrink-0' : 'flex-1'
-          }`}
-        >
-          <div className="shrink-0 border-b border-base-300 bg-base-200/60 px-3 py-1 text-[10px] text-base-content/50 flex justify-between">
-            <span>LN   | SYMBOL               // ATTRIBUTES</span>
-            <span>
-              {safePage + 1}/{totalPages}
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto">
-            {pageItems.length === 0 ? (
-              <div className="p-4 text-center text-base-content/50">
-                // 0 symbols matched &quot;{query}&quot;
-              </div>
-            ) : (
-              pageItems.map((item) => {
-                const isSelected = item.id === selectedId;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectPokemon(item.id)}
-                    className={`w-full text-left px-2 py-0.5 flex items-center justify-between gap-2 border-b border-base-300/30 transition-colors hover:bg-base-200/70 ${
-                      isSelected ? 'bg-primary/15 text-base-content' : 'text-base-content/85'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-10 shrink-0 text-right text-base-content/40 select-none">
-                        {String(item.id).padStart(4, '0')}
-                      </span>
-                      <span className="text-base-content/25">|</span>
-                      <span className="text-info/80 shrink-0">record</span>
-                      <span className="truncate font-medium">{formatPokemonName(item.name)}</span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0 text-base-content/60">
-                      <span className="text-success/60">//</span>
-                      {item.types.length > 0 ? (
-                        item.types.map((t) => <VsTypeTag key={t} type={t} />)
-                      ) : (
-                        <span className="text-[10px] text-base-content/40">...</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          {/* Subtle VS Pagination Bar */}
-          <div className="shrink-0 border-t border-base-300 bg-base-200/60 px-2 py-1 flex items-center justify-between text-[10px] text-base-content/70">
-            <button
-              type="button"
-              disabled={safePage <= 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35 hover:bg-base-300/50"
-            >
-              Prev
-            </button>
-            <span>{filteredList.length} items</span>
-            <button
-              type="button"
-              disabled={safePage >= totalPages - 1}
-              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-              className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35 hover:bg-base-300/50"
-            >
-              Next
-            </button>
-          </div>
-        </section>
-
-        {/* Right: Debugger Watch & Struct Inspector (Full Data on Click) */}
-        {selectedId !== null && (
-          <section
-            aria-label="Entity Watch Inspector"
-            className="flex-1 min-w-0 overflow-y-auto bg-base-100 p-3"
-          >
-            <div className="mb-2 flex items-center justify-between md:hidden">
-              <button
-                type="button"
-                onClick={handleClearSelection}
-                className="border border-base-300 bg-base-200 px-2 py-0.5 text-[11px]"
-              >
-                &larr; Back to Symbols
-              </button>
+      {/* Mode 2: Interactive 18x18 Type Interaction Matrix */}
+      {viewMode === 'matrix' ? (
+        <section aria-label="18x18 Type Interaction Matrix" className="flex-1 overflow-auto p-3 space-y-3">
+          {/* Interactive Dual-Type Calculator */}
+          <div className="border border-base-300 bg-base-200/35 p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base-content/60">// MatchupEval(</span>
+              <label className="flex items-center gap-1">
+                <span className="text-info/80">atk:</span>
+                <select
+                  aria-label="Attacking Type"
+                  value={matrixAtk}
+                  onChange={(e) => setMatrixAtk(e.target.value as PokemonType)}
+                  className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] outline-none"
+                >
+                  {ALL_POKEMON_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="text-base-content/50">-&gt;</span>
+              <label className="flex items-center gap-1">
+                <span className="text-info/80">def1:</span>
+                <select
+                  aria-label="Primary Defending Type"
+                  value={matrixDef1}
+                  onChange={(e) => setMatrixDef1(e.target.value as PokemonType)}
+                  className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] outline-none"
+                >
+                  {ALL_POKEMON_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1">
+                <span className="text-info/80">def2:</span>
+                <select
+                  aria-label="Secondary Defending Type"
+                  value={matrixDef2}
+                  onChange={(e) => setMatrixDef2(e.target.value as PokemonType | 'none')}
+                  className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[11px] outline-none"
+                >
+                  <option value="none">(none)</option>
+                  {ALL_POKEMON_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="text-base-content/60">)</span>
             </div>
 
-            {detailLoading && !detail ? (
-              <div className="border border-base-300 bg-base-200/40 p-3 text-base-content/70">
-                // Evaluating Watch expression for {formatDexId(selectedId)}...
+            <div className="flex items-center gap-2 border border-base-300 bg-base-100 px-2.5 py-1">
+              <span className="text-base-content/60">result =</span>
+              <span
+                className={`font-bold ${
+                  matrixCalcMult >= 2
+                    ? 'text-success'
+                    : matrixCalcMult === 0
+                      ? 'text-error'
+                      : matrixCalcMult < 1
+                        ? 'text-warning'
+                        : 'text-base-content'
+                }`}
+              >
+                {matrixCalcMult}x
+              </span>
+              <span className="text-[10px] text-base-content/50">
+                {matrixCalcMult >= 4
+                  ? '// 4x critical'
+                  : matrixCalcMult >= 2
+                    ? '// super effective'
+                    : matrixCalcMult === 0
+                      ? '// immune'
+                      : matrixCalcMult < 1
+                        ? '// resisted'
+                        : '// neutral'}
+              </span>
+            </div>
+          </div>
+
+          {/* 18x18 Matrix Grid */}
+          <div className="border border-base-300 bg-base-100 overflow-x-auto">
+            <table className="w-full border-collapse text-center text-[10px]">
+              <thead>
+                <tr className="bg-base-200/80 border-b border-base-300">
+                  <th className="border-r border-base-300 px-2 py-1 text-left text-base-content/60">
+                    ATK \ DEF
+                  </th>
+                  {ALL_POKEMON_TYPES.map((def) => (
+                    <th
+                      key={def}
+                      className={`border-r border-base-300/60 px-1 py-1 font-semibold ${
+                        def === matrixDef1 || def === matrixDef2 ? 'bg-primary/15 text-base-content' : 'text-base-content/70'
+                      }`}
+                      title={def}
+                    >
+                      {shortTypeCode(def)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {ALL_POKEMON_TYPES.map((atk) => (
+                  <tr
+                    key={atk}
+                    className={`border-b border-base-300/50 ${
+                      atk === matrixAtk ? 'bg-primary/10' : 'hover:bg-base-200/40'
+                    }`}
+                  >
+                    <td
+                      className={`border-r border-base-300 px-2 py-1 text-left font-semibold ${
+                        atk === matrixAtk ? 'text-info' : 'text-base-content/80'
+                      }`}
+                    >
+                      {shortTypeCode(atk)}
+                    </td>
+                    {ALL_POKEMON_TYPES.map((def) => {
+                      const mult = getTypeMultiplier(atk, [def]);
+                      const isSelectedCell = atk === matrixAtk && (def === matrixDef1 || def === matrixDef2);
+                      return (
+                        <td
+                          key={def}
+                          onClick={() => {
+                            setMatrixAtk(atk);
+                            setMatrixDef1(def);
+                            setMatrixDef2('none');
+                          }}
+                          title={`${atk} -> ${def}: ${mult}x`}
+                          className={`cursor-pointer border-r border-base-300/40 px-1 py-1 transition-colors ${
+                            isSelectedCell ? 'ring-1 ring-inset ring-info font-bold' : ''
+                          } ${
+                            mult === 2
+                              ? 'bg-success/15 text-success font-semibold'
+                              : mult === 0.5
+                                ? 'bg-warning/10 text-warning/85'
+                                : mult === 0
+                                  ? 'bg-error/15 text-error/85'
+                                  : 'text-base-content/30'
+                          }`}
+                        >
+                          {mult === 2 ? '2' : mult === 0.5 ? '½' : mult === 0 ? '0' : '·'}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        /* Mode 1: Split IDE Symbol List + Watch Inspector */
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Left: Code-style Symbol List (Only ID + Name + Attributes) */}
+          <section
+            aria-label="Entity Symbol Table"
+            className={`flex flex-col border-r border-base-300 bg-base-100 min-h-0 ${
+              selectedId !== null ? 'hidden md:flex md:w-[370px] shrink-0' : 'flex-1'
+            }`}
+          >
+            <div className="shrink-0 border-b border-base-300 bg-base-200/60 px-3 py-1 text-[10px] text-base-content/50 flex justify-between">
+              <span>LN   | SYMBOL               // ATTRIBUTES</span>
+              <span>
+                {safePage + 1}/{totalPages}
+              </span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {pageItems.length === 0 ? (
+                <div className="p-4 text-center text-base-content/50">
+                  // 0 symbols matched &quot;{query}&quot;
+                </div>
+              ) : (
+                pageItems.map((item) => {
+                  const isSelected = item.id === selectedId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectPokemon(item.id)}
+                      className={`w-full text-left px-2 py-0.5 flex items-center justify-between gap-2 border-b border-base-300/30 transition-colors hover:bg-base-200/70 ${
+                        isSelected ? 'bg-primary/15 text-base-content' : 'text-base-content/85'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-10 shrink-0 text-right text-base-content/40 select-none">
+                          {String(item.id).padStart(4, '0')}
+                        </span>
+                        <span className="text-base-content/25">|</span>
+                        <span className="text-info/80 shrink-0">record</span>
+                        <span className="truncate font-medium">{formatPokemonName(item.name)}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0 text-base-content/60">
+                        <span className="text-success/60">//</span>
+                        {item.types.length > 0 ? (
+                          item.types.map((t) => <VsTypeTag key={t} type={t} />)
+                        ) : (
+                          <span className="text-[10px] text-base-content/40">...</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Subtle VS Pagination Bar */}
+            <div className="shrink-0 border-t border-base-300 bg-base-200/60 px-2 py-1 flex items-center justify-between text-[10px] text-base-content/70">
+              <button
+                type="button"
+                disabled={safePage <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35 hover:bg-base-300/50"
+              >
+                Prev
+              </button>
+              <span>{filteredList.length} items</span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35 hover:bg-base-300/50"
+              >
+                Next
+              </button>
+            </div>
+          </section>
+
+          {/* Right: Debugger Watch & Struct Inspector (Full Data on Click) */}
+          {selectedId !== null && (
+            <section
+              aria-label="Entity Watch Inspector"
+              className="flex-1 min-w-0 overflow-y-auto bg-base-100 p-3"
+            >
+              <div className="mb-2 flex items-center justify-between md:hidden">
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="border border-base-300 bg-base-200 px-2 py-0.5 text-[11px]"
+                >
+                  &larr; Back to Symbols
+                </button>
               </div>
-            ) : detail ? (
-              <div className="space-y-3 max-w-4xl">
-                {/* Watch Header */}
-                <div className="border border-base-300 bg-base-200/35 p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5 mb-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-info/80">struct</span>
-                      <span className="font-semibold text-base-content">
-                        {formatPokemonName(detail.name)}
-                      </span>
-                      <span className="text-base-content/50">
-                        ({formatDexId(detail.id)}) // {detail.genus}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {detail.types.map((t) => (
-                        <VsTypeTag key={t} type={t} />
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setShowAsciiBuffer((v) => !v)}
-                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] text-base-content/70 hover:bg-base-300/60"
-                      >
-                        {showAsciiBuffer ? 'Hide Buffer' : 'Show Buffer'}
-                      </button>
-                      {detail.cryUrl && (
+
+              {detailLoading && !detail ? (
+                <div className="border border-base-300 bg-base-200/40 p-3 text-base-content/70">
+                  // Evaluating Watch expression for {formatDexId(selectedId)}...
+                </div>
+              ) : detail ? (
+                <div className="space-y-3 max-w-4xl">
+                  {/* Watch Header */}
+                  <div className="border border-base-300 bg-base-200/35 p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5 mb-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-info/80">struct</span>
+                        <span className="font-semibold text-base-content">
+                          {formatPokemonName(detail.name)}
+                        </span>
+                        <span className="text-base-content/50">
+                          ({formatDexId(detail.id)}) // {detail.genus}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {detail.types.map((t) => (
+                          <VsTypeTag key={t} type={t} />
+                        ))}
                         <button
                           type="button"
-                          onClick={handlePlayCry}
+                          onClick={() => setShowAsciiBuffer((v) => !v)}
                           className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] text-base-content/70 hover:bg-base-300/60"
                         >
-                          Audio.Test()
+                          {showAsciiBuffer ? 'Hide Buffer' : 'Show Buffer'}
                         </button>
+                        {detail.cryUrl && (
+                          <button
+                            type="button"
+                            onClick={handlePlayCry}
+                            className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] text-base-content/70 hover:bg-base-300/60"
+                          >
+                            Audio.Test()
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start">
+                      {showAsciiBuffer && (
+                        <pre className="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70">
+                          {asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
+                        </pre>
                       )}
+
+                      {/* Watch Key-Value Properties */}
+                      <div className="space-y-1.5 text-[11px]">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
+                            <div className="text-[10px] text-base-content/50">height_m</div>
+                            <div className="font-semibold">{detail.heightMeters}</div>
+                          </div>
+                          <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
+                            <div className="text-[10px] text-base-content/50">weight_kg</div>
+                            <div className="font-semibold">{detail.weightKg}</div>
+                          </div>
+                          <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
+                            <div className="text-[10px] text-base-content/50">base_exp</div>
+                            <div className="font-semibold">{detail.baseExperience}</div>
+                          </div>
+                          <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
+                            <div className="text-[10px] text-base-content/50">source</div>
+                            <div className="text-base-content/80">static_bundle</div>
+                          </div>
+                        </div>
+
+                        <div className="border border-base-300/70 bg-base-200/25 px-2.5 py-1.5 text-base-content/80 leading-relaxed">
+                          <span className="text-success/70">/// &lt;summary&gt; </span>
+                          {detail.flavorText}
+                          <span className="text-success/70"> &lt;/summary&gt;</span>
+                        </div>
+
+                        <div className="border border-base-300/70 bg-base-200/25 px-2.5 py-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className="text-base-content/50">traits:</span>
+                          {detail.abilities.map((ab) => (
+                            <span
+                              key={ab.name}
+                              className="border border-base-300 bg-base-100 px-1.5 py-0 text-[10px] text-base-content/85"
+                            >
+                              {formatPokemonName(ab.name)}
+                              {ab.isHidden ? ' /* hidden */' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start">
-                    {showAsciiBuffer && (
-                      <pre className="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70">
-                        {asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
-                      </pre>
+                  {/* Profiler Counters (Base Stats) */}
+                  <div className="border border-base-300 bg-base-200/30 p-2.5">
+                    <div className="flex items-center justify-between border-b border-base-300 pb-1 mb-1.5 text-base-content/75">
+                      <span>// Telemetry Counters (BaseStats)</span>
+                      <span>Sum = {statTotal}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {detail.stats.map((s) => (
+                        <div key={s.name} className="flex items-center gap-2 text-[11px]">
+                          <span className="w-8 text-base-content/60">{s.shortName}</span>
+                          <span className="w-8 text-right font-semibold">{s.value}</span>
+                          <span className="text-info/70 tracking-tighter">
+                            |{buildAsciiBar(s.value)}|
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Modifiers & Inheritance Graph */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {typeEffectiveness && (
+                      <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between border-b border-base-300 pb-1 text-base-content/75">
+                          <span>// Damage Multipliers (DefenseMatrix)</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMatrixDef1(detail.types[0] ?? 'normal');
+                              setMatrixDef2(detail.types[1] ?? 'none');
+                              setViewMode('matrix');
+                            }}
+                            className="text-[10px] text-info hover:underline"
+                          >
+                            Open 18x18 &rarr;
+                          </button>
+                        </div>
+                        {typeEffectiveness.weak4x.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-16 text-error/85">mul_4.0x:</span>
+                            {typeEffectiveness.weak4x.map((t) => (
+                              <VsTypeTag key={t} type={t} />
+                            ))}
+                          </div>
+                        )}
+                        {typeEffectiveness.weak2x.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-16 text-warning/85">mul_2.0x:</span>
+                            {typeEffectiveness.weak2x.map((t) => (
+                              <VsTypeTag key={t} type={t} />
+                            ))}
+                          </div>
+                        )}
+                        {typeEffectiveness.resistHalf.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-16 text-success/80">mul_0.5x:</span>
+                            {typeEffectiveness.resistHalf.map((t) => (
+                              <VsTypeTag key={t} type={t} />
+                            ))}
+                          </div>
+                        )}
+                        {typeEffectiveness.resistQuarter.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-16 text-success/90">mul_0.25:</span>
+                            {typeEffectiveness.resistQuarter.map((t) => (
+                              <VsTypeTag key={t} type={t} />
+                            ))}
+                          </div>
+                        )}
+                        {typeEffectiveness.immune.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-16 text-base-content/50">mul_0.0x:</span>
+                            {typeEffectiveness.immune.map((t) => (
+                              <VsTypeTag key={t} type={t} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
 
-                    {/* Watch Key-Value Properties */}
-                    <div className="space-y-1.5 text-[11px]">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
-                          <div className="text-[10px] text-base-content/50">height_m</div>
-                          <div className="font-semibold">{detail.heightMeters}</div>
-                        </div>
-                        <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
-                          <div className="text-[10px] text-base-content/50">weight_kg</div>
-                          <div className="font-semibold">{detail.weightKg}</div>
-                        </div>
-                        <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
-                          <div className="text-[10px] text-base-content/50">base_exp</div>
-                          <div className="font-semibold">{detail.baseExperience}</div>
-                        </div>
-                        <div className="border border-base-300/70 bg-base-200/25 px-2 py-1">
-                          <div className="text-[10px] text-base-content/50">source</div>
-                          <div className="text-base-content/80">
-                            {detail.isLiveApi ? 'remote_api' : 'local_cache'}
+                    <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-1.5">
+                      <div className="border-b border-base-300 pb-1 text-base-content/75">
+                        // Inheritance Chain (Transitions)
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {detail.evolutions.map((evo, idx) => (
+                          <div key={`${evo.id}-${idx}`} className="flex items-center gap-1.5">
+                            {idx > 0 && (
+                              <span className="text-base-content/45">
+                                --[{evo.trigger ?? 'next'}]-&gt;
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSelectPokemon(evo.id)}
+                              className={`border px-1.5 py-0.5 hover:bg-base-300/60 ${
+                                evo.id === detail.id
+                                  ? 'border-info/70 bg-info/10 text-base-content font-semibold'
+                                  : 'border-base-300 bg-base-100 text-base-content/80'
+                              }`}
+                            >
+                              {formatDexId(evo.id)} {formatPokemonName(evo.name)}
+                            </button>
                           </div>
-                        </div>
-                      </div>
-
-                      <div className="border border-base-300/70 bg-base-200/25 px-2.5 py-1.5 text-base-content/80 leading-relaxed">
-                        <span className="text-success/70">/// &lt;summary&gt; </span>
-                        {detail.flavorText}
-                        <span className="text-success/70"> &lt;/summary&gt;</span>
-                      </div>
-
-                      <div className="border border-base-300/70 bg-base-200/25 px-2.5 py-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="text-base-content/50">traits:</span>
-                        {detail.abilities.map((ab) => (
-                          <span
-                            key={ab.name}
-                            className="border border-base-300 bg-base-100 px-1.5 py-0 text-[10px] text-base-content/85"
-                          >
-                            {formatPokemonName(ab.name)}
-                            {ab.isHidden ? ' /* hidden */' : ''}
-                          </span>
                         ))}
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Profiler Counters (Base Stats) */}
-                <div className="border border-base-300 bg-base-200/30 p-2.5">
-                  <div className="flex items-center justify-between border-b border-base-300 pb-1 mb-1.5 text-base-content/75">
-                    <span>// Telemetry Counters (BaseStats)</span>
-                    <span>Sum = {statTotal}</span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {detail.stats.map((s) => (
-                      <div key={s.name} className="flex items-center gap-2 text-[11px]">
-                        <span className="w-8 text-base-content/60">{s.shortName}</span>
-                        <span className="w-8 text-right font-semibold">{s.value}</span>
-                        <span className="text-info/70 tracking-tighter">
-                          |{buildAsciiBar(s.value)}|
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Modifiers & Inheritance Graph */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  {typeEffectiveness && (
-                    <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-1.5">
-                      <div className="border-b border-base-300 pb-1 text-base-content/75">
-                        // Damage Multipliers (DefenseMatrix)
-                      </div>
-                      {typeEffectiveness.weak4x.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="w-16 text-error/85">mul_4.0x:</span>
-                          {typeEffectiveness.weak4x.map((t) => (
-                            <VsTypeTag key={t} type={t} />
-                          ))}
-                        </div>
-                      )}
-                      {typeEffectiveness.weak2x.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="w-16 text-warning/85">mul_2.0x:</span>
-                          {typeEffectiveness.weak2x.map((t) => (
-                            <VsTypeTag key={t} type={t} />
-                          ))}
-                        </div>
-                      )}
-                      {typeEffectiveness.resistHalf.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="w-16 text-success/80">mul_0.5x:</span>
-                          {typeEffectiveness.resistHalf.map((t) => (
-                            <VsTypeTag key={t} type={t} />
-                          ))}
-                        </div>
-                      )}
-                      {typeEffectiveness.resistQuarter.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="w-16 text-success/90">mul_0.25:</span>
-                          {typeEffectiveness.resistQuarter.map((t) => (
-                            <VsTypeTag key={t} type={t} />
-                          ))}
-                        </div>
-                      )}
-                      {typeEffectiveness.immune.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="w-16 text-base-content/50">mul_0.0x:</span>
-                          {typeEffectiveness.immune.map((t) => (
-                            <VsTypeTag key={t} type={t} />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-1.5">
-                    <div className="border-b border-base-300 pb-1 text-base-content/75">
-                      // Inheritance Chain (Transitions)
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {detail.evolutions.map((evo, idx) => (
-                        <div key={`${evo.id}-${idx}`} className="flex items-center gap-1.5">
-                          {idx > 0 && (
-                            <span className="text-base-content/45">
-                              --[{evo.trigger ?? 'next'}]-&gt;
-                            </span>
-                          )}
+                  {/* Skill / Moveset Table + Selected Skill Interaction */}
+                  <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1">
+                      <span className="text-base-content/75">
+                        // Skills &amp; Methods ({filteredMoves.length}/{detail.moves.length}) — click row to inspect
+                      </span>
+                      <div className="flex items-center gap-1 text-[10px]">
+                        {(['all', 'damage', 'status'] as const).map((f) => (
                           <button
+                            key={f}
                             type="button"
-                            onClick={() => handleSelectPokemon(evo.id)}
-                            className={`border px-1.5 py-0.5 hover:bg-base-300/60 ${
-                              evo.id === detail.id
+                            onClick={() => setSkillFilter(f)}
+                            className={`border px-1.5 py-0 ${
+                              skillFilter === f
                                 ? 'border-info/70 bg-info/10 text-base-content font-semibold'
-                                : 'border-base-300 bg-base-100 text-base-content/80'
+                                : 'border-base-300 bg-base-100 text-base-content/60'
                             }`}
                           >
-                            {formatDexId(evo.id)} {formatPokemonName(evo.name)}
+                            {f}
                           </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Selected Skill Detail + Offensive Matchup */}
+                    {selectedSkill && (
+                      <div className="border border-info/40 bg-base-100 p-2 space-y-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-info font-semibold">
+                              {formatPokemonName(selectedSkill.name)}()
+                            </span>
+                            {selectedSkill.type && <VsTypeTag type={selectedSkill.type} />}
+                            <span className="text-base-content/60 text-[10px]">
+                              [{selectedSkill.category ?? 'status'}]
+                            </span>
+                            {selectedSkill.type && detail.types.includes(selectedSkill.type) && selectedSkill.power && (
+                              <span className="border border-success/50 bg-success/10 px-1 text-[10px] text-success">
+                                STAB x1.5 = {Math.round(selectedSkill.power * 1.5)}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-base-content/60">
+                            PWR: {selectedSkill.power ?? '—'} | ACC: {selectedSkill.accuracy ?? '—'}% | PP: {selectedSkill.pp ?? '—'}
+                          </span>
                         </div>
-                      ))}
+                        <div className="text-base-content/80">
+                          <span className="text-success/70">// </span>
+                          {selectedSkill.effect ?? 'No effect details.'}
+                        </div>
+                        {selectedSkillCoverage && selectedSkill.category !== 'status' && (
+                          <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-base-300/60 text-[10px]">
+                            {selectedSkillCoverage.super2x.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-success">2x vs:</span>
+                                {selectedSkillCoverage.super2x.map((t) => (
+                                  <VsTypeTag key={t} type={t} />
+                                ))}
+                              </div>
+                            )}
+                            {selectedSkillCoverage.notVery05x.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-warning">0.5x vs:</span>
+                                {selectedSkillCoverage.notVery05x.map((t) => (
+                                  <VsTypeTag key={t} type={t} />
+                                ))}
+                              </div>
+                            )}
+                            {selectedSkillCoverage.immune0x.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-error">0x vs:</span>
+                                {selectedSkillCoverage.immune0x.map((t) => (
+                                  <VsTypeTag key={t} type={t} />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Skill Table */}
+                    <div className="overflow-x-auto border border-base-300 bg-base-100">
+                      <table className="w-full text-left text-[10px]">
+                        <thead>
+                          <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                            <th className="px-2 py-1">SRC</th>
+                            <th className="px-2 py-1">METHOD</th>
+                            <th className="px-2 py-1">TYPE</th>
+                            <th className="px-2 py-1">CAT</th>
+                            <th className="px-2 py-1 text-right">PWR</th>
+                            <th className="px-2 py-1 text-right">ACC</th>
+                            <th className="px-2 py-1 text-right">PP</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-base-300/40">
+                          {filteredMoves.map((m) => {
+                            const isChosen = selectedSkill?.name === m.name && selectedSkill?.level === m.level;
+                            const isStab = Boolean(m.type && detail.types.includes(m.type) && m.power);
+                            return (
+                              <tr
+                                key={`${m.name}-${m.level}`}
+                                onClick={() => setSelectedSkill(m)}
+                                className={`cursor-pointer ${
+                                  isChosen ? 'bg-primary/15 text-base-content' : 'hover:bg-base-200/60'
+                                }`}
+                              >
+                                <td className="px-2 py-1 text-base-content/50">
+                                  {m.level > 0 ? `lv:${m.level}` : m.learnMethod}
+                                </td>
+                                <td className="px-2 py-1 font-medium">
+                                  {formatPokemonName(m.name)}
+                                  {isStab && <span className="ml-1 text-[9px] text-success">*</span>}
+                                </td>
+                                <td className="px-2 py-1">{m.type ? <VsTypeTag type={m.type} /> : '—'}</td>
+                                <td className="px-2 py-1 text-base-content/70 uppercase">
+                                  {m.category ? m.category.slice(0, 3) : '—'}
+                                </td>
+                                <td className="px-2 py-1 text-right font-semibold">
+                                  {m.power ?? '—'}
+                                </td>
+                                <td className="px-2 py-1 text-right text-base-content/70">
+                                  {m.accuracy ? `${m.accuracy}%` : '—'}
+                                </td>
+                                <td className="px-2 py-1 text-right text-base-content/70">{m.pp ?? '—'}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </div>
-
-                {/* Method Table (Moves) */}
-                <div className="border border-base-300 bg-base-200/30 p-2.5">
-                  <div className="border-b border-base-300 pb-1 mb-1.5 text-base-content/75">
-                    // Bound Methods ({detail.moves.length} entries)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                    {detail.moves.map((m) => (
-                      <div
-                        key={`${m.name}-${m.level}`}
-                        className="flex items-center justify-between border border-base-300/60 bg-base-100 px-2 py-0.5"
-                      >
-                        <span>
-                          <span className="text-info/75">void </span>
-                          {formatPokemonName(m.name).replace(/\s+/g, '')}()
-                        </span>
-                        <span className="text-base-content/45 text-[10px]">
-                          // {m.level > 0 ? `lv:${m.level}` : m.learnMethod}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </section>
-        )}
-      </div>
+              ) : null}
+            </section>
+          )}
+        </div>
+      )}
     </div>
   );
 }

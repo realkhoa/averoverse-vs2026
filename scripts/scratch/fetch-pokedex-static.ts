@@ -227,7 +227,7 @@ async function fetchCompactPokemon(id: number): Promise<CompactPokemonRecord> {
       };
     })
     .sort((a, b) => a.l - b.l || a.n.localeCompare(b.n))
-    .slice(0, 12);
+    .slice(0, 24);
 
   return {
     id: poke.id,
@@ -248,8 +248,84 @@ async function fetchCompactPokemon(id: number): Promise<CompactPokemonRecord> {
   };
 }
 
+interface CompactMoveMeta {
+  /** Move elemental type. */
+  t: string;
+  /** Damage class: p=physical, s=special, st=status. */
+  c: 'phy' | 'spc' | 'sta';
+  /** Base power (null if non-damaging). */
+  p: number | null;
+  /** Accuracy percentage (null if never misses). */
+  a: number | null;
+  /** Power Points. */
+  pp: number;
+  /** Concise English effect description. */
+  d: string;
+}
+
 /**
- * @brief Main script entrypoint fetching all 1025 Pokémon and writing `src/pokemon/pokedexStatic.json`.
+ * @brief Fetches metadata for all unique move slugs referenced in the Pokédex dataset.
+ * @param moveSlugs Array of unique move slugs.
+ * @return Map-like object keyed by move slug.
+ */
+async function fetchMovesCatalog(moveSlugs: string[]): Promise<Record<string, CompactMoveMeta>> {
+  const catalog: Record<string, CompactMoveMeta> = {};
+  let idx = 0;
+  let completed = 0;
+  const total = moveSlugs.length;
+
+  const workers = Array.from({ length: CONCURRENCY }, async () => {
+    while (true) {
+      const i = idx;
+      idx += 1;
+      if (i >= total) break;
+      const slug = moveSlugs[i];
+      try {
+        const mv = await fetchJsonWithRetry<{
+          type?: { name?: string };
+          damage_class?: { name?: string };
+          power?: number | null;
+          accuracy?: number | null;
+          pp?: number | null;
+          effect_entries?: Array<{ short_effect?: string; language?: { name?: string } }>;
+          flavor_text_entries?: Array<{ flavor_text?: string; language?: { name?: string } }>;
+          effect_chance?: number | null;
+        }>(`${POKEAPI_BASE}/move/${slug}`);
+
+        const rawClass = mv.damage_class?.name ?? 'status';
+        const c: 'phy' | 'spc' | 'sta' =
+          rawClass === 'physical' ? 'phy' : rawClass === 'special' ? 'spc' : 'sta';
+        const shortEff = mv.effect_entries?.find((e) => e.language?.name === 'en')?.short_effect;
+        const flavor = mv.flavor_text_entries?.find((f) => f.language?.name === 'en')?.flavor_text;
+        let desc = (shortEff || flavor || 'No effect details.').replace(/[\n\f\r]+/g, ' ').trim();
+        if (mv.effect_chance != null) {
+          desc = desc.replace(/\$effect_chance/g, String(mv.effect_chance));
+        }
+
+        catalog[slug] = {
+          t: mv.type?.name ?? 'normal',
+          c,
+          p: mv.power ?? null,
+          a: mv.accuracy ?? null,
+          pp: mv.pp ?? 0,
+          d: desc,
+        };
+      } catch {
+        catalog[slug] = { t: 'normal', c: 'sta', p: null, a: null, pp: 10, d: 'Move data unavailable.' };
+      }
+      completed += 1;
+      if (completed % 100 === 0 || completed === total) {
+        console.log(`[Moves Fetch] ${completed}/${total} (${Math.round((completed / total) * 100)}%)`);
+      }
+    }
+  });
+
+  await Promise.all(workers);
+  return catalog;
+}
+
+/**
+ * @brief Main script entrypoint fetching all 1025 Pokémon and referenced moves into static JSON files.
  */
 async function main() {
   const results: CompactPokemonRecord[] = new Array(TOTAL_POKEMON);
@@ -275,6 +351,13 @@ async function main() {
   const outPath = resolve(process.cwd(), 'src/pokemon/pokedexStatic.json');
   writeFileSync(outPath, JSON.stringify(results));
   console.log(`Wrote ${results.length} records to ${outPath}`);
+
+  const uniqueMoves = Array.from(new Set(results.flatMap((r) => r.mv.map((m) => m.n)))).sort();
+  console.log(`Fetching ${uniqueMoves.length} unique moves...`);
+  const movesCatalog = await fetchMovesCatalog(uniqueMoves);
+  const movesPath = resolve(process.cwd(), 'src/pokemon/movesStatic.json');
+  writeFileSync(movesPath, JSON.stringify(movesCatalog));
+  console.log(`Wrote ${Object.keys(movesCatalog).length} moves to ${movesPath}`);
 }
 
 void main();

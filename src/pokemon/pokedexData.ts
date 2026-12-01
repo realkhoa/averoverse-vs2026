@@ -44,10 +44,18 @@ export interface PokemonAbilityInfo {
   isHidden: boolean;
 }
 
+export type MoveCategory = 'physical' | 'special' | 'status';
+
 export interface PokemonMoveInfo {
   name: string;
   learnMethod: string;
   level: number;
+  type?: PokemonType;
+  category?: MoveCategory;
+  power?: number | null;
+  accuracy?: number | null;
+  pp?: number;
+  effect?: string;
 }
 
 export interface PokemonEvolutionNode {
@@ -240,9 +248,19 @@ interface CompactStaticPokemonRecord {
   ev: Array<{ id: number; n: string; t?: string }>;
 }
 
+interface CompactMoveMeta {
+  t: string;
+  c: 'phy' | 'spc' | 'sta';
+  p: number | null;
+  a: number | null;
+  pp: number;
+  d: string;
+}
+
 const detailCache = new Map<number, PokemonDetail>();
 let cachedFullIndex: PokemonSummary[] | null = null;
 let staticDatasetPromise: Promise<CompactStaticPokemonRecord[]> | null = null;
+let staticMovesPromise: Promise<Record<string, CompactMoveMeta>> | null = null;
 
 /**
  * @brief Lazily loads the bundled static 1025-entry Pokédex JSON chunk without any external API calls.
@@ -258,11 +276,28 @@ async function loadStaticPokedexDataset(): Promise<CompactStaticPokemonRecord[]>
 }
 
 /**
- * @brief Expands a compact static Pokédex record into a full PokemonDetail object.
+ * @brief Lazily loads the bundled static moves/skills metadata catalog without any external API calls.
+ * @return Promise resolving to a map of move slug -> CompactMoveMeta.
+ */
+async function loadStaticMovesCatalog(): Promise<Record<string, CompactMoveMeta>> {
+  if (!staticMovesPromise) {
+    staticMovesPromise = import('./movesStatic.json').then(
+      (mod) => (mod.default ?? mod) as Record<string, CompactMoveMeta>,
+    );
+  }
+  return staticMovesPromise;
+}
+
+/**
+ * @brief Expands a compact static Pokédex record into a full PokemonDetail object hydrated with skill metadata.
  * @param rec Compact record from `pokedexStatic.json`.
+ * @param movesCatalog Optional static move metadata catalog.
  * @return Full PokemonDetail structure.
  */
-function expandCompactRecord(rec: CompactStaticPokemonRecord): PokemonDetail {
+function expandCompactRecord(
+  rec: CompactStaticPokemonRecord,
+  movesCatalog: Record<string, CompactMoveMeta> = {},
+): PokemonDetail {
   const longStatNames: Record<string, string> = {
     'HP ': 'hp',
     ATK: 'attack',
@@ -289,11 +324,24 @@ function expandCompactRecord(rec: CompactStaticPokemonRecord): PokemonDetail {
       name: a.n,
       isHidden: a.h === 1,
     })),
-    moves: rec.mv.map((m) => ({
-      name: m.n,
-      learnMethod: m.m,
-      level: m.l,
-    })),
+    moves: rec.mv.map((m) => {
+      const meta = movesCatalog[m.n];
+      const moveType: PokemonType =
+        meta && TYPE_CHART[meta.t as PokemonType] ? (meta.t as PokemonType) : 'normal';
+      const category: MoveCategory =
+        meta?.c === 'phy' ? 'physical' : meta?.c === 'spc' ? 'special' : 'status';
+      return {
+        name: m.n,
+        learnMethod: m.m,
+        level: m.l,
+        type: moveType,
+        category,
+        power: meta?.p ?? null,
+        accuracy: meta?.a ?? null,
+        pp: meta?.pp ?? 15,
+        effect: meta?.d ?? 'No effect details available.',
+      };
+    }),
     evolutions: rec.ev.map((e) => ({
       id: e.id,
       name: e.n,
@@ -325,6 +373,42 @@ export function formatPokemonName(slug: string): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
+}
+
+/**
+ * @brief Computes combined type multiplier for an attacking type against 1 or 2 defending types.
+ * @param atkType Attacking move type.
+ * @param defTypes Defending Pokémon types (1 or 2).
+ * @return Combined damage multiplier (0, 0.25, 0.5, 1, 2, or 4).
+ */
+export function getTypeMultiplier(atkType: PokemonType, defTypes: PokemonType[]): number {
+  let mult = 1;
+  for (const def of defTypes) {
+    mult *= TYPE_CHART[atkType]?.[def] ?? 1;
+  }
+  return mult;
+}
+
+/**
+ * @brief Computes offensive matchup buckets (super effective, resisted, immune) for a single attacking type.
+ * @param atkType Attacking type.
+ * @return Categorized defending types.
+ */
+export function computeOffensiveTypeEffectiveness(atkType: PokemonType): {
+  super2x: PokemonType[];
+  notVery05x: PokemonType[];
+  immune0x: PokemonType[];
+} {
+  const super2x: PokemonType[] = [];
+  const notVery05x: PokemonType[] = [];
+  const immune0x: PokemonType[] = [];
+  for (const def of ALL_POKEMON_TYPES) {
+    const mult = getTypeMultiplier(atkType, [def]);
+    if (mult === 0) immune0x.push(def);
+    else if (mult >= 2) super2x.push(def);
+    else if (mult < 1) notVery05x.push(def);
+  }
+  return { super2x, notVery05x, immune0x };
 }
 
 /**
@@ -560,13 +644,16 @@ export async function fetchPokemonDetail(idOrName: number | string): Promise<Pok
   }
 
   try {
-    const records = await loadStaticPokedexDataset();
+    const [records, movesCatalog] = await Promise.all([
+      loadStaticPokedexDataset(),
+      loadStaticMovesCatalog(),
+    ]);
     const slug = String(idOrName).toLowerCase();
     const found = Number.isInteger(numericKey)
       ? records.find((r) => r.id === numericKey)
       : records.find((r) => r.n.toLowerCase() === slug);
     if (found) {
-      const detail = expandCompactRecord(found);
+      const detail = expandCompactRecord(found, movesCatalog);
       detailCache.set(detail.id, detail);
       return detail;
     }

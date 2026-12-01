@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeDefensiveTypeEffectiveness,
+  computeOffensiveTypeEffectiveness,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   filterPokedexList,
@@ -13,6 +14,7 @@ import {
   formatDexId,
   formatPokemonName,
   getFallbackAsciiPortrait,
+  getTypeMultiplier,
   STARTER_POKEDEX_LIST,
 } from '../pokedexData';
 
@@ -82,5 +84,19 @@ describe('pokedexData', () => {
 
     const last = await fetchPokemonDetail('pecharunt');
     expect(last.id).toBe(1025);
+
+    // Hydrated skill metadata from movesStatic.json
+    const damagingMove = pikachu.moves.find((m) => (m.power ?? 0) > 0);
+    expect(damagingMove).toBeDefined();
+    expect(damagingMove?.type).toBeTruthy();
+    expect(damagingMove?.pp).toBeGreaterThan(0);
+    expect(damagingMove?.effect).toBeTruthy();
+
+    // 18x18 matrix multiplier & offensive coverage helpers
+    expect(getTypeMultiplier('electric', ['water', 'flying'])).toBe(4);
+    expect(getTypeMultiplier('electric', ['ground'])).toBe(0);
+    const electricOff = computeOffensiveTypeEffectiveness('electric');
+    expect(electricOff.super2x).toEqual(['water', 'flying']);
+    expect(electricOff.immune0x).toEqual(['ground']);
   });
 });
