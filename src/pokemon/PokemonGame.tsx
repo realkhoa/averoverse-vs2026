@@ -43,10 +43,12 @@ import {
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   getBattleTypeMultiplier,
+  getDispatchDailyStatus,
   getTrainerLevelCap,
   getWorldBoss,
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
+  MAX_DAILY_DISPATCHES,
   normalizeTrainerState,
   pickWeightedWildIds,
   POKEMON_SHOP_PRICES,
@@ -931,6 +933,31 @@ export function PokemonGame() {
               ) : (
                 /* Active PvE Battle Console */
                 <div className="space-y-3">
+                  {/* Turn Order & Combat Feed Banner */}
+                  {activeLead && (
+                    <div className="border border-base-300 bg-base-200/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`border px-1.5 py-0.5 font-semibold ${
+                            activeLead.spe >= trainer.activeEncounter.spe
+                              ? 'border-success/60 bg-success/10 text-success'
+                              : 'border-warning/60 bg-warning/10 text-warning'
+                          }`}
+                        >
+                          {activeLead.spe >= trainer.activeEncounter.spe
+                            ? `⚡ Đánh trước (SPE ${activeLead.spe} ≥ ${trainer.activeEncounter.spe})`
+                            : `🐢 Đánh sau (SPE ${activeLead.spe} < ${trainer.activeEncounter.spe})`}
+                        </span>
+                        <span className="text-base-content/60">
+                          ATK:{activeLead.atk} DEF:{activeLead.def} SPA:{activeLead.spa} SPD:{activeLead.spd}
+                        </span>
+                      </div>
+                      <span className="text-base-content/60">
+                        EXP: {activeLead.exp}/{activeLead.nextLevelExp}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Player Active Pokemon */}
                     {activeLead && (
@@ -944,7 +971,17 @@ export function PokemonGame() {
                           </span>
                         </div>
                         <div className="text-[11px]">
-                          <span className="text-success">{buildHpBar(activeLead.hp, activeLead.maxHp)}</span>{' '}
+                          <span
+                            className={
+                              activeLead.hp / activeLead.maxHp > 0.5
+                                ? 'text-success'
+                                : activeLead.hp / activeLead.maxHp > 0.2
+                                  ? 'text-warning'
+                                  : 'text-error'
+                            }
+                          >
+                            {buildHpBar(activeLead.hp, activeLead.maxHp)}
+                          </span>{' '}
                           <span>
                             {activeLead.hp}/{activeLead.maxHp} HP
                           </span>
@@ -978,7 +1015,13 @@ export function PokemonGame() {
                         </div>
                       </div>
                       <div className="text-[11px]">
-                        <span className="text-warning">
+                        <span
+                          className={
+                            trainer.activeEncounter.hp / trainer.activeEncounter.maxHp > 0.5
+                              ? 'text-warning'
+                              : 'text-error'
+                          }
+                        >
                           {buildHpBar(trainer.activeEncounter.hp, trainer.activeEncounter.maxHp)}
                         </span>{' '}
                         <span>
@@ -994,6 +1037,21 @@ export function PokemonGame() {
                       </pre>
                     </div>
                   </div>
+
+                  {/* Live Turn-by-Turn Combat Log */}
+                  {trainer.logs.length > 0 && (
+                    <div className="border border-base-300 bg-base-100 px-2.5 py-1.5 space-y-0.5 text-[10px]">
+                      <div className="text-base-content/50">// Battle Feed (Lượt gần nhất):</div>
+                      {trainer.logs.slice(0, 4).map((entry, i) => (
+                        <div
+                          key={`${i}-${entry.slice(0, 12)}`}
+                          className={i === 0 ? 'text-base-content font-semibold' : 'text-base-content/65'}
+                        >
+                          &gt; {entry}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Combat Commands */}
                   {activeLead && (
@@ -1014,7 +1072,16 @@ export function PokemonGame() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
-                        <span className="text-[10px] text-base-content/60">BAG/ACTION:</span>
+                        <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
+                        <button
+                          type="button"
+                          disabled={busy || activeLead.hp <= 0}
+                          onClick={() => void runAction({ type: 'pve_guard' })}
+                          title="Đỡ đòn (giảm 50% sát thương nhận), hồi +12% HP & +2 PP tất cả chiêu"
+                          className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
+                        >
+                          Guard (+HP/+2 PP)
+                        </button>
                         <button
                           type="button"
                           disabled={busy || trainer.bag.redBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
@@ -1041,12 +1108,42 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.potion <= 0}
-                          onClick={() => void runAction({ type: 'pve_use_potion' })}
+                          disabled={busy || trainer.bag.potion <= 0 || activeLead.hp >= activeLead.maxHp}
+                          onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'potion' })}
                           className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
                           Potion ({trainer.bag.potion})
                         </button>
+                        {(trainer.bag.superPotion ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'superPotion' })}
+                            className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
+                          >
+                            Super Potion ({trainer.bag.superPotion})
+                          </button>
+                        )}
+                        {(trainer.bag.berries?.['oran-berry'] ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'oran-berry' })}
+                            className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                          >
+                            Oran ({trainer.bag.berries?.['oran-berry']})
+                          </button>
+                        )}
+                        {(trainer.bag.berries?.['sitrus-berry'] ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'sitrus-berry' })}
+                            className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
+                          >
+                            Sitrus ({trainer.bag.berries?.['sitrus-berry']})
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busy}
@@ -1612,62 +1709,77 @@ export function PokemonGame() {
                 </div>
 
                 {(() => {
+                  const daily = getDispatchDailyStatus(trainer, nowMs);
                   const allOwned = [...trainer.party, ...trainer.box];
                   const activeUids = new Set((trainer.dispatches ?? []).map((d) => d.pokemonUid));
                   const available = allOwned.filter((m) => !activeUids.has(m.uid));
                   const chosenUid = available.some((m) => m.uid === dispatchUid)
                     ? dispatchUid
                     : available[0]?.uid ?? '';
+                  const selectedMission = DISPATCH_MISSIONS.find((m) => m.id === dispatchMissionId);
                   return (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="Select Pokemon to dispatch"
-                        value={chosenUid}
-                        onChange={(e) => setDispatchUid(e.target.value)}
-                        className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
-                      >
-                        {available.length === 0 ? (
-                          <option value="">Tất cả Pokémon đang Dispatch</option>
-                        ) : (
-                          available.map((m) => (
-                            <option key={m.uid} value={m.uid}>
-                              {formatPokemonName(m.name)} Lv.{m.level}
-                            </option>
-                          ))
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <span className={daily.remainingToday > 0 ? 'text-info font-semibold' : 'text-error font-semibold'}>
+                          Lượt hôm nay: {daily.usedToday}/{MAX_DAILY_DISPATCHES} (Reset lúc 00:00 đêm)
+                        </span>
+                        {selectedMission && (
+                          <span className="text-warning">
+                            Quà thêm: {selectedMission.bonusLootText}
+                          </span>
                         )}
-                      </select>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Select Pokemon to dispatch"
+                          value={chosenUid}
+                          onChange={(e) => setDispatchUid(e.target.value)}
+                          className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
+                        >
+                          {available.length === 0 ? (
+                            <option value="">Tất cả Pokémon đang Dispatch</option>
+                          ) : (
+                            available.map((m) => (
+                              <option key={m.uid} value={m.uid}>
+                                {formatPokemonName(m.name)} Lv.{m.level}
+                              </option>
+                            ))
+                          )}
+                        </select>
 
-                      <select
-                        aria-label="Select dispatch mission"
-                        value={dispatchMissionId}
-                        onChange={(e) => setDispatchMissionId(e.target.value)}
-                        className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
-                      >
-                        {DISPATCH_MISSIONS.map((ms) => (
-                          <option key={ms.id} value={ms.id}>
-                            {ms.name} (+{ms.rewardExp} EXP, +{ms.rewardYen} ¥)
-                          </option>
-                        ))}
-                      </select>
+                        <select
+                          aria-label="Select dispatch mission"
+                          value={dispatchMissionId}
+                          onChange={(e) => setDispatchMissionId(e.target.value)}
+                          className="border border-base-300 bg-base-100 px-2 py-1 text-[11px] outline-none"
+                        >
+                          {DISPATCH_MISSIONS.map((ms) => (
+                            <option key={ms.id} value={ms.id}>
+                              {ms.name} (+{ms.rewardExp} EXP, +{ms.rewardYen} ¥, {ms.bonusLootText})
+                            </option>
+                          ))}
+                        </select>
 
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          !chosenUid ||
-                          (trainer.dispatches?.length ?? 0) >= MAX_ACTIVE_DISPATCHES
-                        }
-                        onClick={() =>
-                          void runAction({
-                            type: 'start_dispatch',
-                            pokemonUid: chosenUid,
-                            missionId: dispatchMissionId,
-                          })
-                        }
-                        className="border border-info/70 bg-info/15 px-3 py-1 font-semibold text-base-content disabled:opacity-40"
-                      >
-                        [Start Dispatch]
-                      </button>
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            !chosenUid ||
+                            daily.remainingToday <= 0 ||
+                            (trainer.dispatches?.length ?? 0) >= MAX_ACTIVE_DISPATCHES
+                          }
+                          onClick={() =>
+                            void runAction({
+                              type: 'start_dispatch',
+                              pokemonUid: chosenUid,
+                              missionId: dispatchMissionId,
+                            })
+                          }
+                          className="border border-info/70 bg-info/15 px-3 py-1 font-semibold text-base-content disabled:opacity-40"
+                        >
+                          {daily.remainingToday <= 0 ? '[Hết lượt hôm nay]' : '[Start Dispatch]'}
+                        </button>
+                      </div>
                     </div>
                   );
                 })()}

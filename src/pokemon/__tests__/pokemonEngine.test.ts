@@ -350,7 +350,7 @@ describe('pokemonEngine', () => {
     );
     expect(earlyClaim.ok).toBe(false);
 
-    // Claim after 5 minutes -> grants +140 EXP and +450 Yen
+    // Claim after 5 minutes -> grants +480 EXP (levels up Pikachu!), +1500 Yen, +1 Great Ball, +1 Sitrus Berry
     const claimed = applyPokemonActionPure(
       inBattle.state,
       { type: 'claim_dispatch', jobId: job.id },
@@ -359,8 +359,86 @@ describe('pokemonEngine', () => {
     );
     expect(claimed.ok).toBe(true);
     expect(claimed.state.dispatches).toHaveLength(0);
-    expect(claimed.state.yen).toBe(start.yen + 450);
-    expect(claimed.state.party[0]!.exp).toBe(140);
+    expect(claimed.state.yen).toBe(start.yen + 1500);
+    expect(claimed.state.party[0]!.level).toBeGreaterThan(5);
+    expect(claimed.state.bag.greatBall).toBe(start.bag.greatBall + 1);
+    expect(claimed.state.bag.berries?.['sitrus-berry']).toBe(1);
+  });
+
+  it('enforces 10 daily dispatches with midnight UTC+7 reset and supports pve_guard / pve_use_item', () => {
+    const base = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'bulbasaur',
+    }).state;
+    const dec1LateMs = Date.parse('2026-12-01T16:55:00.000Z'); // 23:55 UTC+7 on 2026-12-01
+    const dec2EarlyMs = Date.parse('2026-12-01T17:05:00.000Z'); // 00:05 UTC+7 on 2026-12-02
+
+    const maxedState = {
+      ...base,
+      dailyDispatchDate: '2026-12-01',
+      dailyDispatchCount: 10,
+    };
+
+    // Blocked at 23:55 UTC+7 when 10/10 used
+    const blocked = applyPokemonActionPure(
+      maxedState,
+      { type: 'start_dispatch', pokemonUid: base.party[0]!.uid, missionId: 'patrol-1m' },
+      Math.random,
+      dec1LateMs,
+    );
+    expect(blocked.ok).toBe(false);
+
+    // Resets at 00:05 UTC+7 next day
+    const resetOk = applyPokemonActionPure(
+      maxedState,
+      { type: 'start_dispatch', pokemonUid: base.party[0]!.uid, missionId: 'patrol-1m' },
+      Math.random,
+      dec2EarlyMs,
+    );
+    expect(resetOk.ok).toBe(true);
+    expect(resetOk.state.dailyDispatchCount).toBe(1);
+    expect(resetOk.state.dailyDispatchDate).toBe('2026-12-02');
+
+    // Test pve_guard and pve_use_item
+    const wild: PokemonWildEncounter = {
+      uid: 'wild-guard',
+      dexId: 19,
+      name: 'rattata',
+      types: ['normal'],
+      level: 4,
+      hp: 20,
+      maxHp: 20,
+      atk: 12,
+      def: 10,
+      spa: 10,
+      spd: 10,
+      spe: 15,
+      baseStats: { hp: 30, atk: 56, def: 35, spa: 25, spd: 35, spe: 72 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+    };
+    const injured = {
+      ...base,
+      bag: { ...base.bag, potion: 1 },
+      party: [{
+        ...base.party[0]!,
+        hp: 10,
+        moves: base.party[0]!.moves.map((m) => ({ ...m, pp: Math.max(0, m.maxPp - 3) })),
+      }],
+    };
+    const inFight = applyPokemonActionPure(injured, { type: 'start_pve', encounter: wild }).state;
+    const guarded = applyPokemonActionPure(inFight, { type: 'pve_guard' }, () => 0.5);
+    expect(guarded.ok).toBe(true);
+    expect(guarded.state.party[0]!.moves[0]!.pp).toBe(base.party[0]!.moves[0]!.maxPp - 1);
+
+    const usedItem = applyPokemonActionPure(
+      guarded.state,
+      { type: 'pve_use_item', itemKey: 'potion' },
+      () => 0.5,
+    );
+    expect(usedItem.ok).toBe(true);
+    expect(usedItem.state.bag.potion).toBe(0);
   });
 
   it('classifies Pokemon rarities and weights wild spawns against mythical/legendary', () => {

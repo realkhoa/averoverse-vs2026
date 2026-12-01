@@ -931,6 +931,8 @@ export interface PokemonTrainerState {
   pvpLosses: number;
   caughtDexIds: number[];
   defeatedBossZones?: string[];
+  dailyDispatchDate?: string;
+  dailyDispatchCount?: number;
   logs: string[];
 }
 
@@ -943,6 +945,8 @@ export type PokemonActionPayload =
   | { type: 'engage_spotted'; uid: string }
   | { type: 'start_pve'; encounter: PokemonWildEncounter }
   | { type: 'pve_fight'; moveIndex: number }
+  | { type: 'pve_guard' }
+  | { type: 'pve_use_item'; itemKey: 'potion' | 'superPotion' | 'oran-berry' | 'sitrus-berry' }
   | { type: 'pve_throw_ball'; ballType: 'redBall' | 'greatBall' | 'masterBall' }
   | { type: 'pve_use_potion' }
   | { type: 'pve_switch'; partyIndex: number }
