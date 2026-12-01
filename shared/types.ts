@@ -952,6 +952,7 @@ export type PokemonActionPayload =
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'swap_party_box'; partyIndex?: number; boxIndex?: number }
+  | { type: 'reorder_party'; fromIndex: number; toIndex: number }
   | { type: 'deposit_pc'; partyIndex: number }
   | { type: 'withdraw_pc'; boxIndex: number }
   | { type: 'transfer_pc'; boxIndex: number }

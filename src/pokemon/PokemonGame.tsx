@@ -249,6 +249,10 @@ export function PokemonGame() {
   const [tab, setTab] = useState<GameTab>('pve');
   const [selectedZone, setSelectedZone] = useState<WildZoneSpec>(WILD_ZONES[0]);
   const [bagTargetIdx, setBagTargetIdx] = useState(0);
+  const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
+  const [pcSearch, setPcSearch] = useState('');
+  const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
+  const [pcSort, setPcSort] = useState<'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex'>('recent');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1228,168 +1232,350 @@ export function PokemonGame() {
               )}
             </div>
           ) : tab === 'party' ? (
-            /* Party & PC Box */
+            /* Party & PC Box Team Manager */
             <div className="space-y-3 max-w-4xl">
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
-                <div className="border-b border-base-300 pb-1 font-semibold flex items-center justify-between">
-                  <span>// Active Party ({trainer.party.length}/6)</span>
-                  <span className="text-[10px] text-warning">Level Cap: Lv.{levelCap}</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {trainer.party.map((mon, idx) => (
-                    <div
-                      key={mon.uid}
-                      className={`border p-2 space-y-1 ${
-                        idx === trainer.activePartyIndex
-                          ? 'border-info/70 bg-info/10'
-                          : 'border-base-300 bg-base-100'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-semibold">
-                          {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
+                <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">// Active Party ({trainer.party.length}/6)</span>
+                    <span className="text-[10px] text-warning">Level Cap: Lv.{levelCap}</span>
+                  </div>
+                  <div className="text-[10px] text-base-content/65 flex items-center gap-2">
+                    {swapPartySlot !== null && trainer.party[swapPartySlot] ? (
+                      <>
+                        <span className="text-info font-semibold">
+                          Đang chọn Slot #{swapPartySlot + 1} ({formatPokemonName(trainer.party[swapPartySlot]!.name)}) — chọn ô khác hoặc Pokémon trong PC để đổi
                         </span>
-                        <div className="flex items-center gap-1">
-                          {idx !== trainer.activePartyIndex && (
+                        <button
+                          type="button"
+                          onClick={() => setSwapPartySlot(null)}
+                          className="border border-base-300 bg-base-100 px-1.5 py-0 text-[9px]"
+                        >
+                          Hủy chọn
+                        </button>
+                      </>
+                    ) : (
+                      <span>Mẹo: Bấm ↑/↓ hoặc &quot;Chọn đổi&quot; để xếp vị trí trong đội &amp; đổi đúng ô với PC</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {trainer.party.map((mon, idx) => {
+                    const isLead = idx === trainer.activePartyIndex;
+                    const isSwapSource = swapPartySlot === idx;
+                    return (
+                      <div
+                        key={mon.uid}
+                        className={`border p-2 space-y-1 transition-colors ${
+                          isSwapSource
+                            ? 'border-warning bg-warning/10'
+                            : isLead
+                              ? 'border-info/70 bg-info/10'
+                              : 'border-base-300 bg-base-100'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[10px] text-base-content/50 font-semibold">#{idx + 1}</span>
+                            <span className="font-semibold truncate">
+                              {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
+                            </span>
+                            {isLead && (
+                              <span className="border border-info/60 bg-info/15 px-1 text-[8px] font-bold text-info uppercase">
+                                LEAD
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
-                              disabled={busy || mon.level > levelCap}
-                              onClick={() => void runAction({ type: 'set_lead', partyIndex: idx })}
-                              className="border border-base-300 px-1.5 py-0 text-[10px] disabled:opacity-40"
+                              disabled={busy || idx === 0}
+                              onClick={() => void runAction({ type: 'reorder_party', fromIndex: idx, toIndex: idx - 1 })}
+                              title="Đưa lên trước"
+                              className="border border-base-300 bg-base-100 px-1 py-0 text-[10px] disabled:opacity-30"
                             >
-                              Set Lead
+                              ↑
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={busy || trainer.party.length <= 1}
-                            onClick={() => void runAction({ type: 'deposit_pc', partyIndex: idx })}
-                            title="Cất Pokémon vào PC Box"
-                            className="border border-info/50 bg-info/10 px-1.5 py-0 text-[10px] text-info disabled:opacity-35"
-                          >
-                            To PC
-                          </button>
-                        </div>
-                      </div>
-                      <div className="text-[10px] text-base-content/75">
-                        HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
-                      </div>
-                      <div className="text-[9px] text-info/80">
-                        ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
-                        {mon.nextEvolution
-                          ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
-                          : ''}
-                      </div>
-                      <div className="text-[9px] text-base-content/55">
-                        {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}
-                      </div>
-                      {(mon.evolutionBranches?.length ?? 0) > 0 && (
-                        <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
-                          <span className="text-[9px] text-warning">Branched Evo:</span>
-                          {mon.evolutionBranches!.map((br) => (
                             <button
-                              key={br.dexId}
                               type="button"
-                              disabled={busy || mon.level < br.minLevel}
-                              onClick={() =>
-                                void runAction({
-                                  type: 'evolve_pokemon',
-                                  partyIndex: idx,
-                                  targetDexId: br.dexId,
-                                })
-                              }
-                              title={
-                                mon.level < br.minLevel
-                                  ? `Cần Lv.${br.minLevel}`
-                                  : `Tiến hóa thành ${formatPokemonName(br.name)}`
-                              }
-                              className="border border-warning/60 bg-warning/10 px-1.5 py-0 text-[9px] text-warning disabled:opacity-40"
+                              disabled={busy || idx === trainer.party.length - 1}
+                              onClick={() => void runAction({ type: 'reorder_party', fromIndex: idx, toIndex: idx + 1 })}
+                              title="Đưa xuống sau"
+                              className="border border-base-300 bg-base-100 px-1 py-0 text-[10px] disabled:opacity-30"
                             >
-                              → {formatPokemonName(br.name)} (Lv.{br.minLevel})
+                              ↓
                             </button>
-                          ))}
+                            {swapPartySlot === null ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setSwapPartySlot(idx)}
+                                title="Chọn slot này để đổi vị trí trong Party hoặc đổi với PC Box"
+                                className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-[10px] text-warning"
+                              >
+                                Chọn đổi
+                              </button>
+                            ) : isSwapSource ? (
+                              <button
+                                type="button"
+                                onClick={() => setSwapPartySlot(null)}
+                                className="border border-warning bg-warning/20 px-1.5 py-0 text-[10px] text-warning font-semibold"
+                              >
+                                Đang chọn
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  const from = swapPartySlot;
+                                  setSwapPartySlot(null);
+                                  void runAction({ type: 'reorder_party', fromIndex: from, toIndex: idx });
+                                }}
+                                className="border border-warning/70 bg-warning/15 px-1.5 py-0 text-[10px] text-warning font-semibold"
+                              >
+                                Đổi ↔ #{swapPartySlot + 1}
+                              </button>
+                            )}
+                            {!isLead && (
+                              <button
+                                type="button"
+                                disabled={busy || mon.level > levelCap}
+                                onClick={() => void runAction({ type: 'set_lead', partyIndex: idx })}
+                                className="border border-base-300 px-1.5 py-0 text-[10px] disabled:opacity-40"
+                              >
+                                Lead
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy || trainer.party.length <= 1}
+                              onClick={() => {
+                                if (swapPartySlot === idx) setSwapPartySlot(null);
+                                void runAction({ type: 'deposit_pc', partyIndex: idx });
+                              }}
+                              title="Cất Pokémon vào PC Box"
+                              className="border border-info/50 bg-info/10 px-1.5 py-0 text-[10px] text-info disabled:opacity-35"
+                            >
+                              To PC
+                            </button>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  ))}
+                        <div className="text-[10px] text-base-content/75">
+                          HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}]
+                        </div>
+                        <div className="text-[9px] text-info/80">
+                          ATK:{mon.atk} DEF:{mon.def} SPA:{mon.spa} SPD:{mon.spd} SPE:{mon.spe}
+                          {mon.nextEvolution
+                            ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
+                            : ''}
+                        </div>
+                        <div className="text-[9px] text-base-content/55">
+                          {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}
+                        </div>
+                        {(mon.evolutionBranches?.length ?? 0) > 0 && (
+                          <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
+                            <span className="text-[9px] text-warning">Branched Evo:</span>
+                            {mon.evolutionBranches!.map((br) => (
+                              <button
+                                key={br.dexId}
+                                type="button"
+                                disabled={busy || mon.level < br.minLevel}
+                                onClick={() =>
+                                  void runAction({
+                                    type: 'evolve_pokemon',
+                                    partyIndex: idx,
+                                    targetDexId: br.dexId,
+                                  })
+                                }
+                                title={
+                                  mon.level < br.minLevel
+                                    ? `Cần Lv.${br.minLevel}`
+                                    : `Tiến hóa thành ${formatPokemonName(br.name)}`
+                                }
+                                className="border border-warning/60 bg-warning/10 px-1.5 py-0 text-[9px] text-warning disabled:opacity-40"
+                              >
+                                → {formatPokemonName(br.name)} (Lv.{br.minLevel})
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
-                <div className="border-b border-base-300 pb-1 font-semibold flex flex-wrap items-center justify-between gap-2">
-                  <span>// PC Box Storage ({trainer.box.length})</span>
-                  <span className="text-[10px] text-base-content/60">
-                    Giới hạn rút hiện tại: ≤ Lv.{levelCap} | Transfer để nhận ¥ + Rare Candy
-                  </span>
-                </div>
-                {trainer.box.length === 0 ? (
-                  <div className="text-base-content/50 text-[10px]">// PC Box trống.</div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {trainer.box.map((mon, bIdx) => {
-                      const isOverCap = mon.level > levelCap;
-                      return (
-                        <div
-                          key={mon.uid}
-                          className={`border p-2 flex items-center justify-between gap-2 ${
-                            isOverCap ? 'border-error/40 bg-error/5' : 'border-base-300 bg-base-100'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold truncate">{formatPokemonName(mon.name)}</span>
-                              {mon.rarity && (
-                                <span
-                                  className={`inline-flex items-center rounded-sm border px-1 py-0.5 text-[8px] font-bold uppercase leading-none ${RARITY_BADGE_CLASS[mon.rarity]}`}
-                                >
-                                  {mon.rarity}
-                                </span>
-                              )}
-                              {isOverCap && (
-                                <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
-                                  LOCKED &gt; Lv.{levelCap}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[9px] text-base-content/60">
-                              Lv.{mon.level} [{mon.types.join('/')}]
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              disabled={busy || isOverCap}
-                              onClick={() =>
-                                void runAction(
-                                  trainer.party.length < 6
-                                    ? { type: 'withdraw_pc', boxIndex: bIdx }
-                                    : {
-                                        type: 'swap_party_box',
-                                        partyIndex: trainer.party.length - 1,
-                                        boxIndex: bIdx,
-                                      },
-                                )
-                              }
-                              title={isOverCap ? `Cần hạ Boss để mở khóa Lv.${mon.level}` : 'Đưa vào đội hình'}
-                              className="border border-info/50 bg-info/10 px-1.5 py-0.5 text-[10px] text-info disabled:opacity-35"
-                            >
-                              {trainer.party.length < 6 ? 'To Party' : 'Swap'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void runAction({ type: 'transfer_pc', boxIndex: bIdx })}
-                              title="Transfer vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
-                              className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning disabled:opacity-35"
-                            >
-                              Transfer
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">// PC Box Storage ({trainer.box.length})</span>
+                    <span className="text-[10px] text-base-content/60">
+                      ≤ Lv.{levelCap} | Transfer nhận ¥ + Rare Candy
+                    </span>
                   </div>
-                )}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <input
+                      type="text"
+                      value={pcSearch}
+                      onChange={(e) => setPcSearch(e.target.value)}
+                      placeholder="tìm tên/hệ..."
+                      className="w-28 border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] outline-none"
+                    />
+                    <select
+                      aria-label="Filter PC Box"
+                      value={pcFilter}
+                      onChange={(e) => setPcFilter(e.target.value as 'all' | 'usable' | 'locked')}
+                      className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
+                    >
+                      <option value="all">All</option>
+                      <option value="usable">Usable (≤ Lv.{levelCap})</option>
+                      <option value="locked">Locked (&gt; Lv.{levelCap})</option>
+                    </select>
+                    <select
+                      aria-label="Sort PC Box"
+                      value={pcSort}
+                      onChange={(e) =>
+                        setPcSort(
+                          e.target.value as 'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex',
+                        )
+                      }
+                      className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
+                    >
+                      <option value="recent">Mới nhất</option>
+                      <option value="level_desc">Level ↓</option>
+                      <option value="level_asc">Level ↑</option>
+                      <option value="rarity_desc">Rarity ↓</option>
+                      <option value="dex">Dex #</option>
+                    </select>
+                  </div>
+                </div>
+
+                {(() => {
+                  const rarityRank: Record<string, number> = {
+                    mythical: 6,
+                    legendary: 5,
+                    epic: 4,
+                    rare: 3,
+                    uncommon: 2,
+                    common: 1,
+                  };
+                  const q = pcSearch.trim().toLowerCase();
+                  const indexed = trainer.box
+                    .map((mon, originalIdx) => ({ mon, originalIdx }))
+                    .filter(({ mon }) => {
+                      if (pcFilter === 'usable' && mon.level > levelCap) return false;
+                      if (pcFilter === 'locked' && mon.level <= levelCap) return false;
+                      if (!q) return true;
+                      return (
+                        mon.name.toLowerCase().includes(q) ||
+                        mon.types.some((t) => t.toLowerCase().includes(q)) ||
+                        (mon.rarity ?? '').includes(q)
+                      );
+                    });
+
+                  if (pcSort === 'recent') indexed.reverse();
+                  else if (pcSort === 'level_desc') indexed.sort((a, b) => b.mon.level - a.mon.level);
+                  else if (pcSort === 'level_asc') indexed.sort((a, b) => a.mon.level - b.mon.level);
+                  else if (pcSort === 'rarity_desc') {
+                    indexed.sort(
+                      (a, b) =>
+                        (rarityRank[b.mon.rarity ?? 'common'] ?? 0) -
+                          (rarityRank[a.mon.rarity ?? 'common'] ?? 0) ||
+                        b.mon.level - a.mon.level,
+                    );
+                  } else if (pcSort === 'dex') indexed.sort((a, b) => a.mon.dexId - b.mon.dexId);
+
+                  if (indexed.length === 0) {
+                    return (
+                      <div className="text-base-content/50 text-[10px]">
+                        // Không có Pokémon nào trong PC Box khớp bộ lọc.
+                      </div>
+                    );
+                  }
+
+                  const targetSlot =
+                    swapPartySlot !== null && trainer.party[swapPartySlot]
+                      ? swapPartySlot
+                      : trainer.party.length >= 6
+                        ? trainer.party.length - 1
+                        : null;
+
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {indexed.map(({ mon, originalIdx }) => {
+                        const isOverCap = mon.level > levelCap;
+                        return (
+                          <div
+                            key={mon.uid}
+                            className={`border p-2 flex items-center justify-between gap-2 ${
+                              isOverCap ? 'border-error/40 bg-error/5' : 'border-base-300 bg-base-100'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold truncate">{formatPokemonName(mon.name)}</span>
+                                {mon.rarity && (
+                                  <span
+                                    className={`inline-flex items-center rounded-sm border px-1 py-0.5 text-[8px] font-bold uppercase leading-none ${RARITY_BADGE_CLASS[mon.rarity]}`}
+                                  >
+                                    {mon.rarity}
+                                  </span>
+                                )}
+                                {isOverCap && (
+                                  <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
+                                    LOCKED &gt; Lv.{levelCap}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9px] text-base-content/60">
+                                Lv.{mon.level} [{mon.types.join('/')}] | ATK:{mon.atk} SPE:{mon.spe}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={busy || isOverCap}
+                                onClick={() => {
+                                  if (targetSlot !== null) {
+                                    setSwapPartySlot(null);
+                                    void runAction({
+                                      type: 'swap_party_box',
+                                      partyIndex: targetSlot,
+                                      boxIndex: originalIdx,
+                                    });
+                                  } else {
+                                    void runAction({ type: 'withdraw_pc', boxIndex: originalIdx });
+                                  }
+                                }}
+                                title={
+                                  isOverCap
+                                    ? `Cần hạ Boss để mở khóa Lv.${mon.level}`
+                                    : targetSlot !== null
+                                      ? `Đổi vào Slot #${targetSlot + 1} (${formatPokemonName(trainer.party[targetSlot]?.name ?? '')})`
+                                      : 'Thêm vào đội hình'
+                                }
+                                className="border border-info/50 bg-info/10 px-1.5 py-0.5 text-[10px] text-info disabled:opacity-35"
+                              >
+                                {targetSlot !== null ? `Swap → #${targetSlot + 1}` : '+ To Party'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void runAction({ type: 'transfer_pc', boxIndex: originalIdx })}
+                                title="Transfer vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
+                                className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning disabled:opacity-35"
+                              >
+                                Transfer
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           ) : tab === 'dispatch' ? (

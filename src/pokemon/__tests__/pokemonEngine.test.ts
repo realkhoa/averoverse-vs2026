@@ -484,9 +484,16 @@ describe('pokemonEngine', () => {
     expect(withdrawn.ok).toBe(true);
     expect(withdrawn.state.party).toHaveLength(2);
 
-    const deposited = applyPokemonActionPure(withdrawn.state, { type: 'deposit_pc', partyIndex: 1 });
+    // Reorder party slots 0 <-> 1 and verify activePartyIndex tracks the Lead
+    const reordered = applyPokemonActionPure(withdrawn.state, { type: 'reorder_party', fromIndex: 0, toIndex: 1 });
+    expect(reordered.ok).toBe(true);
+    expect(reordered.state.party[0]!.name).toBe('pikachu');
+    expect(reordered.state.activePartyIndex).toBe(1);
+
+    const deposited = applyPokemonActionPure(reordered.state, { type: 'deposit_pc', partyIndex: 0 });
     expect(deposited.ok).toBe(true);
     expect(deposited.state.party).toHaveLength(1);
+    expect(deposited.state.activePartyIndex).toBe(0);
 
     const yenBeforeTransfer = deposited.state.yen;
     const transferred = applyPokemonActionPure(deposited.state, { type: 'transfer_pc', boxIndex: 1 });

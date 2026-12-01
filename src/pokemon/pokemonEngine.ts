@@ -1488,6 +1488,30 @@ export function applyPokemonActionPure(
       };
     }
 
+    case 'reorder_party': {
+      const { fromIndex, toIndex } = action;
+      if (
+        fromIndex === toIndex ||
+        !prev.party[fromIndex] ||
+        !prev.party[toIndex]
+      ) {
+        return { ok: false, state: prev, actionLog: 'Vị trí hoán đổi đội hình không hợp lệ.' };
+      }
+      const party = [...prev.party];
+      const temp = party[fromIndex]!;
+      party[fromIndex] = party[toIndex]!;
+      party[toIndex] = temp;
+      let activePartyIndex = prev.activePartyIndex;
+      if (activePartyIndex === fromIndex) activePartyIndex = toIndex;
+      else if (activePartyIndex === toIndex) activePartyIndex = fromIndex;
+      const log = `Đã đổi vị trí #${fromIndex + 1} ${temp.name.toUpperCase()} <-> #${toIndex + 1} ${party[fromIndex]!.name.toUpperCase()}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, activePartyIndex }, log),
+        actionLog: log,
+      };
+    }
+
     case 'deposit_pc': {
       if (prev.party.length <= 1) {
         return { ok: false, state: prev, actionLog: 'Phải giữ ít nhất 1 Pokémon trong đội hình!' };
