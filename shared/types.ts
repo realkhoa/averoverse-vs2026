@@ -985,6 +985,7 @@ export type PokemonActionPayload =
   | { type: 'heal_center' }
   | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive' | string; qty: number }
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
+  | { type: 'teach_tm_hm'; tmKey: string; partyIndex: number; moveSlot: number; compatible?: boolean }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'plant_berry'; slot: number; berryKey: string }
   | { type: 'water_berry'; slot: number }

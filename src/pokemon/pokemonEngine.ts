@@ -467,12 +467,26 @@ export const POKEMON_SHOP_PRICES: Record<string, number> = {
   'shiny-stone': 2800,
   'dusk-stone': 2800,
   'dawn-stone': 2800,
+  'hm-cut': 3500,
+  'hm-fly': 4000,
+  'hm-surf': 4500,
+  'hm-strength': 4000,
+  'tm-flamethrower': 2200,
+  'tm-thunderbolt': 2200,
+  'tm-ice-beam': 2200,
+  'tm-psychic': 2200,
+  'tm-earthquake': 2500,
+  'tm-shadow-ball': 2000,
+  'tm-energy-ball': 2200,
+  'tm-dragon-claw': 2200,
+  'tm-sludge-bomb': 2200,
+  'tm-dazzling-gleam': 2000,
 };
 
 export interface BagItemSpec {
   key: string;
   name: string;
-  kind: 'medicine' | 'berry' | 'loot' | 'stone';
+  kind: 'medicine' | 'berry' | 'loot' | 'stone' | 'tm' | 'hm';
   description: string;
   sellYen: number;
   healHp?: number;
@@ -665,6 +679,128 @@ export const BERRY_GROWTH_SPECS: Record<string, { name: string; durationMs: numb
 
 export const MAX_BERRY_PLOTS = 4;
 export const MAX_TEAM_PRESETS = 10;
+
+export interface TmHmSpec {
+  key: string;
+  code: string;
+  name: string;
+  isHm: boolean;
+  move: PokemonBattleMove;
+}
+
+export const TM_HM_CATALOG: Record<string, TmHmSpec> = {
+  'hm-cut': {
+    key: 'hm-cut',
+    code: 'HM01',
+    name: 'HM01 Cut',
+    isHm: true,
+    move: { name: 'cut', type: 'normal', category: 'physical', power: 50, accuracy: 95, pp: 30, maxPp: 30 },
+  },
+  'hm-fly': {
+    key: 'hm-fly',
+    code: 'HM02',
+    name: 'HM02 Fly',
+    isHm: true,
+    move: { name: 'fly', type: 'flying', category: 'physical', power: 90, accuracy: 95, pp: 15, maxPp: 15 },
+  },
+  'hm-surf': {
+    key: 'hm-surf',
+    code: 'HM03',
+    name: 'HM03 Surf',
+    isHm: true,
+    move: { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'hm-strength': {
+    key: 'hm-strength',
+    code: 'HM04',
+    name: 'HM04 Strength',
+    isHm: true,
+    move: { name: 'strength', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'tm-flamethrower': {
+    key: 'tm-flamethrower',
+    code: 'TM35',
+    name: 'TM35 Flamethrower',
+    isHm: false,
+    move: { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'tm-thunderbolt': {
+    key: 'tm-thunderbolt',
+    code: 'TM24',
+    name: 'TM24 Thunderbolt',
+    isHm: false,
+    move: { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'tm-ice-beam': {
+    key: 'tm-ice-beam',
+    code: 'TM13',
+    name: 'TM13 Ice Beam',
+    isHm: false,
+    move: { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+  'tm-psychic': {
+    key: 'tm-psychic',
+    code: 'TM29',
+    name: 'TM29 Psychic',
+    isHm: false,
+    move: { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+  'tm-earthquake': {
+    key: 'tm-earthquake',
+    code: 'TM26',
+    name: 'TM26 Earthquake',
+    isHm: false,
+    move: { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+  'tm-shadow-ball': {
+    key: 'tm-shadow-ball',
+    code: 'TM30',
+    name: 'TM30 Shadow Ball',
+    isHm: false,
+    move: { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'tm-energy-ball': {
+    key: 'tm-energy-ball',
+    code: 'TM53',
+    name: 'TM53 Energy Ball',
+    isHm: false,
+    move: { name: 'energy-ball', type: 'grass', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+  'tm-dragon-claw': {
+    key: 'tm-dragon-claw',
+    code: 'TM02',
+    name: 'TM02 Dragon Claw',
+    isHm: false,
+    move: { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+  },
+  'tm-sludge-bomb': {
+    key: 'tm-sludge-bomb',
+    code: 'TM36',
+    name: 'TM36 Sludge Bomb',
+    isHm: false,
+    move: { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+  'tm-dazzling-gleam': {
+    key: 'tm-dazzling-gleam',
+    code: 'TM99',
+    name: 'TM99 Dazzling Gleam',
+    isHm: false,
+    move: { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+  },
+};
+
+export const TM_HM_KEYS = Object.keys(TM_HM_CATALOG);
+export const TM_ONLY_KEYS = TM_HM_KEYS.filter((k) => !TM_HM_CATALOG[k]!.isHm);
+
+for (const tm of Object.values(TM_HM_CATALOG)) {
+  BAG_ITEM_CATALOG[tm.key] = {
+    key: tm.key,
+    name: tm.name,
+    kind: tm.isHm ? 'hm' : 'tm',
+    description: `${tm.isHm ? 'HM (Dùng vĩnh viễn)' : 'TM (Dùng 1 lần)'}: Dạy chiêu ${tm.move.name} (${tm.move.type.toUpperCase()}, PWR ${tm.move.power ?? 0}).`,
+    sellYen: tm.isHm ? 0 : 900,
+  };
+}
 
 const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBall' | 'potion'; label: string }> = [
   { key: 'oran-berry', bucket: 'berry', label: 'Oran Berry' },
@@ -1401,9 +1537,15 @@ export function applyPokemonActionPure(
 
         if (nextEnc.isBoss) {
           const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+          const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
           nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+          nextBag.items[tmKey] = (nextBag.items[tmKey] ?? 0) + 1;
           nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
-          lootDropped.push(`+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`, '+2 Rare Candy');
+          lootDropped.push(
+            `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`,
+            `+1 ${TM_HM_CATALOG[tmKey]?.name ?? tmKey}`,
+            '+2 Rare Candy',
+          );
         } else {
           // Wild Pokémon loot drop: 70% Berry/Ball/Potion/Stardust + rarity-scaled Stone drop
           if (rng() < 0.7) {
@@ -1435,6 +1577,17 @@ export function applyPokemonActionPure(
           if (nextEnc.rarity === 'legendary' && rng() < 0.01) {
             nextBag.masterBall += 1;
             lootDropped.push('+1 Master Ball (1%!)');
+          }
+          if (
+            (nextEnc.rarity === 'rare' ||
+              nextEnc.rarity === 'epic' ||
+              nextEnc.rarity === 'legendary' ||
+              nextEnc.rarity === 'mythical') &&
+            rng() < 0.25
+          ) {
+            const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-thunderbolt';
+            nextBag.items[tmKey] = (nextBag.items[tmKey] ?? 0) + 1;
+            lootDropped.push(`+1 ${TM_HM_CATALOG[tmKey]?.name ?? tmKey}`);
           }
         }
 
@@ -1765,7 +1918,7 @@ export function applyPokemonActionPure(
         berries: { ...(prev.bag.berries ?? {}) },
         items: { ...(prev.bag.items ?? {}) },
       };
-      if (spec?.kind === 'stone' || spec?.kind === 'loot') {
+      if (spec?.kind === 'stone' || spec?.kind === 'loot' || spec?.kind === 'tm' || spec?.kind === 'hm') {
         nextBag.items[action.itemId] = (nextBag.items[action.itemId] ?? 0) + qty;
       } else {
         (nextBag as Record<string, unknown>)[action.itemId] =
@@ -1916,7 +2069,7 @@ export function applyPokemonActionPure(
       const owned =
         spec.kind === 'berry'
           ? bag.berries[spec.key] ?? 0
-          : spec.kind === 'loot' || spec.kind === 'stone'
+          : spec.kind === 'loot' || spec.kind === 'stone' || spec.kind === 'tm' || spec.kind === 'hm'
             ? bag.items[spec.key] ?? 0
             : spec.key === 'potion'
               ? bag.potion
@@ -1930,7 +2083,7 @@ export function applyPokemonActionPure(
       }
 
       if (spec.kind === 'berry') bag.berries[spec.key] = owned - sellQty;
-      else if (spec.kind === 'loot' || spec.kind === 'stone') bag.items[spec.key] = owned - sellQty;
+      else if (spec.kind === 'loot' || spec.kind === 'stone' || spec.kind === 'tm' || spec.kind === 'hm') bag.items[spec.key] = owned - sellQty;
       else if (spec.key === 'potion') bag.potion = owned - sellQty;
       else if (spec.key === 'superPotion') bag.superPotion = owned - sellQty;
       else if (spec.key === 'revive') bag.revive = owned - sellQty;
@@ -1942,6 +2095,55 @@ export function applyPokemonActionPure(
         state: pushLogs({ ...prev, yen: prev.yen + earned, bag }, log),
         actionLog: log,
       };
+    }
+
+    case 'teach_tm_hm': {
+      const tm = TM_HM_CATALOG[action.tmKey];
+      if (!tm) {
+        return { ok: false, state: prev, actionLog: 'TM/HM không hợp lệ.' };
+      }
+      const bag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}) },
+      };
+      const owned = bag.items[tm.key] ?? 0;
+      if (owned <= 0) {
+        return { ok: false, state: prev, actionLog: `Bạn chưa có ${tm.name}!` };
+      }
+      const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      const target = party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon mục tiêu.' };
+      }
+      if (action.compatible === false) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} không thể học ${tm.move.name} theo Pokédex!`,
+        };
+      }
+      if (target.moves.some((m) => m.name === tm.move.name)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} đã biết chiêu ${tm.move.name} rồi!`,
+        };
+      }
+      const newMove = { ...tm.move };
+      let replacedText = '';
+      if (target.moves.length < 4) {
+        target.moves.push(newMove);
+      } else {
+        const slot = Math.max(0, Math.min(3, Math.floor(action.moveSlot)));
+        replacedText = ` (thay thế ${target.moves[slot]!.name})`;
+        target.moves[slot] = newMove;
+      }
+      if (!tm.isHm) {
+        bag.items[tm.key] = owned - 1;
+      }
+      const reuseNote = tm.isHm ? ' [HM không bị tiêu hao]' : '';
+      const log = `${target.name.toUpperCase()} đã học ${tm.move.name} từ ${tm.name}${replacedText}!${reuseNote}`;
+      return { ok: true, state: pushLogs({ ...prev, bag, party }, log), actionLog: log };
     }
 
     case 'plant_berry': {

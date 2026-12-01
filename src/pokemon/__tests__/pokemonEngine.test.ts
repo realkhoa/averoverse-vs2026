@@ -741,4 +741,54 @@ describe('pokemonEngine', () => {
     expect(deleted.ok).toBe(true);
     expect(deleted.state.teamPresets).toHaveLength(9);
   });
+
+  it('teaches consumable TMs and reusable HMs while checking compatibility and duplicates', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const rich = { ...start, yen: 10_000 };
+
+    const boughtTm = applyPokemonActionPure(rich, { type: 'buy_item', itemId: 'tm-flamethrower', qty: 1 });
+    expect(boughtTm.ok).toBe(true);
+    expect(boughtTm.state.bag.items?.['tm-flamethrower']).toBe(1);
+
+    const boughtHm = applyPokemonActionPure(boughtTm.state, { type: 'buy_item', itemId: 'hm-surf', qty: 1 });
+    expect(boughtHm.ok).toBe(true);
+    expect(boughtHm.state.bag.items?.['hm-surf']).toBe(1);
+
+    // Incompatible HM blocked
+    const incompatible = applyPokemonActionPure(boughtHm.state, {
+      type: 'teach_tm_hm',
+      tmKey: 'hm-surf',
+      partyIndex: 0,
+      moveSlot: 0,
+      compatible: false,
+    });
+    expect(incompatible.ok).toBe(false);
+
+    // Teach TM35 Flamethrower -> replaces slot 0 and consumes 1 TM
+    const taughtTm = applyPokemonActionPure(boughtHm.state, {
+      type: 'teach_tm_hm',
+      tmKey: 'tm-flamethrower',
+      partyIndex: 0,
+      moveSlot: 0,
+      compatible: true,
+    });
+    expect(taughtTm.ok).toBe(true);
+    expect(taughtTm.state.party[0]!.moves[0]!.name).toBe('flamethrower');
+    expect(taughtTm.state.bag.items?.['tm-flamethrower']).toBe(0);
+
+    // Teach HM03 Surf -> replaces slot 1 and does NOT consume HM!
+    const taughtHm = applyPokemonActionPure(taughtTm.state, {
+      type: 'teach_tm_hm',
+      tmKey: 'hm-surf',
+      partyIndex: 0,
+      moveSlot: 1,
+      compatible: true,
+    });
+    expect(taughtHm.ok).toBe(true);
+    expect(taughtHm.state.party[0]!.moves[1]!.name).toBe('surf');
+    expect(taughtHm.state.bag.items?.['hm-surf']).toBe(1);
+  });
 });

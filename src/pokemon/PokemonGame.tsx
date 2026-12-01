@@ -58,6 +58,8 @@ import {
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
   STARTER_PRESETS,
+  TM_HM_CATALOG,
+  TM_HM_KEYS,
 } from './pokemonEngine';
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
@@ -255,6 +257,8 @@ export function PokemonGame() {
   const [tab, setTab] = useState<GameTab>('pve');
   const [selectedZone, setSelectedZone] = useState<WildZoneSpec>(WILD_ZONES[0]);
   const [bagTargetIdx, setBagTargetIdx] = useState(0);
+  const [tmSlotIdx, setTmSlotIdx] = useState(0);
+  const [bagTargetMoves, setBagTargetMoves] = useState<Set<string> | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
@@ -325,6 +329,23 @@ export function PokemonGame() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [tab, trainer.dispatches?.length, trainer.berryPlots]);
+
+  useEffect(() => {
+    if (tab !== 'bag') return;
+    const targetMon = trainer.party[bagTargetIdx] ?? trainer.party[0];
+    if (!targetMon) {
+      setBagTargetMoves(null);
+      return;
+    }
+    let active = true;
+    void fetchPokemonDetail(targetMon.dexId).then((detail) => {
+      if (!active) return;
+      setBagTargetMoves(new Set(detail.moves.map((m) => m.name)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, bagTargetIdx, trainer.party]);
 
   const sendWs = useCallback((msg: PokemonArenaClientMessage) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -2056,21 +2077,40 @@ export function PokemonGame() {
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
                   <span className="font-semibold">// Trainer Bag Inventory</span>
-                  <label className="flex items-center gap-1.5 text-[10px]">
-                    <span className="text-base-content/60">Target Pokémon:</span>
-                    <select
-                      aria-label="Select target Pokemon for bag item"
-                      value={bagTargetIdx}
-                      onChange={(e) => setBagTargetIdx(Number(e.target.value))}
-                      className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
-                    >
-                      {trainer.party.map((mon, idx) => (
-                        <option key={mon.uid} value={idx}>
-                          {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp} HP)
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-base-content/60">Target Pokémon:</span>
+                      <select
+                        aria-label="Select target Pokemon for bag item"
+                        value={bagTargetIdx}
+                        onChange={(e) => setBagTargetIdx(Number(e.target.value))}
+                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                      >
+                        {trainer.party.map((mon, idx) => (
+                          <option key={mon.uid} value={idx}>
+                            {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp} HP)
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {trainer.party[bagTargetIdx] && (
+                      <label className="flex items-center gap-1.5">
+                        <span className="text-base-content/60">TM/HM Replace Slot:</span>
+                        <select
+                          aria-label="Select move slot to replace"
+                          value={tmSlotIdx}
+                          onChange={(e) => setTmSlotIdx(Number(e.target.value))}
+                          className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                        >
+                          {trainer.party[bagTargetIdx]!.moves.map((mv, sIdx) => (
+                            <option key={`${mv.name}-${sIdx}`} value={sIdx}>
+                              #{sIdx + 1}: {formatPokemonName(mv.name)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 {/* PokéBalls */}
@@ -2111,6 +2151,16 @@ export function PokemonGame() {
                     <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
                       {entries.map(({ key, qty }) => {
                         const spec = BAG_ITEM_CATALOG[key]!;
+                        const tmSpec = TM_HM_CATALOG[key];
+                        const targetMon = trainer.party[bagTargetIdx] ?? trainer.party[0];
+                        const isTmCompatible =
+                          tmSpec && targetMon
+                            ? bagTargetMoves
+                              ? bagTargetMoves.has(tmSpec.move.name)
+                              : true
+                            : false;
+                        const alreadyKnowsTm =
+                          tmSpec && targetMon ? targetMon.moves.some((m) => m.name === tmSpec.move.name) : false;
                         const canUse = Boolean(
                           spec.healHp || spec.restorePp || spec.reviveHalf || spec.levelUp || spec.kind === 'stone',
                         );
@@ -2120,9 +2170,44 @@ export function PokemonGame() {
                               <span className="font-semibold">{spec.name}</span>{' '}
                               <span className="text-info">x{qty}</span>{' '}
                               <span className="text-[9px] uppercase text-base-content/50">[{spec.kind}]</span>
+                              {tmSpec && targetMon && (
+                                <span
+                                  className={`ml-1.5 text-[9px] font-semibold ${
+                                    alreadyKnowsTm
+                                      ? 'text-base-content/50'
+                                      : isTmCompatible
+                                        ? 'text-success'
+                                        : 'text-error'
+                                  }`}
+                                >
+                                  {alreadyKnowsTm
+                                    ? '[Đã học]'
+                                    : isTmCompatible
+                                      ? '[Học được ✓]'
+                                      : '[Không tương thích]'}
+                                </span>
+                              )}
                               <div className="text-[10px] text-base-content/65">{spec.description}</div>
                             </div>
                             <div className="flex items-center gap-1">
+                              {tmSpec && (
+                                <button
+                                  type="button"
+                                  disabled={busy || !targetMon || !isTmCompatible || alreadyKnowsTm}
+                                  onClick={() =>
+                                    void runAction({
+                                      type: 'teach_tm_hm',
+                                      tmKey: key,
+                                      partyIndex: bagTargetIdx,
+                                      moveSlot: tmSlotIdx,
+                                      compatible: isTmCompatible,
+                                    })
+                                  }
+                                  className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
+                                >
+                                  [Dạy {tmSpec.move.name}]
+                                </button>
+                              )}
                               {canUse && (
                                 <button
                                   type="button"
@@ -2139,16 +2224,18 @@ export function PokemonGame() {
                                   {spec.kind === 'stone' ? '[Đột biến]' : '[Use]'}
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction({ type: 'sell_bag_item', itemKey: key, qty: 1 })
-                                }
-                                className="border border-base-300 px-2 py-0.5 text-[10px] text-base-content/75 disabled:opacity-35"
-                              >
-                                Sell (+{spec.sellYen} ¥)
-                              </button>
+                              {spec.sellYen > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction({ type: 'sell_bag_item', itemKey: key, qty: 1 })
+                                  }
+                                  className="border border-base-300 px-2 py-0.5 text-[10px] text-base-content/75 disabled:opacity-35"
+                                >
+                                  Sell (+{spec.sellYen} ¥)
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -2193,6 +2280,11 @@ export function PokemonGame() {
                         id: sk,
                         label: `${BAG_ITEM_CATALOG[sk]?.name ?? sk} (Đá Đột Biến)`,
                         owned: trainer.bag.items?.[sk] ?? 0,
+                      })),
+                      ...TM_HM_KEYS.map((tk) => ({
+                        id: tk,
+                        label: `${TM_HM_CATALOG[tk]!.name} (${TM_HM_CATALOG[tk]!.isHm ? 'HM Vĩnh viễn' : 'TM 1 lần'})`,
+                        owned: trainer.bag.items?.[tk] ?? 0,
                       })),
                     ] as const
                   ).map((item) => {
