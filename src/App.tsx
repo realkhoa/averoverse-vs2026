@@ -443,6 +443,7 @@ export default function App() {
           converter: { name: 'Converter.tsx', path: 'src/pages/Converter.tsx' },
           dropbox: { name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx' },
           chat: { name: 'Chat.tsx', path: 'src/pages/Chat.tsx' },
+          pokedex: { name: 'Pokedex.tsx', path: 'src/pokemon/Pokedex.tsx' },
         };
         const target = pageMap[pageId];
         if (!target) return;
