@@ -15,6 +15,7 @@ import {
   grantExpAndLevelUp,
   normalizeTrainerState,
   pickWeightedWildIds,
+  TM_HM_KEYS,
 } from '../pokemonEngine';
 
 describe('pokemonEngine', () => {
@@ -743,6 +744,7 @@ describe('pokemonEngine', () => {
   });
 
   it('teaches consumable TMs and reusable HMs while checking compatibility and duplicates', () => {
+    expect(TM_HM_KEYS).toHaveLength(305);
     const start = applyPokemonActionPure(createInitialTrainerState(), {
       type: 'choose_starter',
       starterId: 'charmander',

@@ -264,6 +264,7 @@ export function PokemonGame() {
   const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
   const [pcSort, setPcSort] = useState<'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex'>('recent');
   const [presetName, setPresetName] = useState('');
+  const [martSearch, setMartSearch] = useState('');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -2265,10 +2266,19 @@ export function PokemonGame() {
               </div>
 
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
-                <div className="border-b border-base-300 pb-1 font-semibold">
-                  // PokéMart Supply (Balance: {trainer.yen.toLocaleString('en-US')} ¥)
+                <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    // PokéMart Supply (Balance: {trainer.yen.toLocaleString('en-US')} ¥) — {TM_HM_KEYS.length} TM/HM
+                  </span>
+                  <input
+                    type="text"
+                    value={martSearch}
+                    onChange={(e) => setMartSearch(e.target.value)}
+                    placeholder="tìm ball, đá, TM/HM, hệ..."
+                    className="w-48 border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] outline-none"
+                  />
                 </div>
-                <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
+                <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100 max-h-96 overflow-y-auto">
                   {(
                     [
                       { id: 'redBall', label: 'Red Ball (Standard 1.0x)', owned: trainer.bag.redBall },
@@ -2283,11 +2293,18 @@ export function PokemonGame() {
                       })),
                       ...TM_HM_KEYS.map((tk) => ({
                         id: tk,
-                        label: `${TM_HM_CATALOG[tk]!.name} (${TM_HM_CATALOG[tk]!.isHm ? 'HM Vĩnh viễn' : 'TM 1 lần'})`,
+                        label: `${TM_HM_CATALOG[tk]!.name} [${TM_HM_CATALOG[tk]!.move.type.toUpperCase()} PWR:${TM_HM_CATALOG[tk]!.move.power ?? 0}] (${TM_HM_CATALOG[tk]!.isHm ? 'HM Vĩnh viễn' : 'TM 1 lần'})`,
                         owned: trainer.bag.items?.[tk] ?? 0,
                       })),
                     ] as const
-                  ).map((item) => {
+                  )
+                    .filter((item) => {
+                      const q = martSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q);
+                    })
+                    .slice(0, martSearch.trim() ? 100 : 40)
+                    .map((item) => {
                     const price = POKEMON_SHOP_PRICES[item.id];
                     return (
                       <div key={item.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">

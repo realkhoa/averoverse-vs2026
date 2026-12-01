@@ -15,6 +15,7 @@ import type {
   PokemonTrainerState,
   PokemonWildEncounter,
 } from '../../shared/types';
+import tmHmStaticRaw from './tmHmStatic.json';
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -467,20 +468,6 @@ export const POKEMON_SHOP_PRICES: Record<string, number> = {
   'shiny-stone': 2800,
   'dusk-stone': 2800,
   'dawn-stone': 2800,
-  'hm-cut': 3500,
-  'hm-fly': 4000,
-  'hm-surf': 4500,
-  'hm-strength': 4000,
-  'tm-flamethrower': 2200,
-  'tm-thunderbolt': 2200,
-  'tm-ice-beam': 2200,
-  'tm-psychic': 2200,
-  'tm-earthquake': 2500,
-  'tm-shadow-ball': 2000,
-  'tm-energy-ball': 2200,
-  'tm-dragon-claw': 2200,
-  'tm-sludge-bomb': 2200,
-  'tm-dazzling-gleam': 2000,
 };
 
 export interface BagItemSpec {
@@ -685,122 +672,26 @@ export interface TmHmSpec {
   code: string;
   name: string;
   isHm: boolean;
+  price: number;
   move: PokemonBattleMove;
 }
 
-export const TM_HM_CATALOG: Record<string, TmHmSpec> = {
-  'hm-cut': {
-    key: 'hm-cut',
-    code: 'HM01',
-    name: 'HM01 Cut',
-    isHm: true,
-    move: { name: 'cut', type: 'normal', category: 'physical', power: 50, accuracy: 95, pp: 30, maxPp: 30 },
-  },
-  'hm-fly': {
-    key: 'hm-fly',
-    code: 'HM02',
-    name: 'HM02 Fly',
-    isHm: true,
-    move: { name: 'fly', type: 'flying', category: 'physical', power: 90, accuracy: 95, pp: 15, maxPp: 15 },
-  },
-  'hm-surf': {
-    key: 'hm-surf',
-    code: 'HM03',
-    name: 'HM03 Surf',
-    isHm: true,
-    move: { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'hm-strength': {
-    key: 'hm-strength',
-    code: 'HM04',
-    name: 'HM04 Strength',
-    isHm: true,
-    move: { name: 'strength', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'tm-flamethrower': {
-    key: 'tm-flamethrower',
-    code: 'TM35',
-    name: 'TM35 Flamethrower',
-    isHm: false,
-    move: { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'tm-thunderbolt': {
-    key: 'tm-thunderbolt',
-    code: 'TM24',
-    name: 'TM24 Thunderbolt',
-    isHm: false,
-    move: { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'tm-ice-beam': {
-    key: 'tm-ice-beam',
-    code: 'TM13',
-    name: 'TM13 Ice Beam',
-    isHm: false,
-    move: { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-  'tm-psychic': {
-    key: 'tm-psychic',
-    code: 'TM29',
-    name: 'TM29 Psychic',
-    isHm: false,
-    move: { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-  'tm-earthquake': {
-    key: 'tm-earthquake',
-    code: 'TM26',
-    name: 'TM26 Earthquake',
-    isHm: false,
-    move: { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-  'tm-shadow-ball': {
-    key: 'tm-shadow-ball',
-    code: 'TM30',
-    name: 'TM30 Shadow Ball',
-    isHm: false,
-    move: { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'tm-energy-ball': {
-    key: 'tm-energy-ball',
-    code: 'TM53',
-    name: 'TM53 Energy Ball',
-    isHm: false,
-    move: { name: 'energy-ball', type: 'grass', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-  'tm-dragon-claw': {
-    key: 'tm-dragon-claw',
-    code: 'TM02',
-    name: 'TM02 Dragon Claw',
-    isHm: false,
-    move: { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
-  },
-  'tm-sludge-bomb': {
-    key: 'tm-sludge-bomb',
-    code: 'TM36',
-    name: 'TM36 Sludge Bomb',
-    isHm: false,
-    move: { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-  'tm-dazzling-gleam': {
-    key: 'tm-dazzling-gleam',
-    code: 'TM99',
-    name: 'TM99 Dazzling Gleam',
-    isHm: false,
-    move: { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
-  },
-};
+export const TM_HM_CATALOG: Record<string, TmHmSpec> = {};
+
+for (const raw of tmHmStaticRaw as TmHmSpec[]) {
+  TM_HM_CATALOG[raw.key] = raw;
+  POKEMON_SHOP_PRICES[raw.key] = raw.price;
+  BAG_ITEM_CATALOG[raw.key] = {
+    key: raw.key,
+    name: raw.name,
+    kind: raw.isHm ? 'hm' : 'tm',
+    description: `${raw.isHm ? 'HM (Dùng vĩnh viễn)' : 'TM (Dùng 1 lần)'}: Dạy chiêu ${raw.move.name} (${raw.move.type.toUpperCase()}, ${raw.move.category}, PWR ${raw.move.power ?? 0}).`,
+    sellYen: raw.isHm ? 0 : Math.floor(raw.price * 0.45),
+  };
+}
 
 export const TM_HM_KEYS = Object.keys(TM_HM_CATALOG);
 export const TM_ONLY_KEYS = TM_HM_KEYS.filter((k) => !TM_HM_CATALOG[k]!.isHm);
-
-for (const tm of Object.values(TM_HM_CATALOG)) {
-  BAG_ITEM_CATALOG[tm.key] = {
-    key: tm.key,
-    name: tm.name,
-    kind: tm.isHm ? 'hm' : 'tm',
-    description: `${tm.isHm ? 'HM (Dùng vĩnh viễn)' : 'TM (Dùng 1 lần)'}: Dạy chiêu ${tm.move.name} (${tm.move.type.toUpperCase()}, PWR ${tm.move.power ?? 0}).`,
-    sellYen: tm.isHm ? 0 : 900,
-  };
-}
 
 const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBall' | 'potion'; label: string }> = [
   { key: 'oran-berry', bucket: 'berry', label: 'Oran Berry' },
