@@ -7,6 +7,11 @@ import { describe, expect, it } from 'vitest';
 import {
   computeDefensiveTypeEffectiveness,
   computeOffensiveTypeEffectiveness,
+  fetchAllAbilities,
+  fetchAllBerries,
+  fetchAllItems,
+  fetchAllMovesCatalog,
+  fetchAllNatures,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   filterPokedexList,
@@ -98,5 +103,19 @@ describe('pokedexData', () => {
     const electricOff = computeOffensiveTypeEffectiveness('electric');
     expect(electricOff.super2x).toEqual(['water', 'flying']);
     expect(electricOff.immune0x).toEqual(['ground']);
+
+    // Full PokeAPI static catalogs
+    const [moves, abilities, items, natures, berries] = await Promise.all([
+      fetchAllMovesCatalog(),
+      fetchAllAbilities(),
+      fetchAllItems(),
+      fetchAllNatures(),
+      fetchAllBerries(),
+    ]);
+    expect(moves.length).toBeGreaterThanOrEqual(900);
+    expect(abilities.length).toBeGreaterThanOrEqual(300);
+    expect(items.length).toBeGreaterThanOrEqual(2000);
+    expect(natures.length).toBe(25);
+    expect(berries.length).toBeGreaterThanOrEqual(64);
   });
 });

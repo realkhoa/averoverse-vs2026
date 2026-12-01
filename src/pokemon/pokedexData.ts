@@ -257,10 +257,57 @@ interface CompactMoveMeta {
   d: string;
 }
 
+export interface StaticMoveCatalogEntry {
+  name: string;
+  type: PokemonType;
+  category: MoveCategory;
+  power: number | null;
+  accuracy: number | null;
+  pp: number;
+  effect: string;
+}
+
+export interface StaticAbilityEntry {
+  id: number;
+  name: string;
+  effect: string;
+}
+
+export interface StaticItemEntry {
+  id: number;
+  name: string;
+  category: string;
+  cost: number;
+  effect: string;
+}
+
+export interface StaticNatureEntry {
+  id: number;
+  name: string;
+  increasedStat: string | null;
+  decreasedStat: string | null;
+  likesFlavor: string | null;
+  hatesFlavor: string | null;
+}
+
+export interface StaticBerryEntry {
+  id: number;
+  name: string;
+  growthTime: number;
+  maxHarvest: number;
+  sizeMm: number;
+  naturalGiftPower: number;
+  naturalGiftType: PokemonType;
+}
+
 const detailCache = new Map<number, PokemonDetail>();
 let cachedFullIndex: PokemonSummary[] | null = null;
 let staticDatasetPromise: Promise<CompactStaticPokemonRecord[]> | null = null;
 let staticMovesPromise: Promise<Record<string, CompactMoveMeta>> | null = null;
+let staticAbilitiesPromise: Promise<StaticAbilityEntry[]> | null = null;
+let staticItemsPromise: Promise<StaticItemEntry[]> | null = null;
+let staticNaturesPromise: Promise<StaticNatureEntry[]> | null = null;
+let staticBerriesPromise: Promise<StaticBerryEntry[]> | null = null;
 
 /**
  * @brief Lazily loads the bundled static 1025-entry Pokédex JSON chunk without any external API calls.
@@ -273,6 +320,111 @@ async function loadStaticPokedexDataset(): Promise<CompactStaticPokemonRecord[]>
     );
   }
   return staticDatasetPromise;
+}
+
+/**
+ * @brief Lazily loads all 938 moves/skills from the static `movesStatic.json` bundle.
+ * @return Promise resolving to sorted StaticMoveCatalogEntry array.
+ */
+export async function fetchAllMovesCatalog(): Promise<StaticMoveCatalogEntry[]> {
+  const map = await loadStaticMovesCatalog();
+  return Object.entries(map)
+    .map(([name, meta]) => ({
+      name,
+      type: TYPE_CHART[meta.t as PokemonType] ? (meta.t as PokemonType) : 'normal',
+      category: (meta.c === 'phy' ? 'physical' : meta.c === 'spc' ? 'special' : 'status') as MoveCategory,
+      power: meta.p,
+      accuracy: meta.a,
+      pp: meta.pp,
+      effect: meta.d,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * @brief Lazily loads all 374 Pokémon abilities from `abilitiesStatic.json`.
+ * @return Promise resolving to StaticAbilityEntry array.
+ */
+export async function fetchAllAbilities(): Promise<StaticAbilityEntry[]> {
+  if (!staticAbilitiesPromise) {
+    staticAbilitiesPromise = import('./abilitiesStatic.json').then((mod) => {
+      const raw = (mod.default ?? mod) as Array<{ id: number; n: string; d: string }>;
+      return raw.map((r) => ({ id: r.id, name: r.n, effect: r.d }));
+    });
+  }
+  return staticAbilitiesPromise;
+}
+
+/**
+ * @brief Lazily loads all 2223 Pokémon items from `itemsStatic.json`.
+ * @return Promise resolving to StaticItemEntry array.
+ */
+export async function fetchAllItems(): Promise<StaticItemEntry[]> {
+  if (!staticItemsPromise) {
+    staticItemsPromise = import('./itemsStatic.json').then((mod) => {
+      const raw = (mod.default ?? mod) as Array<{ id: number; n: string; c: string; cost: number; d: string }>;
+      return raw.map((r) => ({ id: r.id, name: r.n, category: r.c, cost: r.cost, effect: r.d }));
+    });
+  }
+  return staticItemsPromise;
+}
+
+/**
+ * @brief Lazily loads all 25 Pokémon natures from `naturesStatic.json`.
+ * @return Promise resolving to StaticNatureEntry array.
+ */
+export async function fetchAllNatures(): Promise<StaticNatureEntry[]> {
+  if (!staticNaturesPromise) {
+    staticNaturesPromise = import('./naturesStatic.json').then((mod) => {
+      const raw = (mod.default ?? mod) as Array<{
+        id: number;
+        n: string;
+        up: string | null;
+        down: string | null;
+        like: string | null;
+        hate: string | null;
+      }>;
+      return raw.map((r) => ({
+        id: r.id,
+        name: r.n,
+        increasedStat: r.up,
+        decreasedStat: r.down,
+        likesFlavor: r.like,
+        hatesFlavor: r.hate,
+      }));
+    });
+  }
+  return staticNaturesPromise;
+}
+
+/**
+ * @brief Lazily loads all 68 Pokémon berries from `berriesStatic.json`.
+ * @return Promise resolving to StaticBerryEntry array.
+ */
+export async function fetchAllBerries(): Promise<StaticBerryEntry[]> {
+  if (!staticBerriesPromise) {
+    staticBerriesPromise = import('./berriesStatic.json').then((mod) => {
+      const raw = (mod.default ?? mod) as Array<{
+        id: number;
+        n: string;
+        gt: number;
+        mh: number;
+        sz: number;
+        ngp: number;
+        ngt: string;
+      }>;
+      return raw.map((r) => ({
+        id: r.id,
+        name: r.n,
+        growthTime: r.gt,
+        maxHarvest: r.mh,
+        sizeMm: r.sz,
+        naturalGiftPower: r.ngp,
+        naturalGiftType: TYPE_CHART[r.ngt as PokemonType] ? (r.ngt as PokemonType) : 'normal',
+      }));
+    });
+  }
+  return staticBerriesPromise;
 }
 
 /**

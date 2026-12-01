@@ -13,6 +13,11 @@ import {
   ALL_POKEMON_TYPES,
   computeDefensiveTypeEffectiveness,
   computeOffensiveTypeEffectiveness,
+  fetchAllAbilities,
+  fetchAllBerries,
+  fetchAllItems,
+  fetchAllMovesCatalog,
+  fetchAllNatures,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   fetchPokemonTypes,
@@ -27,6 +32,11 @@ import {
   type PokemonMoveInfo,
   type PokemonSummary,
   type PokemonType,
+  type StaticAbilityEntry,
+  type StaticBerryEntry,
+  type StaticItemEntry,
+  type StaticMoveCatalogEntry,
+  type StaticNatureEntry,
 } from './pokedexData';
 
 const PAGE_SIZE = 35;
@@ -96,7 +106,17 @@ export function Pokedex() {
   const [typeFilter, setTypeFilter] = useState<PokemonType | 'all'>('all');
   const [page, setPage] = useState(0);
   const [showAsciiBuffer, setShowAsciiBuffer] = useState(true);
-  const [viewMode, setViewMode] = useState<'inspector' | 'matrix'>('inspector');
+  const [viewMode, setViewMode] = useState<'inspector' | 'matrix' | 'skills' | 'traits' | 'items'>('inspector');
+
+  // Lazy-loaded global catalogs for Skills, Traits, Items, Natures, Berries
+  const [allMoves, setAllMoves] = useState<StaticMoveCatalogEntry[] | null>(null);
+  const [allAbilities, setAllAbilities] = useState<StaticAbilityEntry[] | null>(null);
+  const [allItems, setAllItems] = useState<StaticItemEntry[] | null>(null);
+  const [allNatures, setAllNatures] = useState<StaticNatureEntry[] | null>(null);
+  const [allBerries, setAllBerries] = useState<StaticBerryEntry[] | null>(null);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogPage, setCatalogPage] = useState(0);
+  const [itemSubTab, setItemSubTab] = useState<'items' | 'natures' | 'berries'>('items');
 
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const raw = getQueryParam('poke');
@@ -127,6 +147,18 @@ export function Pokedex() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (viewMode === 'skills' && !allMoves) {
+      void fetchAllMovesCatalog().then(setAllMoves);
+    } else if (viewMode === 'traits' && !allAbilities) {
+      void fetchAllAbilities().then(setAllAbilities);
+    } else if (viewMode === 'items') {
+      if (!allItems) void fetchAllItems().then(setAllItems);
+      if (!allNatures) void fetchAllNatures().then(setAllNatures);
+      if (!allBerries) void fetchAllBerries().then(setAllBerries);
+    }
+  }, [viewMode, allMoves, allAbilities, allItems, allNatures, allBerries]);
 
   const filteredList = useMemo(
     () => filterPokedexList(directory, query, typeFilter),
@@ -267,25 +299,31 @@ export function Pokedex() {
           <span className="text-base-content/40">
             // {directoryLoaded ? `${directory.length} symbols` : `${directory.length} static`}
           </span>
-          <div className="flex items-center border border-base-300 bg-base-100 ml-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('inspector')}
-              className={`px-2 py-0.5 text-[10px] ${
-                viewMode === 'inspector' ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
-              }`}
-            >
-              Watch Inspector
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('matrix')}
-              className={`px-2 py-0.5 text-[10px] border-l border-base-300 ${
-                viewMode === 'matrix' ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
-              }`}
-            >
-              Matrix 18x18
-            </button>
+          <div className="flex flex-wrap items-center border border-base-300 bg-base-100 ml-1">
+            {(
+              [
+                { id: 'inspector', label: 'Watch' },
+                { id: 'matrix', label: 'Matrix 18x18' },
+                { id: 'skills', label: 'Skills' },
+                { id: 'traits', label: 'Traits' },
+                { id: 'items', label: 'Items/Natures' },
+              ] as const
+            ).map((t, idx) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setViewMode(t.id);
+                  setCatalogSearch('');
+                  setCatalogPage(0);
+                }}
+                className={`px-2 py-0.5 text-[10px] ${idx > 0 ? 'border-l border-base-300' : ''} ${
+                  viewMode === t.id ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -335,11 +373,318 @@ export function Pokedex() {
               )}
             </>
           )}
+          {(viewMode === 'skills' || viewMode === 'traits' || viewMode === 'items') && (
+            <label className="flex items-center gap-1 border border-base-300 bg-base-100 px-2 py-0.5">
+              <span className="text-base-content/50">grep:</span>
+              <input
+                type="text"
+                aria-label="Search static catalog"
+                value={catalogSearch}
+                onChange={(e) => {
+                  setCatalogSearch(e.target.value);
+                  setCatalogPage(0);
+                }}
+                placeholder={`filter ${viewMode}...`}
+                className="w-44 bg-transparent text-[11px] text-base-content outline-none placeholder:text-base-content/35"
+              />
+            </label>
+          )}
         </div>
       </div>
 
-      {/* Mode 2: Interactive 18x18 Type Interaction Matrix */}
-      {viewMode === 'matrix' ? (
+      {/* Mode 3: Full Skills Catalog (938 Moves) */}
+      {viewMode === 'skills' ? (
+        <section aria-label="All Skills Catalog" className="flex-1 overflow-auto p-3 space-y-2">
+          {!allMoves ? (
+            <div className="border border-base-300 bg-base-200/40 p-3 text-base-content/60">
+              // Loading movesStatic.json...
+            </div>
+          ) : (() => {
+            const q = catalogSearch.trim().toLowerCase();
+            const matched = q
+              ? allMoves.filter(
+                  (m) =>
+                    m.name.includes(q) ||
+                    m.type.includes(q) ||
+                    m.effect.toLowerCase().includes(q),
+                )
+              : allMoves;
+            const pageCount = Math.max(1, Math.ceil(matched.length / 50));
+            const curPage = Math.min(catalogPage, pageCount - 1);
+            const slice = matched.slice(curPage * 50, (curPage + 1) * 50);
+            return (
+              <>
+                <div className="flex items-center justify-between text-[10px] text-base-content/60">
+                  <span>// Global Skills Registry: {matched.length} entries</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={curPage <= 0}
+                      onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Prev
+                    </button>
+                    <span>
+                      {curPage + 1}/{pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={curPage >= pageCount - 1}
+                      onClick={() => setCatalogPage((p) => Math.min(pageCount - 1, p + 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto border border-base-300 bg-base-100">
+                  <table className="w-full text-left text-[10px]">
+                    <thead>
+                      <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                        <th className="px-2 py-1">SKILL</th>
+                        <th className="px-2 py-1">TYPE</th>
+                        <th className="px-2 py-1">CAT</th>
+                        <th className="px-2 py-1 text-right">PWR</th>
+                        <th className="px-2 py-1 text-right">ACC</th>
+                        <th className="px-2 py-1 text-right">PP</th>
+                        <th className="px-2 py-1">EFFECT</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-base-300/40">
+                      {slice.map((m) => (
+                        <tr key={m.name} className="hover:bg-base-200/50">
+                          <td className="px-2 py-1 font-medium whitespace-nowrap">{formatPokemonName(m.name)}</td>
+                          <td className="px-2 py-1"><VsTypeTag type={m.type} /></td>
+                          <td className="px-2 py-1 uppercase text-base-content/70">{m.category.slice(0, 3)}</td>
+                          <td className="px-2 py-1 text-right font-semibold">{m.power ?? '—'}</td>
+                          <td className="px-2 py-1 text-right text-base-content/70">{m.accuracy ? `${m.accuracy}%` : '—'}</td>
+                          <td className="px-2 py-1 text-right text-base-content/70">{m.pp}</td>
+                          <td className="px-2 py-1 text-base-content/75">{m.effect}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      ) : viewMode === 'traits' ? (
+        <section aria-label="All Abilities Catalog" className="flex-1 overflow-auto p-3 space-y-2">
+          {!allAbilities ? (
+            <div className="border border-base-300 bg-base-200/40 p-3 text-base-content/60">
+              // Loading abilitiesStatic.json...
+            </div>
+          ) : (() => {
+            const q = catalogSearch.trim().toLowerCase();
+            const matched = q
+              ? allAbilities.filter(
+                  (a) => a.name.includes(q) || a.effect.toLowerCase().includes(q),
+                )
+              : allAbilities;
+            const pageCount = Math.max(1, Math.ceil(matched.length / 50));
+            const curPage = Math.min(catalogPage, pageCount - 1);
+            const slice = matched.slice(curPage * 50, (curPage + 1) * 50);
+            return (
+              <>
+                <div className="flex items-center justify-between text-[10px] text-base-content/60">
+                  <span>// Global Traits / Abilities Registry: {matched.length} entries</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={curPage <= 0}
+                      onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Prev
+                    </button>
+                    <span>
+                      {curPage + 1}/{pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={curPage >= pageCount - 1}
+                      onClick={() => setCatalogPage((p) => Math.min(pageCount - 1, p + 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto border border-base-300 bg-base-100">
+                  <table className="w-full text-left text-[10px]">
+                    <thead>
+                      <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                        <th className="px-2 py-1">ID</th>
+                        <th className="px-2 py-1">TRAIT</th>
+                        <th className="px-2 py-1">DESCRIPTION</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-base-300/40">
+                      {slice.map((a) => (
+                        <tr key={a.id} className="hover:bg-base-200/50">
+                          <td className="px-2 py-1 text-base-content/50">{String(a.id).padStart(4, '0')}</td>
+                          <td className="px-2 py-1 font-medium whitespace-nowrap">{formatPokemonName(a.name)}</td>
+                          <td className="px-2 py-1 text-base-content/75">{a.effect}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      ) : viewMode === 'items' ? (
+        <section aria-label="Items Natures and Berries" className="flex-1 overflow-auto p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
+              {(
+                [
+                  { id: 'items', label: `Items (${allItems?.length ?? '...'})` },
+                  { id: 'natures', label: `Natures (${allNatures?.length ?? '...'})` },
+                  { id: 'berries', label: `Berries (${allBerries?.length ?? '...'})` },
+                ] as const
+              ).map((sub, idx) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setItemSubTab(sub.id);
+                    setCatalogPage(0);
+                  }}
+                  className={`px-2 py-0.5 ${idx > 0 ? 'border-l border-base-300' : ''} ${
+                    itemSubTab === sub.id ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {itemSubTab === 'items' && allItems && (() => {
+            const q = catalogSearch.trim().toLowerCase();
+            const matched = q
+              ? allItems.filter(
+                  (it) => it.name.includes(q) || it.category.includes(q) || it.effect.toLowerCase().includes(q),
+                )
+              : allItems;
+            const pageCount = Math.max(1, Math.ceil(matched.length / 50));
+            const curPage = Math.min(catalogPage, pageCount - 1);
+            const slice = matched.slice(curPage * 50, (curPage + 1) * 50);
+            return (
+              <>
+                <div className="flex items-center justify-between text-[10px] text-base-content/60">
+                  <span>// Items Registry: {matched.length} entries</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={curPage <= 0}
+                      onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Prev
+                    </button>
+                    <span>
+                      {curPage + 1}/{pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={curPage >= pageCount - 1}
+                      onClick={() => setCatalogPage((p) => Math.min(pageCount - 1, p + 1))}
+                      className="border border-base-300 bg-base-100 px-2 py-0.5 disabled:opacity-35"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto border border-base-300 bg-base-100">
+                  <table className="w-full text-left text-[10px]">
+                    <thead>
+                      <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                        <th className="px-2 py-1">ID</th>
+                        <th className="px-2 py-1">ITEM</th>
+                        <th className="px-2 py-1">CATEGORY</th>
+                        <th className="px-2 py-1 text-right">COST</th>
+                        <th className="px-2 py-1">EFFECT</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-base-300/40">
+                      {slice.map((it) => (
+                        <tr key={it.id} className="hover:bg-base-200/50">
+                          <td className="px-2 py-1 text-base-content/50">{String(it.id).padStart(4, '0')}</td>
+                          <td className="px-2 py-1 font-medium whitespace-nowrap">{formatPokemonName(it.name)}</td>
+                          <td className="px-2 py-1 text-base-content/65 whitespace-nowrap">{it.category}</td>
+                          <td className="px-2 py-1 text-right">{it.cost}</td>
+                          <td className="px-2 py-1 text-base-content/75">{it.effect}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+
+          {itemSubTab === 'natures' && allNatures && (
+            <div className="overflow-x-auto border border-base-300 bg-base-100">
+              <table className="w-full text-left text-[10px]">
+                <thead>
+                  <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                    <th className="px-2 py-1">NATURE</th>
+                    <th className="px-2 py-1">+10% STAT</th>
+                    <th className="px-2 py-1">-10% STAT</th>
+                    <th className="px-2 py-1">LIKES FLAVOR</th>
+                    <th className="px-2 py-1">HATES FLAVOR</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-base-300/40">
+                  {allNatures.map((nt) => (
+                    <tr key={nt.id} className="hover:bg-base-200/50">
+                      <td className="px-2 py-1 font-medium">{formatPokemonName(nt.name)}</td>
+                      <td className="px-2 py-1 text-success">{nt.increasedStat ?? '—'}</td>
+                      <td className="px-2 py-1 text-warning">{nt.decreasedStat ?? '—'}</td>
+                      <td className="px-2 py-1 text-base-content/70">{nt.likesFlavor ?? '—'}</td>
+                      <td className="px-2 py-1 text-base-content/70">{nt.hatesFlavor ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {itemSubTab === 'berries' && allBerries && (
+            <div className="overflow-x-auto border border-base-300 bg-base-100">
+              <table className="w-full text-left text-[10px]">
+                <thead>
+                  <tr className="border-b border-base-300 bg-base-200/70 text-base-content/60">
+                    <th className="px-2 py-1">BERRY</th>
+                    <th className="px-2 py-1 text-right">GROWTH (h)</th>
+                    <th className="px-2 py-1 text-right">MAX HARVEST</th>
+                    <th className="px-2 py-1 text-right">SIZE (mm)</th>
+                    <th className="px-2 py-1">NATURAL GIFT</th>
+                    <th className="px-2 py-1 text-right">PWR</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-base-300/40">
+                  {allBerries.map((br) => (
+                    <tr key={br.id} className="hover:bg-base-200/50">
+                      <td className="px-2 py-1 font-medium">{formatPokemonName(br.name)}</td>
+                      <td className="px-2 py-1 text-right">{br.growthTime}</td>
+                      <td className="px-2 py-1 text-right">{br.maxHarvest}</td>
+                      <td className="px-2 py-1 text-right">{br.sizeMm}</td>
+                      <td className="px-2 py-1"><VsTypeTag type={br.naturalGiftType} /></td>
+                      <td className="px-2 py-1 text-right font-semibold">{br.naturalGiftPower}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : viewMode === 'matrix' ? (
         <section aria-label="18x18 Type Interaction Matrix" className="flex-1 overflow-auto p-3 space-y-3">
           {/* Interactive Dual-Type Calculator */}
           <div className="border border-base-300 bg-base-200/35 p-2.5 flex flex-wrap items-center justify-between gap-2">
