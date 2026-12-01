@@ -1133,4 +1133,46 @@ describe('pokemonEngine', () => {
     expect(ranked[0]!.mon.name).toBe('squirtle');
     expect(ranked[0]!.bestMoveMult).toBeGreaterThanOrEqual(2);
   });
+
+  it('awards much higher exploration and PvE EXP in higher world zones', () => {
+    const base = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const unlocked = {
+      ...base,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver'],
+    };
+
+    const dummyCandidate: PokemonWildEncounter = {
+      uid: 'wild-test-exp',
+      dexId: 16,
+      name: 'pidgey',
+      level: 65,
+      hp: 50,
+      maxHp: 50,
+      atk: 20,
+      def: 20,
+      spa: 20,
+      spd: 20,
+      spe: 20,
+      baseStats: { hp: 40, atk: 45, def: 40, spa: 35, spd: 35, spe: 56 },
+      catchRate: 255,
+      types: ['normal', 'flying'],
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      zoneId: 'victory-road',
+    };
+
+    const route1Explore = applyPokemonActionPure(
+      unlocked,
+      { type: 'explore_zone', zoneId: 'route-1', candidates: [{ ...dummyCandidate, zoneId: 'route-1', level: 5 }] },
+      () => 0.5,
+    );
+    const victoryExplore = applyPokemonActionPure(
+      unlocked,
+      { type: 'explore_zone', zoneId: 'victory-road', candidates: [dummyCandidate] },
+      () => 0.5,
+    );
+    expect(victoryExplore.state.party[0]!.level).toBeGreaterThan(route1Explore.state.party[0]!.level);
+  });
 });

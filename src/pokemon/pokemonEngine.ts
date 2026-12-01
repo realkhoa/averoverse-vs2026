@@ -82,7 +82,7 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     unlocksCap: 25,
     requiresZoneId: null,
     rewardYen: 2_000,
-    rewardExp: 250,
+    rewardExp: 450,
     dexId: 95,
     pokemonName: 'onix',
     types: ['rock', 'ground'],
@@ -103,7 +103,7 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     unlocksCap: 45,
     requiresZoneId: 'route-1',
     rewardYen: 5_000,
-    rewardExp: 650,
+    rewardExp: 2_000,
     dexId: 121,
     pokemonName: 'starmie',
     types: ['water', 'psychic'],
@@ -124,7 +124,7 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     unlocksCap: 70,
     requiresZoneId: 'cerulean',
     rewardYen: 12_000,
-    rewardExp: 1_600,
+    rewardExp: 6_000,
     dexId: 143,
     pokemonName: 'snorlax',
     types: ['normal'],
@@ -145,7 +145,7 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     unlocksCap: 100,
     requiresZoneId: 'mt-silver',
     rewardYen: 30_000,
-    rewardExp: 4_000,
+    rewardExp: 18_000,
     dexId: 149,
     pokemonName: 'dragonite',
     types: ['dragon', 'flying'],
@@ -1896,8 +1896,18 @@ export function applyPokemonActionPure(
         foundItemText = ` & nhặt được 1x ${drop.label}`;
       }
 
-      // Small exploration EXP (5-12) shared across all alive party members
-      const exploreExp = 5 + Math.floor(rng() * 8);
+      // Zone-scaled exploration EXP shared across all alive party members
+      const zoneTier =
+        action.zoneId === 'victory-road'
+          ? 4
+          : action.zoneId === 'mt-silver'
+            ? 3
+            : action.zoneId === 'cerulean'
+              ? 2
+              : 1;
+      const tierBaseExp = zoneTier === 4 ? 200 : zoneTier === 3 ? 80 : zoneTier === 2 ? 25 : 8;
+      const tierSpan = zoneTier === 4 ? 150 : zoneTier === 3 ? 60 : zoneTier === 2 ? 20 : 8;
+      const exploreExp = tierBaseExp + Math.floor(rng() * tierSpan);
       const exploreCap = getTrainerLevelCap(prev);
       const nextParty = prev.party.map((member) => {
         if (member.hp <= 0) return member;
@@ -2175,7 +2185,17 @@ export function applyPokemonActionPure(
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
-        const gainedExp = bossSpec ? bossSpec.rewardExp : Math.max(15, Math.round(nextEnc.level * 12 * mult));
+        const zoneExpMult =
+          nextEnc.zoneId === 'victory-road'
+            ? 3.2
+            : nextEnc.zoneId === 'mt-silver'
+              ? 2.2
+              : nextEnc.zoneId === 'cerulean'
+                ? 1.5
+                : 1.0;
+        const gainedExp = bossSpec
+          ? bossSpec.rewardExp
+          : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneExpMult));
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
         const rewardYen = bossSpec ? bossSpec.rewardYen : Math.max(80, Math.round(nextEnc.level * 25 * mult));
         let sharedCount = 0;
