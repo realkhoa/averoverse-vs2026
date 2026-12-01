@@ -1679,8 +1679,8 @@ export function PokemonGame() {
                                       : 'border-base-300 bg-base-200/60 text-base-content/85 hover:border-info/60'
                                   }`}
                                 >
-                                  #{mIdx + 1} {formatPokemonName(m.name)}
-                                  {m.power ? ` (${m.power})` : ''}
+                                  #{mIdx + 1} {formatPokemonName(m.name)} [{m.type.toUpperCase()}
+                                  {m.power ? ` · ${m.power}` : ''}]
                                 </button>
                               );
                             })}
