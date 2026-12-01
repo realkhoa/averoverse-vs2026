@@ -99,6 +99,7 @@ export function SolutionExplorer({
         'proj-worker',
         'proj-tests',
         'folder-pages',
+        'folder-pokemon',
         'folder-bistro',
         'folder-garden',
         'folder-stock',
