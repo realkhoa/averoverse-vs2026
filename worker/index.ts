@@ -256,6 +256,31 @@ export function createDefaultSolutionTree(): SolutionNode {
             ],
           },
           {
+            id: 'folder-pokemon',
+            name: 'Pokemon',
+            kind: 'folder',
+            path: 'src/pokemon',
+            properties: {
+              'Folder Name': 'Pokemon',
+            },
+            children: [
+              {
+                id: 'file-page-pokedex',
+                name: 'Pokedex.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pokemon/Pokedex.tsx',
+                properties: {
+                  'File Name': 'Pokedex.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pokemon',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - ASCII Terminal Pokédex\nexport function Pokedex() {\n  return <pre className="p-4 font-mono">[ POKEDEX // ASCII TERMINAL ]</pre>;\n}`,
+              },
+            ],
+          },
+          {
             id: 'folder-bistro',
             name: 'Bistro',
             kind: 'folder',
