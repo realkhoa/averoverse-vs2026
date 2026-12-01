@@ -1656,7 +1656,7 @@ export function grantExpAndLevelUp(
     exp: mon.exp + Math.max(0, Math.floor(gainedExp)),
   };
   let leveledUp = false;
-  let evolvedFrom: string | null = null;
+  let readyEvoName: string | null = null;
   const newlyUnlockedNames: string[] = [];
   const knownNames = new Set<string>([
     ...next.moves.map((m) => m.name),
@@ -1670,21 +1670,7 @@ export function grantExpAndLevelUp(
     leveledUp = true;
 
     if (next.nextEvolution && next.level >= next.nextEvolution.minLevel) {
-      evolvedFrom = next.name;
-      next.dexId = next.nextEvolution.dexId;
-      next.name = next.nextEvolution.name;
-      next.types = [...next.nextEvolution.types];
-      next.baseStats = next.nextEvolution.baseStats
-        ? { ...next.nextEvolution.baseStats }
-        : {
-            hp: Math.round(next.baseStats.hp * 1.2),
-            atk: Math.round(next.baseStats.atk * 1.2),
-            def: Math.round(next.baseStats.def * 1.2),
-            spa: Math.round(next.baseStats.spa * 1.2),
-            spd: Math.round(next.baseStats.spd * 1.2),
-            spe: Math.round(next.baseStats.spe * 1.2),
-          };
-      next.nextEvolution = undefined;
+      readyEvoName = next.nextEvolution.name;
     }
 
     const scaled = computeScaledStats(next.baseStats, next.level, next.nature);
@@ -1724,16 +1710,11 @@ export function grantExpAndLevelUp(
     .join(', ');
   const skillText = newlyUnlockedNames.length > 0 ? ` | Mở skill: ${newlyUnlockedNames.join(', ')}` : '';
 
-  if (evolvedFrom) {
-    return {
-      mon: next,
-      log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!${statDeltaText ? ` [${statDeltaText}]` : ''}${skillText}`,
-    };
-  }
   if (leveledUp) {
+    const evoNote = readyEvoName ? ` | Sẵn sàng tiến hóa → ${readyEvoName.toUpperCase()} (bấm trong Party)!` : '';
     return {
       mon: next,
-      log: `${next.name.toUpperCase()} lên Lv.${next.level}!${statDeltaText ? ` [${statDeltaText}]` : ''}${skillText}`,
+      log: `${next.name.toUpperCase()} lên Lv.${next.level}!${statDeltaText ? ` [${statDeltaText}]` : ''}${skillText}${evoNote}`,
     };
   }
   return { mon: next, log: null };

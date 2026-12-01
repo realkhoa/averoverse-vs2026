@@ -115,13 +115,21 @@ describe('pokemonEngine', () => {
     expect(dmgRes.effectiveness).toBe(2);
     expect(dmgRes.damage).toBeGreaterThan(0);
 
-    // Squirtle evolves into Wartortle at Lv.16 and reports stat gains in log
-    const evolved = grantExpAndLevelUp(start.party[0]!, 10_000);
-    expect(evolved.mon.level).toBeGreaterThanOrEqual(16);
-    expect(evolved.mon.name).toBe('wartortle');
-    expect(evolved.mon.dexId).toBe(8);
-    expect(evolved.mon.atk).toBeGreaterThan(start.party[0]!.atk);
-    expect(evolved.log).toContain('HP +');
+    // Squirtle levels up to >=16 WITHOUT auto-evolving; user triggers evolve_pokemon manually
+    const leveled = grantExpAndLevelUp(start.party[0]!, 10_000);
+    expect(leveled.mon.level).toBeGreaterThanOrEqual(16);
+    expect(leveled.mon.name).toBe('squirtle');
+    expect(leveled.mon.dexId).toBe(7);
+    expect(leveled.log).toContain('HP +');
+
+    const evolved = applyPokemonActionPure(
+      { ...start, party: [leveled.mon] },
+      { type: 'evolve_pokemon', partyIndex: 0, targetDexId: 8 },
+    );
+    expect(evolved.ok).toBe(true);
+    expect(evolved.state.party[0]!.name).toBe('wartortle');
+    expect(evolved.state.party[0]!.dexId).toBe(8);
+    expect(evolved.state.party[0]!.atk).toBeGreaterThan(start.party[0]!.atk);
   });
 
   it('shares PvE victory EXP with all alive party members, not just the active lead', () => {

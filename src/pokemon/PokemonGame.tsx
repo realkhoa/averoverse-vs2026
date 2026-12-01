@@ -1973,33 +1973,51 @@ export function PokemonGame() {
                             );
                           })()}
                         </div>
-                        {(mon.evolutionBranches?.length ?? 0) > 0 && (
-                          <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
-                            <span className="text-[9px] text-warning">Branched Evo:</span>
-                            {mon.evolutionBranches!.map((br) => (
-                              <button
-                                key={br.dexId}
-                                type="button"
-                                disabled={busy || mon.level < br.minLevel}
-                                onClick={() =>
-                                  void runAction({
-                                    type: 'evolve_pokemon',
-                                    partyIndex: idx,
-                                    targetDexId: br.dexId,
-                                  })
-                                }
-                                title={
-                                  mon.level < br.minLevel
-                                    ? `Cần Lv.${br.minLevel}`
-                                    : `Tiến hóa thành ${formatPokemonName(br.name)}`
-                                }
-                                className="border border-warning/60 bg-warning/10 px-1.5 py-0 text-[9px] text-warning disabled:opacity-40"
-                              >
-                                → {formatPokemonName(br.name)} (Lv.{br.minLevel})
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        {(() => {
+                          const evoOptions =
+                            (mon.evolutionBranches?.length ?? 0) > 0
+                              ? mon.evolutionBranches!
+                              : mon.nextEvolution
+                                ? [mon.nextEvolution]
+                                : [];
+                          if (evoOptions.length === 0) return null;
+                          return (
+                            <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
+                              <span className="text-[9px] text-warning font-semibold">Tiến hóa:</span>
+                              {evoOptions.map((br) => {
+                                const canEvolve = mon.level >= br.minLevel;
+                                return (
+                                  <button
+                                    key={br.dexId}
+                                    type="button"
+                                    disabled={busy || !canEvolve}
+                                    onClick={() =>
+                                      void runAction({
+                                        type: 'evolve_pokemon',
+                                        partyIndex: idx,
+                                        targetDexId: br.dexId,
+                                      })
+                                    }
+                                    title={
+                                      canEvolve
+                                        ? `Bấm để tiến hóa thành ${formatPokemonName(br.name)}`
+                                        : `Cần đạt Lv.${br.minLevel} để tiến hóa`
+                                    }
+                                    className={`border px-1.5 py-0 text-[9px] disabled:opacity-40 ${
+                                      canEvolve
+                                        ? 'border-warning bg-warning/20 text-warning font-semibold hover:bg-warning/30'
+                                        : 'border-warning/50 bg-warning/5 text-warning/80'
+                                    }`}
+                                  >
+                                    {canEvolve
+                                      ? `✨ Tiến hóa → ${formatPokemonName(br.name)}`
+                                      : `→ ${formatPokemonName(br.name)} (Lv.${br.minLevel})`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
