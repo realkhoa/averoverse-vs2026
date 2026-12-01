@@ -40,17 +40,20 @@ import {
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
+  computeDispatchSuccessRate,
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   EVOLUTION_STONE_KEYS,
   getBattleTypeMultiplier,
+  getDispatchedUidSet,
   getDispatchDailyStatus,
   getTrainerLevelCap,
   getWorldBoss,
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
   MAX_DAILY_DISPATCHES,
+  MAX_DAILY_LEGENDARY_DISPATCHES,
   MAX_TEAM_PRESETS,
   normalizeTrainerState,
   pickWeightedWildIds,
@@ -425,17 +428,20 @@ export function PokemonGame() {
 
   // Keep lobby presence updated whenever lead or PvP record changes
   useEffect(() => {
-    const lead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0];
+    const dispatched = getDispatchedUidSet(trainer);
+    const availableParty = trainer.party.filter((m) => !dispatched.has(m.uid));
+    const curLead = trainer.party[trainer.activePartyIndex];
+    const lead = (curLead && !dispatched.has(curLead.uid) ? curLead : availableParty[0]) ?? availableParty[0];
     if (!wsConnected) return;
     sendWs({
       type: 'presence_update',
       leadName: lead?.name ?? 'no-starter',
       leadLevel: lead?.level ?? 0,
-      partyCount: trainer.party.length,
+      partyCount: availableParty.length,
       pvpWins: trainer.pvpWins,
       pvpLosses: trainer.pvpLosses,
     });
-  }, [wsConnected, trainer.party, trainer.activePartyIndex, trainer.pvpWins, trainer.pvpLosses, sendWs]);
+  }, [wsConnected, trainer.party, trainer.dispatches, trainer.activePartyIndex, trainer.pvpWins, trainer.pvpLosses, sendWs]);
 
   const activeLead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0] ?? null;
   const levelCap = getTrainerLevelCap(trainer);
@@ -1844,8 +1850,8 @@ export function PokemonGame() {
                   <span className="font-semibold">
                     // Dispatch Center ({trainer.dispatches?.length ?? 0}/{MAX_ACTIVE_DISPATCHES} slots)
                   </span>
-                  <span className="text-[10px] text-success">
-                    * Pokémon đang Dispatch vẫn đi PvE &amp; PvP bình thường!
+                  <span className="text-[10px] text-warning">
+                    ⚠ Pokémon đang Dispatch KHÔNG thể đi PvE &amp; PvP cho tới khi hoàn tất!
                   </span>
                 </div>
 
@@ -1857,16 +1863,30 @@ export function PokemonGame() {
                   const chosenUid = available.some((m) => m.uid === dispatchUid)
                     ? dispatchUid
                     : available[0]?.uid ?? '';
+                  const chosenMon = available.find((m) => m.uid === chosenUid) ?? null;
                   const selectedMission = DISPATCH_MISSIONS.find((m) => m.id === dispatchMissionId);
+                  const isLegendaryBlocked = Boolean(
+                    selectedMission?.isLegendary && daily.legendaryRemainingToday <= 0,
+                  );
+                  const previewRate =
+                    chosenMon && selectedMission
+                      ? Math.round(computeDispatchSuccessRate(chosenMon, selectedMission) * 100)
+                      : null;
                   return (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                        <span className={daily.remainingToday > 0 ? 'text-info font-semibold' : 'text-error font-semibold'}>
-                          Lượt hôm nay: {daily.usedToday}/{MAX_DAILY_DISPATCHES} (Reset lúc 00:00 đêm)
-                        </span>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className={daily.remainingToday > 0 ? 'text-info font-semibold' : 'text-error font-semibold'}>
+                            Lượt hôm nay: {daily.usedToday}/{MAX_DAILY_DISPATCHES} (Reset 00:00)
+                          </span>
+                          <span className={daily.legendaryRemainingToday > 0 ? 'text-warning font-semibold' : 'text-error font-semibold'}>
+                            Legendary: {daily.legendaryUsedToday}/{MAX_DAILY_LEGENDARY_DISPATCHES}/ngày
+                          </span>
+                        </div>
                         {selectedMission && (
                           <span className="text-warning">
-                            Quà thêm: {selectedMission.bonusLootText}
+                            {previewRate !== null ? `Tỷ lệ thành công: ${previewRate}% | ` : ''}
+                            Quà: {selectedMission.bonusLootText}
                           </span>
                         )}
                       </div>
@@ -1882,7 +1902,7 @@ export function PokemonGame() {
                           ) : (
                             available.map((m) => (
                               <option key={m.uid} value={m.uid}>
-                                {formatPokemonName(m.name)} Lv.{m.level}
+                                {formatPokemonName(m.name)} Lv.{m.level} [{(m.rarity ?? 'common').toUpperCase()}]
                               </option>
                             ))
                           )}
@@ -1896,7 +1916,8 @@ export function PokemonGame() {
                         >
                           {DISPATCH_MISSIONS.map((ms) => (
                             <option key={ms.id} value={ms.id}>
-                              {ms.name} (+{ms.rewardExp} EXP, +{ms.rewardYen} ¥, {ms.bonusLootText})
+                              {ms.isLegendary ? '[1/ngày] ' : ''}
+                              {ms.name} (+{ms.rewardExp} EXP, +{ms.rewardYen} ¥, Base {Math.round(ms.baseSuccessRate * 100)}%)
                             </option>
                           ))}
                         </select>
@@ -1907,6 +1928,7 @@ export function PokemonGame() {
                             busy ||
                             !chosenUid ||
                             daily.remainingToday <= 0 ||
+                            isLegendaryBlocked ||
                             (trainer.dispatches?.length ?? 0) >= MAX_ACTIVE_DISPATCHES
                           }
                           onClick={() =>
@@ -1918,7 +1940,11 @@ export function PokemonGame() {
                           }
                           className="border border-info/70 bg-info/15 px-3 py-1 font-semibold text-base-content disabled:opacity-40"
                         >
-                          {daily.remainingToday <= 0 ? '[Hết lượt hôm nay]' : '[Start Dispatch]'}
+                          {daily.remainingToday <= 0
+                            ? '[Hết lượt hôm nay]'
+                            : isLegendaryBlocked
+                              ? '[Hết lượt Legendary hôm nay]'
+                              : `[Start Dispatch${previewRate !== null ? ` (${previewRate}%)` : ''}]`}
                         </button>
                       </div>
                     </div>
@@ -1948,7 +1974,8 @@ export function PokemonGame() {
                               {formatDexId(job.dexId)} {formatPokemonName(job.pokemonName)} — {job.missionName}
                             </div>
                             <div className="text-[10px] text-base-content/65">
-                              Reward: +{job.rewardExp} EXP, +{job.rewardYen} ¥ |{' '}
+                              Reward: +{job.rewardExp} EXP, +{job.rewardYen} ¥
+                              {job.successRate !== undefined ? ` | Tỷ lệ: ${Math.round(job.successRate * 100)}%` : ''} |{' '}
                               {ready ? (
                                 <span className="text-success font-semibold">READY TO CLAIM!</span>
                               ) : (

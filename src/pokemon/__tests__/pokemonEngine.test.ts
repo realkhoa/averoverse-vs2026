@@ -10,7 +10,9 @@ import {
   attemptCatchWildPokemon,
   classifyPokemonRarity,
   computeBattleDamage,
+  computeDispatchSuccessRate,
   createInitialTrainerState,
+  DISPATCH_MISSIONS,
   getTrainerLevelCap,
   grantExpAndLevelUp,
   normalizeTrainerState,
@@ -310,6 +312,21 @@ describe('pokemonEngine', () => {
     const pikachu = start.party[0]!;
     const t0 = 1_000_000;
 
+    // Higher stats / rarity yields higher dispatch success rate
+    const legMission = DISPATCH_MISSIONS.find((m) => m.id === 'league-30m')!;
+    const strongMon = {
+      ...pikachu,
+      dexId: 150,
+      rarity: 'legendary' as const,
+      level: 50,
+      atk: 150,
+      spa: 180,
+      maxHp: 200,
+    };
+    expect(computeDispatchSuccessRate(strongMon, legMission)).toBeGreaterThan(
+      computeDispatchSuccessRate(pikachu, legMission),
+    );
+
     const dispatched = applyPokemonActionPure(
       start,
       { type: 'start_dispatch', pokemonUid: pikachu.uid, missionId: 'training-5m' },
@@ -319,8 +336,9 @@ describe('pokemonEngine', () => {
     expect(dispatched.ok).toBe(true);
     expect(dispatched.state.dispatches).toHaveLength(1);
     const job = dispatched.state.dispatches![0]!;
+    expect(job.successRate).toBeGreaterThan(0.5);
 
-    // Dispatched Pokémon can still start and fight PvE battles!
+    // Dispatched Pokémon CANNOT start PvE battles when no non-dispatched Pokémon is left
     const encounter: PokemonWildEncounter = {
       uid: 'wild-19',
       dexId: 19,
@@ -339,23 +357,34 @@ describe('pokemonEngine', () => {
       catchRate: 255,
       zoneId: 'route-1',
     };
-    const inBattle = applyPokemonActionPure(dispatched.state, { type: 'start_pve', encounter });
-    expect(inBattle.ok).toBe(true);
+    const blockedBattle = applyPokemonActionPure(dispatched.state, { type: 'start_pve', encounter });
+    expect(blockedBattle.ok).toBe(false);
 
     // Cannot claim before duration ends
     const earlyClaim = applyPokemonActionPure(
-      inBattle.state,
+      dispatched.state,
       { type: 'claim_dispatch', jobId: job.id },
       Math.random,
       t0 + 60_000,
     );
     expect(earlyClaim.ok).toBe(false);
 
-    // Claim after 5 minutes -> grants +480 EXP (levels up Pikachu!), +1500 Yen, +1 Great Ball, +1 Sitrus Berry
-    const claimed = applyPokemonActionPure(
-      inBattle.state,
+    // Claim with rng = 0.99 (fail) -> 25% consolation EXP only, 0 Yen, 0 bonus items
+    const failedClaim = applyPokemonActionPure(
+      dispatched.state,
       { type: 'claim_dispatch', jobId: job.id },
-      Math.random,
+      () => 0.99,
+      t0 + 300_000,
+    );
+    expect(failedClaim.ok).toBe(true);
+    expect(failedClaim.state.yen).toBe(start.yen);
+    expect(failedClaim.state.bag.greatBall).toBe(start.bag.greatBall);
+
+    // Claim with rng = 0.01 (success) -> full +480 EXP, +1500 Yen, +1 Great Ball, +1 Sitrus Berry
+    const claimed = applyPokemonActionPure(
+      dispatched.state,
+      { type: 'claim_dispatch', jobId: job.id },
+      () => 0.01,
       t0 + 300_000,
     );
     expect(claimed.ok).toBe(true);
@@ -364,6 +393,35 @@ describe('pokemonEngine', () => {
     expect(claimed.state.party[0]!.level).toBeGreaterThan(5);
     expect(claimed.state.bag.greatBall).toBe(start.bag.greatBall + 1);
     expect(claimed.state.bag.berries?.['sitrus-berry']).toBe(1);
+
+    // Legendary dispatch (league-30m) is limited to 1/day, while lower tiers remain usable
+    const leg1 = applyPokemonActionPure(
+      claimed.state,
+      { type: 'start_dispatch', pokemonUid: pikachu.uid, missionId: 'league-30m' },
+      Math.random,
+      t0 + 310_000,
+    );
+    expect(leg1.ok).toBe(true);
+    const leg1Done = applyPokemonActionPure(
+      leg1.state,
+      { type: 'claim_dispatch', jobId: leg1.state.dispatches![0]!.id },
+      () => 0.01,
+      t0 + 310_000 + 1_800_000,
+    ).state;
+    const leg2Blocked = applyPokemonActionPure(
+      leg1Done,
+      { type: 'start_dispatch', pokemonUid: pikachu.uid, missionId: 'league-30m' },
+      Math.random,
+      t0 + 320_000 + 1_800_000,
+    );
+    expect(leg2Blocked.ok).toBe(false);
+    const lowerTierOk = applyPokemonActionPure(
+      leg1Done,
+      { type: 'start_dispatch', pokemonUid: pikachu.uid, missionId: 'patrol-1m' },
+      Math.random,
+      t0 + 320_000 + 1_800_000,
+    );
+    expect(lowerTierOk.ok).toBe(true);
   });
 
   it('enforces 10 daily dispatches with midnight UTC+7 reset and supports pve_guard / pve_use_item', () => {

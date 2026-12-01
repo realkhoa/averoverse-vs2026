@@ -298,14 +298,19 @@ export class PokemonArenaDO {
     this.state.acceptWebSocket(server);
 
     const trainer = await loadOrCreatePokemonTrainer(this.env.DB, ownerId, username, displayName);
-    const lead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0];
+    const dispatchedUids = new Set((trainer.dispatches ?? []).map((d) => d.pokemonUid));
+    const availableParty = trainer.party.filter((m) => !dispatchedUids.has(m.uid));
+    const lead =
+      (trainer.party[trainer.activePartyIndex] && !dispatchedUids.has(trainer.party[trainer.activePartyIndex]!.uid)
+        ? trainer.party[trainer.activePartyIndex]
+        : availableParty[0]) ?? availableParty[0];
     const att: SocketAttachment = {
       ownerId,
       username,
       displayName,
       leadName: lead?.name ?? 'no-starter',
       leadLevel: lead?.level ?? 0,
-      partyCount: trainer.party.length,
+      partyCount: availableParty.length,
       pvpWins: trainer.pvpWins,
       pvpLosses: trainer.pvpLosses,
       inMatch: false,
@@ -410,8 +415,16 @@ export class PokemonArenaDO {
         loadOrCreatePokemonTrainer(this.env.DB, att.ownerId, att.username, att.displayName),
       ]);
 
-      if (t1.party.length === 0 || t2.party.length === 0) {
-        this.emit({ type: 'pvp_error', error: 'Một trong hai người chơi chưa có Pokémon trong đội hình.' }, att.ownerId);
+      const d1 = new Set((t1.dispatches ?? []).map((d) => d.pokemonUid));
+      const d2 = new Set((t2.dispatches ?? []).map((d) => d.pokemonUid));
+      const p1Party = t1.party.filter((m) => !d1.has(m.uid));
+      const p2Party = t2.party.filter((m) => !d2.has(m.uid));
+
+      if (p1Party.length === 0 || p2Party.length === 0) {
+        this.emit(
+          { type: 'pvp_error', error: 'Một trong hai người chơi không có Pokémon rảnh (đang đi Dispatch hết).' },
+          att.ownerId,
+        );
         return;
       }
 
@@ -432,7 +445,7 @@ export class PokemonArenaDO {
           ownerId: challenger.ownerId,
           username: challenger.username,
           displayName: challenger.displayName,
-          party: healCopy(t1.party),
+          party: healCopy(p1Party),
           activeIndex: 0,
           pendingAction: null,
         },
@@ -440,7 +453,7 @@ export class PokemonArenaDO {
           ownerId: att.ownerId,
           username: att.username,
           displayName: att.displayName,
-          party: healCopy(t2.party),
+          party: healCopy(p2Party),
           activeIndex: 0,
           pendingAction: null,
         },

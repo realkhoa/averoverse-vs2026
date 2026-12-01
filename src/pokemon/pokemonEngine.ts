@@ -383,11 +383,49 @@ export interface DispatchMissionSpec {
   rewardExp: number;
   rewardYen: number;
   bonusLootText: string;
+  baseSuccessRate: number;
+  isLegendary?: boolean;
 }
 
 export const MAX_ACTIVE_DISPATCHES = 3;
 export const MAX_DAILY_DISPATCHES = 10;
+export const MAX_DAILY_LEGENDARY_DISPATCHES = 1;
 const VN_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+const DISPATCH_RARITY_BONUS: Record<PokemonRarity, number> = {
+  common: 0,
+  uncommon: 0.04,
+  rare: 0.08,
+  epic: 0.14,
+  legendary: 0.22,
+  mythical: 0.28,
+};
+
+/**
+ * @brief Returns the set of Pokémon UIDs currently occupied in active Dispatch jobs.
+ * @param state Trainer state containing `dispatches`.
+ * @return Set of dispatched Pokémon UIDs.
+ */
+export function getDispatchedUidSet(state: Pick<PokemonTrainerState, 'dispatches'>): Set<string> {
+  return new Set((state.dispatches ?? []).map((d) => d.pokemonUid));
+}
+
+/**
+ * @brief Computes Dispatch mission success probability (0.15..0.98) based on tier, Pokémon stats, level, and rarity.
+ * @param mon Candidate Pokémon instance.
+ * @param mission DispatchMissionSpec tier.
+ * @return Success probability in `[0.15, 0.98]`.
+ */
+export function computeDispatchSuccessRate(
+  mon: PokemonOwnedInstance,
+  mission: DispatchMissionSpec,
+): number {
+  const statSum = mon.maxHp + mon.atk + mon.def + mon.spa + mon.spd + mon.spe;
+  const statBonus = Math.min(0.28, mon.level * 0.004 + statSum / 2600);
+  const rarity = mon.rarity ?? classifyPokemonRarity(mon.dexId);
+  const rarityBonus = DISPATCH_RARITY_BONUS[rarity] ?? 0;
+  return Math.max(0.15, Math.min(0.98, Number((mission.baseSuccessRate + statBonus + rarityBonus).toFixed(2))));
+}
 
 /**
  * @brief Returns the `YYYY-MM-DD` calendar day key in UTC+7 (`Asia/Ho_Chi_Minh`) for 00:00 midnight resets.
@@ -402,19 +440,33 @@ export function getDispatchDayKey(nowMs: number = Date.now()): string {
  * @brief Computes today's Dispatch usage and remaining daily quota (resets at 00:00 UTC+7).
  * @param state Trainer state.
  * @param nowMs Current epoch timestamp in milliseconds.
- * @return `{ dayKey, usedToday, remainingToday, maxDaily }`.
+ * @return `{ dayKey, usedToday, remainingToday, maxDaily, legendaryUsedToday, legendaryRemainingToday }`.
  */
 export function getDispatchDailyStatus(
-  state: Pick<PokemonTrainerState, 'dailyDispatchDate' | 'dailyDispatchCount'>,
+  state: Pick<
+    PokemonTrainerState,
+    'dailyDispatchDate' | 'dailyDispatchCount' | 'dailyLegendaryDispatchDate' | 'dailyLegendaryDispatchCount'
+  >,
   nowMs: number = Date.now(),
-): { dayKey: string; usedToday: number; remainingToday: number; maxDaily: number } {
+): {
+  dayKey: string;
+  usedToday: number;
+  remainingToday: number;
+  maxDaily: number;
+  legendaryUsedToday: number;
+  legendaryRemainingToday: number;
+} {
   const dayKey = getDispatchDayKey(nowMs);
   const usedToday = state.dailyDispatchDate === dayKey ? Math.max(0, state.dailyDispatchCount ?? 0) : 0;
+  const legendaryUsedToday =
+    state.dailyLegendaryDispatchDate === dayKey ? Math.max(0, state.dailyLegendaryDispatchCount ?? 0) : 0;
   return {
     dayKey,
     usedToday,
     remainingToday: Math.max(0, MAX_DAILY_DISPATCHES - usedToday),
     maxDaily: MAX_DAILY_DISPATCHES,
+    legendaryUsedToday,
+    legendaryRemainingToday: Math.max(0, MAX_DAILY_LEGENDARY_DISPATCHES - legendaryUsedToday),
   };
 }
 
@@ -426,6 +478,7 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
     rewardExp: 120,
     rewardYen: 450,
     bonusLootText: '+1 Red Ball & +1 Oran Berry',
+    baseSuccessRate: 0.72,
   },
   {
     id: 'training-5m',
@@ -434,6 +487,7 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
     rewardExp: 480,
     rewardYen: 1_500,
     bonusLootText: '+1 Great Ball & +1 Sitrus Berry',
+    baseSuccessRate: 0.58,
   },
   {
     id: 'expedition-15m',
@@ -442,14 +496,17 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
     rewardExp: 1_500,
     rewardYen: 4_500,
     bonusLootText: '+1 Rare Candy & +2 Great Ball',
+    baseSuccessRate: 0.42,
   },
   {
     id: 'league-30m',
-    name: 'League Simulation (30m)',
+    name: 'Legendary Raid (30m)',
     durationMs: 1_800_000,
     rewardExp: 3_500,
     rewardYen: 10_000,
     bonusLootText: '+2 Rare Candy, +1 Super Potion & +1 Evolution Stone',
+    baseSuccessRate: 0.25,
+    isLegendary: true,
   },
 ];
 
@@ -1144,24 +1201,30 @@ export function applyPokemonActionPure(
       // 22% chance of sudden ambush while exploring!
       const isAmbush = rng() < 0.22;
       if (isAmbush) {
-        const ambusher = candidates[0]!;
-        const leadIdx = prev.party[prev.activePartyIndex]?.hp > 0
-          ? prev.activePartyIndex
-          : prev.party.findIndex((m) => m.hp > 0);
-        const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!`;
-        return {
-          ok: true,
-          state: pushLogs(
-            {
-              ...prev,
-              activePartyIndex: Math.max(0, leadIdx),
-              activeEncounter: ambusher,
-              spottedWild: [],
-            },
-            log,
-          ),
-          actionLog: log,
-        };
+        const dispatched = getDispatchedUidSet(prev);
+        const levelCap = getTrainerLevelCap(prev);
+        const curLead = prev.party[prev.activePartyIndex];
+        const leadIdx =
+          curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+            ? prev.activePartyIndex
+            : prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
+        if (leadIdx >= 0) {
+          const ambusher = candidates[0]!;
+          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!`;
+          return {
+            ok: true,
+            state: pushLogs(
+              {
+                ...prev,
+                activePartyIndex: leadIdx,
+                activeEncounter: ambusher,
+                spottedWild: [],
+              },
+              log,
+            ),
+            actionLog: log,
+          };
+        }
       }
 
       // 70% chance to find a Berry, Ball, Potion, or Loot item
@@ -1202,12 +1265,15 @@ export function applyPokemonActionPure(
 
     case 'engage_spotted': {
       const levelCap = getTrainerLevelCap(prev);
-      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      const dispatched = getDispatchedUidSet(prev);
+      const compliantAliveIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
       if (compliantAliveIdx === -1) {
         return {
           ok: false,
           state: prev,
-          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để chiến đấu!`,
+          actionLog: `Không có Pokémon rảnh rỗi hợp lệ (<= Lv.${levelCap}, không đi Dispatch) để chiến đấu!`,
         };
       }
       const list = prev.spottedWild ?? [];
@@ -1223,9 +1289,10 @@ export function applyPokemonActionPure(
         };
       }
       const curLead = prev.party[prev.activePartyIndex];
-      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
-        ? prev.activePartyIndex
-        : compliantAliveIdx;
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : compliantAliveIdx;
       const log = `Khiêu chiến ${target.name.toUpperCase()} (Lv.${target.level})!`;
       return {
         ok: true,
@@ -1256,18 +1323,22 @@ export function applyPokemonActionPure(
         };
       }
       const levelCap = getTrainerLevelCap(prev);
-      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      const dispatched = getDispatchedUidSet(prev);
+      const compliantAliveIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
       if (compliantAliveIdx === -1) {
         return {
           ok: false,
           state: prev,
-          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để chiến đấu!`,
+          actionLog: `Không có Pokémon rảnh rỗi hợp lệ (<= Lv.${levelCap}, không đi Dispatch) để chiến đấu!`,
         };
       }
       const curLead = prev.party[prev.activePartyIndex];
-      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
-        ? prev.activePartyIndex
-        : compliantAliveIdx;
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : compliantAliveIdx;
       const next: PokemonTrainerState = {
         ...prev,
         activePartyIndex: leadIdx,
@@ -1298,12 +1369,15 @@ export function applyPokemonActionPure(
         };
       }
       const levelCap = getTrainerLevelCap(prev);
-      const compliantAliveIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap);
+      const dispatched = getDispatchedUidSet(prev);
+      const compliantAliveIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
       if (compliantAliveIdx === -1) {
         return {
           ok: false,
           state: prev,
-          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP) để đấu Boss!`,
+          actionLog: `Không có Pokémon rảnh rỗi hợp lệ (<= Lv.${levelCap}, không đi Dispatch) để đấu Boss!`,
         };
       }
       const encounter = buildWorldBossEncounter(action.zoneId);
@@ -1311,9 +1385,10 @@ export function applyPokemonActionPure(
         return { ok: false, state: prev, actionLog: 'Không thể khởi tạo World Boss.' };
       }
       const curLead = prev.party[prev.activePartyIndex];
-      const leadIdx = curLead && curLead.hp > 0 && curLead.level <= levelCap
-        ? prev.activePartyIndex
-        : compliantAliveIdx;
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : compliantAliveIdx;
       const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${boss.pokemonName.toUpperCase()} (Lv.${boss.level})!`;
       return {
         ok: true,
@@ -1335,6 +1410,13 @@ export function applyPokemonActionPure(
           ok: false,
           state: prev,
           actionLog: `${playerMon.name.toUpperCase()} (Lv.${playerMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss hoặc đổi Pokémon hợp lệ.`,
+        };
+      }
+      if (getDispatchedUidSet(prev).has(playerMon.uid)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${playerMon.name.toUpperCase()} đang đi Dispatch, không thể chiến đấu PvE! Hãy đổi Pokémon khác.`,
         };
       }
       const move = playerMon.moves[action.moveIndex] ?? playerMon.moves[0];
@@ -1754,6 +1836,13 @@ export function applyPokemonActionPure(
           ok: false,
           state: prev,
           actionLog: `${target.name.toUpperCase()} (Lv.${target.level}) vượt giới hạn Lv.${levelCap}, hãy hạ Boss để sử dụng!`,
+        };
+      }
+      if (getDispatchedUidSet(prev).has(target.uid)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} đang đi Dispatch, không thể ra sân PvE!`,
         };
       }
       const log = `Đổi ra ${target.name.toUpperCase()} (Lv.${target.level})!`;
@@ -2443,6 +2532,13 @@ export function applyPokemonActionPure(
           actionLog: `Đã hết ${daily.maxDaily} lượt Dispatch hôm nay! Reset vào 00:00 (12h đêm).`,
         };
       }
+      if (mission.isLegendary && daily.legendaryUsedToday >= MAX_DAILY_LEGENDARY_DISPATCHES) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Legendary Dispatch chỉ đi được 1 lần/ngày! Hãy chọn các tier thấp hơn.',
+        };
+      }
       const currentDispatches = prev.dispatches ?? [];
       if (currentDispatches.length >= MAX_ACTIVE_DISPATCHES) {
         return {
@@ -2460,6 +2556,14 @@ export function applyPokemonActionPure(
       if (!target) {
         return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon để Dispatch.' };
       }
+      if (prev.activeEncounter && prev.party[prev.activePartyIndex]?.uid === target.uid) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${target.name.toUpperCase()} đang đứng sân chiến đấu, chưa thể cử đi Dispatch!`,
+        };
+      }
+      const successRate = computeDispatchSuccessRate(target, mission);
       const job = {
         id: `dsp-${target.dexId}-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         pokemonUid: target.uid,
@@ -2472,16 +2576,30 @@ export function applyPokemonActionPure(
         endsAtMs: nowMs + mission.durationMs,
         rewardExp: mission.rewardExp,
         rewardYen: mission.rewardYen,
+        successRate,
       };
       const nextCount = daily.usedToday + 1;
-      const log = `Đã cử ${target.name.toUpperCase()} đi ${mission.name} (${nextCount}/${daily.maxDaily} lượt hôm nay). Vẫn có thể dùng đi PvE/PvP!`;
+      const nextLegCount = mission.isLegendary ? daily.legendaryUsedToday + 1 : daily.legendaryUsedToday;
+      const nextLegDate = mission.isLegendary ? daily.dayKey : prev.dailyLegendaryDispatchDate;
+      const nextDispatched = new Set([...currentDispatches.map((d) => d.pokemonUid), target.uid]);
+      const levelCap = getTrainerLevelCap(prev);
+      let nextActiveIdx = prev.activePartyIndex;
+      if (prev.party[nextActiveIdx]?.uid === target.uid) {
+        const altIdx = prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !nextDispatched.has(m.uid));
+        if (altIdx >= 0) nextActiveIdx = altIdx;
+      }
+      const pct = Math.round(successRate * 100);
+      const log = `Đã cử ${target.name.toUpperCase()} đi ${mission.name} (Tỷ lệ thành công: ${pct}% | ${nextCount}/${daily.maxDaily} lượt). Không thể dùng PvE/PvP khi đang Dispatch!`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
+            activePartyIndex: nextActiveIdx,
             dailyDispatchDate: daily.dayKey,
             dailyDispatchCount: nextCount,
+            dailyLegendaryDispatchDate: nextLegDate,
+            dailyLegendaryDispatchCount: nextLegCount,
             dispatches: [...currentDispatches, job],
           },
           log,
@@ -2505,18 +2623,23 @@ export function applyPokemonActionPure(
         };
       }
 
+      const successRate = job.successRate ?? 1;
+      const succeeded = rng() < successRate;
+      const gainedExp = succeeded ? job.rewardExp : Math.max(20, Math.floor(job.rewardExp * 0.25));
+      const gainedYen = succeeded ? job.rewardYen : 0;
+
       const party = prev.party.map((m) => ({ ...m }));
       const box = prev.box.map((m) => ({ ...m }));
       let evoLog: string | null = null;
       const pIdx = party.findIndex((m) => m.uid === job.pokemonUid);
       if (pIdx >= 0) {
-        const res = grantExpAndLevelUp(party[pIdx]!, job.rewardExp);
+        const res = grantExpAndLevelUp(party[pIdx]!, gainedExp);
         party[pIdx] = res.mon;
         evoLog = res.log;
       } else {
         const bIdx = box.findIndex((m) => m.uid === job.pokemonUid);
         if (bIdx >= 0) {
-          const res = grantExpAndLevelUp(box[bIdx]!, job.rewardExp);
+          const res = grantExpAndLevelUp(box[bIdx]!, gainedExp);
           box[bIdx] = res.mon;
           evoLog = res.log;
         }
@@ -2528,35 +2651,40 @@ export function applyPokemonActionPure(
         items: { ...(prev.bag.items ?? {}) },
       };
       const bonusParts: string[] = [];
-      if (job.missionId === 'patrol-1m') {
-        nextBag.redBall += 1;
-        nextBag.berries['oran-berry'] = (nextBag.berries['oran-berry'] ?? 0) + 1;
-        bonusParts.push('+1 Red Ball', '+1 Oran Berry');
-      } else if (job.missionId === 'training-5m') {
-        nextBag.greatBall += 1;
-        nextBag.berries['sitrus-berry'] = (nextBag.berries['sitrus-berry'] ?? 0) + 1;
-        bonusParts.push('+1 Great Ball', '+1 Sitrus Berry');
-      } else if (job.missionId === 'expedition-15m') {
-        nextBag.greatBall += 2;
-        nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 1;
-        bonusParts.push('+2 Great Ball', '+1 Rare Candy');
-      } else if (job.missionId === 'league-30m') {
-        nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
-        nextBag.superPotion = (nextBag.superPotion ?? 0) + 1;
-        const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
-        nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
-        bonusParts.push('+2 Rare Candy', '+1 Super Potion', `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`);
+      if (succeeded) {
+        if (job.missionId === 'patrol-1m') {
+          nextBag.redBall += 1;
+          nextBag.berries['oran-berry'] = (nextBag.berries['oran-berry'] ?? 0) + 1;
+          bonusParts.push('+1 Red Ball', '+1 Oran Berry');
+        } else if (job.missionId === 'training-5m') {
+          nextBag.greatBall += 1;
+          nextBag.berries['sitrus-berry'] = (nextBag.berries['sitrus-berry'] ?? 0) + 1;
+          bonusParts.push('+1 Great Ball', '+1 Sitrus Berry');
+        } else if (job.missionId === 'expedition-15m') {
+          nextBag.greatBall += 2;
+          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 1;
+          bonusParts.push('+2 Great Ball', '+1 Rare Candy');
+        } else if (job.missionId === 'league-30m') {
+          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
+          nextBag.superPotion = (nextBag.superPotion ?? 0) + 1;
+          const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+          nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
+          bonusParts.push('+2 Rare Candy', '+1 Super Potion', `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`);
+        }
       }
 
       const remaining = currentDispatches.filter((d) => d.id !== action.jobId);
+      const pct = Math.round(successRate * 100);
       const bonusStr = bonusParts.length > 0 ? ` | Quà thêm: ${bonusParts.join(', ')}` : '';
-      const baseLog = `Nhận thưởng Dispatch ${job.pokemonName.toUpperCase()}: +${job.rewardExp} EXP, +${job.rewardYen.toLocaleString('en-US')} ¥${bonusStr}!`;
+      const baseLog = succeeded
+        ? `Dispatch THÀNH CÔNG (${pct}%) — ${job.pokemonName.toUpperCase()}: +${gainedExp} EXP, +${gainedYen.toLocaleString('en-US')} ¥${bonusStr}!`
+        : `Dispatch THẤT BẠI (${pct}%) — ${job.pokemonName.toUpperCase()} chỉ nhận +${gainedExp} EXP an ủi.`;
       const logs = evoLog ? [evoLog, baseLog, ...prev.logs] : [baseLog, ...prev.logs];
       return {
         ok: true,
         state: {
           ...prev,
-          yen: prev.yen + job.rewardYen,
+          yen: prev.yen + gainedYen,
           bag: nextBag,
           party,
           box,

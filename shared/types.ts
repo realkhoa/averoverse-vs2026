@@ -923,6 +923,7 @@ export interface PokemonDispatchJob {
   endsAtMs: number;
   rewardExp: number;
   rewardYen: number;
+  successRate?: number;
 }
 
 export interface PokemonBerryPlot {
@@ -964,6 +965,8 @@ export interface PokemonTrainerState {
   defeatedBossZones?: string[];
   dailyDispatchDate?: string;
   dailyDispatchCount?: number;
+  dailyLegendaryDispatchDate?: string;
+  dailyLegendaryDispatchCount?: number;
   logs: string[];
 }
 
