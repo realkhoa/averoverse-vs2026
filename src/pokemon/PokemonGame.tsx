@@ -1636,8 +1636,46 @@ export function PokemonGame() {
                             : ''}
                         </div>
                         <div className="text-[9px] text-base-content/55">
-                          {mon.moves.map((m) => formatPokemonName(m.name)).join(' · ')}
+                          {mon.moves.map((m, mIdx) => `#${mIdx + 1}:${formatPokemonName(m.name)}`).join(' · ')}
                         </div>
+                        {(mon.unlockedMoves?.length ?? 0) > 0 && (
+                          <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
+                            <span className="text-[9px] text-success font-semibold">
+                              Skills mở khóa (đổi vào #{(tmSlotIdx % Math.max(1, mon.moves.length)) + 1}):
+                            </span>
+                            {mon.unlockedMoves!.map((um) => (
+                              <button
+                                key={um.name}
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction({
+                                    type: 'equip_unlocked_move',
+                                    partyIndex: idx,
+                                    moveName: um.name,
+                                    moveSlot: tmSlotIdx,
+                                  })
+                                }
+                                title={`Trang bị ${formatPokemonName(um.name)} (${um.type.toUpperCase()}, PWR ${um.power ?? 0}) vào Slot #${tmSlotIdx + 1}`}
+                                className="border border-success/50 bg-success/10 px-1.5 py-0 text-[9px] text-success hover:bg-success/20 disabled:opacity-40"
+                              >
+                                +{formatPokemonName(um.name)} ({um.power ?? '—'})
+                              </button>
+                            ))}
+                            <select
+                              aria-label={`Select skill slot for ${mon.name}`}
+                              value={tmSlotIdx}
+                              onChange={(e) => setTmSlotIdx(Number(e.target.value))}
+                              className="border border-base-300 bg-base-100 px-1 py-0 text-[9px] outline-none"
+                            >
+                              {mon.moves.map((m, sIdx) => (
+                                <option key={`${m.name}-${sIdx}`} value={sIdx}>
+                                  Slot #{sIdx + 1}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         {(mon.evolutionBranches?.length ?? 0) > 0 && (
                           <div className="pt-1 border-t border-base-300/60 flex flex-wrap items-center gap-1">
                             <span className="text-[9px] text-warning">Branched Evo:</span>

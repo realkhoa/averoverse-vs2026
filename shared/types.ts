@@ -854,6 +854,7 @@ export interface PokemonOwnedInstance {
   spe: number;
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
+  unlockedMoves?: PokemonBattleMove[];
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -989,6 +990,7 @@ export type PokemonActionPayload =
   | { type: 'buy_item'; itemId: 'redBall' | 'greatBall' | 'potion' | 'superPotion' | 'revive' | string; qty: number }
   | { type: 'use_bag_item'; itemKey: string; partyIndex: number }
   | { type: 'teach_tm_hm'; tmKey: string; partyIndex: number; moveSlot: number; compatible?: boolean }
+  | { type: 'equip_unlocked_move'; partyIndex: number; moveName: string; moveSlot: number }
   | { type: 'sell_bag_item'; itemKey: string; qty: number }
   | { type: 'plant_berry'; slot: number; berryKey: string }
   | { type: 'water_berry'; slot: number }

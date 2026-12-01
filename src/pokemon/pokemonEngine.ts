@@ -16,6 +16,7 @@ import type {
   PokemonWildEncounter,
 } from '../../shared/types';
 import tmHmStaticRaw from './tmHmStatic.json';
+import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -1013,8 +1014,66 @@ export function attemptCatchWildPokemon(
   return { caught: rng() <= probability, probability };
 }
 
+const LEVEL_UP_MOVES_DATA = levelUpMovesStaticRaw as unknown as {
+  p: Record<string, Array<[number, string]>>;
+  m: Record<string, [string, 0 | 1 | 2, number | null, number | null, number]>;
+};
+
 /**
- * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, and automatic evolution.
+ * @brief Resolves newly unlocked moves when a Pokémon reaches `newLevel`.
+ * @details Uses exact Pokédex `level-up` entries first, and falls back every 4 levels
+ *          to a level-appropriate damaging move matching the Pokémon's types from TM/HM data.
+ * @param dexId Pokémon National Dex ID.
+ * @param types Pokémon elemental types.
+ * @param newLevel Newly reached level.
+ * @param knownNames Set of move names already learned or unlocked.
+ * @return Array of newly unlocked `PokemonBattleMove` items.
+ */
+function resolveLevelUpUnlocks(
+  dexId: number,
+  types: string[],
+  newLevel: number,
+  knownNames: Set<string>,
+): PokemonBattleMove[] {
+  const unlocked: PokemonBattleMove[] = [];
+  const speciesMoves = LEVEL_UP_MOVES_DATA.p[String(dexId)] ?? [];
+  for (const [lv, moveName] of speciesMoves) {
+    if (lv !== newLevel || knownNames.has(moveName)) continue;
+    const raw = LEVEL_UP_MOVES_DATA.m[moveName];
+    if (!raw) continue;
+    knownNames.add(moveName);
+    unlocked.push({
+      name: moveName,
+      type: raw[0],
+      category: raw[1] === 0 ? 'physical' : raw[1] === 1 ? 'special' : 'status',
+      power: raw[2],
+      accuracy: raw[3],
+      pp: raw[4],
+      maxPp: raw[4],
+    });
+  }
+
+  if (unlocked.length === 0 && newLevel % 4 === 0) {
+    const minPwr = newLevel >= 28 ? 80 : newLevel >= 16 ? 60 : 40;
+    const maxPwr = newLevel >= 28 ? 140 : newLevel >= 16 ? 85 : 65;
+    const pool = Object.values(TM_HM_CATALOG).filter(
+      (tm) =>
+        !knownNames.has(tm.move.name) &&
+        (tm.move.power ?? 0) >= minPwr &&
+        (tm.move.power ?? 0) <= maxPwr &&
+        types.includes(tm.move.type),
+    );
+    const chosen = pool[newLevel % pool.length] ?? null;
+    if (chosen) {
+      knownNames.add(chosen.move.name);
+      unlocked.push({ ...chosen.move });
+    }
+  }
+  return unlocked;
+}
+
+/**
+ * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, skill unlocks, and automatic evolution.
  * @param mon Owned Pokémon instance.
  * @param gainedExp EXP awarded.
  * @return Updated Pokémon instance and optional event log message.
@@ -1030,9 +1089,19 @@ export function grantExpAndLevelUp(
   const prevSpd = mon.spd;
   const prevSpe = mon.spe;
 
-  let next = { ...mon, exp: mon.exp + Math.max(0, Math.floor(gainedExp)) };
+  let next: PokemonOwnedInstance = {
+    ...mon,
+    moves: mon.moves.map((m) => ({ ...m })),
+    unlockedMoves: [...(mon.unlockedMoves ?? [])],
+    exp: mon.exp + Math.max(0, Math.floor(gainedExp)),
+  };
   let leveledUp = false;
   let evolvedFrom: string | null = null;
+  const newlyUnlockedNames: string[] = [];
+  const knownNames = new Set<string>([
+    ...next.moves.map((m) => m.name),
+    ...(next.unlockedMoves ?? []).map((m) => m.name),
+  ]);
 
   while (next.exp >= next.nextLevelExp && next.level < 100) {
     next.exp -= next.nextLevelExp;
@@ -1045,14 +1114,16 @@ export function grantExpAndLevelUp(
       next.dexId = next.nextEvolution.dexId;
       next.name = next.nextEvolution.name;
       next.types = [...next.nextEvolution.types];
-      next.baseStats = {
-        hp: Math.round(next.baseStats.hp * 1.2),
-        atk: Math.round(next.baseStats.atk * 1.2),
-        def: Math.round(next.baseStats.def * 1.2),
-        spa: Math.round(next.baseStats.spa * 1.2),
-        spd: Math.round(next.baseStats.spd * 1.2),
-        spe: Math.round(next.baseStats.spe * 1.2),
-      };
+      next.baseStats = next.nextEvolution.baseStats
+        ? { ...next.nextEvolution.baseStats }
+        : {
+            hp: Math.round(next.baseStats.hp * 1.2),
+            atk: Math.round(next.baseStats.atk * 1.2),
+            def: Math.round(next.baseStats.def * 1.2),
+            spa: Math.round(next.baseStats.spa * 1.2),
+            spd: Math.round(next.baseStats.spd * 1.2),
+            spe: Math.round(next.baseStats.spe * 1.2),
+          };
       next.nextEvolution = undefined;
     }
 
@@ -1065,6 +1136,16 @@ export function grantExpAndLevelUp(
     next.spa = scaled.spa;
     next.spd = scaled.spd;
     next.spe = scaled.spe;
+
+    const unlockedAtLv = resolveLevelUpUnlocks(next.dexId, next.types, next.level, knownNames);
+    for (const mv of unlockedAtLv) {
+      newlyUnlockedNames.push(mv.name);
+      if (next.moves.length < 4) {
+        next.moves.push(mv);
+      } else {
+        next.unlockedMoves = [...(next.unlockedMoves ?? []), mv];
+      }
+    }
   }
 
   const statDeltaText = [
@@ -1077,17 +1158,18 @@ export function grantExpAndLevelUp(
   ]
     .filter(Boolean)
     .join(', ');
+  const skillText = newlyUnlockedNames.length > 0 ? ` | Mở skill: ${newlyUnlockedNames.join(', ')}` : '';
 
   if (evolvedFrom) {
     return {
       mon: next,
-      log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!${statDeltaText ? ` [${statDeltaText}]` : ''}`,
+      log: `${evolvedFrom.toUpperCase()} tiến hóa thành ${next.name.toUpperCase()} (Lv.${next.level})!${statDeltaText ? ` [${statDeltaText}]` : ''}${skillText}`,
     };
   }
   if (leveledUp) {
     return {
       mon: next,
-      log: `${next.name.toUpperCase()} lên Lv.${next.level}!${statDeltaText ? ` [${statDeltaText}]` : ''}`,
+      log: `${next.name.toUpperCase()} lên Lv.${next.level}!${statDeltaText ? ` [${statDeltaText}]` : ''}${skillText}`,
     };
   }
   return { mon: next, log: null };
@@ -2124,6 +2206,36 @@ export function applyPokemonActionPure(
       const reuseNote = tm.isHm ? ' [HM không bị tiêu hao]' : '';
       const log = `${target.name.toUpperCase()} đã học ${tm.move.name} từ ${tm.name}${replacedText}!${reuseNote}`;
       return { ok: true, state: pushLogs({ ...prev, bag, party }, log), actionLog: log };
+    }
+
+    case 'equip_unlocked_move': {
+      const party = prev.party.map((m) => ({
+        ...m,
+        moves: m.moves.map((mv) => ({ ...mv })),
+        unlockedMoves: (m.unlockedMoves ?? []).map((mv) => ({ ...mv })),
+      }));
+      const target = party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon mục tiêu.' };
+      }
+      const unlocked = target.unlockedMoves ?? [];
+      const uIdx = unlocked.findIndex((m) => m.name === action.moveName);
+      if (uIdx === -1) {
+        return { ok: false, state: prev, actionLog: 'Skill này chưa được mở khóa.' };
+      }
+      const nextMove = unlocked[uIdx]!;
+      unlocked.splice(uIdx, 1);
+      if (target.moves.length < 4) {
+        target.moves.push(nextMove);
+      } else {
+        const slot = Math.max(0, Math.min(3, Math.floor(action.moveSlot)));
+        const oldMove = target.moves[slot]!;
+        target.moves[slot] = nextMove;
+        unlocked.push(oldMove);
+      }
+      target.unlockedMoves = unlocked;
+      const log = `${target.name.toUpperCase()} đã trang bị skill ${nextMove.name}!`;
+      return { ok: true, state: pushLogs({ ...prev, party }, log), actionLog: log };
     }
 
     case 'plant_berry': {

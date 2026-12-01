@@ -851,4 +851,26 @@ describe('pokemonEngine', () => {
     expect(taughtHm.state.party[0]!.moves[1]!.name).toBe('surf');
     expect(taughtHm.state.bag.items?.['hm-surf']).toBe(1);
   });
+
+  it('unlocks new skills on level-up and allows swapping them into active move slots', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const starter = start.party[0]!;
+    const leveled = grantExpAndLevelUp(starter, 4_000);
+    expect(leveled.mon.level).toBeGreaterThanOrEqual(12);
+    expect((leveled.mon.unlockedMoves ?? []).length).toBeGreaterThan(0);
+    expect(leveled.log).toContain('Mở skill:');
+
+    const unlockedName = leveled.mon.unlockedMoves![0]!.name;
+    const oldSlot0Name = leveled.mon.moves[0]!.name;
+    const equipped = applyPokemonActionPure(
+      { ...start, party: [leveled.mon] },
+      { type: 'equip_unlocked_move', partyIndex: 0, moveName: unlockedName, moveSlot: 0 },
+    );
+    expect(equipped.ok).toBe(true);
+    expect(equipped.state.party[0]!.moves[0]!.name).toBe(unlockedName);
+    expect(equipped.state.party[0]!.unlockedMoves?.some((m) => m.name === oldSlot0Name)).toBe(true);
+  });
 });
