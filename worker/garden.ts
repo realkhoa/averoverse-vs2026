@@ -215,7 +215,7 @@ export async function getSharedWorldInfo(db: D1Database): Promise<GardenWorldInf
  * @param cropsCatalog Active crop catalog map.
  * @return Synchronized GardenState.
  */
-function syncStateToWorldCycle(
+export function syncStateToWorldCycle(
   state: GardenState,
   targetCycle: number,
   cropsCatalog: Record<string, CropSpec> = CROPS,
@@ -291,6 +291,7 @@ export async function loadOrCreatePlayerGarden(
   username: string,
   displayName: string,
   includeNeighbors = true,
+  persistCycleSync = true,
 ): Promise<{
   world: GardenWorldInfo;
   state: GardenState;
@@ -329,7 +330,7 @@ export async function loadOrCreatePlayerGarden(
     const synced = syncStateToWorldCycle(parsed, world.cycle, crops, world.remainingMs);
     state = synced.state;
 
-    if (row.last_world_cycle !== world.cycle || synced.changed) {
+    if (persistCycleSync && (row.last_world_cycle !== world.cycle || synced.changed)) {
       await db
         .prepare(
           'UPDATE garden_states SET state_json = ?1, last_world_cycle = ?2, username = ?3, display_name = ?4, updated_at = ?5 WHERE owner_id = ?6',
@@ -410,8 +411,9 @@ export async function savePlayerGarden(
   username: string,
   displayName: string,
   state: GardenState,
+  precomputedWorld?: GardenWorldInfo,
 ): Promise<GardenWorldInfo> {
-  const world = await getSharedWorldInfo(db);
+  const world = precomputedWorld ?? (await getSharedWorldInfo(db));
   const normalized: GardenState = {
     ...state,
     cycle: world.cycle,

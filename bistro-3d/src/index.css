@@ -172,6 +172,15 @@
   border-radius: 99px;
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .safe-top {
   padding-top: max(0.5rem, env(safe-area-inset-top));
 }

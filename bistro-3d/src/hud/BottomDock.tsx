@@ -1,11 +1,10 @@
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
   getFridgeUsedCount,
-  getRestaurantState,
   RESTAURANT_DISHES,
 } from '@averoverse-restaurant';
 import { useEffect, useMemo } from 'react';
-import { useBistroStore, type BistroDrawerTab } from '../store/useBistroStore';
+import { selectActiveRestaurant, useBistroStore, type BistroDrawerTab } from '../store/useBistroStore';
 
 /**
  * @file bistro-3d/src/hud/BottomDock.tsx
@@ -27,7 +26,8 @@ export const HOTBAR_ITEMS: Array<{
 ];
 
 export function BottomDock() {
-  const activeGarden = useBistroStore((s) => s.visitingState ?? s.gardenState);
+  const restaurant = useBistroStore(selectActiveRestaurant);
+  const shippingBin = useBistroStore((s) => (s.visitingState ?? s.gardenState).shippingBin);
   const activeDrawer = useBistroStore((s) => s.activeDrawer);
   const setActiveDrawer = useBistroStore((s) => s.setActiveDrawer);
   const setSelectedTableIndex = useBistroStore((s) => s.setSelectedTableIndex);
@@ -47,10 +47,6 @@ export function BottomDock() {
   const exitBuildMode = useBistroStore((s) => s.exitBuildMode);
   const neighbors = useBistroStore((s) => s.neighbors);
 
-  const restaurant = useMemo(
-    () => getRestaurantState(activeGarden.restaurant),
-    [activeGarden.restaurant],
-  );
   const fridgeUsed = useMemo(() => getFridgeUsedCount(restaurant.fridge), [restaurant.fridge]);
   const cookableMenuCount = useMemo(
     () =>
@@ -64,8 +60,8 @@ export function BottomDock() {
     [restaurant.activeMenu, restaurant.fridge],
   );
   const binCount = useMemo(
-    () => activeGarden.shippingBin.filter((it) => ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId)).length,
-    [activeGarden.shippingBin],
+    () => shippingBin.filter((it) => ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId)).length,
+    [shippingBin],
   );
   const claimableQuests = useMemo(
     () => restaurant.quests.filter((q) => !q.claimed && q.progress >= q.target).length,

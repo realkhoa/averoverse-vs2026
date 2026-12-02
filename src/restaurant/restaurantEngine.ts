@@ -23,6 +23,7 @@ import {
   computeBistroAmbience,
   computeOrderCookTravelSec,
   computeOrderServeDurationSec,
+  countPlacedSurfaceUnits,
   createDefaultBistroLayout,
   deriveDefaultOwnedAssetsFromLayout,
   evaluateRestaurantReadiness,
@@ -825,7 +826,25 @@ interface CachedSpatialContext {
   ambience: AmbienceBreakdown;
 }
 
-const layoutSpatialContextCache = new WeakMap<BistroLayoutState, Map<string, CachedSpatialContext>>();
+const MAX_SPATIAL_CACHE_ENTRIES = 64;
+const layoutReadinessCache = new Map<string, RestaurantReadinessReport>();
+const layoutAmbienceCache = new Map<string, AmbienceBreakdown>();
+
+function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_SPATIAL_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+function buildLayoutItemsSignature(layout: BistroLayoutState): string {
+  return layout.items
+    .map((it) => `${it.uid}:${it.assetId}@${it.gx},${it.gz}:${it.rotation}:${it.tableNumber ?? ''}`)
+    .join(';');
+}
 
 function isAlreadyNormalizedLayout(layout?: BistroLayoutState | null): layout is BistroLayoutState {
   return Boolean(
@@ -840,28 +859,40 @@ function isAlreadyNormalizedLayout(layout?: BistroLayoutState | null): layout is
   );
 }
 
+function buildLayoutSurfaceOverrideSignature(layout: BistroLayoutState): string {
+  const floorKeys = layout.floorTiles ? Object.keys(layout.floorTiles).sort() : [];
+  const wallKeys = layout.wallPanels ? Object.keys(layout.wallPanels).sort() : [];
+  const fSig = floorKeys.map((k) => `${k}=${layout.floorTiles![k]}`).join(',');
+  const wSig = wallKeys.map((k) => `${k}=${layout.wallPanels![k]}`).join(',');
+  return `${fSig}|${wSig}`;
+}
+
 function getCachedSpatialContext(
   layout: BistroLayoutState,
   activeMenuHasFood: boolean,
   activeMenuHasDrink: boolean,
 ): CachedSpatialContext {
-  const key = `${activeMenuHasFood ? 1 : 0}:${activeMenuHasDrink ? 1 : 0}`;
-  let byMenu = layoutSpatialContextCache.get(layout);
-  const hit = byMenu?.get(key);
-  if (hit) return hit;
+  const itemsSig = buildLayoutItemsSignature(layout);
+  const readinessKey = `${activeMenuHasFood ? 1 : 0}:${activeMenuHasDrink ? 1 : 0}|${itemsSig}`;
 
-  const readiness = evaluateRestaurantReadiness(layout, {
-    activeMenuHasFood,
-    activeMenuHasDrink,
-  });
-  const ambience = computeBistroAmbience(layout, undefined, readiness.validation.metrics);
-  const computed: CachedSpatialContext = { readiness, ambience };
-  if (!byMenu) {
-    byMenu = new Map();
-    layoutSpatialContextCache.set(layout, byMenu);
+  let readiness = layoutReadinessCache.get(readinessKey);
+  if (!readiness) {
+    readiness = evaluateRestaurantReadiness(layout, {
+      activeMenuHasFood,
+      activeMenuHasDrink,
+    });
+    setBoundedCache(layoutReadinessCache, readinessKey, readiness);
   }
-  byMenu.set(key, computed);
-  return computed;
+
+  const surfSig = buildLayoutSurfaceOverrideSignature(layout);
+  const ambienceKey = `${readinessKey}|${layout.surfaces.diningFloor}|${layout.surfaces.kitchenTile}|${layout.surfaces.wallStyle}|${surfSig}`;
+  let ambience = layoutAmbienceCache.get(ambienceKey);
+  if (!ambience) {
+    ambience = computeBistroAmbience(layout, undefined, readiness.validation.metrics);
+    setBoundedCache(layoutAmbienceCache, ambienceKey, ambience);
+  }
+
+  return { readiness, ambience };
 }
 
 /**
@@ -2522,6 +2553,26 @@ export const RESTAURANT_CONFIG: RestaurantConfigSpec = {
  * @param marketBuyPrices Map of itemId -> current live Market buyPriceVnd.
  * @return RestaurantRoiDashboard analytics object.
  */
+export function countLossMenuDishes(
+  activeMenu: string[],
+  marketBuyPrices: Record<string, number> = {},
+): number {
+  let lossCount = 0;
+  for (const dishId of activeMenu) {
+    const dish = RESTAURANT_DISHES[dishId];
+    if (!dish) continue;
+    let cost = 0;
+    for (const [itemId, req] of Object.entries(dish.ingredients)) {
+      const unitPrice = marketBuyPrices[itemId] ?? FALLBACK_INGREDIENT_BUY_PRICE_VND[itemId] ?? 20_000;
+      cost += unitPrice * req;
+    }
+    if (dish.sellPriceVnd - Math.round(cost) < 0) {
+      lossCount += 1;
+    }
+  }
+  return lossCount;
+}
+
 export function computeRestaurantRoiDashboard(
   state: RestaurantState,
   marketBuyPrices: Record<string, number> = {},
@@ -2711,7 +2762,7 @@ export function buyRestaurantAsset(
   balanceVnd: number,
   assetId: string,
 ): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
-  const item = BUILD_ASSET_BY_ID[assetId];
+  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId];
   if (!item) {
     return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm xây dựng không tồn tại.' };
   }
@@ -2734,12 +2785,17 @@ export function buyRestaurantAsset(
     ownedDecor[assetId] = ownedAssets[assetId];
   }
 
+  const ownedSurfaces = SURFACE_BY_ID[assetId]
+    ? Array.from(new Set([...DEFAULT_OWNED_SURFACES, ...(state.ownedSurfaces ?? []), assetId]))
+    : state.ownedSurfaces;
+
   return {
     state: {
       ...state,
       unifiedBuildV2: true,
       ownedAssets,
       ownedDecor,
+      ...(ownedSurfaces ? { ownedSurfaces } : {}),
       totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + item.priceVnd,
       logs: [`Đã mua ${item.name} (-${item.priceVnd.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
     },
@@ -2756,7 +2812,7 @@ export function sellRestaurantAsset(
   balanceVnd: number,
   assetId: string,
 ): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
-  const item = BUILD_ASSET_BY_ID[assetId];
+  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId];
   if (!item) {
     return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm không tồn tại.' };
   }
@@ -2770,7 +2826,10 @@ export function sellRestaurantAsset(
     ...(state.ownedAssets ?? deriveDefaultOwnedAssetsFromLayout(curLayout, state.ownedDecor)),
   };
   const ownedCount = ownedAssets[assetId] ?? 0;
-  const placedCount = curLayout.items.filter((it) => it.assetId === assetId).length;
+  const surfacePlacedCounts = SURFACE_BY_ID[assetId] ? countPlacedSurfaceUnits(curLayout) : null;
+  const placedCount = surfacePlacedCounts
+    ? surfacePlacedCounts[assetId] ?? 0
+    : curLayout.items.filter((it) => it.assetId === assetId).length;
   if (ownedCount - placedCount <= 0) {
     return {
       state,
@@ -2946,10 +3005,13 @@ export function saveRestaurantLayout(
   for (const placed of normalized.items) {
     usedCounts[placed.assetId] = (usedCounts[placed.assetId] ?? 0) + 1;
   }
+  for (const [surfId, unitQty] of Object.entries(countPlacedSurfaceUnits(normalized))) {
+    usedCounts[surfId] = (usedCounts[surfId] ?? 0) + unitQty;
+  }
   for (const [assetId, count] of Object.entries(usedCounts)) {
     const owned = ownedAssets[assetId] ?? state.ownedDecor?.[assetId] ?? 0;
     if (count > owned) {
-      const label = BUILD_ASSET_BY_ID[assetId]?.name ?? assetId;
+      const label = BUILD_ASSET_BY_ID[assetId]?.name ?? SURFACE_BY_ID[assetId]?.name ?? assetId;
       errors.push(`Bạn chỉ sở hữu ${owned} ${label} (đang đặt ${count}).`);
     }
   }

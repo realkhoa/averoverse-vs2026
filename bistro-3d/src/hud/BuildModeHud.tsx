@@ -2,66 +2,134 @@ import { getRestaurantState, RESTAURANT_DISHES } from '@averoverse-restaurant';
 import {
   BUILD_ASSET_BY_ID,
   BUILD_CATALOG,
-  DEFAULT_OWNED_SURFACES,
   RESALE_REFUND_RATIO,
   SURFACE_CATALOG,
   computeBistroAmbience,
+  countPlacedSurfaceUnits,
   evaluateRestaurantReadiness,
   normalizeBistroLayout,
+  type BuildAssetSpec,
   type BuildCatalogTab,
+  type SurfaceCatalogItem,
 } from '@averoverse-spatial';
 import {
   AlertTriangle,
   Archive,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Coins,
-  Eye,
-  Paintbrush,
-  RotateCw,
+  Package,
   Save,
   Sparkles,
-  Undo2,
   X,
   XCircle,
+  CheckCircle2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useBistroStore } from '../store/useBistroStore';
+import { BuildItemAvatar, SurfaceItemAvatar } from './BuildItemAvatar';
+import { BuildThumbnailStudio } from './BuildThumbnailStudio';
 import { formatVnd } from './format';
 
 /**
  * @file bistro-3d/src/hud/BuildModeHud.tsx
- * @brief Unified 3D Construction Studio: appliances, storage, counters, tables, partitions, surfaces,
- *        65% resale, live Open/Close Readiness Checklist, and Anti-Inflation Ambience.
+ * @brief Unified 3D Construction Studio: product-card shop, hover detail specs,
+ *        local surface staging, 65% resale, live Readiness Checklist, and Ambience score.
  */
 
-const BUILD_TABS: Array<{ id: BuildCatalogTab | 'surfaces'; label: string }> = [
+type HoveredShopTooltip =
+  | {
+      kind: 'asset';
+      item: BuildAssetSpec;
+      owned: number;
+      placed: number;
+      resalePrice: number;
+      centerX: number;
+      topY: number;
+    }
+  | {
+      kind: 'surface';
+      surf: SurfaceCatalogItem;
+      owned: number;
+      placed: number;
+      resalePrice: number;
+      centerX: number;
+      topY: number;
+    };
+
+type ShopHudTab = BuildCatalogTab | 'surfaces' | 'inventory';
+
+const BUILD_TABS: Array<{ id: ShopHudTab; label: string }> = [
   { id: 'kitchen', label: 'Bếp & Máy' },
   { id: 'storage', label: 'Kho & Vườn' },
   { id: 'service', label: 'Quầy & POS' },
   { id: 'seating', label: 'Bàn & Ghế' },
   { id: 'structure', label: 'Vách & Sàn' },
   { id: 'decor', label: 'Decor' },
-  { id: 'surfaces', label: 'Màu Sàn/Tường' },
+  { id: 'surfaces', label: 'Gạch & Giấy Tường' },
+  { id: 'inventory', label: 'Kho' },
 ];
+
+function computeClampedAnchor(el: HTMLElement): { centerX: number; topY: number } {
+  const rect = el.getBoundingClientRect();
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+  const centerX = Math.max(144, Math.min(vw - 144, rect.left + rect.width / 2));
+  return { centerX, topY: rect.top };
+}
+
+function cardHighlightStyle(selected: boolean): CSSProperties {
+  if (!selected) return { borderColor: 'var(--paper-line)' };
+  return {
+    borderColor: 'var(--gold)',
+    boxShadow: 'inset 0 0 0 1px var(--gold), 0 0 10px rgba(235, 161, 49, 0.28)',
+    background: 'rgba(235, 161, 49, 0.11)',
+  };
+}
 
 export function BuildModeHud() {
   const buildMode = useBistroStore((s) => s.buildMode);
   const draftLayout = useBistroStore((s) => s.draftLayout);
   const selectedBuildTarget = useBistroStore((s) => s.selectedBuildTarget);
-  const buildRotation = useBistroStore((s) => s.buildRotation);
-  const showDebugPaths = useBistroStore((s) => s.showDebugPaths);
   const gardenState = useBistroStore((s) => s.gardenState);
   const actionBusy = useBistroStore((s) => s.actionBusy);
   const exitBuildMode = useBistroStore((s) => s.exitBuildMode);
   const setSelectedBuildTarget = useBistroStore((s) => s.setSelectedBuildTarget);
-  const rotateBuildTarget = useBistroStore((s) => s.rotateBuildTarget);
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
-  const resetDraftToDefault = useBistroStore((s) => s.resetDraftToDefault);
   const saveDraftLayoutToServer = useBistroStore((s) => s.saveDraftLayoutToServer);
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
-  const toggleDebugPaths = useBistroStore((s) => s.toggleDebugPaths);
 
-  const [tab, setTab] = useState<BuildCatalogTab | 'surfaces'>('kitchen');
+  const [tab, setTab] = useState<ShopHudTab>('kitchen');
+  const [hoveredTooltip, setHoveredTooltip] = useState<HoveredShopTooltip | null>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const [scrollBounds, setScrollBounds] = useState({ left: false, right: false });
+
+  const updateScrollBounds = useCallback(() => {
+    const el = carouselRef.current;
+    if (!el) {
+      setScrollBounds({ left: false, right: false });
+      return;
+    }
+    setScrollBounds({
+      left: el.scrollLeft > 2,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (el) el.scrollLeft = 0;
+    const raf = requestAnimationFrame(updateScrollBounds);
+    window.addEventListener('resize', updateScrollBounds);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateScrollBounds);
+    };
+  }, [tab, buildMode, updateScrollBounds]);
+
+  const scrollStripBy = useCallback((deltaX: number) => {
+    setHoveredTooltip(null);
+    carouselRef.current?.scrollBy({ left: deltaX, behavior: 'smooth' });
+  }, []);
 
   const restaurant = useMemo(
     () => getRestaurantState(gardenState.restaurant),
@@ -126,13 +194,36 @@ export function BuildModeHud() {
     return map;
   }, [activeLayout.items]);
 
+  const placedSurfaceUnits = useMemo(
+    () => countPlacedSurfaceUnits(activeLayout),
+    [activeLayout],
+  );
+
   if (!buildMode) return null;
 
   const ownedAssets = restaurant.ownedAssets ?? {};
-  const ownedSurfaces = new Set([
-    ...DEFAULT_OWNED_SURFACES,
-    ...(restaurant.ownedSurfaces ?? []),
-  ]);
+
+  const warehouseEntries: Array<
+    | { kind: 'asset'; item: BuildAssetSpec; owned: number; placed: number; avail: number }
+    | { kind: 'surface'; surf: SurfaceCatalogItem; owned: number; placed: number; avail: number }
+  > = [];
+  for (const item of BUILD_CATALOG) {
+    const owned = ownedAssets[item.id] ?? 0;
+    const placed = placedCountByAsset[item.id] ?? 0;
+    const avail = Math.max(0, owned - placed);
+    if (avail > 0) {
+      warehouseEntries.push({ kind: 'asset', item, owned, placed, avail });
+    }
+  }
+  for (const surf of SURFACE_CATALOG) {
+    const owned = ownedAssets[surf.id] ?? 0;
+    const placed = placedSurfaceUnits[surf.id] ?? 0;
+    const avail = Math.max(0, owned - placed);
+    if (avail > 0) {
+      warehouseEntries.push({ kind: 'surface', surf, owned, placed, avail });
+    }
+  }
+  const warehouseTotalCount = warehouseEntries.reduce((acc, e) => acc + e.avail, 0);
 
   const selectedPlacedSpec =
     selectedBuildTarget?.kind === 'placed_item'
@@ -143,6 +234,7 @@ export function BuildModeHud() {
 
   return (
     <>
+      <BuildThumbnailStudio activeTab={tab} />
       {/* Top-Right Compact Readiness Checklist Card (positioned below TopTelemetryBar without overlap) */}
       <aside className="pointer-events-auto fixed right-3 top-16 z-30 hidden md:block w-64 folio-shell rounded-2xl p-1">
         <div className="folio-page rounded-xl p-2.5 space-y-1.5 text-[11px]">
@@ -211,21 +303,6 @@ export function BuildModeHud() {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={rotateBuildTarget}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
-            style={{
-              background: 'var(--hud-pill-bg)',
-              color: 'var(--hud-pill-text)',
-              borderColor: 'var(--hud-pill-border)',
-            }}
-            title="Nhấn phím R để xoay"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            <span>Xoay ({buildRotation}°)</span>
-          </button>
-
           {selectedPlacedSpec && (
             <button
               type="button"
@@ -241,62 +318,25 @@ export function BuildModeHud() {
 
           <button
             type="button"
-            onClick={toggleDebugPaths}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
-            style={{
-              background: showDebugPaths ? 'var(--ceramic)' : 'var(--hud-pill-bg)',
-              color: showDebugPaths ? '#fff' : 'var(--hud-pill-text)',
-              borderColor: 'var(--hud-pill-border)',
-            }}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>A* Path</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={resetDraftToDefault}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
-            style={{
-              background: 'var(--hud-pill-bg)',
-              color: 'var(--hud-pill-text)',
-              borderColor: 'var(--hud-pill-border)',
-            }}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-            <span>Mặc định</span>
-          </button>
-
-          <button
-            type="button"
             disabled={actionBusy || !readiness.validation.valid}
-            onClick={() => void saveDraftLayoutToServer(false)}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
+            onClick={() => void saveDraftLayoutToServer()}
+            className="game-btn flex items-center gap-1 rounded-xl border-2 px-3 py-1.5 text-[11px] font-extrabold text-white disabled:opacity-40"
             style={{
-              background: 'var(--hud-pill-bg)',
-              color: 'var(--hud-pill-text)',
-              borderColor: 'var(--gold)',
+              background: 'var(--herb)',
+              borderColor: 'var(--wood-border)',
             }}
+            title="Lưu bố cục hiện tại (giữ nguyên trạng thái Đóng/Mở của quán)"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>Lưu (Đóng)</span>
+            <span>Lưu</span>
           </button>
 
           <button
             type="button"
-            disabled={actionBusy || !readiness.canOpen}
-            onClick={() => void saveDraftLayoutToServer(true)}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-3 py-1.5 text-[11px] font-extrabold text-white disabled:opacity-40"
-            style={{ background: 'var(--herb)', borderColor: 'var(--wood-border)' }}
-            title={readiness.canOpen ? 'Lưu bố cục và Mở cửa đón khách' : 'Cần đủ Checklist bắt buộc'}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>Lưu & Mở Cửa</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={exitBuildMode}
+            onClick={() => {
+              setHoveredTooltip(null);
+              exitBuildMode();
+            }}
             className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
             style={{
               background: 'var(--wood-dark)',
@@ -328,182 +368,536 @@ export function BuildModeHud() {
               style={{ borderColor: 'var(--paper-line)' }}
             >
               <div className="flex flex-wrap items-center gap-1">
-                {BUILD_TABS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTab(t.id)}
-                    className="rounded-lg border px-2 py-1 text-[11px] font-extrabold"
-                    style={{
-                      background: tab === t.id ? 'var(--gold)' : 'var(--paper-card)',
-                      color: tab === t.id ? 'var(--gold-text)' : 'var(--ink-main)',
-                      borderColor: 'var(--paper-line)',
-                    }}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+                {BUILD_TABS.map((t) => {
+                  const isInv = t.id === 'inventory';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setHoveredTooltip(null);
+                        setTab(t.id);
+                      }}
+                      className="flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold"
+                      style={{
+                        background:
+                          tab === t.id
+                            ? isInv
+                              ? 'var(--ceramic)'
+                              : 'var(--gold)'
+                            : 'var(--paper-card)',
+                        color:
+                          tab === t.id
+                            ? isInv
+                              ? '#fff'
+                              : 'var(--gold-text)'
+                            : 'var(--ink-main)',
+                        borderColor: 'var(--paper-line)',
+                      }}
+                    >
+                      {isInv && <Package className="h-3 w-3" />}
+                      <span>
+                        {t.label}
+                        {isInv && warehouseTotalCount > 0 ? ` (${warehouseTotalCount})` : ''}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               <div className="text-[10px] font-bold" style={{ color: 'var(--ink-muted)' }}>
                 {selectedBuildTarget
-                  ? 'Click lên ô sàn 14×11 để đặt · R xoay · X cất kho'
-                  : 'Click thiết bị/bàn trên sàn 3D để di chuyển hoặc cất kho'}
+                  ? 'Chạm sàn/tường để đặt · Ấn R xoay · Esc/nút phải để hủy chọn'
+                  : tab === 'inventory'
+                    ? 'Chạm thẻ để đặt từ kho (0đ) · Hoặc bấm Bán để hoàn 65%'
+                    : 'Chạm thẻ để chọn mua & đặt trực tiếp · Hover xem thông số'}
               </div>
             </div>
 
-            <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+            <div className="flex items-stretch gap-1.5">
+              <button
+                type="button"
+                disabled={!scrollBounds.left}
+                onClick={() => scrollStripBy(-340)}
+                aria-label="Cuộn danh sách sang trái"
+                className="flex w-7 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
+                style={{
+                  background: 'var(--paper-card)',
+                  color: 'var(--ink-main)',
+                  borderColor: 'var(--paper-line)',
+                }}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <div
+                ref={carouselRef}
+                onScroll={() => {
+                  setHoveredTooltip(null);
+                  updateScrollBounds();
+                }}
+                onWheel={(e) => {
+                  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+                  if (delta !== 0) {
+                    setHoveredTooltip(null);
+                    e.currentTarget.scrollLeft += delta;
+                  }
+                }}
+                className="no-scrollbar flex flex-1 items-stretch gap-2 overflow-x-auto px-1 py-1 touch-pan-x"
+              >
               {tab !== 'surfaces' &&
+                tab !== 'inventory' &&
                 BUILD_CATALOG.filter((item) => item.tab === tab).map((item) => {
                   const owned = ownedAssets[item.id] ?? 0;
                   const placed = placedCountByAsset[item.id] ?? 0;
                   const avail = Math.max(0, owned - placed);
                   const canBuy = gardenState.balanceVnd >= item.priceVnd;
-                  const isSelectedNew =
+                  const isSelectedBuy =
                     selectedBuildTarget?.kind === 'new_asset' &&
+                    selectedBuildTarget.mode === 'buy' &&
                     selectedBuildTarget.assetId === item.id;
                   const resalePrice = Math.round(item.priceVnd * RESALE_REFUND_RATIO);
 
                   return (
-                    <div
+                    <button
                       key={item.id}
-                      className="paper-card w-48 shrink-0 rounded-xl p-2 flex flex-col justify-between gap-1.5"
-                      style={{
-                        borderColor: isSelectedNew ? 'var(--ceramic)' : 'var(--paper-line)',
+                      type="button"
+                      onClick={() =>
+                        setSelectedBuildTarget({
+                          kind: 'new_asset',
+                          assetId: item.id,
+                          mode: 'buy',
+                        })
+                      }
+                      onMouseEnter={(e) => {
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        setHoveredTooltip({
+                          kind: 'asset',
+                          item,
+                          owned,
+                          placed,
+                          resalePrice,
+                          centerX,
+                          topY,
+                        });
                       }}
+                      onMouseLeave={() =>
+                        setHoveredTooltip((curr) =>
+                          curr?.kind === 'asset' && curr.item.id === item.id ? null : curr,
+                        )
+                      }
+                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      style={cardHighlightStyle(isSelectedBuy)}
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-1">
+                      {/* 1. Avatar 3D model */}
+                      <div
+                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        style={{
+                          background: 'rgba(120, 53, 15, 0.08)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <BuildItemAvatar item={item} />
+                        {isSelectedBuy && (
                           <span
-                            className="font-display text-[11px] font-extrabold truncate"
-                            style={{ color: 'var(--ink-main)' }}
+                            className="absolute left-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
                           >
-                            {item.name}
+                            Đang đặt
                           </span>
-                          <span className="font-num text-[9px] font-bold shrink-0" style={{ color: 'var(--gold-deep)' }}>
-                            {item.width}×{item.depth}m
-                          </span>
-                        </div>
-                        <div className="text-[10px] truncate" style={{ color: 'var(--ink-muted)' }}>
-                          {item.description}
-                        </div>
-                        <div className="font-num text-[10px] font-bold mt-0.5" style={{ color: 'var(--gold-deep)' }}>
-                          +{item.ambiencePoints} Amb · Có {owned} (Đặt {placed})
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={actionBusy || !canBuy}
-                          onClick={() =>
-                            void dispatchRestaurantAction({ type: 'buy_asset', assetId: item.id })
-                          }
-                          className="flex-1 rounded-lg border px-1.5 py-1 text-[10px] font-extrabold text-white disabled:opacity-40"
-                          style={{ background: 'var(--gold-deep)', borderColor: 'var(--wood-border)' }}
-                        >
-                          Mua {formatVnd(item.priceVnd)}
-                        </button>
-                        {avail > 0 && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedBuildTarget({ kind: 'new_asset', assetId: item.id })
-                              }
-                              className="rounded-lg border px-2 py-1 text-[10px] font-extrabold text-white"
-                              style={{ background: 'var(--ceramic)', borderColor: 'var(--wood-border)' }}
-                            >
-                              Đặt ({avail})
-                            </button>
-                            <button
-                              type="button"
-                              disabled={actionBusy}
-                              onClick={() =>
-                                void dispatchRestaurantAction({ type: 'sell_asset', assetId: item.id })
-                              }
-                              title={`Bán hoàn 65% (+${formatVnd(resalePrice)})`}
-                              className="rounded-lg border px-1.5 py-1 text-[10px] font-extrabold"
-                              style={{
-                                background: 'var(--paper-card)',
-                                color: 'var(--wax)',
-                                borderColor: 'var(--paper-line)',
-                              }}
-                            >
-                              <Coins className="h-3 w-3" />
-                            </button>
-                          </>
                         )}
                       </div>
-                    </div>
+
+                      {/* 2. Tên sản phẩm */}
+                      <div
+                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        style={{ color: 'var(--ink-main)' }}
+                      >
+                        {item.name}
+                      </div>
+
+                      {/* 3. Giá & Số lượng */}
+                      <div
+                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        style={{
+                          background: 'var(--paper-bg)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <span
+                          className="font-num text-[11px] font-extrabold truncate"
+                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                        >
+                          {formatVnd(item.priceVnd)}
+                        </span>
+                        <span
+                          className="font-num text-[10px] font-bold shrink-0"
+                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                        >
+                          SL {avail}
+                        </span>
+                      </div>
+                    </button>
                   );
                 })}
 
               {tab === 'surfaces' &&
                 SURFACE_CATALOG.map((surf) => {
-                  const owned = ownedSurfaces.has(surf.id);
-                  const active = activeLayout.surfaces[surf.slot] === surf.id;
+                  const owned = ownedAssets[surf.id] ?? 0;
+                  const placed = placedSurfaceUnits[surf.id] ?? 0;
+                  const avail = Math.max(0, owned - placed);
                   const canBuy = gardenState.balanceVnd >= surf.priceVnd;
+                  const isWall = surf.slot === 'wallStyle';
+                  const resalePrice = Math.round(surf.priceVnd * RESALE_REFUND_RATIO);
+                  const isSelectedBuy =
+                    selectedBuildTarget?.kind === 'surface_unit' &&
+                    selectedBuildTarget.mode === 'buy' &&
+                    selectedBuildTarget.surfaceId === surf.id;
+
                   return (
-                    <div
+                    <button
                       key={surf.id}
-                      className="paper-card w-44 shrink-0 rounded-xl p-2 flex flex-col justify-between gap-1.5"
+                      type="button"
+                      onClick={() =>
+                        setSelectedBuildTarget({
+                          kind: 'surface_unit',
+                          surfaceId: surf.id,
+                          mode: 'buy',
+                        })
+                      }
+                      onMouseEnter={(e) => {
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        setHoveredTooltip({
+                          kind: 'surface',
+                          surf,
+                          owned,
+                          placed,
+                          resalePrice,
+                          centerX,
+                          topY,
+                        });
+                      }}
+                      onMouseLeave={() =>
+                        setHoveredTooltip((curr) =>
+                          curr?.kind === 'surface' && curr.surf.id === surf.id ? null : curr,
+                        )
+                      }
+                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      style={cardHighlightStyle(isSelectedBuy)}
                     >
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="h-6 w-6 rounded border shrink-0"
+                      {/* 1. Real 3D Tile / Wallpaper Panel Avatar */}
+                      <div
+                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        style={{
+                          background: 'rgba(120, 53, 15, 0.08)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <SurfaceItemAvatar surf={surf} />
+                        <span
+                          className="absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-extrabold uppercase tracking-wide"
                           style={{
-                            background: `linear-gradient(135deg, ${surf.primaryHex} 50%, ${surf.secondaryHex} 50%)`,
-                            borderColor: 'var(--paper-line)',
+                            background: isWall ? 'var(--wine-soft)' : 'var(--ceramic-soft)',
+                            color: isWall ? 'var(--wine)' : 'var(--ceramic)',
                           }}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-extrabold truncate" style={{ color: 'var(--ink-main)' }}>
-                            {surf.name}
-                          </div>
-                          <div className="font-num text-[10px]" style={{ color: 'var(--gold-deep)' }}>
-                            +{surf.ambiencePoints} Amb
-                          </div>
-                        </div>
-                      </div>
-                      {active ? (
-                        <div
-                          className="flex items-center justify-center gap-1 rounded-lg py-1 text-[10px] font-extrabold"
-                          style={{ color: 'var(--herb)', background: 'var(--herb-soft)' }}
                         >
-                          <CheckCircle2 className="h-3 w-3" /> Đang dùng
-                        </div>
-                      ) : owned ? (
+                          {isWall ? 'Giấy tường' : 'Viên 1×1'}
+                        </span>
+                        {isSelectedBuy && (
+                          <span
+                            className="absolute right-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
+                          >
+                            Đang đặt
+                          </span>
+                        )}
+                      </div>
+
+                      {/* 2. Tên */}
+                      <div
+                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        style={{ color: 'var(--ink-main)' }}
+                      >
+                        {surf.name}
+                      </div>
+
+                      {/* 3. Giá & Số lượng */}
+                      <div
+                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        style={{
+                          background: 'var(--paper-bg)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <span
+                          className="font-num text-[11px] font-extrabold truncate"
+                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                        >
+                          {formatVnd(surf.priceVnd)}
+                        </span>
+                        <span
+                          className="font-num text-[10px] font-bold shrink-0"
+                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                        >
+                          SL {avail}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+
+              {tab === 'inventory' &&
+                (warehouseEntries.length === 0 ? (
+                  <div
+                    className="flex h-[176px] w-full items-center justify-center text-xs font-bold"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    Kho đang trống · Dùng “Cất kho” (phím X) trên vật thể để cất vào đây hoặc bán hoàn 65%.
+                  </div>
+                ) : (
+                  warehouseEntries.map((entry) => {
+                    const id = entry.kind === 'asset' ? entry.item.id : entry.surf.id;
+                    const name = entry.kind === 'asset' ? entry.item.name : entry.surf.name;
+                    const priceVnd =
+                      entry.kind === 'asset' ? entry.item.priceVnd : entry.surf.priceVnd;
+                    const resalePrice = Math.round(priceVnd * RESALE_REFUND_RATIO);
+                    const isSelectedWarehouse =
+                      (entry.kind === 'asset' &&
+                        selectedBuildTarget?.kind === 'new_asset' &&
+                        selectedBuildTarget.mode !== 'buy' &&
+                        selectedBuildTarget.assetId === id) ||
+                      (entry.kind === 'surface' &&
+                        selectedBuildTarget?.kind === 'surface_unit' &&
+                        selectedBuildTarget.mode === 'warehouse' &&
+                        selectedBuildTarget.surfaceId === id);
+
+                    return (
+                      <div
+                        key={`inv-${id}`}
+                        onMouseEnter={(e) => {
+                          const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                          if (entry.kind === 'asset') {
+                            setHoveredTooltip({
+                              kind: 'asset',
+                              item: entry.item,
+                              owned: entry.owned,
+                              placed: entry.placed,
+                              resalePrice,
+                              centerX,
+                              topY,
+                            });
+                          } else {
+                            setHoveredTooltip({
+                              kind: 'surface',
+                              surf: entry.surf,
+                              owned: entry.owned,
+                              placed: entry.placed,
+                              resalePrice,
+                              centerX,
+                              topY,
+                            });
+                          }
+                        }}
+                        onMouseLeave={() =>
+                          setHoveredTooltip((curr) =>
+                            curr &&
+                            ((curr.kind === 'asset' && curr.item.id === id) ||
+                              (curr.kind === 'surface' && curr.surf.id === id))
+                              ? null
+                              : curr,
+                          )
+                        }
+                        className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between transition hover:brightness-[1.03]"
+                        style={cardHighlightStyle(isSelectedWarehouse)}
+                      >
+                        {/* Click card region to place directly from warehouse (0đ, no Đặt button needed) */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedBuildTarget(
+                              entry.kind === 'asset'
+                                ? { kind: 'new_asset', assetId: id, mode: 'warehouse' }
+                                : { kind: 'surface_unit', surfaceId: id, mode: 'warehouse' },
+                            )
+                          }
+                          className="flex flex-1 flex-col justify-between text-left cursor-pointer"
+                        >
+                          <div
+                            className="relative flex h-16 w-full shrink-0 items-center justify-center rounded-lg border"
+                            style={{
+                              background: 'rgba(120, 53, 15, 0.08)',
+                              borderColor: 'var(--paper-line)',
+                            }}
+                          >
+                            {entry.kind === 'asset' ? (
+                              <BuildItemAvatar item={entry.item} />
+                            ) : (
+                              <SurfaceItemAvatar surf={entry.surf} />
+                            )}
+                            <span
+                              className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow"
+                              style={{ background: 'var(--ceramic)' }}
+                            >
+                              ×{entry.avail}
+                            </span>
+                          </div>
+
+                          <div
+                            className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                            style={{ color: 'var(--ink-main)' }}
+                          >
+                            {name}
+                          </div>
+
+                          <div className="flex h-4 items-center justify-between gap-1">
+                            <span
+                              className="font-num text-[10px] font-bold"
+                              style={{ color: 'var(--herb)' }}
+                            >
+                              Hoàn +{formatVnd(resalePrice)}
+                            </span>
+                            <span
+                              className="font-num text-[10px] font-bold"
+                              style={{ color: 'var(--ink-muted)' }}
+                            >
+                              Kho {entry.avail}
+                            </span>
+                          </div>
+                        </button>
+
+                        {/* Warehouse Sell button (only available inside Kho tab) */}
                         <button
                           type="button"
                           disabled={actionBusy}
-                          onClick={() =>
-                            void dispatchRestaurantAction({ type: 'apply_surface', surfaceId: surf.id })
-                          }
-                          className="flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-extrabold text-white"
-                          style={{ background: 'var(--ceramic)', borderColor: 'var(--wood-border)' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void dispatchRestaurantAction({ type: 'sell_asset', assetId: id });
+                          }}
+                          className="flex h-7 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold text-white disabled:opacity-40"
+                          style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
                         >
-                          <Paintbrush className="h-3 w-3" /> Áp dụng
+                          <Coins className="h-3 w-3" />
+                          <span>Bán +{formatVnd(resalePrice)}</span>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={actionBusy || !canBuy}
-                          onClick={() =>
-                            void dispatchRestaurantAction({ type: 'buy_surface', surfaceId: surf.id })
-                          }
-                          className="rounded-lg border py-1 text-[10px] font-extrabold text-white disabled:opacity-40"
-                          style={{ background: 'var(--gold-deep)', borderColor: 'var(--wood-border)' }}
-                        >
-                          Mua {formatVnd(surf.priceVnd)}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                      </div>
+                    );
+                  })
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={!scrollBounds.right}
+                onClick={() => scrollStripBy(340)}
+                aria-label="Cuộn danh sách sang phải"
+                className="flex w-7 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
+                style={{
+                  background: 'var(--paper-card)',
+                  color: 'var(--ink-main)',
+                  borderColor: 'var(--paper-line)',
+                }}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Hover Product Detail Tooltip (positioned above overflow-x strip so it never clips) */}
+      {hoveredTooltip && (
+        <div
+          className="pointer-events-none fixed z-40 w-64 -translate-x-1/2 rounded-xl border-2 p-2.5 shadow-2xl space-y-1.5"
+          style={{
+            left: hoveredTooltip.centerX,
+            bottom:
+              (typeof window !== 'undefined' ? window.innerHeight : 800) -
+              hoveredTooltip.topY +
+              10,
+            background: 'var(--hud-pill-bg)',
+            color: 'var(--hud-pill-text)',
+            borderColor: 'var(--gold)',
+          }}
+        >
+          {hoveredTooltip.kind === 'asset' ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-display text-xs font-extrabold leading-snug text-amber-100">
+                  {hoveredTooltip.item.name}
+                </div>
+                <span className="font-num shrink-0 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  {hoveredTooltip.item.width}×{hoveredTooltip.item.depth}m
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-amber-50/85">
+                {hoveredTooltip.item.description}
+              </p>
+              <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-bold">
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
+                  ✨ +{hoveredTooltip.item.ambiencePoints} Amb
+                </span>
+                {typeof hoveredTooltip.item.workSlots === 'number' && (
+                  <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
+                    ⚙️ {hoveredTooltip.item.workSlots} slot
+                  </span>
+                )}
+                {typeof hoveredTooltip.item.capacityKg === 'number' && (
+                  <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-cyan-200">
+                    🧊 +{hoveredTooltip.item.capacityKg} kg
+                  </span>
+                )}
+                {hoveredTooltip.item.speedBonus && hoveredTooltip.item.speedBonus > 1 && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200">
+                    ⚡ {Math.round(hoveredTooltip.item.speedBonus * 100)}% tốc độ
+                  </span>
+                )}
+                {hoveredTooltip.item.blocksKitchenSmoke && (
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-teal-200">
+                    💨 Chắn mùi bếp
+                  </span>
+                )}
+                <span className="rounded bg-white/10 px-1.5 py-0.5 text-amber-100/90">
+                  {hoveredTooltip.item.walkable ? '🚶 Đi xuyên' : '🧱 Đặt sàn'}
+                </span>
+              </div>
+              <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
+                <span>
+                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đặt {hoveredTooltip.placed}
+                </span>
+                <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-display text-xs font-extrabold leading-snug text-amber-100">
+                  {hoveredTooltip.surf.name}
+                </div>
+                <span className="font-num shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  ✨ +{hoveredTooltip.surf.ambiencePoints} Amb
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-amber-50/85">
+                {hoveredTooltip.surf.description}
+              </p>
+              <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-bold">
+                <span className="rounded bg-white/10 px-1.5 py-0.5 text-amber-100/90">
+                  {hoveredTooltip.surf.slot === 'wallStyle'
+                    ? '🧻 Mảng giấy dán tường 1m'
+                    : hoveredTooltip.surf.slot === 'kitchenTile'
+                      ? '🧱 Viên gạch lát bếp 1×1m'
+                      : '🧱 Viên gạch lát sàn 1×1m'}
+                </span>
+              </div>
+              <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
+                <span>
+                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đang lát {hoveredTooltip.placed}
+                </span>
+                <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

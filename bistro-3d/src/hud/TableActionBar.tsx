@@ -1,10 +1,6 @@
-import {
-  getRestaurantState,
-  resolveCustomerType,
-} from '@averoverse-restaurant';
+import { resolveCustomerType } from '@averoverse-restaurant';
 import { X, Zap } from 'lucide-react';
-import { useMemo } from 'react';
-import { useBistroStore } from '../store/useBistroStore';
+import { selectActiveRestaurant, useBistroStore } from '../store/useBistroStore';
 
 /**
  * @file bistro-3d/src/hud/TableActionBar.tsx
@@ -13,7 +9,7 @@ import { useBistroStore } from '../store/useBistroStore';
  */
 
 export function TableActionBar() {
-  const activeGarden = useBistroStore((s) => s.visitingState ?? s.gardenState);
+  const restaurant = useBistroStore(selectActiveRestaurant);
   const visitingOwner = useBistroStore((s) => s.visitingOwner);
   const selectedTableIndex = useBistroStore((s) => s.selectedTableIndex);
   const setSelectedTableIndex = useBistroStore((s) => s.setSelectedTableIndex);
@@ -23,11 +19,6 @@ export function TableActionBar() {
   const buildMode = useBistroStore((s) => s.buildMode);
   const actionBusy = useBistroStore((s) => s.actionBusy);
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
-
-  const restaurant = useMemo(
-    () => getRestaurantState(activeGarden.restaurant),
-    [activeGarden.restaurant],
-  );
 
   const hidden =
     selectedTableIndex === null ||

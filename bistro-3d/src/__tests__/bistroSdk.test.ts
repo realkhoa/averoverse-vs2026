@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createInitialRestaurantState } from '@averoverse-restaurant';
+import {
+  applyGraphicsPreset,
+  getDefaultGraphicsSettings,
+  GRAPHICS_SETTINGS_KEY,
+  loadGraphicsSettings,
+  normalizeGraphicsSettings,
+  saveGraphicsSettings,
+} from '../platform/graphicsConfig';
 import { storageAdapter } from '../platform/platformAdapter';
-import { fetchGameState } from '../sdk/bistroApi';
+import { fetchGameCatalog, fetchGameState } from '../sdk/bistroApi';
+import { BistroSocketClient } from '../sdk/bistroSocket';
+import { applyOptimisticRestaurantAction, useBistroStore } from '../store/useBistroStore';
 import {
   AUTH_TOKEN_KEY,
   buildApiUrl,
@@ -130,5 +141,169 @@ describe('bistro-3d SDK URL, auth storage & remember account config', () => {
     expect(calls[1]?.url).toBe('https://avero.khoav4.com/api/game/state?guestId=guest-anon');
     expect(calls[1]?.headers.Authorization).toBeUndefined();
     expect(calls[1]?.headers['X-Guest-Id']).toBe('guest-anon');
+  });
+
+  it('deduplicates concurrent fetchGameCatalog requests via singleflight', async () => {
+    let fetchCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        fetchCount += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        return new Response(
+          JSON.stringify({
+            cycleDurationMs: 720000,
+            seasonLengthCycles: 20,
+            rushHourWindowMs: 180000,
+            restaurantDishes: {},
+            staffPool: [],
+            restaurantConfig: {},
+            buildCatalog: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const [a, b] = await Promise.all([fetchGameCatalog(true), fetchGameCatalog(true)]);
+    expect(fetchCount).toBe(1);
+    expect(a.cycleDurationMs).toBe(720000);
+    expect(b.cycleDurationMs).toBe(720000);
+  });
+
+  it('persists and sanitizes Graphics Quality presets and FPS limits', () => {
+    storageAdapter.removeItem(GRAPHICS_SETTINGS_KEY);
+    expect(getDefaultGraphicsSettings(false).preset).toBe('medium');
+    expect(getDefaultGraphicsSettings(false).fpsLimit).toBe(60);
+    expect(getDefaultGraphicsSettings(true).preset).toBe('low');
+    expect(getDefaultGraphicsSettings(true).fpsLimit).toBe(30);
+
+    const withCounter = { ...getDefaultGraphicsSettings(false), showFpsCounter: true };
+    const high = applyGraphicsPreset(withCounter, 'high');
+    expect(high.shadowsEnabled).toBe(true);
+    expect(high.shadowMapSize).toBe(2048);
+    expect(high.dprMax).toBe(2);
+    expect(high.showFpsCounter).toBe(true);
+
+    saveGraphicsSettings({ ...high, fpsLimit: 0, shadowsEnabled: false });
+    const reloaded = loadGraphicsSettings();
+    expect(reloaded.preset).toBe('high');
+    expect(reloaded.fpsLimit).toBe(0);
+    expect(reloaded.shadowsEnabled).toBe(false);
+    expect(reloaded.showFpsCounter).toBe(true);
+
+    const sanitized = normalizeGraphicsSettings(
+      { preset: 'invalid' as 'low', fpsLimit: 144 as 60, dprMax: 9 as 2 },
+      false,
+    );
+    expect(sanitized.preset).toBe('medium');
+    expect(sanitized.fpsLimit).toBe(60);
+    expect(sanitized.dprMax).toBe(1.5);
+  });
+
+  it('predicts instant optimistic UI updates for lightweight actions and keeps build surfaces local', () => {
+    const rest = createInitialRestaurantState();
+
+    const toggled = applyOptimisticRestaurantAction(rest, { type: 'toggle_auto_restock' });
+    expect(toggled?.ok).toBe(true);
+    expect(toggled?.nextRest.autoRestockFromMarket).toBe(true);
+
+    const status = applyOptimisticRestaurantAction(rest, {
+      type: 'set_operating_status',
+      status: 'CLOSED',
+    });
+    expect(status?.ok).toBe(true);
+    expect(status?.nextRest.operatingStatus).toBe('CLOSED');
+
+    expect(
+      applyOptimisticRestaurantAction(rest, { type: 'buy_asset', assetId: 'stove_gas_t1' }),
+    ).toBeNull();
+
+    // Entering Build Mode preserves current OPEN/CLOSED status and applyDraftSurface mutates draftLayout locally with 0 network calls
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ok: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+    const store = useBistroStore.getState();
+    const statusBeforeBuild = useBistroStore.getState().gardenState.restaurant?.operatingStatus;
+    store.enterBuildMode();
+    expect(useBistroStore.getState().gardenState.restaurant?.operatingStatus).toBe(
+      statusBeforeBuild,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const applied = useBistroStore.getState().applyDraftSurface('quarry_slate');
+    expect(applied).toBe(true);
+    expect(useBistroStore.getState().draftLayout?.surfaces.kitchenTile).toBe('quarry_slate');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Selecting a 1x1 floor tile or 1m wallpaper from Shop places & deducts on placement click
+    useBistroStore.getState().setSelectedBuildTarget({
+      kind: 'surface_unit',
+      surfaceId: 'terracotta_checker',
+      mode: 'buy',
+    });
+    const balanceBeforeTile = useBistroStore.getState().gardenState.balanceVnd;
+    useBistroStore.getState().placeOrMoveAtCell(6, 5);
+    expect(useBistroStore.getState().draftLayout?.floorTiles?.['6,5']).toBe('terracotta_checker');
+    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeTile - 12_000);
+
+    // Selecting a 1m wallpaper panel places on back wall & deducts unit price
+    useBistroStore.getState().setSelectedBuildTarget({
+      kind: 'surface_unit',
+      surfaceId: 'cedar_wainscot',
+      mode: 'buy',
+    });
+    const balanceBeforeWall = useBistroStore.getState().gardenState.balanceVnd;
+    useBistroStore.getState().placeWallPanel('back:4');
+    expect(useBistroStore.getState().draftLayout?.wallPanels?.['back:4']).toBe('cedar_wainscot');
+    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeWall - 15_000);
+
+    store.exitBuildMode();
+  });
+
+  it('rejects pending WebSocket action requests immediately when socket closes', async () => {
+    let createdSocket: {
+      readyState: number;
+      onopen: (() => void) | null;
+      onclose: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onerror: (() => void) | null;
+      send: (data: string) => void;
+      close: () => void;
+    } | null = null;
+
+    class MockWebSocket {
+      static readonly OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        createdSocket = this;
+      }
+    }
+
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const client = new BistroSocketClient('guest-ws', {
+      onStatusChange: () => {},
+      onWelcome: () => {},
+      onStateSync: () => {},
+      onActionResult: () => {},
+    });
+    client.connect();
+    createdSocket!.onopen?.();
+
+    const pendingPromise = client.sendRestaurantAction({ type: 'toggle_auto_restock' }, 30_000);
+    createdSocket!.onclose?.();
+
+    await expect(pendingPromise).rejects.toThrow(/Kết nối WebSocket bị ngắt/);
+    client.disconnect(true);
   });
 });

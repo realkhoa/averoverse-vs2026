@@ -148,6 +148,10 @@ export interface BistroLayoutState {
   version: number;
   items: PlacedBuildItem[];
   surfaces: SurfaceSelection;
+  /** Per-tile 1x1 custom floor tiles keyed by "${gx},${gz}" -> SurfaceCatalogItem['id'] */
+  floorTiles?: Record<string, string>;
+  /** Per-1m wall segment wallpaper panels keyed by "back:${gx}" or "left:${gz}" -> WallStyleSurfaceId */
+  wallPanels?: Record<string, string>;
   /** Optional v1 compatibility views preserved on normalize if callers read them */
   stations?: Record<StationId, PlacedStation>;
   tables?: PlacedTable[];
@@ -914,128 +918,128 @@ export const DECOR_BY_ID: Record<string, BuildAssetSpec> = Object.fromEntries(
 );
 
 export const SURFACE_CATALOG: SurfaceCatalogItem[] = [
-  // Dining Floors
+  // Dining Floors (sold & placed per 1x1m floor tile)
   {
     id: 'oak_plank',
     slot: 'diningFloor',
-    name: 'Sàn Gỗ Sồi Mộc (Mặc định)',
-    priceVnd: 0,
+    name: 'Gạch Vân Gỗ Sồi 1×1',
+    priceVnd: 5_000,
     ambiencePoints: 4,
     primaryHex: '#624833',
     secondaryHex: '#4f3928',
-    description: 'Sàn gỗ ấm áp tiêu chuẩn.',
+    description: 'Viên lát sàn gỗ sồi ấm áp 1×1m (giá theo từng viên).',
   },
   {
     id: 'terracotta_checker',
     slot: 'diningFloor',
-    name: 'Gạch Đất Nung Bistro',
-    priceVnd: 260_000,
+    name: 'Gạch Đất Nung Bistro 1×1',
+    priceVnd: 12_000,
     ambiencePoints: 6,
     primaryHex: '#8d533b',
     secondaryHex: '#d3b292',
-    description: 'Phong cách quán Pháp ấm cúng.',
+    description: 'Viên gạch đất nung kiểu quán Pháp ấm cúng (giá theo từng viên).',
   },
   {
     id: 'bamboo_tatami',
     slot: 'diningFloor',
-    name: 'Chiếu Tre Nhật Bản',
-    priceVnd: 320_000,
+    name: 'Tấm Chiếu Tre Tatami 1×1',
+    priceVnd: 15_000,
     ambiencePoints: 7,
     primaryHex: '#928855',
     secondaryHex: '#6d663e',
-    description: 'Sàn tatami thanh tịnh kiểu Izakaya.',
+    description: 'Viên sàn tatami thanh tịnh kiểu Izakaya (giá theo từng viên).',
   },
   {
     id: 'marble_slate',
     slot: 'diningFloor',
-    name: 'Đá Cẩm Thạch Xám Đen',
-    priceVnd: 520_000,
+    name: 'Gạch Đá Cẩm Thạch 1×1',
+    priceVnd: 22_000,
     ambiencePoints: 8,
     primaryHex: '#373b44',
     secondaryHex: '#525763',
-    description: 'Sang trọng chuẩn fine-dining.',
+    description: 'Viên đá cẩm thạch sang trọng chuẩn fine-dining (giá theo từng viên).',
   },
-  // Kitchen Tiles
+  // Kitchen Tiles (sold & placed per 1x1m floor tile)
   {
     id: 'quarry_slate',
     slot: 'kitchenTile',
-    name: 'Gạch Bếp Xám Chống Trượt (Mặc định)',
-    priceVnd: 0,
+    name: 'Gạch Bếp Xám 1×1',
+    priceVnd: 5_000,
     ambiencePoints: 3,
     primaryHex: '#31363f',
     secondaryHex: '#252930',
-    description: 'Bền bỉ, dễ vệ sinh.',
+    description: 'Viên gạch bếp chống trượt, bền bỉ (giá theo từng viên).',
   },
   {
     id: 'cream_mosaic',
     slot: 'kitchenTile',
-    name: 'Gạch Men Kem Sạch Sẽ',
-    priceVnd: 220_000,
+    name: 'Gạch Men Kem Mosaic 1×1',
+    priceVnd: 10_000,
     ambiencePoints: 5,
     primaryHex: '#9c9382',
     secondaryHex: '#7d7567',
-    description: 'Sáng sủa và rộng rãi.',
+    description: 'Viên gạch men sáng sạch cho khu bếp (giá theo từng viên).',
   },
   {
     id: 'charcoal_hex',
     slot: 'kitchenTile',
-    name: 'Gạch Lục Giác Than Chì',
-    priceVnd: 300_000,
+    name: 'Gạch Lục Giác Than 1×1',
+    priceVnd: 14_000,
     ambiencePoints: 6,
     primaryHex: '#242931',
     secondaryHex: '#3f4754',
-    description: 'Bếp mở hiện đại.',
+    description: 'Viên gạch lục giác phong cách bếp mở (giá theo từng viên).',
   },
   {
     id: 'copper_terrazzo',
     slot: 'kitchenTile',
-    name: 'Đá Mài Ánh Đồng',
-    priceVnd: 440_000,
+    name: 'Gạch Đá Mài Đồng 1×1',
+    priceVnd: 20_000,
     ambiencePoints: 7,
     primaryHex: '#4f4640',
     secondaryHex: '#b37a52',
-    description: 'Bề mặt cao cấp chuẩn bếp trưởng.',
+    description: 'Viên đá mài terrazzo cao cấp (giá theo từng viên).',
   },
-  // Wall Styles
+  // Wall Styles (sold & applied per 1m wall wallpaper panel)
   {
     id: 'warm_cream',
     slot: 'wallStyle',
-    name: 'Tường Vôi Kem Ấm (Mặc định)',
-    priceVnd: 0,
+    name: 'Giấy Dán Tường Kem Ấm',
+    priceVnd: 5_000,
     ambiencePoints: 3,
     primaryHex: '#d4be98',
     secondaryHex: '#634935',
-    description: 'Tường kem dịu mắt.',
+    description: 'Mảng giấy dán tường màu kem dịu mắt (tính theo từng mảng tường 1m).',
   },
   {
     id: 'cedar_wainscot',
     slot: 'wallStyle',
-    name: 'Ốp Gỗ Tuyết Tùng',
-    priceVnd: 260_000,
+    name: 'Giấy Tường Ốp Gỗ Tuyết Tùng',
+    priceVnd: 15_000,
     ambiencePoints: 5,
     primaryHex: '#875c3e',
     secondaryHex: '#4f3322',
-    description: 'Ốp gỗ thơm sang trọng.',
+    description: 'Mảng giấy dán vân gỗ tuyết tùng sang trọng (tính theo từng mảng tường 1m).',
   },
   {
     id: 'sage_plaster',
     slot: 'wallStyle',
-    name: 'Tường Xanh Xô Thơm',
-    priceVnd: 320_000,
+    name: 'Giấy Tường Xanh Xô Thơm',
+    priceVnd: 18_000,
     ambiencePoints: 6,
     primaryHex: '#7e917d',
     secondaryHex: '#4b5a4b',
-    description: 'Mát mẻ và gần gũi thiên nhiên.',
+    description: 'Mảng giấy dán tường xanh mát tự nhiên (tính theo từng mảng tường 1m).',
   },
   {
     id: 'izakaya_charcoal',
     slot: 'wallStyle',
-    name: 'Tường Gỗ Đen Izakaya',
-    priceVnd: 460_000,
+    name: 'Giấy Tường Gỗ Đen Izakaya',
+    priceVnd: 24_000,
     ambiencePoints: 7,
     primaryHex: '#2f2d2b',
     secondaryHex: '#b77d48',
-    description: 'Tường tối nổi bật ánh đèn vàng.',
+    description: 'Mảng giấy dán tối làm nổi bật ánh đèn vàng (tính theo từng mảng tường 1m).',
   },
 ];
 
@@ -1228,6 +1232,62 @@ function withLegacyViews(layout: BistroLayoutState): BistroLayoutState {
   };
 }
 
+function normalizeFloorTiles(raw?: Record<string, string>): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const parts = k.split(',');
+    if (parts.length !== 2) continue;
+    const gx = Number(parts[0]);
+    const gz = Number(parts[1]);
+    if (!Number.isInteger(gx) || !Number.isInteger(gz)) continue;
+    if (gx < 0 || gx >= BISTRO_GRID_WIDTH || gz < 0 || gz >= BISTRO_GRID_HEIGHT) continue;
+    const surf = SURFACE_BY_ID[v];
+    if (!surf || surf.slot === 'wallStyle') continue;
+    out[`${gx},${gz}`] = surf.id;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function normalizeWallPanels(raw?: Record<string, string>): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const surf = SURFACE_BY_ID[v];
+    if (!surf || surf.slot !== 'wallStyle') continue;
+    if (k.startsWith('back:')) {
+      const gx = Number(k.slice(5));
+      if (!Number.isInteger(gx) || gx < 0 || gx >= BISTRO_GRID_WIDTH) continue;
+      out[`back:${gx}`] = surf.id;
+      count++;
+    } else if (k.startsWith('left:')) {
+      const gz = Number(k.slice(5));
+      if (!Number.isInteger(gz) || gz < 0 || gz >= BISTRO_GRID_HEIGHT) continue;
+      out[`left:${gz}`] = surf.id;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+export function countPlacedSurfaceUnits(layout: BistroLayoutState): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (layout.floorTiles) {
+    for (const id of Object.values(layout.floorTiles)) {
+      if (SURFACE_BY_ID[id]) counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  if (layout.wallPanels) {
+    for (const id of Object.values(layout.wallPanels)) {
+      if (SURFACE_BY_ID[id]) counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
 export function normalizeBistroLayout(
   rawLayout: Partial<BistroLayoutState> | undefined | null,
   hintsInput: number | LegacyLayoutHints = 4
@@ -1238,6 +1298,9 @@ export function normalizeBistroLayout(
   if (!rawLayout || typeof rawLayout !== 'object') {
     return createDefaultBistroLayout(hints);
   }
+
+  const floorTiles = normalizeFloorTiles(rawLayout.floorTiles);
+  const wallPanels = normalizeWallPanels(rawLayout.wallPanels);
 
   // Case A: Unified v2 layout with `items[]`
   if (Array.isArray(rawLayout.items)) {
@@ -1264,6 +1327,8 @@ export function normalizeBistroLayout(
       version: 2,
       items: numbered,
       surfaces: normalizeSurfaces(rawLayout.surfaces),
+      ...(floorTiles ? { floorTiles } : {}),
+      ...(wallPanels ? { wallPanels } : {}),
     });
   }
 
@@ -2219,7 +2284,7 @@ export function computeBistroAmbience(
     greeneryArt: 0,
   };
 
-  // 1. Surfaces (Dining Floor + Kitchen Tile + Wall Style)
+  // 1. Surfaces (Dining Floor + Kitchen Tile + Wall Style + custom 1x1 tiles/wallpaper panels)
   const diningSurf = SURFACE_BY_ID[layout.surfaces.diningFloor];
   const kitchenSurf = SURFACE_BY_ID[layout.surfaces.kitchenTile];
   const wallSurf = SURFACE_BY_ID[layout.surfaces.wallStyle];
@@ -2227,6 +2292,15 @@ export function computeBistroAmbience(
     (diningSurf?.ambiencePoints ?? 4) +
     (kitchenSurf?.ambiencePoints ?? 3) +
     (wallSurf?.ambiencePoints ?? 3);
+
+  const customSurfaceUnits = countPlacedSurfaceUnits(layout);
+  let customTileBonus = 0;
+  for (const [surfId, unitQty] of Object.entries(customSurfaceUnits)) {
+    const surf = SURFACE_BY_ID[surfId];
+    if (!surf) continue;
+    customTileBonus += Math.min(3, Math.ceil((unitQty * surf.ambiencePoints) / 16));
+  }
+  rawCat.surfaces += Math.min(8, customTileBonus);
 
   // 2. All placed assets contribute Ambience with strict duplicate decay (100% -> 50% -> 20% -> 0%)
   // Tables have gentler diminishing allowance up to 6 identical tables so scaling seating isn't punished unfairly

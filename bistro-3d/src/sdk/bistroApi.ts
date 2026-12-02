@@ -23,7 +23,7 @@ import type {
  * @brief Typed HTTP client talking directly to averoverse Worker Source of Truth endpoints.
  */
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 async function fetchWithTimeout(
   url: string,
@@ -120,12 +120,65 @@ export async function logoutAccount(): Promise<void> {
   }
 }
 
-export async function fetchGameCatalog(): Promise<GameCatalogResponse> {
-  const res = await fetchWithTimeout(buildApiUrl('/api/game/catalog'));
-  if (!res.ok) {
-    throw new Error(`Không tải được catalog (${res.status})`);
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
+const inflightCatalogByUrl = new Map<string, Promise<GameCatalogResponse>>();
+
+function readCatalogCache(url: string): GameCatalogResponse | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(`averoverse_catalog:${url}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAtMs?: number; data?: GameCatalogResponse };
+    if (
+      typeof parsed?.savedAtMs === 'number' &&
+      Date.now() - parsed.savedAtMs < CATALOG_CACHE_TTL_MS &&
+      parsed.data?.restaurantDishes &&
+      Array.isArray(parsed.data.buildCatalog)
+    ) {
+      return parsed.data;
+    }
+  } catch {
+    // Ignore restricted or corrupt sessionStorage
   }
-  return (await res.json()) as GameCatalogResponse;
+  return null;
+}
+
+function writeCatalogCache(url: string, data: GameCatalogResponse): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(
+      `averoverse_catalog:${url}`,
+      JSON.stringify({ savedAtMs: Date.now(), data }),
+    );
+  } catch {
+    // Ignore quota or storage restriction errors
+  }
+}
+
+export async function fetchGameCatalog(forceRefresh = false): Promise<GameCatalogResponse> {
+  const url = buildApiUrl('/api/game/catalog');
+  if (!forceRefresh) {
+    const cached = readCatalogCache(url);
+    if (cached) return cached;
+  }
+
+  const inflight = inflightCatalogByUrl.get(url);
+  if (inflight) return inflight;
+
+  const req = (async () => {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) {
+      throw new Error(`Không tải được catalog (${res.status})`);
+    }
+    const data = (await res.json()) as GameCatalogResponse;
+    writeCatalogCache(url, data);
+    return data;
+  })().finally(() => {
+    inflightCatalogByUrl.delete(url);
+  });
+
+  inflightCatalogByUrl.set(url, req);
+  return req;
 }
 
 export async function fetchGameState(guestId: string, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<GameStateResponse> {

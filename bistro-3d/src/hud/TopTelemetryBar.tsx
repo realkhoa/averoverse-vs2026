@@ -1,7 +1,6 @@
 import {
-  computeRestaurantRoiDashboard,
+  countLossMenuDishes,
   getRestaurantAmbienceOverview,
-  getRestaurantState,
   RUSH_HOUR_WINDOW_MS,
 } from '@averoverse-restaurant';
 import {
@@ -19,7 +18,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useBistroStore } from '../store/useBistroStore';
+import { selectActiveRestaurant, useBistroStore } from '../store/useBistroStore';
+import {
+  GRAPHICS_PRESET_LABELS,
+  type FpsLimit,
+  type GraphicsPreset,
+} from '../platform/graphicsConfig';
 import { formatVnd } from './format';
 
 /**
@@ -28,9 +32,7 @@ import { formatVnd } from './format';
  */
 
 export function TopTelemetryBar() {
-  const gardenState = useBistroStore((s) => s.gardenState);
   const visitingOwner = useBistroStore((s) => s.visitingOwner);
-  const visitingState = useBistroStore((s) => s.visitingState);
   const exitVisit = useBistroStore((s) => s.exitVisit);
   const world = useBistroStore((s) => s.world);
   const nextCycleAtMs = useBistroStore((s) => s.nextCycleAtMs);
@@ -58,6 +60,10 @@ export function TopTelemetryBar() {
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
   const enterBuildMode = useBistroStore((s) => s.enterBuildMode);
   const buildMode = useBistroStore((s) => s.buildMode);
+  const graphicsSettings = useBistroStore((s) => s.graphicsSettings);
+  const measuredFps = useBistroStore((s) => s.measuredFps);
+  const setGraphicsPreset = useBistroStore((s) => s.setGraphicsPreset);
+  const updateGraphicsSettings = useBistroStore((s) => s.updateGraphicsSettings);
 
   const [countdown, setCountdown] = useState('12:00');
   const [isRushHour, setIsRushHour] = useState(false);
@@ -78,13 +84,15 @@ export function TopTelemetryBar() {
 
   useEffect(() => {
     const rushWindow = catalog?.rushHourWindowMs ?? RUSH_HOUR_WINDOW_MS;
+    let lastRolloverTriggerAtMs = 0;
     const tick = () => {
       const rem = Math.max(0, nextCycleAtMs - Date.now());
       const mins = Math.floor(rem / 60000);
       const secs = Math.floor((rem % 60000) / 1000);
       setCountdown(`${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
       setIsRushHour(rem > 0 && rem <= rushWindow);
-      if (rem <= 0) {
+      if (rem <= 0 && Date.now() - lastRolloverTriggerAtMs >= 5_000) {
+        lastRolloverTriggerAtMs = Date.now();
         void refreshFromServer();
       }
     };
@@ -93,11 +101,8 @@ export function TopTelemetryBar() {
     return () => clearInterval(timer);
   }, [nextCycleAtMs, catalog?.rushHourWindowMs, refreshFromServer]);
 
-  const activeState = visitingState ?? gardenState;
-  const restaurant = useMemo(
-    () => getRestaurantState(activeState.restaurant),
-    [activeState.restaurant],
-  );
+  const restaurant = useBistroStore(selectActiveRestaurant);
+  const balanceVnd = useBistroStore((s) => (s.visitingState ?? s.gardenState).balanceVnd);
   const overview = useMemo(() => getRestaurantAmbienceOverview(restaurant), [restaurant]);
   const isOpen = restaurant.operatingStatus !== 'CLOSED';
   const xpRequired = Math.max(120, restaurant.level * 120);
@@ -108,8 +113,8 @@ export function TopTelemetryBar() {
     for (const [id, snap] of Object.entries(marketByItem)) {
       prices[id] = snap.buyPriceVnd;
     }
-    return computeRestaurantRoiDashboard(restaurant, prices).lossMenuDishes.length;
-  }, [restaurant, marketByItem]);
+    return countLossMenuDishes(restaurant.activeMenu, prices);
+  }, [restaurant.activeMenu, marketByItem]);
 
   if (cozyMode) {
     return (
@@ -185,7 +190,7 @@ export function TopTelemetryBar() {
               ₫
             </span>
             <span className="font-num text-xs sm:text-sm font-extrabold tracking-tight text-[#ffd369]">
-              {formatVnd(activeState.balanceVnd)}
+              {formatVnd(balanceVnd)}
             </span>
           </button>
 
@@ -345,8 +350,32 @@ export function TopTelemetryBar() {
           )}
         </div>
 
-        {/* TOP-RIGHT CORNER: Cycle Dial + System Menu Popover */}
+        {/* TOP-RIGHT CORNER: Optional Live FPS Badge + Cycle Dial + System Menu Popover */}
         <div ref={sysRef} className="pointer-events-auto relative flex items-center gap-1.5 sm:gap-2">
+          {graphicsSettings.showFpsCounter && (
+            <div
+              className="game-pill flex items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5 font-num text-[11px] font-extrabold"
+              style={{
+                background: 'var(--hud-pill-bg)',
+                color:
+                  measuredFps === null
+                    ? 'var(--hud-pill-text)'
+                    : measuredFps >= 48
+                      ? '#4ade80'
+                      : measuredFps >= 26
+                        ? '#facc15'
+                        : '#f87171',
+                borderColor: 'var(--hud-pill-border)',
+              }}
+              title={`Đồ hoạ: ${GRAPHICS_PRESET_LABELS[graphicsSettings.preset]} · Giới hạn ${
+                graphicsSettings.fpsLimit === 0 ? 'Max' : `${graphicsSettings.fpsLimit} FPS`
+              }`}
+            >
+              <span>{measuredFps ?? '--'}</span>
+              <span className="text-[9px] opacity-80">FPS</span>
+            </div>
+          )}
+
           {/* Mechanical Cycle Dial */}
           <div
             className={`game-btn flex items-center gap-2 rounded-2xl border-2 px-3 py-1.5 ${
@@ -399,8 +428,8 @@ export function TopTelemetryBar() {
 
           {/* Compact System Popover */}
           {sysOpen && (
-            <div className="folio-shell absolute right-0 top-12 z-50 w-64 rounded-2xl p-1.5">
-              <div className="folio-page rounded-xl p-2.5 space-y-1.5 text-xs font-semibold">
+            <div className="folio-shell absolute right-0 top-12 z-50 w-72 rounded-2xl p-1.5">
+              <div className="folio-page rounded-xl p-2.5 space-y-1.5 text-xs font-semibold max-h-[80dvh] overflow-y-auto">
                 <div className="flex items-center justify-between border-b pb-1.5" style={{ borderColor: 'var(--paper-line)' }}>
                   <span className="font-display text-xs font-extrabold">⚙️ Điều khiển Quán</span>
                   <span className="font-num text-[10px]" style={{ color: 'var(--ink-muted)' }}>
@@ -456,6 +485,112 @@ export function TopTelemetryBar() {
                     onChange={(e) => setMusicVolume(Number(e.target.value))}
                     className="w-full accent-amber-600 h-1.5"
                   />
+                </div>
+
+                {/* Graphics Quality & FPS Config */}
+                <div className="rounded-lg px-2 py-2 space-y-2" style={{ background: 'var(--paper-card)' }}>
+                  <div className="flex items-center justify-between text-[11px] font-extrabold">
+                    <span>🎮 Đồ hoạ & FPS</span>
+                    <span className="font-num text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                      {GRAPHICS_PRESET_LABELS[graphicsSettings.preset]} ·{' '}
+                      {graphicsSettings.fpsLimit === 0 ? 'Max' : `${graphicsSettings.fpsLimit} FPS`}
+                    </span>
+                  </div>
+
+                  {/* Preset selector */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['low', 'medium', 'high'] as GraphicsPreset[]).map((p) => {
+                      const active = graphicsSettings.preset === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setGraphicsPreset(p)}
+                          className="rounded-md border px-1.5 py-1 text-[10px] font-extrabold transition-colors"
+                          style={{
+                            background: active ? 'var(--gold)' : 'transparent',
+                            color: active ? 'var(--gold-text)' : 'var(--ink-main)',
+                            borderColor: active ? 'var(--wood-border)' : 'var(--paper-line)',
+                          }}
+                        >
+                          {GRAPHICS_PRESET_LABELS[p]}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* FPS Limit selector */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                      Giới hạn FPS
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([30, 60, 0] as FpsLimit[]).map((lim) => {
+                        const active = graphicsSettings.fpsLimit === lim;
+                        return (
+                          <button
+                            key={lim}
+                            type="button"
+                            onClick={() => updateGraphicsSettings({ fpsLimit: lim })}
+                            className="rounded-md border px-2 py-0.5 font-num text-[10px] font-extrabold"
+                            style={{
+                              background: active ? 'var(--ceramic)' : 'transparent',
+                              color: active ? '#ffffff' : 'var(--ink-main)',
+                              borderColor: active ? 'var(--wood-border)' : 'var(--paper-line)',
+                            }}
+                          >
+                            {lim === 0 ? 'Max' : lim}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick toggles: Shadows, Weather, Show FPS */}
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
+                    {(
+                      [
+                        {
+                          label: 'Bóng đổ',
+                          active: graphicsSettings.shadowsEnabled,
+                          onToggle: () =>
+                            updateGraphicsSettings({
+                              shadowsEnabled: !graphicsSettings.shadowsEnabled,
+                            }),
+                        },
+                        {
+                          label: 'Thời tiết',
+                          active: graphicsSettings.weatherParticles,
+                          onToggle: () =>
+                            updateGraphicsSettings({
+                              weatherParticles: !graphicsSettings.weatherParticles,
+                            }),
+                        },
+                        {
+                          label: 'Hiện FPS',
+                          active: graphicsSettings.showFpsCounter,
+                          onToggle: () =>
+                            updateGraphicsSettings({
+                              showFpsCounter: !graphicsSettings.showFpsCounter,
+                            }),
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={item.onToggle}
+                        className="rounded-md border px-1 py-1 text-[10px] font-bold"
+                        style={{
+                          background: item.active ? 'rgba(46, 125, 82, 0.14)' : 'transparent',
+                          color: item.active ? 'var(--herb)' : 'var(--ink-muted)',
+                          borderColor: item.active ? 'var(--herb)' : 'var(--paper-line)',
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <button

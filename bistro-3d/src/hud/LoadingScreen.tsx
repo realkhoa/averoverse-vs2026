@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { DEFAULT_API_BASE_URL } from '../sdk/config';
 import { useBistroStore } from '../store/useBistroStore';
 
 /**
@@ -9,6 +11,8 @@ interface LoadingScreenProps {
   fadingOut?: boolean;
 }
 
+const LOCAL_WORKER_URL = 'http://127.0.0.1:8787';
+
 export function LoadingScreen({ fadingOut = false }: LoadingScreenProps) {
   const uiTheme = useBistroStore((s) => s.uiTheme);
   const bootPhase = useBistroStore((s) => s.bootPhase);
@@ -16,8 +20,23 @@ export function LoadingScreen({ fadingOut = false }: LoadingScreenProps) {
   const bootStepLabel = useBistroStore((s) => s.bootStepLabel);
   const bootError = useBistroStore((s) => s.bootError);
   const canvasReady = useBistroStore((s) => s.canvasReady);
+  const apiBaseUrl = useBistroStore((s) => s.apiBaseUrl);
   const runBootSequence = useBistroStore((s) => s.runBootSequence);
   const signOut = useBistroStore((s) => s.signOut);
+  const updateApiBaseUrl = useBistroStore((s) => s.updateApiBaseUrl);
+
+  const [serverInput, setServerInput] = useState(apiBaseUrl);
+  const [switchingServer, setSwitchingServer] = useState(false);
+
+  const handleApplyServer = async (targetUrl: string) => {
+    setSwitchingServer(true);
+    try {
+      await updateApiBaseUrl(targetUrl);
+      setServerInput(useBistroStore.getState().apiBaseUrl);
+    } finally {
+      setSwitchingServer(false);
+    }
+  };
 
   const displayPct = Math.max(4, Math.min(100, bootProgress));
   const statusText =
@@ -59,6 +78,52 @@ export function LoadingScreen({ fadingOut = false }: LoadingScreenProps) {
                   }}
                 >
                   Đổi tài khoản
+                </button>
+              </div>
+              <div
+                className="border-t pt-2.5 space-y-1.5 text-left"
+                style={{ borderColor: 'var(--paper-line)' }}
+              >
+                <div className="text-[10px] font-bold" style={{ color: 'var(--ink-muted)' }}>
+                  Backend Worker URL
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={serverInput}
+                    onChange={(e) => setServerInput(e.target.value)}
+                    placeholder={DEFAULT_API_BASE_URL}
+                    className="flex-1 min-w-0 rounded-lg border bg-white px-2 py-1 font-num text-[11px] text-[#261811] focus:outline-none"
+                    style={{ borderColor: 'var(--paper-line)' }}
+                  />
+                  <button
+                    type="button"
+                    disabled={switchingServer}
+                    onClick={() => void handleApplyServer(serverInput)}
+                    className="game-btn shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold disabled:opacity-50"
+                    style={{
+                      background: 'var(--gold)',
+                      color: 'var(--gold-text)',
+                      borderColor: 'var(--wood-border)',
+                    }}
+                  >
+                    Áp dụng
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={switchingServer}
+                  onClick={() =>
+                    void handleApplyServer(
+                      apiBaseUrl !== LOCAL_WORKER_URL ? LOCAL_WORKER_URL : DEFAULT_API_BASE_URL,
+                    )
+                  }
+                  className="text-[10px] font-bold underline disabled:opacity-50"
+                  style={{ color: 'var(--ceramic)' }}
+                >
+                  {apiBaseUrl !== LOCAL_WORKER_URL
+                    ? 'Dùng Worker local (127.0.0.1:8787)'
+                    : 'Dùng mặc định (avero.khoav4.com)'}
                 </button>
               </div>
             </div>

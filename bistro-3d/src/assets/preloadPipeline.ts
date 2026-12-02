@@ -5,7 +5,7 @@ import {
   evaluateRestaurantReadiness,
   normalizeBistroLayout,
 } from '@averoverse-spatial';
-import { useGLTF } from '@react-three/drei';
+import { preloadGlb } from '../engine/GlbRegistry';
 import { audioController } from '../platform/platformAdapter';
 import { ASSET_MANIFEST } from './assetManifest';
 
@@ -89,11 +89,7 @@ export async function runBistroPreloadPipeline(
   // Stage A: Preload any GLB URLs enabled in ASSET_MANIFEST
   if (typeof window !== 'undefined' && glbTotal > 0) {
     for (const url of glbUrls) {
-      try {
-        useGLTF.preload(url);
-      } catch {
-        // Ignore single model preload failure; GlbErrorBoundary falls back cleanly
-      }
+      await waitWithTimeout(preloadGlb(url), 4_000);
       glbLoaded += 1;
       onProgress?.({
         ratio: 0.05 + (glbLoaded / glbTotal) * 0.4,

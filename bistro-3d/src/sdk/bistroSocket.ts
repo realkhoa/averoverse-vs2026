@@ -66,7 +66,7 @@ export class BistroSocketClient {
 
   sendRestaurantAction(
     action: RestaurantActionPayload,
-    timeoutMs = 10_000,
+    timeoutMs = 30_000,
   ): Promise<Extract<GameSocketServerEvent, { type: 'action_result' }>> {
     if (!this.isOpen()) {
       return Promise.reject(new Error('WebSocket is not connected'));
@@ -177,6 +177,11 @@ export class BistroSocketClient {
 
       socket.onclose = () => {
         this.clearTimers();
+        for (const [id, req] of this.pending.entries()) {
+          clearTimeout(req.timer);
+          req.reject(new Error('Kết nối WebSocket bị ngắt trước khi nhận phản hồi.'));
+          this.pending.delete(id);
+        }
         if (this.closedByCaller) return;
         this.reconnectAttempts += 1;
         const delayMs = Math.min(10_000, 1000 * 2 ** Math.min(3, this.reconnectAttempts - 1));

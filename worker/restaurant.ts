@@ -1,8 +1,10 @@
 import type { GardenWorldInfo, RestaurantActionPayload } from '../shared/types';
 import {
   transferShippingBinToFridge,
+  type CropSpec,
   type GardenState,
 } from '../src/garden/gardenEngine';
+import type { WorldItemSpec } from '../src/garden/worldEngine';
 import {
   applyRestaurantSurface,
   assistRestaurantTable,
@@ -24,8 +26,6 @@ import {
   upgradeRestaurantFacility,
 } from '../src/restaurant/restaurantEngine';
 import {
-  loadGardenCrops,
-  loadGardenWorldItems,
   loadOrCreatePlayerGarden,
   savePlayerGarden,
 } from './garden';
@@ -58,14 +58,27 @@ export interface RestaurantActionResult {
  * @param action Restaurant action payload.
  * @return Updated world info, authoritative GardenState, optional Market overview, ok flag, and log message.
  */
+export interface RestaurantActionOptions {
+  preloaded?: {
+    world: GardenWorldInfo;
+    state: GardenState;
+    crops: Record<string, CropSpec>;
+    worldItems: Record<string, WorldItemSpec>;
+  };
+  skipPersist?: boolean;
+}
+
 export async function executeRestaurantAction(
   db: D1Database,
   ownerId: string,
   username: string,
   displayName: string,
   action: RestaurantActionPayload,
+  options?: RestaurantActionOptions,
 ): Promise<RestaurantActionResult> {
-  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName, false);
+  const loaded =
+    options?.preloaded ??
+    (await loadOrCreatePlayerGarden(db, ownerId, username, displayName, false, false));
   let nextState: GardenState = loaded.state;
   const currentRest = getRestaurantState(nextState.restaurant);
   let actionLog = `Restaurant ${action.type}`;
@@ -277,24 +290,39 @@ export async function executeRestaurantAction(
     }
   }
 
-  const world = await savePlayerGarden(db, ownerId, username, displayName, nextState);
-  const [crops, worldItems] = await Promise.all([
-    loadGardenCrops(db),
-    loadGardenWorldItems(db),
-  ]);
-  const restockRes = await processKitchenAutoRestockWithMarket(
-    db,
-    { ownerId, username, displayName },
-    nextState,
-    world,
-    crops,
-    worldItems,
-  );
+  const normalizedState: GardenState = {
+    ...nextState,
+    cycle: loaded.world.cycle,
+    season: loaded.world.season,
+  };
+
+  if (!options?.skipPersist) {
+    await savePlayerGarden(db, ownerId, username, displayName, normalizedState, loaded.world);
+  }
+
+  if (normalizedState.restaurant?.autoRestockFromMarket) {
+    const restockRes = await processKitchenAutoRestockWithMarket(
+      db,
+      { ownerId, username, displayName },
+      normalizedState,
+      loaded.world,
+      loaded.crops,
+      loaded.worldItems,
+    );
+    return {
+      ok,
+      world: loaded.world,
+      state: restockRes.state,
+      market: restockRes.overview,
+      actionLog,
+      ...(actionMeta ? { actionMeta } : {}),
+    };
+  }
+
   return {
     ok,
-    world,
-    state: restockRes.state,
-    market: restockRes.overview,
+    world: loaded.world,
+    state: normalizedState,
     actionLog,
     ...(actionMeta ? { actionMeta } : {}),
   };

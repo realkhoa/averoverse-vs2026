@@ -316,16 +316,27 @@ export async function runBotsTurn(
  * @param currentCycle Current shared server cycle.
  * @param crops Active Garden crop catalog.
  */
+const BOT_SEED_CHECK_TTL_MS = 5 * 60_000;
+const botsSeededCache = new WeakMap<D1Database, number>();
+
 export async function ensureBotsSeeded(
   db: D1Database,
   currentCycle: number,
   crops: Record<string, CropSpec>,
 ): Promise<void> {
+  const checkedAt = botsSeededCache.get(db);
+  if (checkedAt && Date.now() - checkedAt < BOT_SEED_CHECK_TTL_MS) {
+    return;
+  }
+
   const probe = await db
     .prepare('SELECT 1 AS ok FROM garden_states WHERE owner_id = ?1 LIMIT 1')
     .bind(GARDEN_BOT_PROFILES[0].ownerId)
     .first<{ ok: number }>();
-  if (probe?.ok === 1) return;
+  if (probe?.ok === 1) {
+    botsSeededCache.set(db, Date.now());
+    return;
+  }
 
   const nowIso = new Date().toISOString();
   const stmts = GARDEN_BOT_PROFILES.map((profile) => {
@@ -346,4 +357,5 @@ export async function ensureBotsSeeded(
   });
 
   await executeBatch(db, stmts);
+  botsSeededCache.set(db, Date.now());
 }

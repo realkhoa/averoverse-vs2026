@@ -1,8 +1,16 @@
 import type {
   GameSocketClientMessage,
   GameSocketServerEvent,
+  GardenWorldInfo,
 } from '../shared/types';
-import { loadOrCreatePlayerGarden } from './garden';
+import type { CropSpec, GardenState } from '../src/garden/gardenEngine';
+import type { WorldItemSpec } from '../src/garden/worldEngine';
+import {
+  getSharedWorldInfo,
+  loadOrCreatePlayerGarden,
+  savePlayerGarden,
+  syncStateToWorldCycle,
+} from './garden';
 import { executeGardenAction } from './gardenActions';
 import {
   executeUnifiedMarketTrade,
@@ -15,10 +23,35 @@ import { executeMutantGardenAction, loadOrCreateMutantGarden } from './mutantGar
 /**
  * @file worker/gameSession.ts
  * @brief Authoritative per-player Cloudflare Durable Object managing real-time WebSocket game sync
- *        for Garden, Bistro Restaurant, World Clock, and Market across web and native game clients.
+ *        with in-memory hot session state and periodic D1 checkpoint flushing.
  */
 
 const GAME_TICK_INTERVAL_MS = 2500;
+const HOT_WORLD_REFRESH_MS = 15_000;
+const D1_DIRTY_FLUSH_INTERVAL_MS = 15_000;
+
+const DURABLE_FLUSH_RESTAURANT_ACTIONS = new Set<string>([
+  'buy_ingredient',
+  'buy_asset',
+  'sell_asset',
+  'buy_surface',
+  'buy_decor',
+  'gacha_pull',
+  'upgrade_facility',
+  'claim_quest',
+  'transfer_from_garden',
+  'save_layout',
+]);
+
+interface HotGardenSession {
+  world: GardenWorldInfo;
+  worldFetchedAtMs: number;
+  state: GardenState;
+  crops: Record<string, CropSpec>;
+  worldItems: Record<string, WorldItemSpec>;
+  dirty: boolean;
+  lastPersistedAtMs: number;
+}
 
 interface GameSessionEnv {
   /** Cloudflare D1 database binding. */
@@ -40,6 +73,9 @@ export class GameSessionDO {
   private readonly state: DurableObjectState;
   private readonly env: GameSessionEnv;
   private ownerMeta: StoredOwnerMeta | null = null;
+  private lastAlarmMarketCycle: number | null = null;
+  private alarmTickCount = 0;
+  private hotGarden: HotGardenSession | null = null;
 
   /**
    * @brief Constructs a GameSessionDO instance bound to Durable Object state and Worker env.
@@ -62,6 +98,78 @@ export class GameSessionDO {
       this.ownerMeta = stored;
     }
     return this.ownerMeta;
+  }
+
+  private async flushHotGarden(meta: StoredOwnerMeta): Promise<void> {
+    if (!this.hotGarden || !this.hotGarden.dirty) return;
+    const world = await savePlayerGarden(
+      this.env.DB,
+      meta.ownerId,
+      meta.username,
+      meta.displayName,
+      this.hotGarden.state,
+      this.hotGarden.world,
+    );
+    this.hotGarden.world = world;
+    this.hotGarden.worldFetchedAtMs = Date.now();
+    this.hotGarden.dirty = false;
+    this.hotGarden.lastPersistedAtMs = Date.now();
+  }
+
+  private async getHotGarden(
+    meta: StoredOwnerMeta,
+    forceReloadFromDb = false,
+  ): Promise<HotGardenSession> {
+    const now = Date.now();
+    if (!this.hotGarden || forceReloadFromDb) {
+      if (this.hotGarden?.dirty) {
+        await this.flushHotGarden(meta);
+      }
+      const loaded = await loadOrCreatePlayerGarden(
+        this.env.DB,
+        meta.ownerId,
+        meta.username,
+        meta.displayName,
+        false,
+        false,
+      );
+      this.hotGarden = {
+        world: loaded.world,
+        worldFetchedAtMs: now,
+        state: loaded.state,
+        crops: loaded.crops,
+        worldItems: loaded.worldItems,
+        dirty: false,
+        lastPersistedAtMs: now,
+      };
+      return this.hotGarden;
+    }
+
+    const elapsedSinceWorldMs = Math.max(0, now - this.hotGarden.worldFetchedAtMs);
+    const estRemainingMs = this.hotGarden.world.remainingMs - elapsedSinceWorldMs;
+    if (estRemainingMs <= 0 || elapsedSinceWorldMs >= HOT_WORLD_REFRESH_MS) {
+      this.hotGarden.world = await getSharedWorldInfo(this.env.DB);
+      this.hotGarden.worldFetchedAtMs = now;
+    } else {
+      this.hotGarden.world = {
+        ...this.hotGarden.world,
+        remainingMs: estRemainingMs,
+      };
+      this.hotGarden.worldFetchedAtMs = now;
+    }
+
+    const synced = syncStateToWorldCycle(
+      this.hotGarden.state,
+      this.hotGarden.world.cycle,
+      this.hotGarden.crops,
+      this.hotGarden.world.remainingMs,
+    );
+    if (synced.changed) {
+      this.hotGarden.state = synced.state;
+      this.hotGarden.dirty = true;
+    }
+
+    return this.hotGarden;
   }
 
   /**
@@ -121,6 +229,13 @@ export class GameSessionDO {
             reason: body.reason ?? 'http_mutation',
           });
         } else if (body.world && body.state !== undefined) {
+          if (this.hotGarden) {
+            this.hotGarden.world = body.world as GardenWorldInfo;
+            this.hotGarden.worldFetchedAtMs = Date.now();
+            this.hotGarden.state = body.state as GardenState;
+            this.hotGarden.dirty = false;
+            this.hotGarden.lastPersistedAtMs = Date.now();
+          }
           this.broadcast({
             type: 'state_sync',
             serverTimeMs: Date.now(),
@@ -163,27 +278,28 @@ export class GameSessionDO {
     server.serializeAttachment(meta);
 
     try {
-      const [loaded, mutantLoaded] = await Promise.all([
-        loadOrCreatePlayerGarden(this.env.DB, meta.ownerId, meta.username, meta.displayName),
+      const [hot, mutantLoaded] = await Promise.all([
+        this.getHotGarden(meta, true),
         loadOrCreateMutantGarden(this.env.DB, meta.ownerId, meta.username, meta.displayName),
       ]);
-      let syncedState = loaded.state;
+      let syncedState = hot.state;
       let market = await getMarketOverview(
         this.env.DB,
-        loaded.world.cycle,
-        loaded.crops,
-        loaded.worldItems,
+        hot.world.cycle,
+        hot.crops,
+        hot.worldItems,
       );
       if (syncedState.restaurant?.autoRestockFromMarket) {
         const restockRes = await processKitchenAutoRestockWithMarket(
           this.env.DB,
           { ownerId: meta.ownerId, username: meta.username, displayName: meta.displayName },
           syncedState,
-          loaded.world,
-          loaded.crops,
-          loaded.worldItems,
+          hot.world,
+          hot.crops,
+          hot.worldItems,
         );
         syncedState = restockRes.state;
+        hot.state = syncedState;
         market = restockRes.overview;
       }
 
@@ -193,13 +309,13 @@ export class GameSessionDO {
         actor: meta.actor,
         isAuthenticated: meta.isAuthenticated,
         serverTimeMs: Date.now(),
-        world: loaded.world,
+        world: hot.world,
         state: syncedState,
         market,
         mutantState: mutantLoaded.state,
         mutantSeason: mutantLoaded.season,
-        crops: loaded.crops,
-        worldItems: loaded.worldItems,
+        crops: hot.crops,
+        worldItems: hot.worldItems,
       };
       server.send(JSON.stringify(welcome));
     } catch (err) {
@@ -225,37 +341,54 @@ export class GameSessionDO {
     if (!meta) return;
 
     try {
-      const loaded = await loadOrCreatePlayerGarden(
-        this.env.DB,
-        meta.ownerId,
-        meta.username,
-        meta.displayName,
-      );
-      let nextState = loaded.state;
-      let market = await getMarketOverview(
-        this.env.DB,
-        loaded.world.cycle,
-        loaded.crops,
-        loaded.worldItems,
-      );
+      const hot = await this.getHotGarden(meta);
+      let nextState = hot.state;
+      const cycleChanged = this.lastAlarmMarketCycle !== hot.world.cycle;
+      const needMarketRefresh =
+        cycleChanged ||
+        this.alarmTickCount % 6 === 0 ||
+        Boolean(nextState.restaurant?.autoRestockFromMarket);
+      this.alarmTickCount += 1;
+
+      let market: unknown;
+      if (needMarketRefresh) {
+        market = await getMarketOverview(
+          this.env.DB,
+          hot.world.cycle,
+          hot.crops,
+          hot.worldItems,
+        );
+        this.lastAlarmMarketCycle = hot.world.cycle;
+      }
       if (nextState.restaurant?.autoRestockFromMarket) {
         const restockRes = await processKitchenAutoRestockWithMarket(
           this.env.DB,
           { ownerId: meta.ownerId, username: meta.username, displayName: meta.displayName },
           nextState,
-          loaded.world,
-          loaded.crops,
-          loaded.worldItems,
+          hot.world,
+          hot.crops,
+          hot.worldItems,
         );
         nextState = restockRes.state;
+        hot.state = nextState;
+        if (restockRes.boughtCount > 0) {
+          hot.dirty = false;
+          hot.lastPersistedAtMs = Date.now();
+        }
         market = restockRes.overview;
+      }
+      if (
+        hot.dirty &&
+        (cycleChanged || Date.now() - hot.lastPersistedAtMs >= D1_DIRTY_FLUSH_INTERVAL_MS)
+      ) {
+        await this.flushHotGarden(meta);
       }
       this.broadcast({
         type: 'state_sync',
         serverTimeMs: Date.now(),
-        world: loaded.world,
+        world: hot.world,
         state: nextState,
-        market,
+        ...(market !== undefined ? { market } : {}),
         reason: 'server_tick',
       });
     } catch {
@@ -303,22 +436,22 @@ export class GameSessionDO {
     const requestId = (parsed as { requestId?: string }).requestId;
     try {
       if (parsed.type === 'request_sync') {
-        const [loaded, mutantLoaded] = await Promise.all([
-          loadOrCreatePlayerGarden(this.env.DB, meta.ownerId, meta.username, meta.displayName),
+        const [hot, mutantLoaded] = await Promise.all([
+          this.getHotGarden(meta, true),
           loadOrCreateMutantGarden(this.env.DB, meta.ownerId, meta.username, meta.displayName),
         ]);
         const market = await getMarketOverview(
           this.env.DB,
-          loaded.world.cycle,
-          loaded.crops,
-          loaded.worldItems,
+          hot.world.cycle,
+          hot.crops,
+          hot.worldItems,
         );
         ws.send(
           JSON.stringify({
             type: 'state_sync',
             serverTimeMs: Date.now(),
-            world: loaded.world,
-            state: loaded.state,
+            world: hot.world,
+            state: hot.state,
             market,
             reason: 'manual_sync',
           } satisfies GameSocketServerEvent),
@@ -346,6 +479,9 @@ export class GameSessionDO {
           );
           return;
         }
+        if (this.hotGarden?.dirty) {
+          await this.flushHotGarden(meta);
+        }
         const res = await executeGardenAction(
           this.env.DB,
           meta.ownerId,
@@ -353,6 +489,13 @@ export class GameSessionDO {
           meta.displayName,
           parsed.action,
         );
+        if (this.hotGarden) {
+          this.hotGarden.world = res.world;
+          this.hotGarden.worldFetchedAtMs = Date.now();
+          this.hotGarden.state = res.state;
+          this.hotGarden.dirty = false;
+          this.hotGarden.lastPersistedAtMs = Date.now();
+        }
         ws.send(
           JSON.stringify({
             type: 'action_result',
@@ -384,13 +527,36 @@ export class GameSessionDO {
           );
           return;
         }
+        const isDurable = DURABLE_FLUSH_RESTAURANT_ACTIONS.has(parsed.action.type);
+        const hot = await this.getHotGarden(meta);
+        if (parsed.action.type === 'buy_ingredient' && hot.dirty) {
+          await this.flushHotGarden(meta);
+        }
         const res = await executeRestaurantAction(
           this.env.DB,
           meta.ownerId,
           meta.username,
           meta.displayName,
           parsed.action,
+          {
+            preloaded: {
+              world: hot.world,
+              state: hot.state,
+              crops: hot.crops,
+              worldItems: hot.worldItems,
+            },
+            skipPersist: !isDurable,
+          },
         );
+        hot.world = res.world;
+        hot.worldFetchedAtMs = Date.now();
+        hot.state = res.state;
+        if (isDurable || res.market !== undefined) {
+          hot.dirty = false;
+          hot.lastPersistedAtMs = Date.now();
+        } else if (res.ok) {
+          hot.dirty = true;
+        }
         ws.send(
           JSON.stringify({
             type: 'action_result',
@@ -406,7 +572,7 @@ export class GameSessionDO {
           serverTimeMs: Date.now(),
           world: res.world,
           state: res.state,
-          market: res.market,
+          ...(res.market !== undefined ? { market: res.market } : {}),
           reason: `restaurant:${parsed.action.type}`,
         });
         return;
@@ -426,6 +592,9 @@ export class GameSessionDO {
           );
           return;
         }
+        if (this.hotGarden?.dirty) {
+          await this.flushHotGarden(meta);
+        }
         const res = await executeUnifiedMarketTrade(
           this.env.DB,
           'buy',
@@ -437,6 +606,13 @@ export class GameSessionDO {
           },
         );
         const ok = (res.boughtCount ?? 0) > 0;
+        if (this.hotGarden && res.state) {
+          this.hotGarden.world = res.world;
+          this.hotGarden.worldFetchedAtMs = Date.now();
+          this.hotGarden.state = res.state;
+          this.hotGarden.dirty = false;
+          this.hotGarden.lastPersistedAtMs = Date.now();
+        }
         ws.send(
           JSON.stringify({
             type: 'action_result',
@@ -518,6 +694,17 @@ export class GameSessionDO {
    * @param ws Closing client WebSocket.
    */
   async webSocketClose(ws: WebSocket): Promise<void> {
+    if (this.hotGarden?.dirty) {
+      try {
+        const meta =
+          (ws.deserializeAttachment() as StoredOwnerMeta | null) ?? (await this.getOwnerMeta());
+        if (meta) {
+          await this.flushHotGarden(meta);
+        }
+      } catch {
+        // Best-effort flush on socket close
+      }
+    }
     try {
       ws.close();
     } catch {

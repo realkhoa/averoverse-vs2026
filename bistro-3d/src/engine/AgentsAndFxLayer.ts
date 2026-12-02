@@ -1,0 +1,575 @@
+import {
+  computeStaffWorkSpeed,
+  RESTAURANT_DISHES,
+  type RestaurantStaffMember,
+  type RestaurantState,
+} from '@averoverse-restaurant';
+import {
+  BistroAgentSimulator,
+  gridToWorldCenter,
+  type BistroLayoutState,
+  type SimOrderInput,
+  type SimStaffMemberInput,
+} from '@averoverse-spatial';
+import * as THREE from 'three';
+import type { CustomerAssetId, StaffAssetId } from '../assets/assetManifest';
+import { getDishVisualSpec } from '../assets/dishGroups';
+import type { FloatingFxEvent } from '../store/visualDirector';
+import { mountAssetSlotIntoGroup } from './GlbRegistry';
+import {
+  createCustomerAvatarGroup,
+  createDishGroup,
+  createStaffAvatarGroup,
+} from './ProceduralFactories';
+import {
+  clearChildSubtrees,
+  disposeSubtree,
+  getCylinderGeom,
+  getStandardMat,
+  makeMesh,
+  NOOP_RAYCAST,
+} from './ThreePool';
+import type { OverlayConfig, WorldOverlayManager } from './WorldOverlayManager';
+
+/**
+ * @file bistro-3d/src/engine/AgentsAndFxLayer.ts
+ * @brief Runs BistroAgentSimulator at 60 FPS directly in Vanilla Three.js with pooled Staff/Customer
+ *        models, optional dashed A* debug paths, and DOM-projected FloatingFx badges.
+ */
+
+interface StaffActorRecord {
+  id: string;
+  root: THREE.Group;
+  bodySlot: THREE.Group;
+  traySlot: THREE.Group;
+  pathLine: THREE.Line | null;
+  lastPathSig: string;
+  visualSig: string;
+  currentYaw: number;
+  cancelGlb?: () => void;
+  cancelDishGlb?: () => void;
+  orderMode: 'cook' | 'mix' | 'carry' | 'idle';
+  progress01: number;
+  unpaid: boolean;
+}
+
+interface CustomerActorRecord {
+  id: string;
+  root: THREE.Group;
+  bodySlot: THREE.Group;
+  pathLine: THREE.Line | null;
+  lastPathSig: string;
+  visualSig: string;
+  currentYaw: number;
+  hasSnapped: boolean;
+  tableNumber: number | null;
+  isLeaving: boolean;
+  cancelGlb?: () => void;
+}
+
+function resolveCustomerArchetype(name: string | null): CustomerAssetId {
+  if (!name) return 'customer_regular';
+  if (name.toLowerCase().includes('critic')) return 'customer_critic';
+  if (name.toLowerCase().includes('tây')) return 'customer_tourist';
+  return 'customer_regular';
+}
+
+function updateDashedLine(
+  existing: THREE.Line | null,
+  group: THREE.Group,
+  points: [number, number, number][],
+  colorHex: string,
+  dashSize: number,
+  gapSize: number,
+): THREE.Line | null {
+  if (points.length < 2) {
+    if (existing) {
+      group.remove(existing);
+      existing.geometry.dispose();
+      (existing.material as THREE.Material).dispose();
+    }
+    return null;
+  }
+
+  const vecs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+  if (!existing) {
+    const geom = new THREE.BufferGeometry().setFromPoints(vecs);
+    const mat = new THREE.LineDashedMaterial({ color: colorHex, dashSize, gapSize });
+    const line = new THREE.Line(geom, mat);
+    line.raycast = NOOP_RAYCAST;
+    line.computeLineDistances();
+    group.add(line);
+    return line;
+  }
+
+  existing.geometry.setFromPoints(vecs);
+  existing.computeLineDistances();
+  (existing.material as THREE.LineDashedMaterial).color.set(colorHex);
+  return existing;
+}
+
+export class AgentsAndFxLayer {
+  readonly group = new THREE.Group();
+  readonly staffHitRoots: THREE.Object3D[] = [];
+  readonly customerHitRoots: THREE.Object3D[] = [];
+
+  private sim: BistroAgentSimulator | null = null;
+  private lastLayoutRef: BistroLayoutState | null = null;
+  private staffInputs: SimStaffMemberInput[] = [];
+  private orderInputs: SimOrderInput[] = [];
+
+  private readonly staffActors = new Map<string, StaffActorRecord>();
+  private readonly customerActors = new Map<string, CustomerActorRecord>();
+  private readonly _targetVec = new THREE.Vector3();
+
+  private showDebugPaths = false;
+  private buildMode = false;
+
+  sync(params: {
+    restaurant: RestaurantState;
+    layout: BistroLayoutState;
+    showDebugPaths: boolean;
+    buildMode: boolean;
+  }): void {
+    const { restaurant, layout, showDebugPaths, buildMode } = params;
+    this.showDebugPaths = showDebugPaths;
+    this.buildMode = buildMode;
+
+    if (!this.sim) {
+      this.sim = new BistroAgentSimulator(layout);
+      this.lastLayoutRef = layout;
+    } else if (this.lastLayoutRef !== layout) {
+      this.lastLayoutRef = layout;
+      this.sim.setLayout(layout);
+    }
+
+    const assignedStaff = restaurant.staffRoster.filter((s) => s.assigned);
+    this.staffInputs = assignedStaff.map((s) => ({
+      id: s.id,
+      name: s.name,
+      role: s.role === 'chef' ? 'CHEF' : 'WAITER',
+      workSpeed: computeStaffWorkSpeed(s),
+    }));
+
+    this.orderInputs = restaurant.orders.map((o) => {
+      const dish = RESTAURANT_DISHES[o.dishId];
+      return {
+        id: o.id,
+        customerName:
+          restaurant.tables.find((t) => t.id === o.tableId)?.customerName ?? `Khách #${o.tableIndex}`,
+        dishId: o.dishId,
+        dishName: o.dishName,
+        station: dish?.itemKind === 'drink' ? 'drinkBar' : 'stove',
+        tableNumber: o.tableIndex,
+        status:
+          o.status === 'queued'
+            ? 'WAITING_COOK'
+            : o.status === 'cooking'
+              ? 'COOKING'
+              : o.status === 'eating'
+                ? 'EATING'
+                : 'READY_TO_SERVE',
+        assignedStaffId: o.status === 'cooking' ? o.chefId : o.waiterId,
+        cookProgressSec: o.cookProgressSec,
+        cookDurationSec: o.cookDurationSec,
+        serveProgressSec: o.serveProgressSec,
+        serveDurationSec: o.serveDurationSec ?? 2.8,
+      };
+    });
+
+    const orderById = new Map(restaurant.orders.map((o) => [o.id, o]));
+    const seenStaff = new Set<string>();
+    this.staffHitRoots.length = 0;
+
+    for (const member of assignedStaff) {
+      seenStaff.add(member.id);
+      const ord = member.busyOrderId ? orderById.get(member.busyOrderId) : undefined;
+      let orderMode: 'cook' | 'mix' | 'carry' | 'idle' = 'idle';
+      let progress01 = 0;
+      if (ord) {
+        const dish = RESTAURANT_DISHES[ord.dishId];
+        if (member.role === 'chef' && ord.status === 'cooking') {
+          orderMode = dish?.itemKind === 'drink' ? 'mix' : 'cook';
+          progress01 = ord.cookDurationSec > 0 ? Math.min(1, ord.cookProgressSec / ord.cookDurationSec) : 0;
+        } else if (member.role === 'waiter' && ord.status === 'serving') {
+          orderMode = 'carry';
+          const dur = ord.serveDurationSec ?? 2.8;
+          progress01 = dur > 0 ? Math.min(1, ord.serveProgressSec / dur) : 0;
+        }
+      }
+      this.upsertStaffActor(member, ord?.dishId ?? null, orderMode, progress01);
+    }
+
+    for (const [id, rec] of this.staffActors.entries()) {
+      if (!seenStaff.has(id)) {
+        rec.cancelGlb?.();
+        rec.cancelDishGlb?.();
+        if (rec.pathLine) {
+          this.group.remove(rec.pathLine);
+          rec.pathLine.geometry.dispose();
+          (rec.pathLine.material as THREE.Material).dispose();
+        }
+        this.group.remove(rec.root);
+        disposeSubtree(rec.root);
+        this.staffActors.delete(id);
+      }
+    }
+  }
+
+  private upsertStaffActor(
+    member: RestaurantStaffMember,
+    activeDishId: string | null,
+    orderMode: 'cook' | 'mix' | 'carry' | 'idle',
+    progress01: number,
+  ): void {
+    const assetId = (member.templateId || (member.role === 'chef' ? 'chef_n_minh' : 'waiter_n_an')) as StaffAssetId;
+    const bodySig = `${assetId}:${member.role}:${member.rarity}:${member.unpaid ? 1 : 0}`;
+    const traySig = orderMode === 'carry' && activeDishId ? activeDishId : '';
+
+    let rec = this.staffActors.get(member.id);
+    if (!rec) {
+      const root = new THREE.Group();
+      root.userData.__agentKind = 'staff';
+      const bodySlot = new THREE.Group();
+      const traySlot = new THREE.Group();
+      traySlot.position.set(0, 0.86, 0.34);
+      root.add(bodySlot, traySlot);
+      this.group.add(root);
+
+      rec = {
+        id: member.id,
+        root,
+        bodySlot,
+        traySlot,
+        pathLine: null,
+        lastPathSig: '',
+        visualSig: '',
+        currentYaw: 0,
+        orderMode,
+        progress01,
+        unpaid: member.unpaid,
+      };
+      this.staffActors.set(member.id, rec);
+    }
+
+    rec.orderMode = orderMode;
+    rec.progress01 = progress01;
+    rec.unpaid = member.unpaid;
+    if (!this.buildMode) {
+      this.staffHitRoots.push(rec.root);
+    }
+
+    if (rec.visualSig !== `${bodySig}|${traySig}`) {
+      const prevBodySig = rec.visualSig.split('|')[0];
+      rec.visualSig = `${bodySig}|${traySig}`;
+      if (prevBodySig !== bodySig) {
+        rec.cancelGlb?.();
+        clearChildSubtrees(rec.bodySlot);
+        rec.cancelGlb = mountAssetSlotIntoGroup(rec.bodySlot, assetId, () =>
+          createStaffAvatarGroup(member.role, member.rarity, member.unpaid),
+        );
+      }
+
+      rec.cancelDishGlb?.();
+      clearChildSubtrees(rec.traySlot);
+      if (traySig) {
+        const dishSpec = getDishVisualSpec(traySig);
+        rec.traySlot.add(
+          makeMesh(
+            getCylinderGeom(0.24, 0.22, 0.03, 12),
+            getStandardMat({ color: '#cbd5e1', metalness: 0.5, roughness: 0.25 }),
+            { castShadow: true },
+          ),
+        );
+        const dishHolder = new THREE.Group();
+        dishHolder.position.set(0, 0.02, 0);
+        rec.traySlot.add(dishHolder);
+        rec.cancelDishGlb = mountAssetSlotIntoGroup(dishHolder, dishSpec.archetype, () =>
+          createDishGroup(dishSpec),
+        );
+      }
+    }
+  }
+
+  tick(elapsedSec: number, delta: number): void {
+    const sim = this.sim;
+    if (!sim) return;
+
+    sim.step(delta, this.staffInputs, this.orderInputs);
+    const agents = sim.getAgents();
+
+    // 1. Update Staff transforms at 60 FPS
+    for (const rec of this.staffActors.values()) {
+      const agent = agents.find((a) => a.id === `staff:${rec.id}`);
+      if (!agent) continue;
+
+      let bobY = 0;
+      if (agent.state === 'COOKING' || agent.state === 'SERVING') {
+        bobY = Math.abs(Math.sin(elapsedSec * 9)) * 0.06;
+      } else if (agent.path.length > 1) {
+        bobY = Math.abs(Math.sin(agent.bobPhase)) * 0.06;
+      } else {
+        bobY = Math.sin(elapsedSec * 2.5) * 0.02;
+      }
+
+      this._targetVec.set(agent.x, bobY, agent.z);
+      rec.root.position.lerp(this._targetVec, Math.min(1, delta * 14));
+
+      let diff = agent.facingRad - rec.currentYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rec.currentYaw += diff * Math.min(1, delta * 12);
+      rec.root.rotation.y = rec.currentYaw;
+
+      if (this.showDebugPaths && agent.path.length > 1) {
+        const sig = `${agent.state}:${agent.pathCursor}:${agent.path.length}`;
+        if (sig !== rec.lastPathSig) {
+          rec.lastPathSig = sig;
+          const pts: [number, number, number][] = [[agent.x, 0.08, agent.z]];
+          for (let i = agent.pathCursor; i < agent.path.length; i++) {
+            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz);
+            pts.push([w.x, 0.08, w.z]);
+          }
+          const isChef = agent.kind === 'CHEF';
+          rec.pathLine = updateDashedLine(
+            rec.pathLine,
+            this.group,
+            pts,
+            isChef ? '#f97316' : '#38bdf8',
+            0.25,
+            0.15,
+          );
+        }
+      } else if (rec.lastPathSig !== '') {
+        rec.lastPathSig = '';
+        rec.pathLine = updateDashedLine(rec.pathLine, this.group, [], '#ffffff', 0.25, 0.15);
+      }
+    }
+
+    // 2. Sync & Update Customers at 60 FPS
+    const custAgents = agents.filter((a) => a.kind === 'CUSTOMER');
+    const seenCust = new Set<string>();
+    this.customerHitRoots.length = 0;
+
+    for (const agent of custAgents) {
+      seenCust.add(agent.id);
+      const isSeated = agent.state === 'SEATED';
+      const isLeaving = agent.state === 'LEAVING';
+      const archetype = resolveCustomerArchetype(agent.label);
+      const visualSig = `${archetype}:${isSeated ? 1 : 0}`;
+
+      let rec = this.customerActors.get(agent.id);
+      if (!rec) {
+        const root = new THREE.Group();
+        const bodySlot = new THREE.Group();
+        root.add(bodySlot);
+        this.group.add(root);
+        rec = {
+          id: agent.id,
+          root,
+          bodySlot,
+          pathLine: null,
+          lastPathSig: '',
+          visualSig: '',
+          currentYaw: Math.PI,
+          hasSnapped: false,
+          tableNumber: agent.tableNumber,
+          isLeaving,
+        };
+        this.customerActors.set(agent.id, rec);
+      }
+
+      rec.tableNumber = agent.tableNumber;
+      rec.isLeaving = isLeaving;
+      rec.root.userData.__customerTable = agent.tableNumber;
+      if (!this.buildMode && agent.tableNumber != null) {
+        this.customerHitRoots.push(rec.root);
+      }
+
+      rec.root.scale.set(isSeated ? 0.76 : 0.88, 0.92, isSeated ? 0.76 : 0.88);
+      if (rec.visualSig !== visualSig) {
+        rec.visualSig = visualSig;
+        rec.cancelGlb?.();
+        clearChildSubtrees(rec.bodySlot);
+        rec.cancelGlb = mountAssetSlotIntoGroup(rec.bodySlot, archetype, () =>
+          createCustomerAvatarGroup(archetype, isSeated),
+        );
+      }
+
+      const seatedNow = agent.state === 'SEATED' && Boolean(agent.seatWorldPos);
+      const targetX = seatedNow && agent.seatWorldPos ? agent.seatWorldPos.x : agent.x;
+      const targetZ = seatedNow && agent.seatWorldPos ? agent.seatWorldPos.z : agent.z;
+      const targetY =
+        !seatedNow && agent.path.length > 1 ? Math.abs(Math.sin(agent.bobPhase)) * 0.065 : 0;
+      const targetYaw =
+        seatedNow && agent.seatFacingRad !== undefined ? agent.seatFacingRad : agent.facingRad;
+
+      if (!rec.hasSnapped) {
+        rec.hasSnapped = true;
+        rec.root.position.set(targetX, targetY, targetZ);
+        rec.currentYaw = targetYaw;
+        rec.root.rotation.y = targetYaw;
+      } else {
+        this._targetVec.set(targetX, targetY, targetZ);
+        rec.root.position.lerp(this._targetVec, Math.min(1, delta * 14));
+
+        let diff = targetYaw - rec.currentYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        rec.currentYaw += diff * Math.min(1, delta * 12);
+        rec.root.rotation.y = rec.currentYaw;
+      }
+
+      if (this.showDebugPaths && agent.path.length > 1 && !seatedNow) {
+        const sig = `${agent.state}:${agent.pathCursor}:${agent.path.length}`;
+        if (sig !== rec.lastPathSig) {
+          rec.lastPathSig = sig;
+          const pts: [number, number, number][] = [[agent.x, 0.08, agent.z]];
+          for (let i = agent.pathCursor; i < agent.path.length; i++) {
+            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz);
+            pts.push([w.x, 0.08, w.z]);
+          }
+          rec.pathLine = updateDashedLine(
+            rec.pathLine,
+            this.group,
+            pts,
+            isLeaving ? '#f43f5e' : '#22c55e',
+            0.22,
+            0.14,
+          );
+        }
+      } else if (rec.lastPathSig !== '') {
+        rec.lastPathSig = '';
+        rec.pathLine = updateDashedLine(rec.pathLine, this.group, [], '#ffffff', 0.22, 0.14);
+      }
+    }
+
+    for (const [id, rec] of this.customerActors.entries()) {
+      if (!seenCust.has(id)) {
+        rec.cancelGlb?.();
+        if (rec.pathLine) {
+          this.group.remove(rec.pathLine);
+          rec.pathLine.geometry.dispose();
+          (rec.pathLine.material as THREE.Material).dispose();
+        }
+        this.group.remove(rec.root);
+        disposeSubtree(rec.root);
+        this.customerActors.delete(id);
+      }
+    }
+  }
+
+  syncOverlays(
+    overlays: WorldOverlayManager,
+    hideWorldHtml: boolean,
+    hideFxHtml: boolean,
+    floatingFx: FloatingFxEvent[],
+  ): void {
+    if (hideWorldHtml) {
+      overlays.removeByPrefix('agent:');
+    } else {
+      const agentConfigs: OverlayConfig[] = [];
+      for (const rec of this.staffActors.values()) {
+        if (rec.orderMode !== 'cook' && rec.orderMode !== 'mix' && !rec.unpaid) continue;
+        const pct = Math.round(rec.progress01 * 100);
+        agentConfigs.push({
+          key: `agent:${rec.id}`,
+          anchorObj: rec.root,
+          localOffset: [0, 1.82, 0],
+          distanceFactor: 14,
+          zIndexRange: [10, 1],
+          contentSig: `st:${rec.unpaid ? 'u' : rec.orderMode}:${pct}`,
+          renderContent: (el) => {
+            el.innerHTML = '';
+            const wrap = document.createElement('div');
+            wrap.className =
+              'rounded-lg bg-[#25160e]/90 border border-amber-400/50 px-1.5 py-0.5 text-[9px] text-amber-100 whitespace-nowrap shadow';
+            if (rec.unpaid) {
+              const sp = document.createElement('span');
+              sp.className = 'text-red-300 font-bold';
+              sp.textContent = '💤 0.5x';
+              wrap.appendChild(sp);
+            } else {
+              const row = document.createElement('div');
+              row.className = 'flex items-center gap-1 font-mono';
+              const icon = document.createElement('span');
+              icon.textContent = rec.orderMode === 'mix' ? '🍹' : '🔥';
+              const track = document.createElement('div');
+              track.className = 'w-8 h-1.5 bg-black/50 rounded-full overflow-hidden';
+              const bar = document.createElement('div');
+              bar.className = 'h-full bg-amber-400';
+              bar.style.width = `${pct}%`;
+              track.appendChild(bar);
+              row.append(icon, track);
+              wrap.appendChild(row);
+            }
+            el.appendChild(wrap);
+          },
+        });
+      }
+      overlays.syncNamespace('agent:', agentConfigs);
+    }
+
+    if (hideFxHtml || floatingFx.length === 0) {
+      overlays.removeByPrefix('fx:');
+    } else {
+      const fxConfigs: OverlayConfig[] = floatingFx.map((fx) => {
+        const badgeStyle =
+          fx.kind === 'money'
+            ? 'bg-[#2e7d52] text-white border-emerald-200'
+            : fx.kind === 'angry_leave'
+              ? 'bg-[#c23b2b] text-amber-50 border-red-200'
+              : fx.kind === 'level_up'
+                ? 'bg-[#e79c24] text-[#2a1504] border-yellow-100'
+                : 'bg-[#3d2417] text-yellow-300 border-amber-300/70';
+        return {
+          key: `fx:${fx.id}`,
+          worldPos: fx.position,
+          distanceFactor: 13,
+          zIndexRange: [12, 1],
+          contentSig: `fx:${fx.id}:${fx.label}:${fx.subLabel ?? ''}`,
+          renderContent: (el) => {
+            el.innerHTML = '';
+            const card = document.createElement('div');
+            card.className = `rounded-full border-2 px-2.5 py-0.5 text-[11px] font-extrabold shadow-lg whitespace-nowrap animate-bounce ${badgeStyle}`;
+            const main = document.createElement('div');
+            main.textContent = fx.label;
+            card.appendChild(main);
+            if (fx.subLabel) {
+              const sub = document.createElement('div');
+              sub.className = 'text-[9px] text-emerald-100 text-center';
+              sub.textContent = fx.subLabel;
+              card.appendChild(sub);
+            }
+            el.appendChild(card);
+          },
+        };
+      });
+      overlays.syncNamespace('fx:', fxConfigs);
+    }
+  }
+
+  dispose(): void {
+    for (const rec of this.staffActors.values()) {
+      rec.cancelGlb?.();
+      rec.cancelDishGlb?.();
+      if (rec.pathLine) {
+        rec.pathLine.geometry.dispose();
+        (rec.pathLine.material as THREE.Material).dispose();
+      }
+      disposeSubtree(rec.root);
+    }
+    for (const rec of this.customerActors.values()) {
+      rec.cancelGlb?.();
+      if (rec.pathLine) {
+        rec.pathLine.geometry.dispose();
+        (rec.pathLine.material as THREE.Material).dispose();
+      }
+      disposeSubtree(rec.root);
+    }
+    this.staffActors.clear();
+    this.customerActors.clear();
+    this.staffHitRoots.length = 0;
+    this.customerHitRoots.length = 0;
+  }
+}

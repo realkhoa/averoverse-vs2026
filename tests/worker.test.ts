@@ -6835,4 +6835,170 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     expect(closedCatchup.nextBalanceVnd).toBe(1_000_000);
     expect(closedCatchup.state.totalServed).toBe(0);
   });
+
+  it('slims GameSessionDO alarm ticks by omitting unchanged market payloads between refreshes', async () => {
+    const env = createMockEnv();
+    const sentFrames: string[] = [];
+    const ownerMeta = {
+      ownerId: 'alarm-opt-player',
+      username: 'alarm-opt-player',
+      displayName: 'Alarm Opt',
+      actor: 'alarm-opt-player',
+      isAuthenticated: false,
+    };
+    const mockWs = {
+      send: (msg: string) => sentFrames.push(msg),
+      deserializeAttachment: () => ownerMeta,
+      close: () => {},
+    } as unknown as WebSocket;
+    let storedAlarm: number | null = null;
+    const storageMap = new Map<string, unknown>([['ownerMeta', ownerMeta]]);
+    const mockDoState = {
+      getWebSockets: () => [mockWs],
+      acceptWebSocket: () => {},
+      storage: {
+        get: async <T>(k: string) => storageMap.get(k) as T | undefined,
+        put: async (k: string, v: unknown) => {
+          storageMap.set(k, v);
+        },
+        getAlarm: async () => storedAlarm,
+        setAlarm: async (ts: number) => {
+          storedAlarm = ts;
+        },
+      },
+    } as unknown as DurableObjectState;
+
+    const doInstance = new GameSessionDO(mockDoState, { DB: env.DB });
+    await doInstance.alarm();
+    await doInstance.alarm();
+
+    const frame0 = JSON.parse(sentFrames[0]) as { type: string; market?: unknown; world: { cycle: number } };
+    const frame1 = JSON.parse(sentFrames[1]) as { type: string; market?: unknown; world: { cycle: number } };
+    expect(frame0.type).toBe('state_sync');
+    expect(frame0.market).toBeDefined();
+    expect(frame1.type).toBe('state_sync');
+    expect(frame1.market).toBeUndefined();
+    expect(storedAlarm).not.toBeNull();
+  });
+
+  it('serves lightweight WS restaurant actions from GameSessionDO hot RAM with zero D1 writes until close/flush', async () => {
+    const env = createMockEnv();
+    const sentFrames: string[] = [];
+    const ownerMeta = {
+      ownerId: 'hot-do-player',
+      username: 'hot-do-player',
+      displayName: 'Hot DO Player',
+      actor: 'hot-do-player',
+      isAuthenticated: false,
+    };
+    const mockWs = {
+      send: (msg: string) => sentFrames.push(msg),
+      deserializeAttachment: () => ownerMeta,
+      close: () => {},
+    } as unknown as WebSocket;
+    let storedAlarm: number | null = null;
+    const storageMap = new Map<string, unknown>([['ownerMeta', ownerMeta]]);
+    const mockDoState = {
+      getWebSockets: () => [mockWs],
+      acceptWebSocket: () => {},
+      storage: {
+        get: async <T>(k: string) => storageMap.get(k) as T | undefined,
+        put: async (k: string, v: unknown) => {
+          storageMap.set(k, v);
+        },
+        getAlarm: async () => storedAlarm,
+        setAlarm: async (ts: number) => {
+          storedAlarm = ts;
+        },
+      },
+    } as unknown as DurableObjectState;
+
+    const doInstance = new GameSessionDO(mockDoState, { DB: env.DB });
+    // Warm up hot session via first alarm
+    await doInstance.alarm();
+    sentFrames.length = 0;
+
+    // Spy on DB.prepare queries after warm-up
+    const preparedQueries: string[] = [];
+    const origPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((query: string) => {
+      preparedQueries.push(query);
+      return origPrepare(query);
+    }) as typeof env.DB.prepare;
+
+    await doInstance.webSocketMessage(
+      mockWs,
+      JSON.stringify({
+        type: 'restaurant_action',
+        requestId: 'req-hot-1',
+        action: { type: 'set_daily_special', dishId: 'pho_bo' },
+      }),
+    );
+
+    expect(preparedQueries.filter((q) => q.includes('garden_states'))).toHaveLength(0);
+    expect(preparedQueries.filter((q) => q.includes('market_'))).toHaveLength(0);
+
+    const actionFrame = JSON.parse(sentFrames[0]) as { type: string; requestId?: string; ok?: boolean };
+    const syncFrame = JSON.parse(sentFrames[1]) as {
+      type: string;
+      state?: { restaurant?: { dailySpecialDishId?: string | null } };
+      market?: unknown;
+    };
+    expect(actionFrame.type).toBe('action_result');
+    expect(actionFrame.requestId).toBe('req-hot-1');
+    expect(actionFrame.ok).toBe(true);
+    expect(syncFrame.type).toBe('state_sync');
+    expect(syncFrame.state?.restaurant?.dailySpecialDishId).toBe('pho_bo');
+    expect(syncFrame.market).toBeUndefined();
+
+    // Closing socket flushes dirty hot RAM state down to D1
+    await doInstance.webSocketClose(mockWs);
+    expect(
+      preparedQueries.some((q) => q.includes('INSERT INTO garden_states') && q.includes('ON CONFLICT(owner_id)')),
+    ).toBe(true);
+  });
+
+  it('buys, validates, places, and resells individual 1x1 floor tiles and 1m wallpaper panels', () => {
+    const rest = createInitialRestaurantState();
+    const boughtTile = buyRestaurantAsset(rest, 500_000, 'terracotta_checker');
+    expect(boughtTile.error).toBeUndefined();
+    expect(boughtTile.nextBalanceVnd).toBe(488_000);
+    expect(boughtTile.state.ownedAssets?.terracotta_checker).toBe(1);
+
+    const boughtWall = buyRestaurantAsset(boughtTile.state, boughtTile.nextBalanceVnd, 'cedar_wainscot');
+    expect(boughtWall.error).toBeUndefined();
+    expect(boughtWall.nextBalanceVnd).toBe(473_000);
+    expect(boughtWall.state.ownedAssets?.cedar_wainscot).toBe(1);
+
+    // Reject saving more tiles than owned
+    const cheatTileSave = saveRestaurantLayout(boughtWall.state, {
+      ...boughtWall.state.layout!,
+      floorTiles: { '5,5': 'terracotta_checker', '5,6': 'terracotta_checker' },
+    });
+    expect(cheatTileSave.valid).toBe(false);
+
+    // Legitimately place 1 tile + 1 wallpaper panel
+    const legitTileSave = saveRestaurantLayout(boughtWall.state, {
+      ...boughtWall.state.layout!,
+      floorTiles: { '5,5': 'terracotta_checker' },
+      wallPanels: { 'back:2': 'cedar_wainscot' },
+    });
+    expect(legitTileSave.valid).toBe(true);
+    expect(legitTileSave.state.layout?.floorTiles?.['5,5']).toBe('terracotta_checker');
+    expect(legitTileSave.state.layout?.wallPanels?.['back:2']).toBe('cedar_wainscot');
+
+    // Cannot sell while tile is placed on floor
+    const blockedSell = sellRestaurantAsset(legitTileSave.state, boughtWall.nextBalanceVnd, 'terracotta_checker');
+    expect(blockedSell.error).toBeTruthy();
+
+    // Unplace tile (stored back to Kho), then resell for 65%
+    const unplacedSave = saveRestaurantLayout(legitTileSave.state, {
+      ...legitTileSave.state.layout!,
+      floorTiles: {},
+    });
+    expect(unplacedSave.valid).toBe(true);
+    const sold = sellRestaurantAsset(unplacedSave.state, boughtWall.nextBalanceVnd, 'terracotta_checker');
+    expect(sold.error).toBeUndefined();
+    expect(sold.nextBalanceVnd).toBe(boughtWall.nextBalanceVnd + Math.round(12_000 * 0.65));
+  });
 });

@@ -1,19 +1,30 @@
 import { create } from 'zustand';
 import type { MarketHistoryPoint, MarketItemSnapshot } from '@averoverse-market';
 import {
+  applyRestaurantSurface,
+  assistRestaurantTable,
   createInitialRestaurantState,
   getRestaurantState,
+  prioritizeRestaurantOrder,
   RUSH_HOUR_WINDOW_MS,
+  setRestaurantDailySpecial,
+  setRestaurantOperatingStatus,
   stepRestaurantSimulation,
+  toggleMenuDish,
+  toggleStaffShift,
+  type RestaurantState,
   type StaffGachaPullEntry,
 } from '@averoverse-restaurant';
 import {
   BISTRO_GRID_HEIGHT,
   BISTRO_GRID_WIDTH,
   BUILD_ASSET_BY_ID,
-  createDefaultBistroLayout,
+  countPlacedSurfaceUnits,
+  DEFAULT_OWNED_SURFACES,
   getRotatedFootprint,
   normalizeBistroLayout,
+  SURFACE_BY_ID,
+  validateBistroLayout,
   type BistroLayoutState,
   type GridRotation,
 } from '@averoverse-spatial';
@@ -26,6 +37,14 @@ import type {
   RestaurantActionPayload,
 } from '@averoverse-shared/types';
 import { audioController, storageAdapter, subscribeAppResume } from '../platform/platformAdapter';
+import {
+  applyGraphicsPreset,
+  loadGraphicsSettings,
+  normalizeGraphicsSettings,
+  saveGraphicsSettings,
+  type BistroGraphicsSettings,
+  type GraphicsPreset,
+} from '../platform/graphicsConfig';
 import {
   fetchAuthMe,
   fetchGameCatalog,
@@ -81,7 +100,8 @@ export type BootPhase =
 
 export type SelectedBuildTarget =
   | { kind: 'placed_item'; uid: string }
-  | { kind: 'new_asset'; assetId: string }
+  | { kind: 'new_asset'; assetId: string; mode?: 'buy' | 'warehouse' }
+  | { kind: 'surface_unit'; surfaceId: string; mode: 'buy' | 'warehouse' }
   | null;
 
 const UI_THEME_KEY = 'averoverse_bistro3d_theme';
@@ -135,6 +155,7 @@ interface BistroStoreState {
   selectedBuildTarget: SelectedBuildTarget;
   buildRotation: GridRotation;
   hoverGridCell: { gx: number; gz: number } | null;
+  hoverWallKey: string | null;
   showDebugPaths: boolean;
   // Boot & Preload Gate
   bootPhase: BootPhase;
@@ -143,10 +164,16 @@ interface BistroStoreState {
   bootError: string | null;
   bootSummary: PreloadSummary | null;
   canvasReady: boolean;
+  // Graphics & FPS Config
+  graphicsSettings: BistroGraphicsSettings;
+  measuredFps: number | null;
 
   initAuthSession: () => Promise<void>;
   runBootSequence: () => Promise<void>;
   setCanvasReady: (ready: boolean) => void;
+  setGraphicsPreset: (preset: GraphicsPreset) => void;
+  updateGraphicsSettings: (patch: Partial<BistroGraphicsSettings>) => void;
+  setMeasuredFps: (fps: number | null) => void;
   startGameSession: () => () => void;
   refreshFromServer: () => Promise<void>;
   dispatchRestaurantAction: (action: RestaurantActionPayload) => Promise<boolean>;
@@ -174,12 +201,13 @@ interface BistroStoreState {
   exitBuildMode: () => void;
   setSelectedBuildTarget: (target: SelectedBuildTarget) => void;
   setHoverGridCell: (cell: { gx: number; gz: number } | null) => void;
+  setHoverWallKey: (wallKey: string | null) => void;
   rotateBuildTarget: () => void;
   placeOrMoveAtCell: (gx: number, gz: number) => void;
+  placeWallPanel: (wallKey: string) => void;
   storeSelectedItem: () => void;
-  resetDraftToDefault: () => void;
-  saveDraftLayoutToServer: (andOpen?: boolean) => Promise<boolean>;
-  toggleDebugPaths: () => void;
+  applyDraftSurface: (surfaceId: string) => boolean;
+  saveDraftLayoutToServer: () => Promise<boolean>;
 }
 
 const INITIAL_SNAPSHOT: BistroGardenSnapshot = {
@@ -191,7 +219,75 @@ const INITIAL_SNAPSHOT: BistroGardenSnapshot = {
 };
 
 let socketClient: BistroSocketClient | null = null;
-let mutatingLock = false;
+let pendingMutationCount = 0;
+let pendingTransactionalCount = 0;
+let actionSendChain: Promise<unknown> = Promise.resolve();
+let refreshInFlight: Promise<void> | null = null;
+let lastRefreshCompletedAtMs = 0;
+const REFRESH_COOLDOWN_MS = 4_000;
+
+const IDEMPOTENT_HTTP_FALLBACK_ACTIONS = new Set<RestaurantActionPayload['type']>([
+  'save_layout',
+  'set_operating_status',
+  'toggle_menu',
+  'toggle_shift',
+  'set_daily_special',
+  'prioritize_order',
+  'toggle_auto_restock',
+  'apply_surface',
+  'tick',
+]);
+
+/**
+ * Predicts instant client state for lightweight UI actions so buttons never block on network/D1 round-trips.
+ * Returns null for transactional actions (economy, inventory, build save) that require server authority first.
+ */
+export function applyOptimisticRestaurantAction(
+  rest: RestaurantState,
+  action: RestaurantActionPayload,
+): { nextRest: RestaurantState; ok: boolean; error?: string } | null {
+  switch (action.type) {
+    case 'toggle_menu': {
+      const nextRest = toggleMenuDish(rest, action.dishId);
+      return { nextRest, ok: nextRest !== rest };
+    }
+    case 'toggle_shift': {
+      const nextRest = toggleStaffShift(rest, action.staffId);
+      return { nextRest, ok: nextRest !== rest };
+    }
+    case 'set_daily_special': {
+      const res = setRestaurantDailySpecial(rest, action.dishId);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
+    }
+    case 'prioritize_order': {
+      const idx = Math.max(1, Math.round(Number(action.tableIndex) || 0));
+      const res = prioritizeRestaurantOrder(rest, idx);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
+    }
+    case 'assist_table': {
+      const idx = Math.max(1, Math.round(Number(action.tableIndex) || 0));
+      const res = assistRestaurantTable(rest, idx);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
+    }
+    case 'set_operating_status': {
+      const res = setRestaurantOperatingStatus(rest, action.status);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
+    }
+    case 'toggle_auto_restock': {
+      const nextFlag = !(rest.autoRestockFromMarket ?? false);
+      return {
+        nextRest: { ...rest, autoRestockFromMarket: nextFlag },
+        ok: true,
+      };
+    }
+    case 'apply_surface': {
+      const res = applyRestaurantSurface(rest, action.surfaceId);
+      return { nextRest: res.state, ok: !res.error, error: res.error };
+    }
+    default:
+      return null;
+  }
+}
 
 function mapMarketItems(market?: MarketOverviewPayload): {
   byItem: Record<string, MarketItemSnapshot>;
@@ -242,14 +338,6 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           }
         : {}),
       floatingFx: [...state.floatingFx.filter((f) => now - f.createdAtMs < f.durationMs), ...fx].slice(-24),
-      ...(state.buildMode && state.draftLayout && nextRest.layout
-        ? {
-            draftLayout: {
-              ...state.draftLayout,
-              surfaces: nextRest.layout.surfaces,
-            },
-          }
-        : {}),
     }));
   };
 
@@ -260,7 +348,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         onStatusChange: (status) => set({ connectionStatus: status }),
         onClockOffsetMs: (offsetMs) => set({ clockOffsetMs: offsetMs }),
         onWelcome: (evt) => {
-          if (mutatingLock) return;
+          if (pendingMutationCount > 0) return;
           const nextState = evt.state as BistroGardenSnapshot | undefined;
           const market = evt.market as MarketOverviewPayload | undefined;
           if (nextState) {
@@ -269,7 +357,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           set({ hydrated: true });
         },
         onStateSync: (evt) => {
-          if (mutatingLock) return;
+          if (pendingMutationCount > 0) return;
           const nextState = evt.state as BistroGardenSnapshot | undefined;
           const market = evt.market as MarketOverviewPayload | undefined;
           if (nextState) {
@@ -289,6 +377,137 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       });
     }
     socketClient.connect();
+  };
+
+  const sendActionWithFallback = async (
+    guestId: string,
+    action: RestaurantActionPayload,
+  ): Promise<{
+    ok: boolean;
+    logMsg: string;
+    pulled?: StaffGachaPullEntry[];
+    httpRes: Awaited<ReturnType<typeof postRestaurantActionHttp>> | null;
+  }> => {
+    if (socketClient?.isOpen() && action.type !== 'buy_ingredient') {
+      try {
+        const wsRes = await socketClient.sendRestaurantAction(action, 30_000);
+        const pulled = wsRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
+        return { ok: wsRes.ok, logMsg: wsRes.actionLog, pulled, httpRes: null };
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : '';
+        const notSent = errMsg === 'WebSocket is not connected';
+        if (!notSent && !IDEMPOTENT_HTTP_FALLBACK_ACTIONS.has(action.type)) {
+          throw err;
+        }
+      }
+    }
+    const httpRes = await postRestaurantActionHttp(guestId, action);
+    const pulled = httpRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
+    return { ok: httpRes.ok, logMsg: httpRes.actionLog, pulled, httpRes };
+  };
+
+  const queueBackgroundBuyAsset = (
+    assetId: string,
+    priceVnd: number,
+    nextLayout: BistroLayoutState,
+    rollbackDraft: (draft: BistroLayoutState) => BistroLayoutState,
+    clearSelectionIfOutOfMoney = false,
+  ) => {
+    set((curr) => {
+      const r = getRestaurantState(curr.gardenState.restaurant);
+      const nextOwned = {
+        ...(r.ownedAssets ?? {}),
+        [assetId]: ((r.ownedAssets ?? {})[assetId] ?? 0) + 1,
+      };
+      const nextBalance = Math.max(0, curr.gardenState.balanceVnd - priceVnd);
+      return {
+        draftLayout: nextLayout,
+        selectedBuildTarget:
+          clearSelectionIfOutOfMoney && nextBalance < priceVnd ? null : curr.selectedBuildTarget,
+        gardenState: {
+          ...curr.gardenState,
+          balanceVnd: nextBalance,
+          restaurant: { ...r, ownedAssets: nextOwned },
+        },
+      };
+    });
+
+    pendingMutationCount += 1;
+    const syncBuy = async () => {
+      try {
+        const guestId = get().guestId;
+        const { ok, logMsg, httpRes } = await sendActionWithFallback(guestId, {
+          type: 'buy_asset',
+          assetId,
+        });
+
+        if (!ok) {
+          audioController.playSfx('error');
+          set((curr) => {
+            const r = getRestaurantState(curr.gardenState.restaurant);
+            const curOwned = (r.ownedAssets ?? {})[assetId] ?? 0;
+            const nextOwned = {
+              ...(r.ownedAssets ?? {}),
+              [assetId]: Math.max(0, curOwned - 1),
+            };
+            return {
+              draftLayout: curr.draftLayout ? rollbackDraft(curr.draftLayout) : curr.draftLayout,
+              selectedBuildTarget: logMsg.includes('không tồn tại')
+                ? null
+                : curr.selectedBuildTarget,
+              feedback: {
+                id: Date.now(),
+                ok: false,
+                text: logMsg || 'Không thể mua vật phẩm này.',
+              },
+              gardenState: {
+                ...curr.gardenState,
+                balanceVnd: curr.gardenState.balanceVnd + priceVnd,
+                restaurant: { ...r, ownedAssets: nextOwned },
+              },
+            };
+          });
+          if (httpRes) {
+            applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+          } else if (socketClient?.isOpen()) {
+            socketClient.requestSync();
+          }
+        } else if (httpRes && pendingMutationCount === 1) {
+          applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+        }
+        return ok;
+      } catch (err) {
+        audioController.playSfx('error');
+        set((curr) => {
+          const r = getRestaurantState(curr.gardenState.restaurant);
+          const curOwned = (r.ownedAssets ?? {})[assetId] ?? 0;
+          return {
+            draftLayout: curr.draftLayout ? rollbackDraft(curr.draftLayout) : curr.draftLayout,
+            feedback: {
+              id: Date.now(),
+              ok: false,
+              text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
+            },
+            gardenState: {
+              ...curr.gardenState,
+              balanceVnd: curr.gardenState.balanceVnd + priceVnd,
+              restaurant: {
+                ...r,
+                ownedAssets: { ...(r.ownedAssets ?? {}), [assetId]: Math.max(0, curOwned - 1) },
+              },
+            },
+          };
+        });
+        if (socketClient?.isOpen()) {
+          socketClient.requestSync();
+        }
+        return false;
+      } finally {
+        pendingMutationCount = Math.max(0, pendingMutationCount - 1);
+      }
+    };
+    const queued = actionSendChain.then(syncBuy, syncBuy);
+    actionSendChain = queued;
   };
 
   return {
@@ -329,6 +548,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     selectedBuildTarget: null,
     buildRotation: 0,
     hoverGridCell: null,
+    hoverWallKey: null,
     showDebugPaths: false,
     bootPhase: 'idle',
     bootProgress: 0,
@@ -336,8 +556,26 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     bootError: null,
     bootSummary: null,
     canvasReady: false,
+    graphicsSettings: loadGraphicsSettings(),
+    measuredFps: null,
 
     setCanvasReady: (ready) => set({ canvasReady: ready }),
+    setGraphicsPreset: (preset) =>
+      set((s) => {
+        const next = saveGraphicsSettings(applyGraphicsPreset(s.graphicsSettings, preset));
+        return { graphicsSettings: next };
+      }),
+    updateGraphicsSettings: (patch) =>
+      set((s) => {
+        const next = saveGraphicsSettings(
+          normalizeGraphicsSettings({ ...s.graphicsSettings, ...patch }),
+        );
+        return {
+          graphicsSettings: next,
+          ...(next.showFpsCounter ? {} : { measuredFps: null }),
+        };
+      }),
+    setMeasuredFps: (fps) => set({ measuredFps: fps }),
 
     runBootSequence: async () => {
       const curr = get();
@@ -354,19 +592,18 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       set({
         bootPhase: 'syncing_server',
         bootProgress: 10,
-        bootStepLabel: 'Xác thực tài khoản & tải Danh mục Bistro...',
+        bootStepLabel: 'Đồng bộ Danh mục & dữ liệu Nhà hàng...',
         bootError: null,
         canvasReady: false,
       });
 
       try {
-        const [meRes, catalogRes] = await Promise.all([
-          fetchAuthMe().catch(() => ({ user: get().user })),
+        const [catalogRes, gameRes] = await Promise.all([
           get().catalog ? Promise.resolve(get().catalog!) : fetchGameCatalog(),
+          fetchGameState(guestId, 35_000),
         ]);
-
-        if (!meRes.user) {
-          setStoredAuthToken(null);
+        const activeUser = get().user;
+        if (!activeUser) {
           set({
             user: null,
             hydrated: false,
@@ -377,15 +614,9 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           return;
         }
 
+        lastRefreshCompletedAtMs = Date.now();
         set({
-          user: meRes.user,
           catalog: catalogRes,
-          bootProgress: 34,
-          bootStepLabel: 'Đồng bộ dữ liệu Nhà hàng, Kho & Chợ Market...',
-        });
-
-        const gameRes = await fetchGameState(guestId);
-        set({
           neighbors: gameRes.neighbors ?? [],
           bootProgress: 56,
           bootStepLabel: 'Khởi tạo kênh đồng bộ trực tuyến (WebSocket)...',
@@ -457,12 +688,15 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       ensureSocketConnected();
 
       const simTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const st = get();
-        if (!st.user || !st.running || st.visitingOwner || mutatingLock || !st.hydrated) return;
+        if (!st.user || !st.running || st.visitingOwner || pendingMutationCount > 0 || !st.hydrated) return;
+        const prevRest = st.gardenState.restaurant;
+        if (!prevRest || prevRest.operatingStatus === 'CLOSED') return;
+
         const rem = Math.max(0, st.nextCycleAtMs - Date.now());
         const rushWindow = st.catalog?.rushHourWindowMs ?? RUSH_HOUR_WINDOW_MS;
         const isRush = rem > 0 && rem <= rushWindow;
-        const prevRest = getRestaurantState(st.gardenState.restaurant);
         const sim = stepRestaurantSimulation(prevRest, 0.25, st.gardenState.balanceVnd, isRush);
         const fx = diffRestaurantFloatingFx(prevRest, sim.state);
         if (fx.some((e) => e.kind === 'money')) {
@@ -482,10 +716,17 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         }));
       }, 250);
 
+      let lastResumeSyncMs = 0;
       const unsubResume = subscribeAppResume(() => {
         if (!get().user) return;
-        socketClient?.requestSync();
-        void get().refreshFromServer();
+        const now = Date.now();
+        if (now - lastResumeSyncMs < 5_000) return;
+        lastResumeSyncMs = now;
+        if (socketClient?.isOpen()) {
+          socketClient.requestSync();
+        } else {
+          void get().refreshFromServer();
+        }
       });
 
       return () => {
@@ -498,95 +739,178 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
 
     refreshFromServer: async () => {
       if (!get().user) return;
+      if (refreshInFlight) return refreshInFlight;
+      if (Date.now() - lastRefreshCompletedAtMs < REFRESH_COOLDOWN_MS) return;
+
       const guestId = get().guestId;
-      try {
-        const [meRes, catalogRes, gameRes] = await Promise.all([
-          fetchAuthMe().catch(() => ({ user: get().user })),
-          get().catalog ? Promise.resolve(get().catalog!) : fetchGameCatalog(),
-          fetchGameState(guestId),
-        ]);
-        if (!meRes.user) {
-          setStoredAuthToken(null);
-          set({ user: null, hydrated: false, connectionStatus: 'offline' });
-          return;
+      refreshInFlight = (async () => {
+        try {
+          const [catalogRes, gameRes] = await Promise.all([
+            get().catalog ? Promise.resolve(get().catalog!) : fetchGameCatalog(),
+            fetchGameState(guestId),
+          ]);
+          set({
+            catalog: catalogRes,
+            neighbors: gameRes.neighbors ?? [],
+            hydrated: true,
+          });
+          applyAuthoritativeState(gameRes.world, gameRes.state, gameRes.market);
+        } catch (err) {
+          set({
+            hydrated: true,
+            feedback: {
+              id: Date.now(),
+              ok: false,
+              text: err instanceof Error ? err.message : 'Không thể đồng bộ dữ liệu từ server.',
+            },
+          });
+        } finally {
+          lastRefreshCompletedAtMs = Date.now();
+          refreshInFlight = null;
         }
-        set({
-          user: meRes.user,
-          catalog: catalogRes,
-          neighbors: gameRes.neighbors ?? [],
-          hydrated: true,
-        });
-        applyAuthoritativeState(gameRes.world, gameRes.state, gameRes.market);
-      } catch (err) {
-        set({
-          hydrated: true,
-          feedback: {
-            id: Date.now(),
-            ok: false,
-            text: err instanceof Error ? err.message : 'Không thể đồng bộ dữ liệu từ server.',
-          },
-        });
-      }
+      })();
+      return refreshInFlight;
     },
 
     dispatchRestaurantAction: async (action) => {
       if (get().visitingOwner) return false;
       audioController.unlockAndStart();
-      mutatingLock = true;
-      set({ actionBusy: true });
 
-      try {
-        const guestId = get().guestId;
-        let ok = false;
-        let logMsg = '';
+      const currentRest = getRestaurantState(get().gardenState.restaurant);
+      const optimistic = applyOptimisticRestaurantAction(currentRest, action);
 
-        // Use HTTP directly when we want synchronous full Market+State payload or when WS isn't open;
-        // WS path also works cleanly and pushes state_sync immediately.
-        if (socketClient?.isOpen() && action.type !== 'buy_ingredient') {
-          const wsRes = await socketClient.sendRestaurantAction(action);
-          ok = wsRes.ok;
-          logMsg = wsRes.actionLog;
-          const pulled = wsRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
-          if (ok && Array.isArray(pulled) && pulled.length > 0) {
-            set({ lastGachaPulls: pulled });
-          }
-        } else {
-          const httpRes = await postRestaurantActionHttp(guestId, action);
-          ok = httpRes.ok;
-          logMsg = httpRes.actionLog;
-          applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
-          const pulled = httpRes.actionMeta?.pulledResults;
-          if (ok && Array.isArray(pulled) && pulled.length > 0) {
-            audioController.playSfx('gacha');
-            set({ lastGachaPulls: pulled });
-          }
-        }
-
-        if (action.type !== 'tick') {
-          audioController.playSfx(ok ? 'ding' : 'error');
+      // Instant Optimistic UI path: apply locally in <1ms without blocking UI buttons, then queue server sync in FIFO order.
+      if (optimistic) {
+        if (!optimistic.ok) {
+          audioController.playSfx('error');
           set({
             feedback: {
               id: Date.now(),
-              ok,
-              text: logMsg || (ok ? 'Thao tác thành công!' : 'Không thể thực hiện thao tác.'),
+              ok: false,
+              text: optimistic.error || 'Không thể thực hiện thao tác.',
             },
           });
+          return false;
         }
-        return ok;
-      } catch (err) {
-        audioController.playSfx('error');
-        set({
-          feedback: {
-            id: Date.now(),
-            ok: false,
-            text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
+
+        if (action.type !== 'tick') {
+          audioController.playSfx('ding');
+        }
+        set((curr) => ({
+          gardenState: {
+            ...curr.gardenState,
+            restaurant: optimistic.nextRest,
           },
-        });
-        return false;
-      } finally {
-        mutatingLock = false;
-        set({ actionBusy: false });
+        }));
+
+        pendingMutationCount += 1;
+        const runOptimisticSync = async (): Promise<boolean> => {
+          try {
+            const guestId = get().guestId;
+            const { ok, logMsg, httpRes } = await sendActionWithFallback(guestId, action);
+            if (!ok) {
+              audioController.playSfx('error');
+              set({
+                feedback: {
+                  id: Date.now(),
+                  ok: false,
+                  text: logMsg || 'Thao tác không được server chấp nhận.',
+                },
+              });
+              if (httpRes) {
+                applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+              } else if (socketClient?.isOpen()) {
+                socketClient.requestSync();
+              }
+            } else if (httpRes && pendingMutationCount === 1) {
+              applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+            }
+            return ok;
+          } catch (err) {
+            audioController.playSfx('error');
+            set({
+              feedback: {
+                id: Date.now(),
+                ok: false,
+                text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
+              },
+            });
+            if (socketClient?.isOpen()) {
+              socketClient.requestSync();
+            }
+            return false;
+          } finally {
+            pendingMutationCount = Math.max(0, pendingMutationCount - 1);
+          }
+        };
+
+        const queued = actionSendChain.then(runOptimisticSync, runOptimisticSync);
+        actionSendChain = queued;
+        return queued;
       }
+
+      // Transactional path (economy, inventory, build save): serialize on FIFO queue with busy feedback.
+      pendingMutationCount += 1;
+      pendingTransactionalCount += 1;
+      set({ actionBusy: true });
+
+      const runTransactional = async (): Promise<boolean> => {
+        try {
+          const guestId = get().guestId;
+          const { ok, logMsg, pulled, httpRes } = await sendActionWithFallback(guestId, action);
+          if (httpRes) {
+            applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+          }
+          if (ok && Array.isArray(pulled) && pulled.length > 0) {
+            if (httpRes) audioController.playSfx('gacha');
+            set({ lastGachaPulls: pulled });
+          }
+          if (ok && action.type === 'buy_surface') {
+            const surf = SURFACE_BY_ID[action.surfaceId];
+            if (surf && get().buildMode && get().draftLayout) {
+              set((curr) =>
+                curr.draftLayout
+                  ? {
+                      draftLayout: {
+                        ...curr.draftLayout,
+                        surfaces: { ...curr.draftLayout.surfaces, [surf.slot]: surf.id },
+                      },
+                    }
+                  : {},
+              );
+            }
+          }
+          if (action.type !== 'tick') {
+            audioController.playSfx(ok ? 'ding' : 'error');
+            set({
+              feedback: {
+                id: Date.now(),
+                ok,
+                text: logMsg || (ok ? 'Thao tác thành công!' : 'Không thể thực hiện thao tác.'),
+              },
+            });
+          }
+          return ok;
+        } catch (err) {
+          audioController.playSfx('error');
+          set({
+            feedback: {
+              id: Date.now(),
+              ok: false,
+              text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
+            },
+          });
+          return false;
+        } finally {
+          pendingMutationCount = Math.max(0, pendingMutationCount - 1);
+          pendingTransactionalCount = Math.max(0, pendingTransactionalCount - 1);
+          set({ actionBusy: pendingTransactionalCount > 0 });
+        }
+      };
+
+      const queued = actionSendChain.then(runTransactional, runTransactional);
+      actionSendChain = queued;
+      return queued;
     },
 
     signIn: async (payload, remember) => {
@@ -747,11 +1071,8 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         selectedBuildTarget: null,
         buildRotation: 0,
         hoverGridCell: null,
+        hoverWallKey: null,
       });
-      // A1 Prep Phase: automatically pause restaurant service (CLOSED) while renovating
-      if (rest.operatingStatus !== 'CLOSED') {
-        void s.dispatchRestaurantAction({ type: 'set_operating_status', status: 'CLOSED' });
-      }
     },
 
     exitBuildMode: () =>
@@ -760,6 +1081,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         draftLayout: null,
         selectedBuildTarget: null,
         hoverGridCell: null,
+        hoverWallKey: null,
       }),
 
     setSelectedBuildTarget: (target) => {
@@ -770,10 +1092,12 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       } else if (target?.kind === 'new_asset') {
         nextRot = s.buildRotation;
       }
-      set({ selectedBuildTarget: target, buildRotation: nextRot });
+      set({ selectedBuildTarget: target, buildRotation: nextRot, hoverWallKey: null });
     },
 
     setHoverGridCell: (cell) => set({ hoverGridCell: cell }),
+
+    setHoverWallKey: (wallKey) => set({ hoverWallKey: wallKey }),
 
     rotateBuildTarget: () => {
       const s = get();
@@ -802,18 +1126,121 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       const rest = getRestaurantState(s.gardenState.restaurant);
       const ownedMap = rest.ownedAssets ?? {};
 
+      if (target.kind === 'surface_unit') {
+        const surf = SURFACE_BY_ID[target.surfaceId];
+        if (!surf || surf.slot === 'wallStyle') return;
+        const coordKey = `${clampedGx},${clampedGz}`;
+        const prevTile = s.draftLayout.floorTiles?.[coordKey];
+        if (prevTile === surf.id) return;
+
+        if (target.mode === 'buy') {
+          if (s.gardenState.balanceVnd < surf.priceVnd) {
+            audioController.playSfx('error');
+            set({
+              feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
+            });
+            return;
+          }
+          const nextFloorTiles = { ...(s.draftLayout.floorTiles ?? {}), [coordKey]: surf.id };
+          const nextLayout = normalizeBistroLayout({
+            ...s.draftLayout,
+            floorTiles: nextFloorTiles,
+          });
+          audioController.playSfx('ding');
+          queueBackgroundBuyAsset(
+            surf.id,
+            surf.priceVnd,
+            nextLayout,
+            (draft) => {
+              if (draft.floorTiles?.[coordKey] !== surf.id) return draft;
+              const restored = { ...(draft.floorTiles ?? {}) };
+              if (prevTile) restored[coordKey] = prevTile;
+              else delete restored[coordKey];
+              return normalizeBistroLayout({ ...draft, floorTiles: restored });
+            },
+            true,
+          );
+          return;
+        }
+
+        // Warehouse surface placement (free)
+        const owned = ownedMap[surf.id] ?? 0;
+        const placedBefore = countPlacedSurfaceUnits(s.draftLayout)[surf.id] ?? 0;
+        if (placedBefore >= owned) {
+          set({ selectedBuildTarget: null });
+          return;
+        }
+        const nextFloorTiles = { ...(s.draftLayout.floorTiles ?? {}), [coordKey]: surf.id };
+        const nextLayout = normalizeBistroLayout({
+          ...s.draftLayout,
+          floorTiles: nextFloorTiles,
+        });
+        const placedAfter = countPlacedSurfaceUnits(nextLayout)[surf.id] ?? 0;
+        set({
+          draftLayout: nextLayout,
+          selectedBuildTarget: placedAfter >= owned ? null : target,
+        });
+        audioController.playSfx('ding');
+        return;
+      }
+
       if (target.kind === 'new_asset') {
         const spec = BUILD_ASSET_BY_ID[target.assetId];
         if (!spec) return;
+        const { w, d } = getRotatedFootprint(spec.width, spec.depth, rot);
+        const px = Math.min(BISTRO_GRID_WIDTH - w, clampedGx);
+        const pz = Math.min(BISTRO_GRID_HEIGHT - d, clampedGz);
+
+        if (!spec.walkable) {
+          const v = validateBistroLayout(s.draftLayout);
+          for (let dz = 0; dz < d; dz++) {
+            for (let dx = 0; dx < w; dx++) {
+              if (v.grid.cells[pz + dz]?.[px + dx] === 'SOLID') {
+                audioController.playSfx('error');
+                return;
+              }
+            }
+          }
+        }
+
+        const mode = target.mode ?? 'warehouse';
+        if (mode === 'buy') {
+          if (s.gardenState.balanceVnd < spec.priceVnd) {
+            audioController.playSfx('error');
+            set({
+              feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
+            });
+            return;
+          }
+          const uid = `${target.assetId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+          const nextLayout = normalizeBistroLayout({
+            ...s.draftLayout,
+            items: [
+              ...s.draftLayout.items,
+              { uid, assetId: target.assetId, gx: px, gz: pz, rotation: rot },
+            ],
+          });
+          audioController.playSfx('ding');
+          queueBackgroundBuyAsset(
+            spec.id,
+            spec.priceVnd,
+            nextLayout,
+            (draft) =>
+              normalizeBistroLayout({
+                ...draft,
+                items: draft.items.filter((it) => it.uid !== uid),
+              }),
+            true,
+          );
+          return;
+        }
+
         const owned = ownedMap[target.assetId] ?? 0;
         const alreadyPlaced = s.draftLayout.items.filter((x) => x.assetId === target.assetId).length;
         if (alreadyPlaced >= owned) {
           set({ selectedBuildTarget: null });
           return;
         }
-        const { w, d } = getRotatedFootprint(spec.width, spec.depth, rot);
-        const px = Math.min(BISTRO_GRID_WIDTH - w, clampedGx);
-        const pz = Math.min(BISTRO_GRID_HEIGHT - d, clampedGz);
         const uid = `${target.assetId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
         const nextLayout = normalizeBistroLayout({
           ...s.draftLayout,
@@ -849,6 +1276,69 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       }
     },
 
+    placeWallPanel: (wallKey) => {
+      const s = get();
+      if (!s.buildMode || !s.draftLayout || s.selectedBuildTarget?.kind !== 'surface_unit') return;
+      const target = s.selectedBuildTarget;
+      const surf = SURFACE_BY_ID[target.surfaceId];
+      if (!surf || surf.slot !== 'wallStyle') return;
+      if (!wallKey.startsWith('back:') && !wallKey.startsWith('left:')) return;
+      const prevPanel = s.draftLayout.wallPanels?.[wallKey];
+      if (prevPanel === surf.id) return;
+
+      const rest = getRestaurantState(s.gardenState.restaurant);
+      const ownedMap = rest.ownedAssets ?? {};
+
+      if (target.mode === 'buy') {
+        if (s.gardenState.balanceVnd < surf.priceVnd) {
+          audioController.playSfx('error');
+          set({
+            feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
+          });
+          return;
+        }
+        const nextWallPanels = { ...(s.draftLayout.wallPanels ?? {}), [wallKey]: surf.id };
+        const nextLayout = normalizeBistroLayout({
+          ...s.draftLayout,
+          wallPanels: nextWallPanels,
+        });
+        audioController.playSfx('ding');
+        queueBackgroundBuyAsset(
+          surf.id,
+          surf.priceVnd,
+          nextLayout,
+          (draft) => {
+            if (draft.wallPanels?.[wallKey] !== surf.id) return draft;
+            const restored = { ...(draft.wallPanels ?? {}) };
+            if (prevPanel) restored[wallKey] = prevPanel;
+            else delete restored[wallKey];
+            return normalizeBistroLayout({ ...draft, wallPanels: restored });
+          },
+          true,
+        );
+        return;
+      }
+
+      // Warehouse wallpaper panel placement (free)
+      const owned = ownedMap[surf.id] ?? 0;
+      const placedBefore = countPlacedSurfaceUnits(s.draftLayout)[surf.id] ?? 0;
+      if (placedBefore >= owned) {
+        set({ selectedBuildTarget: null });
+        return;
+      }
+      const nextWallPanels = { ...(s.draftLayout.wallPanels ?? {}), [wallKey]: surf.id };
+      const nextLayout = normalizeBistroLayout({
+        ...s.draftLayout,
+        wallPanels: nextWallPanels,
+      });
+      const placedAfter = countPlacedSurfaceUnits(nextLayout)[surf.id] ?? 0;
+      set({
+        draftLayout: nextLayout,
+        selectedBuildTarget: placedAfter >= owned ? null : target,
+      });
+      audioController.playSfx('ding');
+    },
+
     storeSelectedItem: () => {
       const s = get();
       if (!s.draftLayout || s.selectedBuildTarget?.kind !== 'placed_item') return;
@@ -861,56 +1351,68 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       audioController.playSfx('ding');
     },
 
-    resetDraftToDefault: () => {
+    applyDraftSurface: (surfaceId) => {
       const s = get();
+      if (!s.buildMode || !s.draftLayout) return false;
+      const surf = SURFACE_BY_ID[surfaceId];
+      if (!surf) return false;
       const rest = getRestaurantState(s.gardenState.restaurant);
-      const owned = { ...(rest.ownedAssets ?? {}) };
-      const template = createDefaultBistroLayout(rest.tableCount);
-      // Only place items the player actually owns (substituting same role if upgraded/sold)
-      const remaining = { ...owned };
-      const rebuiltItems = [];
-      for (const tplItem of template.items) {
-        const spec = BUILD_ASSET_BY_ID[tplItem.assetId];
-        if (!spec) continue;
-        let pickId: string | null = null;
-        if ((remaining[tplItem.assetId] ?? 0) > 0) {
-          pickId = tplItem.assetId;
-        } else {
-          const alt = Object.keys(remaining).find(
-            (id) => (remaining[id] ?? 0) > 0 && BUILD_ASSET_BY_ID[id]?.role === spec.role,
-          );
-          if (alt) pickId = alt;
-        }
-        if (pickId) {
-          remaining[pickId] = (remaining[pickId] ?? 0) - 1;
-          rebuiltItems.push({ ...tplItem, assetId: pickId });
-        }
+      const owned = new Set([...DEFAULT_OWNED_SURFACES, ...(rest.ownedSurfaces ?? [])]);
+      if (!owned.has(surf.id)) {
+        audioController.playSfx('error');
+        return false;
       }
-      const nextLayout = normalizeBistroLayout({
-        version: 2,
-        items: rebuiltItems,
-        surfaces:
-          s.draftLayout?.surfaces ??
-          normalizeBistroLayout(rest.layout, rest.tableCount).surfaces,
+      set({
+        draftLayout: {
+          ...s.draftLayout,
+          surfaces: {
+            ...s.draftLayout.surfaces,
+            [surf.slot]: surf.id,
+          },
+        },
       });
-      set({ draftLayout: nextLayout, selectedBuildTarget: null });
-    },
-
-    saveDraftLayoutToServer: async (andOpen = false) => {
-      const s = get();
-      if (!s.draftLayout) return false;
-      const ok = await s.dispatchRestaurantAction({
-        type: 'save_layout',
-        layout: s.draftLayout,
-      });
-      if (!ok) return false;
-      if (andOpen) {
-        await s.dispatchRestaurantAction({ type: 'set_operating_status', status: 'OPEN' });
-      }
-      set({ buildMode: false, draftLayout: null, selectedBuildTarget: null, hoverGridCell: null });
+      audioController.playSfx('ding');
       return true;
     },
 
-    toggleDebugPaths: () => set((s) => ({ showDebugPaths: !s.showDebugPaths })),
+    saveDraftLayoutToServer: async () => {
+      if (!get().draftLayout) return false;
+      pendingTransactionalCount += 1;
+      set({ actionBusy: true });
+      try {
+        try {
+          await actionSendChain;
+        } catch {
+          // Ignore prior queued failure; inspect latest post-rollback draft below
+        }
+        const latestDraft = get().draftLayout;
+        if (!latestDraft) return false;
+        const ok = await get().dispatchRestaurantAction({
+          type: 'save_layout',
+          layout: latestDraft,
+        });
+        if (!ok) return false;
+        set({
+          buildMode: false,
+          draftLayout: null,
+          selectedBuildTarget: null,
+          hoverGridCell: null,
+          hoverWallKey: null,
+        });
+        return true;
+      } finally {
+        pendingTransactionalCount = Math.max(0, pendingTransactionalCount - 1);
+        set({ actionBusy: pendingTransactionalCount > 0 });
+      }
+    },
   };
 });
+
+/** Selects the active RestaurantState without repeating full layout normalization on every 250ms tick. */
+export function selectActiveRestaurant(s: BistroStoreState): RestaurantState {
+  const rest = (s.visitingState ?? s.gardenState).restaurant;
+  if (rest && rest.unifiedBuildV2 && rest.layout?.version === 2) {
+    return rest;
+  }
+  return getRestaurantState(rest);
+}

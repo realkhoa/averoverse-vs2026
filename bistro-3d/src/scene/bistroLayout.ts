@@ -20,6 +20,7 @@ export const BISTRO_BOUNDS = {
   halfW: 7,
   halfD: 5.5,
   wallHeight: 3.4,
+  wallThickness: 0.24,
 } as const;
 
 export const STATION_ANCHORS = {
@@ -29,9 +30,9 @@ export const STATION_ANCHORS = {
   fridgeCenter: [4.1, 0, -4.25] as Vec3Tuple,
   shippingBin: [5.95, 0, -3.7] as Vec3Tuple,
   registerDesk: [-5.35, 0, 1.9] as Vec3Tuple,
-  menuBoard: [-6.86, 2.05, -1.5] as Vec3Tuple,
-  reviewBoard: [-6.86, 2.05, 1.9] as Vec3Tuple,
-  staffBoard: [2.25, 2.05, -5.36] as Vec3Tuple,
+  menuBoard: [-6.96, 2.05, -1.5] as Vec3Tuple,
+  reviewBoard: [-6.96, 2.05, 1.9] as Vec3Tuple,
+  staffBoard: [2.25, 2.05, -5.46] as Vec3Tuple,
   entranceMat: [-5.3, 0.02, 4.6] as Vec3Tuple,
 } as const;
 
