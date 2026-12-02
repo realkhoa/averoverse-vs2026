@@ -96,7 +96,26 @@ import {
   STAFF_POOL,
 } from '../src/restaurant/restaurantEngine';
 import { BUILD_CATALOG, DECOR_CATALOG, SURFACE_CATALOG } from '../src/restaurant/bistroSpatialEngine';
-import { executePokemonAction, loadOrCreatePokemonTrainer } from './pokemon';
+import {
+  executePokemonAction,
+  getPokemonPvpLeaderboard,
+  getPokemonTowerLeaderboard,
+  getPublicTrainerProfile,
+  listMirrorOpponents,
+  loadOrCreatePokemonTrainer,
+} from './pokemon';
+import {
+  attackWorldRaidBoss,
+  claimWorldRaidReward,
+  getWorldRaidOverview,
+} from './pokemonRaid';
+import {
+  buyPokemonTradeListing,
+  cancelPokemonTradeListing,
+  createPokemonTradeListing,
+  listOpenPokemonTrades,
+  wonderTradePokemon,
+} from './pokemonTrade';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -2152,6 +2171,100 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return jsonResponse({ state }, 200, request);
   }
 
+  if (url.pathname === '/api/pokemon/tower-leaderboard' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const snapshot = await getPokemonTowerLeaderboard(env.DB, player.ownerId);
+    return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/pvp-leaderboard' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const snapshot = await getPokemonPvpLeaderboard(env.DB, player.ownerId);
+    return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/mirror-opponents' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const opponents = await listMirrorOpponents(env.DB, player.ownerId);
+    return jsonResponse({ opponents }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const overview = await getWorldRaidOverview(env.DB, player.ownerId, player.username, player.displayName);
+    return jsonResponse(overview, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid/attack' && request.method === 'POST') {
+    let body: { guestId?: string; partyIndices?: number[] } = {};
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      body = {};
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await attackWorldRaidBoss(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.partyIndices,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'RAID_ATTACK',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid/claim' && request.method === 'POST') {
+    let body: { guestId?: string; raidId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.raidId) {
+      return jsonResponse({ error: 'Missing raidId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await claimWorldRaidReward(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.raidId,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'RAID_CLAIM',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname.startsWith('/api/pokemon/profile/') && request.method === 'GET') {
+    const rawUser = url.pathname.slice('/api/pokemon/profile/'.length);
+    const username = decodeURIComponent(rawUser).trim();
+    if (!username) {
+      return jsonResponse({ error: 'Missing trainer username.' }, 400, request);
+    }
+    const profile = await getPublicTrainerProfile(env.DB, username);
+    if (!profile) {
+      return jsonResponse({ error: `Trainer profile not found: ${username}` }, 404, request);
+    }
+    return jsonResponse({ profile }, 200, request);
+  }
+
   if (url.pathname === '/api/pokemon/action' && request.method === 'POST') {
     let body: { guestId?: string; action?: import('../shared/types').PokemonActionPayload };
     try {
@@ -2175,6 +2288,145 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         actor: player.actor,
         category: 'pokemon',
         action: body.action.type.toUpperCase(),
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/listings' && request.method === 'GET') {
+    const listings = await listOpenPokemonTrades(env.DB);
+    return jsonResponse({ listings }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/list' && request.method === 'POST') {
+    let body: { guestId?: string; boxIndex?: number; priceYen?: number };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await createPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      Number(body.boxIndex ?? -1),
+      Number(body.priceYen ?? 0),
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_TRADE_LIST',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/buy' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await buyPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_TRADE_BUY',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.statusCode, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/cancel' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await cancelPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+    );
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/wonder' && request.method === 'POST') {
+    let body: { guestId?: string; boxIndex?: number };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Wonder Trade chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await wonderTradePokemon(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      Number(body.boxIndex ?? -1),
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_WONDER_TRADE',
         detail: res.actionLog,
         colo,
       });

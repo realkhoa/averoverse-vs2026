@@ -8,9 +8,10 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true,
+    "resolveJsonModule": false,
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["worker"]
+  "include": ["worker", "shared/json.d.ts"]
 }

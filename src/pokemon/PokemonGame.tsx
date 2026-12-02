@@ -12,21 +12,70 @@ import type {
   PokemonArenaClientMessage,
   PokemonArenaServerEvent,
   PokemonBattleMove,
+  PokemonMirrorOpponent,
   PokemonOnlineTrainer,
+  PokemonOwnedInstance,
+  PokemonPublicProfile,
+  PokemonPvpLeaderboardSnapshot,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
   PokemonRarity,
   PokemonStarterId,
+  PokemonTowerLeaderboardSnapshot,
+  PokemonTradeListing,
   PokemonTrainerState,
   PokemonWildEncounter,
+  PokemonWorldRaidOverview,
 } from '../../shared/types';
 import {
   AUTH_CHANGED_EVENT,
   buildPokemonArenaWebSocketUrl,
+  fetchPokemonMirrorOpponents,
+  fetchPokemonPublicProfile,
+  fetchPokemonPvpLeaderboard,
+  fetchPokemonTowerLeaderboard,
+  fetchPokemonTradeListings,
   fetchPokemonTrainerState,
+  fetchPokemonWorldRaid,
+  getStoredAuthToken,
   postPokemonAction,
+  postPokemonRaidAttack,
+  postPokemonRaidClaim,
+  postPokemonTradeBuy,
+  postPokemonTradeCancel,
+  postPokemonTradeList,
+  postPokemonWonderTrade,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
+import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import {
+  PokemonMirrorArenaPanel,
+  PokemonPvpSeasonPanel,
+} from './PokemonMirrorAndRankedPanel';
+import { PokemonRaidPanel } from './PokemonRaidPanel';
+import { PokemonTradePanel } from './PokemonTradePanel';
+import {
+  PokemonPublicProfileModal,
+  PokemonQuestsPanel,
+  PokemonTrainerProfileCard,
+} from './PokemonQuestsAndProfile';
+import {
+  buildPokemonEffectBadges,
+  buildTeamEffectBadges,
+  formatCompactStatusIcon,
+  PokemonEffectBadgeBar,
+  TeamEffectBadgeBar,
+} from './PokemonEffectBadges';
+import {
+  BP_SHOP_CATALOG,
+  getBattleTowerFloorProfile,
+  getEffectiveShinyRate,
+  getPvpRankTier,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
+} from './pokemonCompetitive';
 import {
   fetchAllMovesCatalog,
   fetchPokedexDirectory,
@@ -39,24 +88,36 @@ import {
 import {
   ABILITY_CATALOG,
   ALL_SHOP_ITEM_KEYS,
+  applyWildRarityBoost,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
+  computeContextualCatchMultiplier,
   computeDispatchSuccessRate,
   computeScaledStats,
   createInitialTrainerState,
+  DEX_MILESTONES,
   DISPATCH_MISSIONS,
+  EGG_HATCH_COST_YEN,
+  EV_REDUCING_BERRIES,
   formatAbilityName,
+  formatBreedCooldownRemaining,
   formatNatureTag,
   getBattleTypeMultiplier,
+  getDailyEggHatchStatus,
   getDispatchedUidSet,
   getDispatchDailyStatus,
   getMatchingMegaStone,
   getTrainerLevelCap,
+  getWildRarityWorldMultipliers,
   getWorldBoss,
+  getWorldTierIndex,
+  isWildRarityBoosted,
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
+  MAX_AUTO_CLIMB_FLOORS,
   MAX_DAILY_DISPATCHES,
+  MAX_DAILY_EGG_HATCHES,
   MAX_DAILY_LEGENDARY_DISPATCHES,
   MAX_TEAM_PRESETS,
   normalizeTrainerState,
@@ -65,40 +126,23 @@ import {
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
   rollAbilityForDex,
+  rollInitialTeraType,
   rollIsShiny,
-  rollRandomIvs,
+  rollIvsForRarity,
   rollRandomNature,
   STARTER_PRESETS,
+  summarizePokemonCombatMetrics,
+  syncQuestBoard,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
+  TERA_TYPES,
   TM_HM_CATALOG,
   TM_HM_KEYS,
 } from './pokemonEngine';
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
-
-function formatStatusLabel(status?: string | null): string | null {
-  if (!status) return null;
-  const map: Record<string, string> = {
-    burn: 'BRN',
-    paralysis: 'PAR',
-    poison: 'PSN',
-    toxic: 'TOX',
-    sleep: 'SLP',
-    freeze: 'FRZ',
-  };
-  return map[status] ?? status.toUpperCase();
-}
-
-function formatStagesList(stages?: { atk: number; def: number; spa: number; spd: number; spe: number }): string[] {
-  if (!stages) return [];
-  const out: string[] = [];
-  for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) {
-    const v = stages[k];
-    if (v !== 0) out.push(`${k.toUpperCase()}${v > 0 ? `+${v}` : v}`);
-  }
-  return out;
-}
+type GameTab = 'pve' | 'tower' | 'raid' | 'quests' | 'trade' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -107,6 +151,7 @@ interface WildZoneSpec {
   maxLv: number;
   maxDexId: number;
   allowedRarities: ReadonlySet<PokemonRarity>;
+  rareBonusMult?: number;
 }
 
 const WILD_ZONES: WildZoneSpec[] = [
@@ -141,6 +186,78 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxLv: 70,
     maxDexId: 1025,
     allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical']),
+  },
+  {
+    id: 'sinnoh-peak',
+    label: 'Mt. Coronet Peak (Lv.71-98)',
+    minLv: 71,
+    maxLv: 98,
+    maxDexId: 1025,
+    allowedRarities: new Set(['uncommon', 'rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.05,
+  },
+  {
+    id: 'kalos-citadel',
+    label: 'Lumiose Citadel (Lv.99-122)',
+    minLv: 99,
+    maxLv: 122,
+    maxDexId: 1025,
+    allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.1,
+  },
+  {
+    id: 'ultra-space',
+    label: 'Ultra Megalopolis (Lv.123-148)',
+    minLv: 123,
+    maxLv: 148,
+    maxDexId: 1025,
+    allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.15,
+  },
+  {
+    id: 'hall-of-origin',
+    label: 'Hall of Origin (Lv.149-180)',
+    minLv: 149,
+    maxLv: 180,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.2,
+  },
+  {
+    id: 'paldea-crater',
+    label: 'Area Zero Crater (Lv.181-205)',
+    minLv: 181,
+    maxLv: 205,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.25,
+  },
+  {
+    id: 'galar-summit',
+    label: 'Crown Tundra Summit (Lv.206-230)',
+    minLv: 206,
+    maxLv: 230,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.35,
+  },
+  {
+    id: 'distortion-abyss',
+    label: 'Distortion Abyss (Lv.231-258)',
+    minLv: 231,
+    maxLv: 258,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.45,
+  },
+  {
+    id: 'astral-nexus',
+    label: 'Astral Nexus Apex (Lv.259-292)',
+    minLv: 259,
+    maxLv: 292,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.6,
   },
 ];
 
@@ -297,12 +414,33 @@ export function PokemonGame() {
   const [editingAllowedMoves, setEditingAllowedMoves] = useState<Set<string> | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
   const [pcSearch, setPcSearch] = useState('');
-  const [pcFilter, setPcFilter] = useState<'all' | 'usable' | 'locked'>('all');
-  const [pcSort, setPcSort] = useState<'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex'>('recent');
+  const [pcFilter, setPcFilter] = useState<
+    | 'all'
+    | 'usable'
+    | 'locked'
+    | 'shiny'
+    | 'favorite'
+    | 'legendary'
+    | 'high_iv'
+    | 'evolvable'
+    | 'perfect_6iv'
+    | 'breed_ready'
+    | 'max_ev'
+  >('all');
+  const [pcTypeFilter, setPcTypeFilter] = useState<string>('all');
+  const [hyperStat, setHyperStat] = useState<'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe'>('atk');
+  const [pcSort, setPcSort] = useState<
+    'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex' | 'bst_desc' | 'iv_desc' | 'spe_desc'
+  >('recent');
+  const [compareUids, setCompareUids] = useState<string[]>([]);
+  const [renameDraft, setRenameDraft] = useState<{ uid: string; value: string } | null>(null);
+  const [teraPickerIdx, setTeraPickerIdx] = useState<number | null>(null);
+  const [radarDexInput, setRadarDexInput] = useState('133');
+  const [autoClimbFloors, setAutoClimbFloors] = useState<number>(MAX_AUTO_CLIMB_FLOORS);
   const [presetName, setPresetName] = useState('');
   const [martSearch, setMartSearch] = useState('');
   const [martCategory, setMartCategory] = useState<
-    'all' | 'ball' | 'medicine' | 'vitamin' | 'stone' | 'held' | 'berry' | 'tm'
+    'all' | 'ball' | 'medicine' | 'vitamin' | 'stone' | 'held' | 'berry' | 'loot' | 'tm'
   >('all');
   const [dispatchUid, setDispatchUid] = useState('');
   const [dispatchMissionId, setDispatchMissionId] = useState(DISPATCH_MISSIONS[0]?.id ?? 'patrol-1m');
@@ -311,10 +449,60 @@ export function PokemonGame() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRev, setAuthRev] = useState(0);
+  const [towerLeaderboard, setTowerLeaderboard] = useState<PokemonTowerLeaderboardSnapshot | null>(null);
+  const [towerLbLoading, setTowerLbLoading] = useState(false);
+  const [mirrorOpponents, setMirrorOpponents] = useState<PokemonMirrorOpponent[]>([]);
+  const [mirrorLoading, setMirrorLoading] = useState(false);
+  const [pvpLeaderboard, setPvpLeaderboard] = useState<PokemonPvpLeaderboardSnapshot | null>(null);
+  const [pvpLbLoading, setPvpLbLoading] = useState(false);
+  const [raidOverview, setRaidOverview] = useState<PokemonWorldRaidOverview | null>(null);
+  const [raidLoading, setRaidLoading] = useState(false);
+  const [lastRaidTurnLogs, setLastRaidTurnLogs] = useState<string[]>([]);
+  const [tradeListings, setTradeListings] = useState<PokemonTradeListing[]>([]);
+  const [tradeLoading, setTradeLoading] = useState(false);
+  const [lastWonderResult, setLastWonderResult] = useState<{
+    pokemon: PokemonOwnedInstance;
+    partnerName: string;
+  } | null>(null);
+  const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
+  const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
+  const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
+  const [inspectedProfile, setInspectedProfile] = useState<PokemonPublicProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
-  // ASCII sprites cache for active PvE encounter & lead
+  /**
+   * @brief Loads another trainer's safe public profile card via `GET /api/pokemon/profile/:username`.
+   * @param identifier Target trainer username or owner ID.
+   */
+  const openPublicProfile = useCallback(async (identifier: string) => {
+    setProfileLoading(true);
+    setProfileError(null);
+    setInspectedProfile(null);
+    try {
+      const profile = await fetchPokemonPublicProfile(identifier);
+      setInspectedProfile(profile);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Không tải được hồ sơ người chơi.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
+
+  /**
+   * @brief Opens the Pokédex inspector for the clicked Party or PC Box species.
+   * @param dexId National Pokédex ID to display.
+   */
+  const inspectPokemonInDex = useCallback((dexId: number) => {
+    setInspectedDex({ dexId, nonce: Date.now() });
+    setShowPokedex(true);
+  }, []);
+
+  // ASCII sprites cache for active PvE and PvP combatant portraits
   const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
   const [playerAscii, setPlayerAscii] = useState<string | null>(null);
+  const [pvpYourAscii, setPvpYourAscii] = useState<string | null>(null);
+  const [pvpOppAscii, setPvpOppAscii] = useState<string | null>(null);
   const [moveEffects, setMoveEffects] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -356,9 +544,214 @@ export function PokemonGame() {
     }
   }, [guestId]);
 
+  const loadTowerLeaderboard = useCallback(async () => {
+    setTowerLbLoading(true);
+    try {
+      const lb = await fetchPokemonTowerLeaderboard(guestId);
+      setTowerLeaderboard(lb);
+    } catch {
+      // Ignore transient leaderboard fetch failures
+    } finally {
+      setTowerLbLoading(false);
+    }
+  }, [guestId]);
+
+  const loadMirrorAndPvpData = useCallback(async () => {
+    setMirrorLoading(true);
+    setPvpLbLoading(true);
+    try {
+      const [opps, lb] = await Promise.all([
+        fetchPokemonMirrorOpponents(guestId),
+        fetchPokemonPvpLeaderboard(guestId),
+      ]);
+      setMirrorOpponents(opps);
+      setPvpLeaderboard(lb);
+    } catch {
+      // Ignore transient fetches cleanly
+    } finally {
+      setMirrorLoading(false);
+      setPvpLbLoading(false);
+    }
+  }, [guestId]);
+
+  const loadRaidOverview = useCallback(async () => {
+    setRaidLoading(true);
+    try {
+      const data = await fetchPokemonWorldRaid(guestId);
+      setRaidOverview(data);
+    } catch {
+      // Ignore transient raid fetch errors cleanly
+    } finally {
+      setRaidLoading(false);
+    }
+  }, [guestId]);
+
+  const loadTradeListings = useCallback(async () => {
+    setTradeLoading(true);
+    try {
+      const list = await fetchPokemonTradeListings();
+      setTradeListings(list);
+    } catch {
+      // Ignore transient market fetch errors cleanly
+    } finally {
+      setTradeLoading(false);
+    }
+  }, []);
+
+  const handleTradeList = useCallback(
+    async (boxIndex: number, priceYen: number) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeList(guestId, boxIndex, priceYen);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể đăng bán Pokémon.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleTradeBuy = useCallback(
+    async (listingId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeBuy(guestId, listingId);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể mua Pokémon.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleTradeCancel = useCallback(
+    async (listingId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeCancel(guestId, listingId);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể hủy đơn bán.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleWonderTrade = useCallback(
+    async (boxIndex: number) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonWonderTrade(guestId, boxIndex);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.ok && res.receivedPokemon) {
+          setLastWonderResult({
+            pokemon: res.receivedPokemon,
+            partnerName: res.partnerName ?? 'Unknown Trainer',
+          });
+        }
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Wonder Trade thất bại.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Wonder Trade.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleRaidAttack = useCallback(
+    async (partyIndices: number[]) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonRaidAttack(guestId, partyIndices);
+        setTrainer(res.trainer);
+        setRaidOverview(res.overview);
+        if (res.turnLogs.length > 0) setLastRaidTurnLogs(res.turnLogs);
+        setFeedback({ ok: res.ok, text: res.actionLog });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối World Raid Boss.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleRaidClaim = useCallback(
+    async (raidId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonRaidClaim(guestId, raidId);
+        setTrainer(res.trainer);
+        setRaidOverview(res.overview);
+        setFeedback({ ok: res.ok, text: res.actionLog });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Không thể nhận thưởng World Raid.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
   useEffect(() => {
     void loadTrainer();
   }, [loadTrainer, authRev]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (tab === 'tower' || (trainer.battleTowerBest ?? 0) > 0) {
+      void loadTowerLeaderboard();
+    }
+    if (tab === 'pvp') {
+      void loadMirrorAndPvpData();
+    }
+    if (tab === 'raid') {
+      void loadRaidOverview();
+    }
+    if (tab === 'trade') {
+      void loadTradeListings();
+    }
+  }, [
+    hydrated,
+    tab,
+    trainer.battleTowerBest,
+    trainer.battleTowerStreak,
+    loadTowerLeaderboard,
+    loadMirrorAndPvpData,
+    loadRaidOverview,
+    loadTradeListings,
+  ]);
 
   useEffect(() => {
     const onAuth = () => setAuthRev((v) => v + 1);
@@ -369,10 +762,14 @@ export function PokemonGame() {
   useEffect(() => {
     const hasActiveDispatch = tab === 'dispatch' && (trainer.dispatches?.length ?? 0) > 0;
     const hasGrowingBerry = tab === 'farm' && (trainer.berryPlots?.some((p) => Boolean(p.berryKey)) ?? false);
-    if (!hasActiveDispatch && !hasGrowingBerry) return;
+    const hasIncubatingEgg = tab === 'daycare' && (trainer.eggs?.length ?? 0) > 0;
+    const hasBreedCooldown =
+      tab === 'daycare' && trainer.party.some((m) => (m.breedCooldownUntilMs ?? 0) > Date.now());
+    if (!hasActiveDispatch && !hasGrowingBerry && !hasIncubatingEgg && !hasBreedCooldown) return;
+    setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [tab, trainer.dispatches?.length, trainer.berryPlots]);
+  }, [tab, trainer.dispatches?.length, trainer.berryPlots, trainer.eggs?.length, trainer.party]);
 
   useEffect(() => {
     if (tab !== 'party' || !editingSkill) {
@@ -452,11 +849,16 @@ export function PokemonGame() {
               });
             } else if (msg.type === 'pvp_match_state') {
               pvpClockOffsetRef.current = (msg.match.serverNowMs ?? Date.now()) - Date.now();
-              setPvpMatch(msg.match);
+              setPvpMatch((prevMatch) => {
+                const justTerastallized =
+                  msg.match.youTerastallized &&
+                  !(prevMatch?.matchId === msg.match.matchId && prevMatch?.youTerastallized);
+                if (msg.match.status === 'finished' || justTerastallized) {
+                  void loadTrainer();
+                }
+                return msg.match;
+              });
               setTab('pvp');
-              if (msg.match.status === 'finished') {
-                void loadTrainer();
-              }
             } else if (msg.type === 'pvp_error') {
               setFeedback({ ok: false, text: msg.error });
             }
@@ -501,8 +903,18 @@ export function PokemonGame() {
       partyCount: availableParty.length,
       pvpWins: trainer.pvpWins,
       pvpLosses: trainer.pvpLosses,
+      pvpElo: trainer.pvpElo ?? 1000,
     });
-  }, [wsConnected, trainer.party, trainer.dispatches, trainer.activePartyIndex, trainer.pvpWins, trainer.pvpLosses, sendWs]);
+  }, [
+    wsConnected,
+    trainer.party,
+    trainer.dispatches,
+    trainer.activePartyIndex,
+    trainer.pvpWins,
+    trainer.pvpLosses,
+    trainer.pvpElo,
+    sendWs,
+  ]);
 
   const activeLead = trainer.party[trainer.activePartyIndex] ?? trainer.party[0] ?? null;
   const levelCap = getTrainerLevelCap(trainer);
@@ -523,7 +935,7 @@ export function PokemonGame() {
     return () => {
       active = false;
     };
-  }, [trainer.activeEncounter?.dexId]);
+  }, [trainer.activeEncounter?.uid, trainer.activeEncounter?.dexId]);
 
   useEffect(() => {
     let active = true;
@@ -540,6 +952,39 @@ export function PokemonGame() {
     };
   }, [activeLead?.dexId]);
 
+  const pvpYourDexId = pvpMatch?.you.party[pvpMatch.you.activeIndex]?.dexId;
+  const pvpOppDexId = pvpMatch?.opponent.party[pvpMatch.opponent.activeIndex]?.dexId;
+
+  useEffect(() => {
+    let active = true;
+    if (!pvpYourDexId) {
+      setPvpYourAscii(null);
+      return;
+    }
+    const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${pvpYourDexId}.png`;
+    void renderSpriteToAscii(url, 24).then((art) => {
+      if (active) setPvpYourAscii(art);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pvpYourDexId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!pvpOppDexId) {
+      setPvpOppAscii(null);
+      return;
+    }
+    const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${pvpOppDexId}.png`;
+    void renderSpriteToAscii(url, 26).then((art) => {
+      if (active) setPvpOppAscii(art);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pvpOppDexId]);
+
   const runAction = useCallback(
     async (action: PokemonActionPayload) => {
       setBusy(true);
@@ -547,6 +992,9 @@ export function PokemonGame() {
         const res = await postPokemonAction(guestId, action);
         setTrainer(res.state);
         setFeedback({ ok: res.ok, text: res.actionLog });
+        if (res.ok && (action.type === 'start_battle_tower' || action.type === 'start_mirror_pvp')) {
+          setTab('pve');
+        }
       } catch (err) {
         setFeedback({
           ok: false,
@@ -568,7 +1016,18 @@ export function PokemonGame() {
           id: p.id,
           rarity: classifyPokemonRarity(p.id, p.bst),
         }));
-      const pickedIds = pickWeightedWildIds(pool, count, selectedZone.allowedRarities);
+      const activeRadar =
+        trainer.activeRadar && trainer.activeRadar.remainingUses > 0 && trainer.activeRadar.zoneId === selectedZone.id
+          ? trainer.activeRadar
+          : null;
+      const pickedIds = pickWeightedWildIds(
+        pool,
+        count,
+        selectedZone.allowedRarities,
+        Math.random,
+        selectedZone.rareBonusMult ?? 1,
+        activeRadar ? { dexId: activeRadar.dexId, bonusMult: activeRadar.bonusMult } : null,
+      );
       const candidates: PokemonWildEncounter[] = [];
 
       for (let i = 0; i < pickedIds.length; i += 1) {
@@ -588,11 +1047,20 @@ export function PokemonGame() {
           spd: statMap.SPD ?? 50,
           spe: statMap.SPE ?? 55,
         };
+        const bst =
+          baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
+        const rarity = classifyPokemonRarity(detail.id, bst);
         const nature = rollRandomNature();
         const ability = rollAbilityForDex(detail.id);
-        const ivs = rollRandomIvs();
-        const isShiny = rollIsShiny();
-        const scaled = computeScaledStats(baseStats, lv, nature, ivs);
+        const ivs = rollIvsForRarity(rarity);
+        const radarShinyBoost =
+          activeRadar && activeRadar.dexId === detail.id ? (activeRadar.shinyMult ?? 1) : 1;
+        const isShiny = rollIsShiny(
+          Math.random,
+          getEffectiveShinyRate(trainer, detail.id) * radarShinyBoost,
+        );
+        const teraType = rollInitialTeraType(detail.types);
+        const scaled = computeScaledStats(baseStats, lv, nature, ivs, undefined, rarity);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
         const levelUpMoves = damagingMoves
@@ -686,38 +1154,38 @@ export function PokemonGame() {
           }
         }
 
-        const bst =
-          baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
-        const rarity = classifyPokemonRarity(detail.id, bst);
-        candidates.push({
-          uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
-          dexId: detail.id,
-          name: detail.name,
-          types: [...detail.types],
-          rarity,
-          nature,
-          ability,
-          ivs,
-          isShiny,
-          level: lv,
-          hp: scaled.maxHp,
-          maxHp: scaled.maxHp,
-          atk: scaled.atk,
-          def: scaled.def,
-          spa: scaled.spa,
-          spd: scaled.spd,
-          spe: scaled.spe,
-          baseStats,
-          moves: chosenMoves,
-          catchRate: RARITY_CONFIG[rarity].catchRate,
-          zoneId: selectedZone.id,
-          nextEvolution,
-          evolutionBranches,
-        });
+        candidates.push(
+          applyWildRarityBoost({
+            uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
+            dexId: detail.id,
+            name: detail.name,
+            types: [...detail.types],
+            rarity,
+            nature,
+            ability,
+            ivs,
+            isShiny,
+            level: lv,
+            hp: scaled.maxHp,
+            maxHp: scaled.maxHp,
+            atk: scaled.atk,
+            def: scaled.def,
+            spa: scaled.spa,
+            spd: scaled.spd,
+            spe: scaled.spe,
+            baseStats,
+            moves: chosenMoves,
+            catchRate: RARITY_CONFIG[rarity].catchRate,
+            zoneId: selectedZone.id,
+            teraType,
+            nextEvolution,
+            evolutionBranches,
+          }),
+        );
       }
       return candidates;
     },
-    [selectedZone],
+    [selectedZone, trainer],
   );
 
   const handleQuickWildBattle = async () => {
@@ -771,6 +1239,16 @@ export function PokemonGame() {
   }, [pvpMatch?.matchId, pvpMatch?.status, pvpMatch?.turn, pvpMatch?.turnDeadlineMs, sendWs]);
 
   const starterList = useMemo(() => Object.values(STARTER_PRESETS), []);
+  const claimableCount = useMemo(() => {
+    if (!trainer.starterChosen) return 0;
+    const syncedQuests = syncQuestBoard(trainer.questBoard, nowMs).items;
+    const questReady = syncedQuests.filter((q) => !q.claimed && q.progress >= q.target).length;
+    const claimedDex = new Set(trainer.claimedDexMilestones ?? []);
+    const dexReady = DEX_MILESTONES.filter(
+      (ms) => trainer.caughtDexIds.length >= ms.threshold && !claimedDex.has(ms.threshold),
+    ).length;
+    return questReady + dexReady;
+  }, [trainer.starterChosen, trainer.questBoard, trainer.claimedDexMilestones, trainer.caughtDexIds.length, nowMs]);
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-base-100 font-mono text-[11px] text-base-content select-text">
@@ -788,32 +1266,44 @@ export function PokemonGame() {
             <span className="font-semibold">PokemonRuntime.Main()</span>
             {trainer.starterChosen && (
               <span className="text-base-content/60">
-                // ¥{trainer.yen.toLocaleString('en-US')} | Cap: Lv.{levelCap} | Red:{trainer.bag.redBall} | Master:{trainer.bag.masterBall} | W/L:{trainer.pvpWins}/{trainer.pvpLosses}
+                // ¥{trainer.yen.toLocaleString('en-US')} | BP:{trainer.battlePoints ?? 0} | Cap: Lv.{levelCap} | ELO:{trainer.pvpElo ?? 1000} [{getPvpRankTier(trainer.pvpElo ?? 1000).tier}] | Red:{trainer.bag.redBall} | Master:{trainer.bag.masterBall} | W/L:{trainer.pvpWins}/{trainer.pvpLosses}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
             {trainer.starterChosen && (
-              <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
                 {(
                   [
                     { id: 'pve', label: 'PvE Wild' },
+                    { id: 'tower', label: `🗼 Tower (F${trainer.battleTowerBest ?? 0})` },
+                    {
+                      id: 'raid',
+                      label:
+                        (raidOverview?.claimableRaids?.length ?? 0) > 0
+                          ? `🐉 Raid (${raidOverview!.claimableRaids.length}🎁)`
+                          : '🐉 Raid Boss',
+                    },
+                    { id: 'quests', label: claimableCount > 0 ? `📋 Quests (${claimableCount})` : '📋 Quests' },
+                    { id: 'trade', label: '🤝 Trade' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
                     { id: 'farm', label: 'Berry Farm' },
-                    { id: 'daycare', label: `Daycare (${trainer.eggs?.length ?? 0})` },
+                    { id: 'daycare', label: `🥚 Daycare (${trainer.eggs?.length ?? 0})` },
                     { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
-                ).map((item, idx) => (
+                ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`px-2 py-0.5 ${idx > 0 ? 'border-l border-base-300' : ''} ${
-                      tab === item.id ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+                    className={`border px-2 py-0.5 whitespace-nowrap ${
+                      tab === item.id
+                        ? 'border-primary/60 bg-primary/15 text-base-content font-semibold'
+                        : 'border-base-300 bg-base-100 text-base-content/70 hover:bg-base-300/40'
                     }`}
                   >
                     {item.label}
@@ -825,7 +1315,7 @@ export function PokemonGame() {
             <button
               type="button"
               onClick={() => setShowPokedex((v) => !v)}
-              className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] text-base-content/80 hover:bg-base-300/60"
+              className="border border-base-300 bg-base-100 px-2 py-0.5 whitespace-nowrap text-[10px] text-base-content/80 hover:bg-base-300/60"
             >
               {showPokedex ? 'Hide Pokedex »' : '« Show Pokedex'}
             </button>
@@ -948,6 +1438,16 @@ export function PokemonGame() {
                       const bossDefeated = defeatedBossSet.has(z.id);
                       const unlocked = isZoneUnlocked(trainer, z.id);
                       const reqBoss = boss?.requiresZoneId ? getWorldBoss(boss.requiresZoneId) : undefined;
+                      const worldTier = getWorldTierIndex(z.id);
+                      const worldAuraTiers = (['epic', 'legendary', 'mythical'] as const).filter((r) =>
+                        z.allowedRarities.has(r),
+                      );
+                      const worldAuraSummary = worldAuraTiers
+                        .map((r) => {
+                          const m = getWildRarityWorldMultipliers(r, z.id);
+                          return `${r.toUpperCase()} ×${m.hpMult} HP / ×${m.statMult} STAT / ×${m.speMult} SPE`;
+                        })
+                        .join(' | ');
                       return (
                         <button
                           key={z.id}
@@ -969,18 +1469,38 @@ export function PokemonGame() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span>{z.label}</span>
-                            {!unlocked && (
-                              <span className="border border-error/50 bg-error/10 px-1 text-[9px] font-bold text-error uppercase">
-                                LOCKED
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {worldTier >= 2 && worldAuraTiers.length > 0 && (
+                                <span
+                                  title={`World ${worldTier} Buff chỉ số hoang dã: ${worldAuraSummary}`}
+                                  className="border border-error/50 bg-error/10 px-1 text-[9px] font-semibold text-error"
+                                >
+                                  ⚡ W{worldTier} Aura
+                                </span>
+                              )}
+                              {(z.rareBonusMult ?? 1) > 1 && (
+                                <span
+                                  title={`Tỉ lệ gặp Pokémon hiếm (Rare+) tăng +${Math.round(((z.rareBonusMult ?? 1) - 1) * 100)}% tại khu vực này`}
+                                  className="border border-purple-400/50 bg-purple-500/15 px-1 text-[9px] font-semibold text-purple-300"
+                                >
+                                  +{Math.round(((z.rareBonusMult ?? 1) - 1) * 100)}% Rare
+                                </span>
+                              )}
+                              {!unlocked && (
+                                <span className="border border-error/50 bg-error/10 px-1 text-[9px] font-bold text-error uppercase">
+                                  LOCKED
+                                </span>
+                              )}
+                            </div>
                           </div>
                           {boss && (
                             <div className="mt-0.5 text-[10px] font-normal flex items-center justify-between gap-2">
                               <span className="text-base-content/65">
                                 {!unlocked
                                   ? `Cần hạ ${reqBoss?.bossName ?? 'Boss trước'} (${reqBoss?.zoneName ?? ''})`
-                                  : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
+                                  : boss.team && boss.team.length > 1
+                                    ? `Boss: ${boss.bossName} (${boss.team.length} Pokémon — Ace: ${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`
+                                    : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
                               </span>
                               <span className={bossDefeated ? 'text-success font-semibold' : 'text-warning'}>
                                 {bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`}
@@ -1026,10 +1546,63 @@ export function PokemonGame() {
                           }
                           className="border border-error/70 bg-error/15 px-3 py-1.5 font-semibold text-error hover:bg-error/25 disabled:opacity-40"
                         >
-                          [3] {alreadyDefeated ? `Re-Challenge ${zBoss.bossName}` : `Boss: ${zBoss.bossName} (Lv.${zBoss.level})`}
+                          [3]{' '}
+                          {alreadyDefeated
+                            ? `Re-Challenge ${zBoss.bossName}`
+                            : zBoss.team && zBoss.team.length > 1
+                              ? `Boss: ${zBoss.bossName} (${zBoss.team.length} Poke, Ace Lv.${zBoss.level})`
+                              : `Boss: ${zBoss.bossName} (Lv.${zBoss.level})`}
                         </button>
                       );
                     })()}
+                    {(() => {
+                      const nextFloor = (trainer.battleTowerStreak ?? 0) + 1;
+                      const towerPreview = getBattleTowerFloorProfile(nextFloor);
+                      const isNextFirstClear = nextFloor > (trainer.battleTowerBest ?? 0);
+                      const expectedBp = isNextFirstClear ? towerPreview.rewardBp : 1;
+                      const ticketCount = trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+                      const needsTicket = nextFloor === 1;
+                      const missingTicket = needsTicket && ticketCount <= 0;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy || missingTicket}
+                            onClick={() => void runAction({ type: 'start_battle_tower' })}
+                            title={
+                              missingTicket
+                                ? `Cần 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) để bắt đầu lượt leo Tháp từ Tầng 1`
+                                : `Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${expectedBp} BP (${isNextFirstClear ? 'Vượt lần đầu' : 'Leo lại: 1 BP'})`
+                            }
+                            className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
+                          >
+                            [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · +{expectedBp} BP
+                            {needsTicket ? ` · Vé:${ticketCount}` : ' · Tiếp'})
+                          </button>
+                          {missingTicket && (
+                            <button
+                              type="button"
+                              disabled={busy || trainer.yen < TOWER_TICKET_PRICE_YEN}
+                              onClick={() =>
+                                void runAction({ type: 'buy_item', itemId: TOWER_TICKET_ITEM_KEY, qty: 1 })
+                              }
+                              title={`Mua 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) — huề vốn tiền ở Tầng ${TOWER_TICKET_BREAK_EVEN_FLOOR}`}
+                              className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
+                            >
+                              [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => setTab('tower')}
+                      title="Xem chi tiết Tháp Vô Hạn & Bảng Xếp Hạng Leo Tháp"
+                      className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/15"
+                    >
+                      [🏆 BXH Tháp]
+                    </button>
                     <button
                       type="button"
                       disabled={busy}
@@ -1038,7 +1611,129 @@ export function PokemonGame() {
                     >
                       [PokéCenter Heal All]
                     </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction({
+                          type: 'toggle_qol_setting',
+                          key: 'autoHealAfterPve',
+                          value: !(trainer.qolSettings?.autoHealAfterPve ?? false),
+                        })
+                      }
+                      title="Tự động hồi 100% HP & PP đội hình ngay sau khi thắng Wild PvE"
+                      className={`border px-2.5 py-1.5 text-[10px] font-semibold ${
+                        trainer.qolSettings?.autoHealAfterPve
+                          ? 'border-success/70 bg-success/15 text-success'
+                          : 'border-base-300 bg-base-100 text-base-content/70 hover:border-success/50'
+                      }`}
+                    >
+                      [🏥 Auto-Heal PvE: {trainer.qolSettings?.autoHealAfterPve ? 'ON' : 'OFF'}]
+                    </button>
                   </div>
+
+                  <div className="border border-base-300/80 bg-base-100 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-info">📡 Poké Radar / Shiny Lure:</span>
+                      {trainer.activeRadar && trainer.activeRadar.remainingUses > 0 ? (
+                        <span className="border border-success/60 bg-success/15 px-1.5 py-0.5 text-success font-semibold">
+                          Đang khóa {formatDexId(trainer.activeRadar.dexId)}{' '}
+                          {formatPokemonName(trainer.activeRadar.pokemonName)} @ {trainer.activeRadar.zoneId} ·{' '}
+                          {trainer.activeRadar.remainingUses} lượt (×{trainer.activeRadar.bonusMult} gặp
+                          {(trainer.activeRadar.shinyMult ?? 1) > 1 ? `, ×${trainer.activeRadar.shinyMult} Shiny` : ''})
+                        </span>
+                      ) : (
+                        <span className="text-base-content/60">
+                          Chưa kích hoạt (Radar x{trainer.bag.items?.['poke-radar'] ?? 0} · Lure x
+                          {trainer.bag.items?.['shiny-lure'] ?? 0})
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <input
+                        type="number"
+                        min={1}
+                        max={selectedZone.maxDexId}
+                        value={radarDexInput}
+                        onChange={(e) => setRadarDexInput(e.target.value)}
+                        title="Nhập National Dex ID muốn săn (ví dụ 133 = Eevee, 149 = Dragonite)"
+                        className="w-20 border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || (trainer.bag.items?.['poke-radar'] ?? 0) <= 0}
+                        onClick={() => {
+                          const targetDexId = Math.max(1, Number.parseInt(radarDexInput, 10) || 1);
+                          void runAction({
+                            type: 'activate_radar',
+                            itemKey: 'poke-radar',
+                            zoneId: selectedZone.id,
+                            dexId: targetDexId,
+                            pokemonName: `#${targetDexId}`,
+                          });
+                        }}
+                        className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-40"
+                      >
+                        Dùng Radar ({trainer.bag.items?.['poke-radar'] ?? 0})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || (trainer.bag.items?.['shiny-lure'] ?? 0) <= 0}
+                        onClick={() => {
+                          const targetDexId = Math.max(1, Number.parseInt(radarDexInput, 10) || 1);
+                          void runAction({
+                            type: 'activate_radar',
+                            itemKey: 'shiny-lure',
+                            zoneId: selectedZone.id,
+                            dexId: targetDexId,
+                            pokemonName: `#${targetDexId}`,
+                          });
+                        }}
+                        className="border border-warning/70 bg-warning/15 px-2 py-0.5 text-[10px] text-warning font-semibold disabled:opacity-40"
+                      >
+                        Dùng Shiny Lure ({trainer.bag.items?.['shiny-lure'] ?? 0})
+                      </button>
+                    </div>
+                  </div>
+
+                  {(trainer.hasShinyCharm || (trainer.shinyChainCount ?? 0) > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                      {trainer.hasShinyCharm && (
+                        <span className="border border-purple-400/60 bg-purple-500/15 px-1.5 py-0.5 text-purple-300 font-semibold">
+                          🔮 Shiny Charm Active (3x Shiny)
+                        </span>
+                      )}
+                      {(trainer.shinyChainCount ?? 0) > 0 && trainer.shinyChainDexId && (
+                        <span className="border border-warning/60 bg-warning/10 px-1.5 py-0.5 text-warning font-semibold">
+                          ✨ Shiny Chain {formatDexId(trainer.shinyChainDexId)}: {trainer.shinyChainCount} liên tiếp
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {(trainer.towerLootLogs?.length ?? 0) > 0 && (() => {
+                    const latestLoot = trainer.towerLootLogs![0]!;
+                    return (
+                      <div className="border border-purple-400/50 bg-purple-500/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-purple-300">
+                            🎁 Vừa nhặt tại Tháp F#{latestLoot.floor}:
+                          </span>{' '}
+                          <span className="text-base-content/85">
+                            +{latestLoot.bp} BP ·{' '}
+                            {latestLoot.items.map((it) => `${it.name} x${it.qty}`).join(', ')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTab('tower')}
+                          className="shrink-0 border border-purple-400/60 bg-base-100 px-2 py-0.5 text-[9px] text-purple-300 hover:bg-purple-500/15"
+                        >
+                          [Nhật ký Tháp ({trainer.towerLootLogs!.length})]
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* Spotted Wild Pokémon List from World Explorer */}
                   {(trainer.spottedWild?.length ?? 0) > 0 && (
@@ -1062,6 +1757,17 @@ export function PokemonGame() {
                                   {sp.rarity}
                                 </span>
                               )}
+                              {sp.rarity && (sp.wildBoosted || isWildRarityBoosted(sp.rarity)) && (() => {
+                                const aura = getWildRarityWorldMultipliers(sp.rarity, sp.zoneId);
+                                return (
+                                  <span
+                                    title={`Wild W${aura.worldTier} ${sp.rarity.toUpperCase()} Aura: HP ×${aura.hpMult} · STAT ×${aura.statMult} · SPE ×${aura.speMult}`}
+                                    className="ml-1 inline-flex items-center rounded-sm border border-error/60 bg-error/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                                  >
+                                    ⚡ W{aura.worldTier} ×{aura.hpMult}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <button
                               type="button"
@@ -1105,53 +1811,77 @@ export function PokemonGame() {
                     </div>
                   )}
 
-                  {trainer.battleField &&
-                    (trainer.battleField.weather !== 'none' || trainer.battleField.terrain !== 'none') && (
-                      <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
-                        {trainer.battleField.weather !== 'none' && (
-                          <span className="font-semibold text-warning">
-                            Weather: {trainer.battleField.weather.toUpperCase()} ({trainer.battleField.weatherTurns}t)
-                          </span>
-                        )}
-                        {trainer.battleField.terrain !== 'none' && (
-                          <span className="font-semibold text-success">
-                            Terrain: {trainer.battleField.terrain.toUpperCase()} ({trainer.battleField.terrainTurns}t)
-                          </span>
-                        )}
-                      </div>
-                    )}
+                  <TeamEffectBadgeBar
+                    label="Hiệu ứng trận & đội"
+                    badges={buildTeamEffectBadges({
+                      party: trainer.party,
+                      weather: trainer.battleField?.weather,
+                      weatherTurns: trainer.battleField?.weatherTurns,
+                      terrain: trainer.battleField?.terrain,
+                      terrainTurns: trainer.battleField?.terrainTurns,
+                      side: trainer.battleField?.playerSide,
+                      hasShinyCharm: trainer.hasShinyCharm,
+                      dispatchedUids: getDispatchedUidSet(trainer),
+                      levelCap,
+                    })}
+                  />
+                  <TeamEffectBadgeBar
+                    label="Sân đối thủ"
+                    badges={buildTeamEffectBadges({
+                      party: [],
+                      side: trainer.battleField?.enemySide,
+                    })}
+                  />
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Player Active Pokemon */}
                     {activeLead && (
                       <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                        <PokemonEffectBadgeBar
+                          badges={buildPokemonEffectBadges({
+                            dexId: activeLead.dexId,
+                            name: activeLead.name,
+                            status: activeLead.status,
+                            statusTurns: activeLead.statusTurns,
+                            stages: trainer.battleField?.playerStages,
+                            volatile: trainer.battleField?.playerVolatile,
+                            isProtected: trainer.battleField?.playerProtected,
+                            isMega: activeLead.isMega,
+                            ability: activeLead.ability,
+                            heldItem: activeLead.heldItem,
+                            weather: trainer.battleField?.weather,
+                            terrain: trainer.battleField?.terrain,
+                            isFainted: activeLead.hp <= 0,
+                          })}
+                        />
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="font-semibold text-info">
-                            YOU: {formatPokemonName(activeLead.name)} Lv.{activeLead.level}
+                            YOU:{' '}
+                            {activeLead.nickname
+                              ? `${activeLead.nickname} (${formatPokemonName(activeLead.name)})`
+                              : formatPokemonName(activeLead.name)}{' '}
+                            Lv.{activeLead.level}
                             {activeLead.isShiny && (
                               <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
                                 ★ SHINY
                               </span>
                             )}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1">
-                            {formatStatusLabel(activeLead.status) && (
-                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                {formatStatusLabel(activeLead.status)}
+                            {trainer.battleField?.playerTerastallized && trainer.battleField.playerTeraType && (
+                              <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
+                                💎 TERA {trainer.battleField.playerTeraType}
                               </span>
                             )}
-                            {formatStagesList(trainer.battleField?.playerStages).map((st) => (
-                              <span
-                                key={st}
-                                className="border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
-                              >
-                                {st}
-                              </span>
-                            ))}
-                            <span className="text-[10px] text-base-content/60">
-                              [{activeLead.types.join('/')}]
-                            </span>
-                          </div>
+                          </span>
+                          <span className="text-[10px] text-base-content/60">
+                            [
+                            {trainer.battleField?.playerTerastallized && trainer.battleField.playerTeraType
+                              ? `TERA ${trainer.battleField.playerTeraType.toUpperCase()}`
+                              : activeLead.types.join('/')}
+                            ]
+                            {!trainer.battleField?.playerTerastallized && activeLead.teraType
+                              ? ` · 💎${activeLead.teraType.toUpperCase()}`
+                              : ''}
+                          </span>
                         </div>
                         <div className="text-[11px]">
                           <span
@@ -1169,33 +1899,42 @@ export function PokemonGame() {
                             {activeLead.hp}/{activeLead.maxHp} HP
                           </span>
                         </div>
-                        <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
-                          {playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
-                        </pre>
+                        <PokemonAsciiAvatar
+                          dexId={activeLead.dexId}
+                          name={activeLead.name}
+                          isShiny={activeLead.isShiny}
+                          ascii={playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
+                          preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                        />
                         {trainer.party.length > 1 && (
                           <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                             <span className="text-[9px] text-base-content/60">Đổi:</span>
-                            {trainer.party.map((mon, idx) => (
-                              <button
-                                key={mon.uid}
-                                type="button"
-                                disabled={
-                                  busy ||
-                                  idx === trainer.activePartyIndex ||
-                                  mon.hp <= 0 ||
-                                  mon.level > levelCap ||
-                                  getDispatchedUidSet(trainer).has(mon.uid)
-                                }
-                                onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
-                                className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-35 ${
-                                  idx === trainer.activePartyIndex
-                                    ? 'border-info bg-info/15 text-info font-semibold'
-                                    : 'border-base-300 bg-base-100 hover:border-info/60'
-                                }`}
-                              >
-                                {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
-                              </button>
-                            ))}
+                            {trainer.party.map((mon, idx) => {
+                              const compactStatus = formatCompactStatusIcon(mon.status);
+                              return (
+                                <button
+                                  key={mon.uid}
+                                  type="button"
+                                  disabled={
+                                    busy ||
+                                    idx === trainer.activePartyIndex ||
+                                    mon.hp <= 0 ||
+                                    mon.level > levelCap ||
+                                    getDispatchedUidSet(trainer).has(mon.uid)
+                                  }
+                                  onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
+                                  className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-35 ${
+                                    idx === trainer.activePartyIndex
+                                      ? 'border-info bg-info/15 text-info font-semibold'
+                                      : 'border-base-300 bg-base-100 hover:border-info/60'
+                                  }`}
+                                >
+                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
+                                  {compactStatus ? ` ${compactStatus}` : ''}
+                                  {mon.isMega ? ' ⚡M' : ''}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1203,32 +1942,52 @@ export function PokemonGame() {
 
                     {/* Wild Enemy */}
                     <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                      <PokemonEffectBadgeBar
+                        badges={buildPokemonEffectBadges({
+                          dexId: trainer.activeEncounter.dexId,
+                          name: trainer.activeEncounter.name,
+                          status: trainer.activeEncounter.status,
+                          statusTurns: trainer.activeEncounter.statusTurns,
+                          stages: trainer.battleField?.enemyStages,
+                          volatile: trainer.battleField?.enemyVolatile,
+                          isProtected: trainer.battleField?.enemyProtected,
+                          ability: trainer.activeEncounter.ability,
+                          heldItem: trainer.activeEncounter.heldItem,
+                          weather: trainer.battleField?.weather,
+                          terrain: trainer.battleField?.terrain,
+                          isFainted: trainer.activeEncounter.hp <= 0,
+                        })}
+                      />
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-warning">
-                          {trainer.activeEncounter.isBoss
-                            ? `BOSS (${trainer.activeEncounter.bossTitle}): `
-                            : 'WILD: '}
+                          <span className="mr-1.5 border border-base-300 bg-base-100 px-1 text-[9px] text-base-content/75">
+                            Turn #{trainer.battleField?.battleTurn ?? 1}
+                          </span>
+                          {trainer.activeEncounter.isMirrorPvp
+                            ? `🤖 MIRROR PVP (${trainer.activeEncounter.bossTitle ?? 'AI'} · NO ELO): `
+                            : trainer.activeEncounter.isTower
+                              ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
+                              : trainer.activeEncounter.isBoss
+                                ? `BOSS (${trainer.activeEncounter.bossTitle}): `
+                                : 'WILD: '}
                           {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          {trainer.activeEncounter.isMirrorPvp && (
+                            <span className="ml-1 border border-error/70 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
+                              0 ELO
+                            </span>
+                          )}
                           {trainer.activeEncounter.isShiny && (
                             <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
                               ★ SHINY
                             </span>
                           )}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {formatStatusLabel(trainer.activeEncounter.status) && (
-                            <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                              {formatStatusLabel(trainer.activeEncounter.status)}
+                          {trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType && (
+                            <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
+                              💎 TERA {trainer.battleField.enemyTeraType}
                             </span>
                           )}
-                          {formatStagesList(trainer.battleField?.enemyStages).map((st) => (
-                            <span
-                              key={st}
-                              className="border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
-                            >
-                              {st}
-                            </span>
-                          ))}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
                           {trainer.activeEncounter.rarity && (
                             <span
                               className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[trainer.activeEncounter.rarity]}`}
@@ -1236,20 +1995,35 @@ export function PokemonGame() {
                               {trainer.activeEncounter.rarity}
                             </span>
                           )}
+                          {!trainer.activeEncounter.isBoss &&
+                            !trainer.activeEncounter.isTower &&
+                            !trainer.activeEncounter.isMirrorPvp &&
+                            trainer.activeEncounter.rarity &&
+                            (trainer.activeEncounter.wildBoosted ||
+                              isWildRarityBoosted(trainer.activeEncounter.rarity)) && (() => {
+                              const aura = getWildRarityWorldMultipliers(
+                                trainer.activeEncounter.rarity,
+                                trainer.activeEncounter.zoneId,
+                              );
+                              return (
+                                <span
+                                  title={`Khí chất hoang dã W${aura.worldTier} ${trainer.activeEncounter.rarity.toUpperCase()} — SPE ×${aura.speMult}, AI thông minh & tăng chỉ số theo World`}
+                                  className="inline-flex items-center rounded-sm border border-error/70 bg-error/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                                >
+                                  ⚡ W{aura.worldTier} ×{aura.hpMult} HP / ×{aura.statMult} STAT
+                                </span>
+                              );
+                            })()}
                           <span className="text-[10px] text-base-content/60">
-                            [{trainer.activeEncounter.types.join('/')}]
+                            [
+                            {trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType
+                              ? `TERA ${trainer.battleField.enemyTeraType.toUpperCase()}`
+                              : trainer.activeEncounter.types.join('/')}
+                            ]
                           </span>
                           {trainer.activeEncounter.nature && (
                             <span className="text-[9px] text-info">
                               {formatNatureTag(trainer.activeEncounter.nature)}
-                            </span>
-                          )}
-                          {trainer.activeEncounter.ability && (
-                            <span
-                              title={ABILITY_CATALOG[trainer.activeEncounter.ability]?.description}
-                              className="text-[9px] text-success"
-                            >
-                              Trait: {formatAbilityName(trainer.activeEncounter.ability)}
                             </span>
                           )}
                         </div>
@@ -1268,13 +2042,47 @@ export function PokemonGame() {
                           {trainer.activeEncounter.hp}/{trainer.activeEncounter.maxHp} HP
                         </span>
                       </div>
-                      <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
-                        {enemyAscii ??
+                      <PokemonAsciiAvatar
+                        dexId={trainer.activeEncounter.dexId}
+                        name={trainer.activeEncounter.name}
+                        isShiny={trainer.activeEncounter.isShiny}
+                        ascii={
+                          enemyAscii ??
                           getFallbackAsciiPortrait(
                             trainer.activeEncounter.dexId,
                             trainer.activeEncounter.name,
-                          )}
-                      </pre>
+                          )
+                        }
+                        preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                      />
+                      {(trainer.activeEncounter.isBoss ||
+                        trainer.activeEncounter.isTower ||
+                        trainer.activeEncounter.isMirrorPvp) &&
+                        (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                          <span className="text-[9px] text-warning font-semibold">
+                            {trainer.activeEncounter.isMirrorPvp
+                              ? 'Đội Mirror'
+                              : trainer.activeEncounter.isTower
+                                ? 'Đội Tháp'
+                                : 'Đội Boss'}{' '}
+                            (
+                            {1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
+                            {trainer.activeEncounter.bossPartyTotal} còn lại):
+                          </span>
+                          <span className="border border-warning bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold text-warning">
+                            ● {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          </span>
+                          {(trainer.activeEncounter.bossQueue ?? []).map((queued) => (
+                            <span
+                              key={queued.uid}
+                              className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[9px] text-base-content/70"
+                            >
+                              {formatPokemonName(queued.name)} Lv.{queued.level}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1294,88 +2102,185 @@ export function PokemonGame() {
                   )}
 
                   {/* Combat Commands */}
-                  {activeLead && (
-                    <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
-                      <div className="text-[10px] text-base-content/60">// FIGHT (Select Skill):</div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        {activeLead.moves.map((mv, idx) => (
-                          <BattleSkillButton
-                            key={`${mv.name}-${idx}`}
-                            move={mv}
-                            attackerTypes={activeLead.types}
-                            opponentTypes={trainer.activeEncounter?.types ?? []}
-                            disabled={busy || mv.pp <= 0 || activeLead.hp <= 0}
-                            effectText={moveEffects[mv.name]}
-                            onClick={() => void runAction({ type: 'pve_fight', moveIndex: idx })}
-                          />
-                        ))}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
-                        <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
-                        {(() => {
-                          const megaSpec = getMatchingMegaStone(activeLead);
-                          if (!megaSpec) return null;
-                          return (
-                            <button
-                              type="button"
-                              disabled={busy || activeLead.hp <= 0}
-                              onClick={() => void runAction({ type: 'pve_mega_evolve' })}
-                              className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30 disabled:opacity-35"
-                            >
-                              ⚡ MEGA EVOLVE → {megaSpec.megaName}
-                            </button>
-                          );
-                        })()}
-                        <button
-                          type="button"
-                          disabled={busy || activeLead.hp <= 0}
-                          onClick={() => void runAction({ type: 'pve_guard' })}
-                          title="Đỡ đòn (giảm 50% sát thương nhận), hồi +12% HP & +2 PP tất cả chiêu"
-                          className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
-                        >
-                          Guard (+HP/+2 PP)
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || trainer.bag.redBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
-                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
-                          className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
-                        >
-                          Red Ball ({trainer.bag.redBall})
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || trainer.bag.greatBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
-                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
-                          className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
-                        >
-                          Great Ball ({trainer.bag.greatBall})
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || trainer.bag.masterBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
-                          onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
-                          className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
-                        >
-                          Master Ball ({trainer.bag.masterBall})
-                        </button>
-                        {Object.entries(trainer.bag.items ?? {})
-                          .filter(([k, qty]) => qty > 0 && BAG_ITEM_CATALOG[k]?.kind === 'ball')
-                          .map(([k, qty]) => (
-                            <button
-                              key={k}
-                              type="button"
-                              disabled={busy || Boolean(trainer.activeEncounter?.isBoss)}
-                              onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
-                              className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
-                            >
-                              {BAG_ITEM_CATALOG[k]!.name} ({qty})
-                            </button>
+                  {activeLead && (() => {
+                    const effectiveAttackerTypes =
+                      trainer.battleField?.playerTerastallized && trainer.battleField.playerTeraType
+                        ? Array.from(new Set([...activeLead.types, trainer.battleField.playerTeraType]))
+                        : activeLead.types;
+                    const effectiveOpponentTypes =
+                      trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType
+                        ? [trainer.battleField.enemyTeraType]
+                        : trainer.activeEncounter?.types ?? [];
+                    const hpFactor =
+                      (3 * trainer.activeEncounter.maxHp - 2 * trainer.activeEncounter.hp) /
+                      Math.max(1, 3 * trainer.activeEncounter.maxHp);
+                    const baseCatch = Math.max(25, Math.min(255, trainer.activeEncounter.catchRate || 120));
+                    const catchContext = {
+                      battleTurn: trainer.battleField?.battleTurn ?? 1,
+                      caughtDexIds: trainer.caughtDexIds,
+                      nowMs,
+                    };
+                    const estimateBallPct = (ballKey: string) => {
+                      if (ballKey === 'masterBall' || ballKey === 'master-ball') {
+                        return { pct: 100, mult: 255, reason: '100%' };
+                      }
+                      const { mult, reason } = computeContextualCatchMultiplier(
+                        trainer.activeEncounter!,
+                        ballKey,
+                        catchContext,
+                        BAG_ITEM_CATALOG[ballKey]?.catchMult ?? 1.0,
+                      );
+                      const prob = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * mult) / 255));
+                      return { pct: Math.round(prob * 100), mult, reason };
+                    };
+                    return (
+                      <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                        <div className="text-[10px] text-base-content/60">// FIGHT (Select Skill):</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          {activeLead.moves.map((mv, idx) => (
+                            <BattleSkillButton
+                              key={`${mv.name}-${idx}`}
+                              move={mv}
+                              attackerTypes={effectiveAttackerTypes}
+                              opponentTypes={effectiveOpponentTypes}
+                              disabled={busy || mv.pp <= 0 || activeLead.hp <= 0}
+                              effectText={moveEffects[mv.name]}
+                              onClick={() => void runAction({ type: 'pve_fight', moveIndex: idx })}
+                            />
                           ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
+                          <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
+                          {!trainer.battleField?.playerTerastallized && (() => {
+                            const teraOrbCount = trainer.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+                            const teraLabel = (activeLead.teraType ?? activeLead.types[0] ?? 'normal').toUpperCase();
+                            return (
+                              <button
+                                type="button"
+                                disabled={busy || activeLead.hp <= 0 || teraOrbCount <= 0}
+                                onClick={() => void runAction({ type: 'pve_terastallize' })}
+                                title={
+                                  teraOrbCount <= 0
+                                    ? `Cần 1x Tera Orb (mua tại Mart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ hoặc BP Shop 3 BP) để kích hoạt Terastal!`
+                                    : `Tiêu hao 1x Tera Orb → hệ ${teraLabel} (x2.0 STAB nếu trùng hệ gốc, x1.5 hệ Tera, đổi hệ phòng thủ 1 lần/trận)`
+                                }
+                                className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
+                              >
+                                💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                              </button>
+                            );
+                          })()}
+                          {(() => {
+                            const megaSpec = getMatchingMegaStone(activeLead);
+                            if (!megaSpec) return null;
+                            return (
+                              <button
+                                type="button"
+                                disabled={busy || activeLead.hp <= 0}
+                                onClick={() => void runAction({ type: 'pve_mega_evolve' })}
+                                className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30 disabled:opacity-35"
+                              >
+                                ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            disabled={busy || activeLead.hp <= 0}
+                            onClick={() => void runAction({ type: 'pve_guard' })}
+                            title="Đỡ đòn (giảm 50% sát thương nhận), hồi +12% HP & +2 PP tất cả chiêu"
+                            className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
+                          >
+                            Guard (+HP/+2 PP)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              busy ||
+                              activeLead.hp <= 0 ||
+                              trainer.bag.redBall <= 0 ||
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
+                            }
+                            onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
+                            title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('redBall').pct}%`}
+                            className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                          >
+                            Red Ball ({trainer.bag.redBall}) · ~{estimateBallPct('redBall').pct}%
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              busy ||
+                              activeLead.hp <= 0 ||
+                              trainer.bag.greatBall <= 0 ||
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
+                            }
+                            onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
+                            title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('greatBall').pct}%`}
+                            className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                          >
+                            Great Ball ({trainer.bag.greatBall}) · ~{estimateBallPct('greatBall').pct}%
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              busy ||
+                              activeLead.hp <= 0 ||
+                              trainer.bag.masterBall <= 0 ||
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
+                            }
+                            onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
+                            className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
+                          >
+                            Master Ball ({trainer.bag.masterBall}) · 100%
+                          </button>
+                          {Object.entries(trainer.bag.items ?? {})
+                            .filter(([k, qty]) => qty > 0 && BAG_ITEM_CATALOG[k]?.kind === 'ball')
+                            .map(([k, qty]) => {
+                              const est = estimateBallPct(k);
+                              return (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  disabled={
+                                    busy ||
+                                    activeLead.hp <= 0 ||
+                                    Boolean(
+                                      trainer.activeEncounter?.isBoss ||
+                                        trainer.activeEncounter?.isTower ||
+                                        trainer.activeEncounter?.isMirrorPvp,
+                                    )
+                                  }
+                                  onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
+                                  title={`${BAG_ITEM_CATALOG[k]!.description} | Tỉ lệ bắt hiện tại: ~${est.pct}% (${est.reason ?? `×${est.mult}`})`}
+                                  className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                                >
+                                  {BAG_ITEM_CATALOG[k]!.name} ({qty}) · ~{est.pct}%
+                                  {est.reason ? ` [${est.reason}]` : ''}
+                                </button>
+                              );
+                            })}
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.potion <= 0 || activeLead.hp >= activeLead.maxHp}
+                          disabled={
+                            busy ||
+                            activeLead.hp <= 0 ||
+                            trainer.bag.potion <= 0 ||
+                            activeLead.hp >= activeLead.maxHp
+                          }
                           onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'potion' })}
                           className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -1384,7 +2289,7 @@ export function PokemonGame() {
                         {(trainer.bag.superPotion ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'superPotion' })}
                             className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                           >
@@ -1394,7 +2299,7 @@ export function PokemonGame() {
                         {(trainer.bag.berries?.['oran-berry'] ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'oran-berry' })}
                             className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                           >
@@ -1404,7 +2309,7 @@ export function PokemonGame() {
                         {(trainer.bag.berries?.['sitrus-berry'] ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'sitrus-berry' })}
                             className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                           >
@@ -1424,7 +2329,7 @@ export function PokemonGame() {
                             <button
                               key={k}
                               type="button"
-                              disabled={busy}
+                              disabled={busy || activeLead.hp <= 0}
                               onClick={() => void runAction({ type: 'pve_use_item', itemKey: k })}
                               className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                             >
@@ -1457,8 +2362,9 @@ export function PokemonGame() {
                           ))}
                         </div>
                       )}
-                    </div>
-                  )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1472,6 +2378,515 @@ export function PokemonGame() {
                 </div>
               </div>
             </div>
+          ) : tab === 'tower' ? (
+            /* Endless Infinite Battle Tower & Global Tower Leaderboard */
+            <div className="space-y-3 max-w-4xl">
+              {(() => {
+                const currentStreak = trainer.battleTowerStreak ?? 0;
+                const personalBest = trainer.battleTowerBest ?? 0;
+                const nextFloor = currentStreak + 1;
+                const nextProfile = getBattleTowerFloorProfile(nextFloor);
+                const isNextFirstClear = nextFloor > personalBest;
+                const ticketCount = trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+                const needsTicket = nextFloor === 1;
+                const missingTicket = needsTicket && ticketCount <= 0;
+                const expectedBp = isNextFirstClear ? nextProfile.rewardBp : 1;
+                const expectedYen = isNextFirstClear
+                  ? nextFloor * TOWER_FLOOR_BASE_YEN
+                  : Math.max(300, Math.round(nextFloor * TOWER_FLOOR_BASE_YEN * 0.3));
+                const expectedExp = isNextFirstClear
+                  ? nextFloor * 1_500
+                  : Math.max(300, Math.round(nextFloor * 1_500 * 0.35));
+                return (
+                  <div className="space-y-3">
+                    {/* Tower Status & Next Floor Forecast */}
+                    <div className="border border-purple-400/60 bg-base-200/30 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold text-purple-300">
+                          // Tháp Vô Hạn (Endless Infinite Battle Tower) — Càng lên cao càng mạnh, không giới hạn cấp
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="border border-warning/60 bg-warning/15 px-2 py-0 text-[10px] font-semibold text-warning">
+                            🎫 Vé Tháp: {ticketCount}
+                          </span>
+                          <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
+                            BP: {trainer.battlePoints ?? 0} | Hạng:{' '}
+                            {towerLeaderboard?.yourRank ? `#${towerLeaderboard.yourRank}/${towerLeaderboard.totalClimbers}` : 'Chưa xếp hạng'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Chuỗi hiện tại</div>
+                          <div className="text-sm font-bold text-info">Tầng F{currentStreak}</div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Kỷ lục cá nhân</div>
+                          <div className="text-sm font-bold text-warning">Tầng F{personalBest}</div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Tầng kế tiếp</div>
+                          <div className="text-sm font-bold text-purple-300">
+                            F{nextFloor} {nextProfile.isMajorBoss ? '👑 APEX' : nextProfile.isMilestoneBoss ? '⚔ BOSS' : `(Tier ${nextProfile.tier})`}
+                          </div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Độ khó F{nextFloor}</div>
+                          <div className="font-semibold text-error">
+                            Lv.{nextProfile.enemyLevel} · {nextProfile.teamSize} Pokémon
+                          </div>
+                          <div className="text-[9px] text-base-content/60">
+                            HP x{nextProfile.hpMultiplier} · ATK x{nextProfile.statMultiplier} · SPE x{nextProfile.speedMultiplier}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300/80 bg-base-100 p-2 text-[10px]">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                            <span className="font-semibold text-success">Phần thưởng F{nextFloor}:</span>
+                            {isNextFirstClear ? (
+                              <span className="border border-success/60 bg-success/15 px-1.5 py-0 text-[9px] text-success font-semibold">
+                                ✨ Vượt lần đầu (Quà đầy đủ)
+                              </span>
+                            ) : (
+                              <span className="border border-warning/60 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
+                                ↻ Tầng đã qua (Chỉ 1 BP · Giảm quà — qua F{personalBest} để mở quà mới)
+                              </span>
+                            )}
+                          </div>
+                          <span>+{expectedBp} BP</span>,{' '}
+                          <span>+{expectedYen.toLocaleString('en-US')} ¥</span>,{' '}
+                          <span>+{expectedExp.toLocaleString('en-US')} EXP</span>
+                          {nextProfile.bonusDrop &&
+                            (isNextFirstClear ? (
+                              <span className="ml-1.5 border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
+                                🎁 Mốc thưởng: +1x {nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}
+                              </span>
+                            ) : (
+                              <span className="ml-1.5 text-[9px] text-base-content/55">
+                                (Mốc F{nextFloor} đã nhận ở lần vượt đầu)
+                              </span>
+                            ))}
+                          <div className="text-[9px] text-base-content/55 mt-0.5">
+                            *Vé vào Tháp: ¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}/lượt (trừ 1 vé khi mở từ F1; qua F{TOWER_TICKET_BREAK_EVEN_FLOOR} huề vốn ¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')} tiền thu chưa tính item &amp; BP). Thua hoặc bỏ chạy sẽ reset chuỗi về F0.
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy || trainer.yen < TOWER_TICKET_PRICE_YEN}
+                            onClick={() =>
+                              void runAction({ type: 'buy_item', itemId: TOWER_TICKET_ITEM_KEY, qty: 1 })
+                            }
+                            title={`Mua 1x Tower Ticket bằng PokéYen (Số dư: ¥${trainer.yen.toLocaleString('en-US')})`}
+                            className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
+                          >
+                            [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                          </button>
+                          {trainer.activeEncounter ? (
+                            <button
+                              type="button"
+                              onClick={() => setTab('pve')}
+                              className="border border-warning bg-warning/20 px-3 py-1.5 font-semibold text-warning hover:bg-warning/30"
+                            >
+                              [⚔ Tiếp tục trận đang đấu]
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy || missingTicket}
+                                onClick={() => void runAction({ type: 'start_battle_tower' })}
+                                title={
+                                  missingTicket
+                                    ? `Cần 1x Tower Ticket để bắt đầu lượt leo mới từ Tầng 1`
+                                    : needsTicket
+                                      ? `Dùng 1x Tower Ticket để mở lượt leo từ F1`
+                                      : `Tiếp tục leo F${nextFloor} (miễn vé trong cùng chuỗi)`
+                                }
+                                className="border border-purple-400 bg-purple-500/20 px-3 py-1.5 font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
+                              >
+                                [⚔ Leo Tầng F{nextFloor}
+                                {needsTicket ? ` (1 Vé)` : ''}]
+                              </button>
+                              {(trainer.battleTowerBest ?? 0) >= nextFloor && (
+                                <div className="flex items-center gap-1 border border-info/50 bg-info/10 px-2 py-1">
+                                  <select
+                                    aria-label="Số tầng Auto-Climb"
+                                    value={autoClimbFloors}
+                                    onChange={(e) => setAutoClimbFloors(Number(e.target.value))}
+                                    className="border border-base-300 bg-base-100 px-1 py-0.5 text-[10px]"
+                                  >
+                                    {Array.from({ length: MAX_AUTO_CLIMB_FLOORS }, (_, idx) => idx + 1).map((n) => (
+                                      <option key={n} value={n}>
+                                        {n} tầng
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={busy || missingTicket}
+                                    onClick={() =>
+                                      void runAction({ type: 'auto_climb_tower', maxFloors: autoClimbFloors })
+                                    }
+                                    title={`Quét nhanh tối đa ${Math.min(
+                                      autoClimbFloors,
+                                      Math.max(1, (trainer.battleTowerBest ?? 0) - (trainer.battleTowerStreak ?? 0)),
+                                    )} tầng đã từng vượt (tối đa tới Kỷ lục F${trainer.battleTowerBest ?? 0}, 1 BP/tầng, dùng 1 Vé nếu từ F1)`}
+                                    className="font-semibold text-info hover:underline disabled:opacity-40"
+                                  >
+                                    [⚡ Auto-Climb]
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runAction({ type: 'heal_center' })}
+                            className="border border-base-300 bg-base-200 px-2.5 py-1.5 text-base-content/80 hover:bg-base-300/60"
+                          >
+                            [Heal]
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTab('mart')}
+                            className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/10"
+                          >
+                            [🛒 BP Shop]
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tower Victory Loot Log */}
+                    <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold text-warning">
+                          // Nhật ký nhặt đồ Tháp Vô Hạn ({trainer.towerLootLogs?.length ?? 0} tầng gần nhất)
+                        </span>
+                        <span className="text-[9px] text-base-content/55">
+                          Mốc F5: Rare Candy + Stone/TM · Mốc F10: Bottle Cap + Held Item · Mốc F25: Gold Cap + Master Ball
+                        </span>
+                      </div>
+                      {(trainer.towerLootLogs?.length ?? 0) === 0 ? (
+                        <div className="p-2 text-base-content/55 text-[10px]">
+                          // Chưa có lịch sử nhặt đồ trong Tháp. Thắng mỗi tầng sẽ tự ghi đồ đã nhặt tại đây!
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-base-300/60 border border-base-300 bg-base-100 max-h-56 overflow-y-auto">
+                          {trainer.towerLootLogs!.slice(0, 20).map((entry, idx) => (
+                            <div
+                              key={`${entry.floor}-${entry.atMs}-${idx}`}
+                              className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-purple-300">
+                                  {entry.floor % 10 === 0 ? '👑 ' : entry.floor % 5 === 0 ? '⚔ ' : ''}F#{entry.floor}
+                                </span>{' '}
+                                {entry.isFirstClear !== undefined && (
+                                  <span
+                                    className={`border px-1 py-0 text-[8px] font-semibold mr-1 ${
+                                      entry.isFirstClear
+                                        ? 'border-success/60 bg-success/15 text-success'
+                                        : 'border-base-300 bg-base-200/70 text-base-content/60'
+                                    }`}
+                                  >
+                                    {entry.isFirstClear ? '✨ 1st' : '↻ Re'}
+                                  </span>
+                                )}
+                                <span className="text-[9px] text-base-content/50">
+                                  [{new Date(entry.atMs).toLocaleTimeString('vi-VN', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    second: '2-digit',
+                                  })}]
+                                </span>{' '}
+                                <span className="text-base-content/75">
+                                  +{entry.bp} BP · +{entry.yen.toLocaleString('en-US')} ¥ · +{entry.exp.toLocaleString('en-US')} EXP
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {entry.items.map((it) => {
+                                  const isRareMilestone =
+                                    it.key === 'bottle-cap' ||
+                                    it.key === 'gold-bottle-cap' ||
+                                    it.key === 'master-ball';
+                                  return (
+                                    <span
+                                      key={it.key}
+                                      className={`border px-1.5 py-0 text-[9px] font-semibold ${
+                                        isRareMilestone
+                                          ? 'border-warning/70 bg-warning/15 text-warning'
+                                          : 'border-success/50 bg-success/10 text-success'
+                                      }`}
+                                    >
+                                      🎁 {it.name} x{it.qty}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Global Infinite Tower Leaderboard */}
+                    <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold">
+                          // Bảng Xếp Hạng Tháp Vô Hạn ({towerLeaderboard?.totalClimbers ?? 0} huấn luyện viên)
+                        </span>
+                        <button
+                          type="button"
+                          disabled={towerLbLoading}
+                          onClick={() => void loadTowerLeaderboard()}
+                          className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
+                        >
+                          {towerLbLoading ? 'Đang tải...' : '[↻ Làm mới BXH]'}
+                        </button>
+                      </div>
+
+                      {!towerLeaderboard || towerLeaderboard.entries.length === 0 ? (
+                        <div className="p-3 text-base-content/55 text-[10px]">
+                          // Chưa có ai chinh phục Tháp Vô Hạn. Hãy là người đầu tiên ghi tên lên bảng vàng!
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-base-300/60 border border-base-300 bg-base-100">
+                          {towerLeaderboard.entries.map((entry) => {
+                            const medal =
+                              entry.rank === 1
+                                ? '🥇'
+                                : entry.rank === 2
+                                  ? '🥈'
+                                  : entry.rank === 3
+                                    ? '🥉'
+                                    : `#${entry.rank}`;
+                            const tier = getPvpRankTier(entry.pvpElo);
+                            const isSelf =
+                              entry.ownerId === guestId ||
+                              (towerLeaderboard.yourRank !== null && entry.rank === towerLeaderboard.yourRank);
+                            const climberLogs = entry.recentLootLogs ?? [];
+                            const climberSummary = entry.topLootSummary ?? [];
+                            const isExpanded = expandedTowerOwnerId === entry.ownerId;
+                            return (
+                              <div
+                                key={`${entry.ownerId}-${entry.rank}`}
+                                className={isSelf ? 'bg-purple-500/10' : ''}
+                              >
+                                <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-7 text-center font-bold text-warning">{medal}</span>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-semibold truncate">{entry.displayName}</span>
+                                        <span className="text-[10px] text-base-content/50">@{entry.username}</span>
+                                        <span className={`border px-1 py-0 text-[8px] font-bold ${tier.badgeClass}`}>
+                                          {tier.tier} {entry.pvpElo}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void openPublicProfile(entry.username || entry.ownerId)}
+                                          className="border border-info/50 bg-info/10 px-1 py-0 text-[8px] text-info hover:bg-info/20"
+                                        >
+                                          [🪪 Hồ sơ]
+                                        </button>
+                                      </div>
+                                      <div className="text-[9px] text-base-content/60">
+                                        Lead: {formatPokemonName(entry.leadName)} Lv.{entry.leadLevel} | Chuỗi:{' '}
+                                        F{entry.currentStreak} | BP: {entry.battlePoints}
+                                      </div>
+                                      {climberSummary.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                                          {climberSummary.map((it) => {
+                                            const isRare =
+                                              it.key === 'bottle-cap' ||
+                                              it.key === 'gold-bottle-cap' ||
+                                              it.key === 'master-ball';
+                                            return (
+                                              <span
+                                                key={it.key}
+                                                className={`border px-1 py-0 text-[8px] font-semibold ${
+                                                  isRare
+                                                    ? 'border-warning/70 bg-warning/15 text-warning'
+                                                    : 'border-success/50 bg-success/10 text-success'
+                                                }`}
+                                              >
+                                                🎁 {it.name} x{it.qty}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {climberLogs.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedTowerOwnerId((cur) =>
+                                            cur === entry.ownerId ? null : entry.ownerId,
+                                          )
+                                        }
+                                        className="border border-info/60 bg-info/10 px-2 py-0.5 text-[9px] text-info hover:bg-info/20"
+                                      >
+                                        {isExpanded ? '[Ẩn đồ]' : `[🎁 Xem đồ (${climberLogs.length})]`}
+                                      </button>
+                                    )}
+                                    <span className="border border-purple-400/70 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                                      Kỷ lục F{entry.bestFloor}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {isExpanded && climberLogs.length > 0 && (
+                                  <div className="border-t border-base-300/60 bg-base-200/40 px-3 py-2 space-y-1 text-[9px]">
+                                    <div className="font-semibold text-info">
+                                      // Lịch sử nhặt đồ gần đây của {entry.displayName}:
+                                    </div>
+                                    {climberLogs.map((log, logIdx) => (
+                                      <div
+                                        key={`${entry.ownerId}-log-${log.floor}-${log.atMs}-${logIdx}`}
+                                        className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300/40 pb-1 last:border-b-0 last:pb-0"
+                                      >
+                                        <span className="text-base-content/75">
+                                          <strong className="text-purple-300">F#{log.floor}</strong>{' '}
+                                          {log.atMs > 0 && (
+                                            <span className="text-base-content/50">
+                                              [{new Date(log.atMs).toLocaleTimeString('vi-VN', {
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                                second: '2-digit',
+                                              })}]
+                                            </span>
+                                          )}{' '}
+                                          · +{log.bp} BP
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {log.items.map((it) => {
+                                            const isRare =
+                                              it.key === 'bottle-cap' ||
+                                              it.key === 'gold-bottle-cap' ||
+                                              it.key === 'master-ball';
+                                            return (
+                                              <span
+                                                key={it.key}
+                                                className={`border px-1 py-0 text-[8px] font-semibold ${
+                                                  isRare
+                                                    ? 'border-warning/70 bg-warning/15 text-warning'
+                                                    : 'border-success/50 bg-success/10 text-success'
+                                                }`}
+                                              >
+                                                🎁 {it.name} x{it.qty}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(towerLeaderboard?.globalRecentDrops?.length ?? 0) > 0 && (
+                        <div className="border border-base-300 bg-base-100 p-2.5 space-y-1.5">
+                          <div className="text-[10px] font-semibold text-warning">
+                            📡 Đồ vừa nhặt trên toàn server ({towerLeaderboard!.globalRecentDrops!.length} lượt gần nhất):
+                          </div>
+                          <div className="divide-y divide-base-300/40 max-h-40 overflow-y-auto text-[9px]">
+                            {towerLeaderboard!.globalRecentDrops!.map((drop, dIdx) => (
+                              <div
+                                key={`${drop.ownerId}-${drop.floor}-${drop.atMs}-${dIdx}`}
+                                className="py-1 flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <span className="text-base-content/80">
+                                  <strong>{drop.displayName}</strong>{' '}
+                                  <span className="text-base-content/50">@{drop.username}</span>{' '}
+                                  <span className="text-purple-300 font-semibold">· F#{drop.floor}</span>
+                                  {drop.atMs > 0 && (
+                                    <span className="text-base-content/50 ml-1">
+                                      [{new Date(drop.atMs).toLocaleTimeString('vi-VN', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                        second: '2-digit',
+                                      })}]
+                                    </span>
+                                  )}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {drop.items.map((it) => {
+                                    const isRare =
+                                      it.key === 'bottle-cap' ||
+                                      it.key === 'gold-bottle-cap' ||
+                                      it.key === 'master-ball';
+                                    return (
+                                      <span
+                                        key={it.key}
+                                        className={`border px-1 py-0 text-[8px] font-semibold ${
+                                          isRare
+                                            ? 'border-warning/70 bg-warning/15 text-warning'
+                                            : 'border-success/50 bg-success/10 text-success'
+                                        }`}
+                                      >
+                                        🎁 {it.name} x{it.qty}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : tab === 'raid' ? (
+            <PokemonRaidPanel
+              trainer={trainer}
+              overview={raidOverview}
+              loading={raidLoading}
+              busy={busy}
+              lastTurnLogs={lastRaidTurnLogs}
+              onRefresh={() => void loadRaidOverview()}
+              onAttack={(indices) => void handleRaidAttack(indices)}
+              onClaimReward={(raidId) => void handleRaidClaim(raidId)}
+              onOpenProfile={(id) => void openPublicProfile(id)}
+            />
+          ) : tab === 'quests' ? (
+            <PokemonQuestsPanel
+              trainer={trainer}
+              busy={busy}
+              onClaimQuest={(questId) => void runAction({ type: 'claim_quest_reward', questId })}
+              onClaimDexMilestone={(threshold) => void runAction({ type: 'claim_dex_milestone', threshold })}
+            />
+          ) : tab === 'trade' ? (
+            <PokemonTradePanel
+              trainer={trainer}
+              listings={tradeListings}
+              isAuthenticated={Boolean(authRev >= 0 && getStoredAuthToken())}
+              loading={tradeLoading}
+              busy={busy}
+              lastWonderResult={lastWonderResult}
+              onRefresh={() => void loadTradeListings()}
+              onListPokemon={(boxIdx, price) => void handleTradeList(boxIdx, price)}
+              onBuyListing={(id) => void handleTradeBuy(id)}
+              onCancelListing={(id) => void handleTradeCancel(id)}
+              onWonderTrade={(boxIdx) => void handleWonderTrade(boxIdx)}
+              onOpenProfile={(id) => void openPublicProfile(id)}
+              onInspectPokemon={inspectPokemonInDex}
+            />
           ) : tab === 'pvp' ? (
             /* PvP Lobby & Real-time Arena */
             <div className="space-y-3 max-w-4xl">
@@ -1514,28 +2929,49 @@ export function PokemonGame() {
                         )}
                       </div>
 
-                      {((pvpMatch.weather && pvpMatch.weather !== 'none') ||
-                        (pvpMatch.terrain && pvpMatch.terrain !== 'none')) && (
-                        <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
-                          {pvpMatch.weather && pvpMatch.weather !== 'none' && (
-                            <span className="font-semibold text-warning">
-                              Weather: {pvpMatch.weather.toUpperCase()} ({pvpMatch.weatherTurns ?? 0}t)
-                            </span>
-                          )}
-                          {pvpMatch.terrain && pvpMatch.terrain !== 'none' && (
-                            <span className="font-semibold text-success">
-                              Terrain: {pvpMatch.terrain.toUpperCase()} ({pvpMatch.terrainTurns ?? 0}t)
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <TeamEffectBadgeBar
+                        label="Hiệu ứng sân & đội bạn"
+                        badges={buildTeamEffectBadges({
+                          party: pvpMatch.you.party,
+                          weather: pvpMatch.weather,
+                          weatherTurns: pvpMatch.weatherTurns,
+                          terrain: pvpMatch.terrain,
+                          terrainTurns: pvpMatch.terrainTurns,
+                          side: pvpMatch.youSide,
+                        })}
+                      />
+                      <TeamEffectBadgeBar
+                        label="Sân đối thủ"
+                        badges={buildTeamEffectBadges({
+                          party: [],
+                          side: pvpMatch.oppSide,
+                        })}
+                      />
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div
-                          className={`border p-2.5 space-y-1 ${
+                          className={`border p-2.5 space-y-1.5 ${
                             isYourTurn ? 'border-info bg-info/10' : 'border-base-300 bg-base-200/25'
                           }`}
                         >
+                          {yourMon && (
+                            <PokemonEffectBadgeBar
+                              badges={buildPokemonEffectBadges({
+                                dexId: yourMon.dexId,
+                                name: yourMon.name,
+                                status: yourMon.status,
+                                statusTurns: yourMon.statusTurns,
+                                stages: pvpMatch.youStages,
+                                volatile: pvpMatch.youVolatile,
+                                isMega: yourMon.isMega,
+                                ability: yourMon.ability,
+                                heldItem: yourMon.heldItem,
+                                weather: pvpMatch.weather,
+                                terrain: pvpMatch.terrain,
+                                isFainted: yourMon.hp <= 0,
+                              })}
+                            />
+                          )}
                           <div className="flex flex-wrap justify-between gap-1 font-semibold text-info">
                             <span>
                               YOU ({pvpMatch.you.displayName}): {yourMon ? formatPokemonName(yourMon.name) : '—'} Lv.
@@ -1545,57 +2981,84 @@ export function PokemonGame() {
                                   ★ SHINY
                                 </span>
                               )}
-                              {formatStatusLabel(yourMon?.status) && (
-                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                  {formatStatusLabel(yourMon?.status)}
+                              {pvpMatch.youTerastallized && pvpMatch.youTeraType && (
+                                <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
+                                  💎 TERA {pvpMatch.youTeraType}
                                 </span>
                               )}
-                              {formatStagesList(pvpMatch.youStages).map((st) => (
-                                <span
-                                  key={st}
-                                  className="ml-1 border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
-                                >
-                                  {st}
-                                </span>
-                              ))}
                             </span>
                             <span>{pvpMatch.status === 'finished' ? '' : isYourTurn ? '[LƯỢT CỦA BẠN]' : '[ĐANG CHỜ]'}</span>
                           </div>
                           {yourMon && (
-                            <div className="text-[11px]">
-                              <span className="text-success">{buildHpBar(yourMon.hp, yourMon.maxHp)}</span>{' '}
-                              {yourMon.hp}/{yourMon.maxHp}
-                            </div>
+                            <>
+                              <div className="text-[11px]">
+                                <span className="text-success">{buildHpBar(yourMon.hp, yourMon.maxHp)}</span>{' '}
+                                {yourMon.hp}/{yourMon.maxHp}
+                              </div>
+                              <PokemonAsciiAvatar
+                                dexId={yourMon.dexId}
+                                name={yourMon.name}
+                                isShiny={yourMon.isShiny}
+                                ascii={
+                                  pvpYourAscii ??
+                                  getFallbackAsciiPortrait(yourMon.dexId, yourMon.name)
+                                }
+                                preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                              />
+                            </>
                           )}
                           {pvpMatch.you.party.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                               <span className="text-[9px] text-base-content/60">Đổi Pokémon:</span>
-                              {pvpMatch.you.party.map((mon, idx) => (
-                                <button
-                                  key={mon.uid}
-                                  type="button"
-                                  disabled={!isYourTurn || idx === pvpMatch.you.activeIndex || mon.hp <= 0}
-                                  onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
-                                  className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-40 ${
-                                    idx === pvpMatch.you.activeIndex
-                                      ? 'border-info bg-info/20 text-info font-semibold'
-                                      : 'border-base-300 bg-base-100 hover:border-info/60'
-                                  }`}
-                                >
-                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                </button>
-                              ))}
+                              {pvpMatch.you.party.map((mon, idx) => {
+                                const compactStatus = formatCompactStatusIcon(mon.status);
+                                return (
+                                  <button
+                                    key={mon.uid}
+                                    type="button"
+                                    disabled={!isYourTurn || idx === pvpMatch.you.activeIndex || mon.hp <= 0}
+                                    onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
+                                    className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-40 ${
+                                      idx === pvpMatch.you.activeIndex
+                                        ? 'border-info bg-info/20 text-info font-semibold'
+                                        : 'border-base-300 bg-base-100 hover:border-info/60'
+                                    }`}
+                                  >
+                                    {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                    {compactStatus ? ` ${compactStatus}` : ''}
+                                    {mon.isMega ? ' ⚡M' : ''}
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
 
                         <div
-                          className={`border p-2.5 space-y-1 ${
+                          className={`border p-2.5 space-y-1.5 ${
                             pvpMatch.status === 'active' && !isYourTurn
                               ? 'border-warning bg-warning/10'
                               : 'border-base-300 bg-base-200/25'
                           }`}
                         >
+                          {oppMon && (
+                            <PokemonEffectBadgeBar
+                              badges={buildPokemonEffectBadges({
+                                dexId: oppMon.dexId,
+                                name: oppMon.name,
+                                status: oppMon.status,
+                                statusTurns: oppMon.statusTurns,
+                                stages: pvpMatch.oppStages,
+                                volatile: pvpMatch.oppVolatile,
+                                isMega: oppMon.isMega,
+                                ability: oppMon.ability,
+                                heldItem: oppMon.heldItem,
+                                weather: pvpMatch.weather,
+                                terrain: pvpMatch.terrain,
+                                isFainted: oppMon.hp <= 0,
+                              })}
+                            />
+                          )}
                           <div className="flex flex-wrap justify-between gap-1 font-semibold text-warning">
                             <span>
                               OPP ({pvpMatch.opponent.displayName}): {oppMon ? formatPokemonName(oppMon.name) : '—'} Lv.
@@ -1605,29 +3068,33 @@ export function PokemonGame() {
                                   ★ SHINY
                                 </span>
                               )}
-                              {formatStatusLabel(oppMon?.status) && (
-                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                  {formatStatusLabel(oppMon?.status)}
+                              {pvpMatch.oppTerastallized && pvpMatch.oppTeraType && (
+                                <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
+                                  💎 TERA {pvpMatch.oppTeraType}
                                 </span>
                               )}
-                              {formatStagesList(pvpMatch.oppStages).map((st) => (
-                                <span
-                                  key={st}
-                                  className="ml-1 border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
-                                >
-                                  {st}
-                                </span>
-                              ))}
                             </span>
                             <span>
                               {pvpMatch.status === 'finished' ? '' : !isYourTurn ? '[LƯỢT ĐỐI THỦ]' : '[ĐANG CHỜ]'}
                             </span>
                           </div>
                           {oppMon && (
-                            <div className="text-[11px]">
-                              <span className="text-warning">{buildHpBar(oppMon.hp, oppMon.maxHp)}</span>{' '}
-                              {oppMon.hp}/{oppMon.maxHp}
-                            </div>
+                            <>
+                              <div className="text-[11px]">
+                                <span className="text-warning">{buildHpBar(oppMon.hp, oppMon.maxHp)}</span>{' '}
+                                {oppMon.hp}/{oppMon.maxHp}
+                              </div>
+                              <PokemonAsciiAvatar
+                                dexId={oppMon.dexId}
+                                name={oppMon.name}
+                                isShiny={oppMon.isShiny}
+                                ascii={
+                                  pvpOppAscii ??
+                                  getFallbackAsciiPortrait(oppMon.dexId, oppMon.name)
+                                }
+                                preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                              />
+                            </>
                           )}
                           {pvpMatch.opponent.party.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
@@ -1635,20 +3102,25 @@ export function PokemonGame() {
                                 Đội hình ({pvpMatch.opponent.party.filter((m) => m.hp > 0).length}/
                                 {pvpMatch.opponent.party.length}):
                               </span>
-                              {pvpMatch.opponent.party.map((mon, idx) => (
-                                <span
-                                  key={mon.uid}
-                                  className={`border px-1.5 py-0.5 text-[9px] ${
-                                    mon.hp <= 0
-                                      ? 'border-base-300 bg-base-200/40 text-base-content/40 line-through'
-                                      : idx === pvpMatch.opponent.activeIndex
-                                        ? 'border-warning bg-warning/20 text-warning font-semibold'
-                                        : 'border-base-300 bg-base-100 text-base-content/80'
-                                  }`}
-                                >
-                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                </span>
-                              ))}
+                              {pvpMatch.opponent.party.map((mon, idx) => {
+                                const compactStatus = formatCompactStatusIcon(mon.status);
+                                return (
+                                  <span
+                                    key={mon.uid}
+                                    className={`border px-1.5 py-0.5 text-[9px] ${
+                                      mon.hp <= 0
+                                        ? 'border-base-300 bg-base-200/40 text-base-content/40 line-through'
+                                        : idx === pvpMatch.opponent.activeIndex
+                                          ? 'border-warning bg-warning/20 text-warning font-semibold'
+                                          : 'border-base-300 bg-base-100 text-base-content/80'
+                                    }`}
+                                  >
+                                    {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                    {compactStatus ? ` ${compactStatus}` : ''}
+                                    {mon.isMega ? ' ⚡M' : ''}
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -1660,38 +3132,69 @@ export function PokemonGame() {
                         </div>
                       )}
 
-                      {isYourTurn && yourMon && (
-                        <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-info font-semibold">
-                            <span>// Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):</span>
-                            {(() => {
-                              const megaSpec = getMatchingMegaStone(yourMon);
-                              if (!megaSpec) return null;
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSubmitPvpTurn({ type: 'mega_evolve' })}
-                                  className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30"
-                                >
-                                  ⚡ MEGA EVOLVE → {megaSpec.megaName}
-                                </button>
-                              );
-                            })()}
+                      {isYourTurn && yourMon && (() => {
+                        const pvpAttackerTypes =
+                          pvpMatch.youTerastallized && pvpMatch.youTeraType
+                            ? Array.from(new Set([...(yourMon.types ?? []), pvpMatch.youTeraType]))
+                            : yourMon.types ?? [];
+                        const pvpOppTypes =
+                          pvpMatch.oppTerastallized && pvpMatch.oppTeraType
+                            ? [pvpMatch.oppTeraType]
+                            : oppMon?.types ?? [];
+                        return (
+                          <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-info font-semibold">
+                              <span>// Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {!pvpMatch.youTerastallized && (() => {
+                                  const teraOrbCount = trainer.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+                                  const teraLabel = (yourMon.teraType ?? yourMon.types?.[0] ?? 'normal').toUpperCase();
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={teraOrbCount <= 0}
+                                      onClick={() => handleSubmitPvpTurn({ type: 'terastallize' })}
+                                      title={
+                                        teraOrbCount <= 0
+                                          ? `Cần 1x Tera Orb (mua tại Mart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ hoặc BP Shop 3 BP) để kích hoạt Terastal!`
+                                          : `Tiêu hao 1x Tera Orb → hệ ${teraLabel}`
+                                      }
+                                      className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
+                                    >
+                                      💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                                    </button>
+                                  );
+                                })()}
+                                {(() => {
+                                  const megaSpec = getMatchingMegaStone(yourMon);
+                                  if (!megaSpec) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSubmitPvpTurn({ type: 'mega_evolve' })}
+                                      className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30"
+                                    >
+                                      ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                                    </button>
+                                  );
+                                })()}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                              {yourMon.moves.map((mv, idx) => (
+                                <BattleSkillButton
+                                  key={`${mv.name}-${idx}`}
+                                  move={mv}
+                                  attackerTypes={pvpAttackerTypes}
+                                  opponentTypes={pvpOppTypes}
+                                  effectText={moveEffects[mv.name]}
+                                  onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
+                                />
+                              ))}
+                            </div>
                           </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                            {yourMon.moves.map((mv, idx) => (
-                              <BattleSkillButton
-                                key={`${mv.name}-${idx}`}
-                                move={mv}
-                                attackerTypes={yourMon.types ?? []}
-                                opponentTypes={oppMon?.types ?? []}
-                                effectText={moveEffects[mv.name]}
-                                onClick={() => handleSubmitPvpTurn({ type: 'move', moveIndex: idx })}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       <div className="border border-base-300 bg-base-200/20 p-2">
                         <div className="text-[10px] text-base-content/50 mb-1">// PvP Duel Log</div>
@@ -1711,9 +3214,18 @@ export function PokemonGame() {
                     <span>
                       // PvP Lobby ({wsConnected ? 'CONNECTED' : 'RECONNECTING...'}) — Gạ đấu người chơi online
                     </span>
-                    <span className="text-[10px] text-base-content/60">
-                      Record: {trainer.pvpWins}W / {trainer.pvpLosses}L
-                    </span>
+                    <div className="flex items-center gap-2 text-[10px] text-base-content/75">
+                      <span
+                        className={`border px-1.5 py-0 text-[9px] font-bold ${
+                          getPvpRankTier(trainer.pvpElo ?? 1000).badgeClass
+                        }`}
+                      >
+                        {getPvpRankTier(trainer.pvpElo ?? 1000).tier} ({trainer.pvpElo ?? 1000})
+                      </span>
+                      <span className="text-base-content/60">
+                        Record: {trainer.pvpWins}W / {trainer.pvpLosses}L
+                      </span>
+                    </div>
                   </div>
 
                   {onlineTrainers.length === 0 ? (
@@ -1722,31 +3234,85 @@ export function PokemonGame() {
                     </div>
                   ) : (
                     <div className="divide-y divide-base-300/50 border border-base-300 bg-base-100">
-                      {onlineTrainers.map((t) => (
-                        <div key={t.ownerId} className="px-3 py-1.5 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="font-semibold">{t.displayName}</span>{' '}
-                            <span className="text-base-content/50">@{t.username}</span>
-                            <div className="text-[10px] text-base-content/60">
-                              Lead: {formatPokemonName(t.leadName)} Lv.{t.leadLevel} | Party: {t.partyCount} | W/L: {t.pvpWins}/{t.pvpLosses}
+                      {onlineTrainers.map((t) => {
+                        const tElo = t.pvpElo ?? 1000;
+                        const tTier = getPvpRankTier(tElo);
+                        return (
+                          <div key={t.ownerId} className="px-3 py-1.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-semibold">{t.displayName}</span>{' '}
+                              <span className="text-base-content/50">@{t.username}</span>{' '}
+                              <span className={`border px-1 py-0 text-[8px] font-bold ${tTier.badgeClass}`}>
+                                {tTier.tier} {tElo}
+                              </span>
+                              <div className="text-[10px] text-base-content/60">
+                                Lead: {formatPokemonName(t.leadName)} Lv.{t.leadLevel} | Party: {t.partyCount} | W/L: {t.pvpWins}/{t.pvpLosses}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void openPublicProfile(t.username || t.ownerId)}
+                                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] hover:border-info/60"
+                              >
+                                [🪪 Hồ sơ]
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!wsConnected || t.inMatch || t.partyCount <= 0}
+                                onClick={() => {
+                                  sendWs({ type: 'challenge_player', targetOwnerId: t.ownerId });
+                                  setFeedback({ ok: true, text: `Đã gửi lời mời gạ PvP tới ${t.displayName}...` });
+                                }}
+                                className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] hover:bg-info/20 disabled:opacity-35"
+                              >
+                                {t.inMatch ? '[IN MATCH]' : '[Gạ PvP]'}
+                              </button>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            disabled={!wsConnected || t.inMatch || t.partyCount <= 0}
-                            onClick={() => {
-                              sendWs({ type: 'challenge_player', targetOwnerId: t.ownerId });
-                              setFeedback({ ok: true, text: `Đã gửi lời mời gạ PvP tới ${t.displayName}...` });
-                            }}
-                            className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] hover:bg-info/20 disabled:opacity-35"
-                          >
-                            {t.inMatch ? '[IN MATCH]' : '[Gạ PvP]'}
-                          </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
+              )}
+              {trainer.activeEncounter?.isMirrorPvp && !pvpMatch && (
+                <div className="border border-warning bg-warning/15 px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-semibold text-warning">
+                    🤖 Đang có trận Offline Mirror PvP ({trainer.activeEncounter.bossTitle ?? 'AI'}) chưa đánh xong!
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('pve')}
+                    className="border border-warning bg-warning/20 px-2.5 py-0.5 font-semibold text-warning hover:bg-warning/30"
+                  >
+                    [⚔ Vào trận ngay]
+                  </button>
+                </div>
+              )}
+              {!pvpMatch && (
+                <>
+                  <PokemonMirrorArenaPanel
+                    trainer={trainer}
+                    opponents={mirrorOpponents}
+                    loading={mirrorLoading}
+                    busy={busy}
+                    onRefresh={() => void loadMirrorAndPvpData()}
+                    onChallengeMirror={(opp) =>
+                      void runAction({ type: 'start_mirror_pvp', targetOwnerId: opp.ownerId })
+                    }
+                    onOpenProfile={(id) => void openPublicProfile(id)}
+                  />
+                  <PokemonPvpSeasonPanel
+                    trainer={trainer}
+                    leaderboard={pvpLeaderboard}
+                    loading={pvpLbLoading}
+                    busy={busy}
+                    onRefresh={() => void loadMirrorAndPvpData()}
+                    onClaimSeasonReward={() => void runAction({ type: 'claim_pvp_season_reward' })}
+                    onOpenProfile={(id) => void openPublicProfile(id)}
+                  />
+                </>
               )}
             </div>
           ) : tab === 'party' ? (
@@ -1858,10 +3424,28 @@ export function PokemonGame() {
                         </button>
                       </>
                     ) : (
-                      <span>Mẹo: Bấm ↑/↓ hoặc &quot;Chọn đổi&quot; để xếp vị trí trong đội &amp; đổi đúng ô với PC</span>
+                      <span>
+                        Mẹo: Click thẻ Pokémon để chọn &amp; xem Pokédex; bấm ↑/↓, &quot;Đổi ↔ #N&quot; hoặc &quot;Swap&quot; ở PC để xếp đội hình
+                      </span>
                     )}
                   </div>
                 </div>
+
+                <PokemonTrainerProfileCard
+                  trainer={trainer}
+                  defeatedBossSet={defeatedBossSet}
+                  onInspectPokemon={inspectPokemonInDex}
+                />
+
+                <TeamEffectBadgeBar
+                  label="Hiệu ứng toàn đội"
+                  badges={buildTeamEffectBadges({
+                    party: trainer.party,
+                    hasShinyCharm: trainer.hasShinyCharm,
+                    dispatchedUids: getDispatchedUidSet(trainer),
+                    levelCap,
+                  })}
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {trainer.party.map((mon, idx) => {
@@ -1878,38 +3462,69 @@ export function PokemonGame() {
                     return (
                       <div
                         key={mon.uid}
-                        className={`border p-2 space-y-1 transition-colors ${
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                          inspectPokemonInDex(mon.dexId);
+                          setSelectedBoxUid(null);
+                          setSwapPartySlot((cur) => (cur === idx ? null : idx));
+                        }}
+                        title="Click thẻ để chọn &amp; xem chi tiết trong Pokédex"
+                        className={`border p-2 space-y-1 transition-colors cursor-pointer ${
                           isSwapSource
-                            ? 'border-warning bg-warning/10'
+                            ? 'border-warning bg-warning/10 ring-1 ring-warning/60'
                             : isLead
-                              ? 'border-info/70 bg-info/10'
-                              : 'border-base-300 bg-base-100'
+                              ? 'border-info/70 bg-info/10 hover:border-warning/60'
+                              : 'border-base-300 bg-base-100 hover:border-warning/60'
                         }`}
                       >
+                        <PokemonEffectBadgeBar
+                          badges={buildPokemonEffectBadges({
+                            dexId: mon.dexId,
+                            name: mon.name,
+                            status: mon.status,
+                            statusTurns: mon.statusTurns,
+                            isMega: mon.isMega,
+                            ability: mon.ability,
+                            heldItem: mon.heldItem,
+                            isDispatched: getDispatchedUidSet(trainer).has(mon.uid),
+                            isOverCap: mon.level > levelCap,
+                            isFainted: mon.hp <= 0,
+                          })}
+                        />
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="text-[10px] text-base-content/50 font-semibold">#{idx + 1}</span>
                             <span className="font-semibold truncate">
-                              {formatDexId(mon.dexId)} {formatPokemonName(mon.name)} Lv.{mon.level}
+                              {formatDexId(mon.dexId)}{' '}
+                              {mon.nickname
+                                ? `${mon.nickname} (${formatPokemonName(mon.name)})`
+                                : formatPokemonName(mon.name)}{' '}
+                              Lv.{mon.level}
                             </span>
                             <span
                               className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[monRarity]}`}
                             >
                               {monRarity}
                             </span>
+                            <span
+                              title={`Tera Type: ${(mon.teraType ?? mon.types[0] ?? 'normal').toUpperCase()}`}
+                              className="border border-cyan-400/60 bg-cyan-500/10 px-1 text-[8px] font-bold text-cyan-300 uppercase"
+                            >
+                              💎 {mon.teraType ?? mon.types[0] ?? 'normal'}
+                            </span>
                             {mon.isShiny && (
                               <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
                                 ★ SHINY
                               </span>
                             )}
-                            {formatStatusLabel(mon.status) && (
-                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                {formatStatusLabel(mon.status)}
-                              </span>
-                            )}
                             {isLead && (
                               <span className="border border-info/60 bg-info/15 px-1 text-[8px] font-bold text-info uppercase">
                                 LEAD
+                              </span>
+                            )}
+                            {isSwapSource && (
+                              <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning uppercase">
+                                SELECTED
                               </span>
                             )}
                           </div>
@@ -1932,25 +3547,7 @@ export function PokemonGame() {
                             >
                               ↓
                             </button>
-                            {swapPartySlot === null ? (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setSwapPartySlot(idx)}
-                                title="Chọn slot này để đổi vị trí trong Party hoặc đổi với PC Box"
-                                className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-[10px] text-warning"
-                              >
-                                Chọn đổi
-                              </button>
-                            ) : isSwapSource ? (
-                              <button
-                                type="button"
-                                onClick={() => setSwapPartySlot(null)}
-                                className="border border-warning bg-warning/20 px-1.5 py-0 text-[10px] text-warning font-semibold"
-                              >
-                                Đang chọn
-                              </button>
-                            ) : (
+                            {swapPartySlot !== null && !isSwapSource && (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -1976,6 +3573,25 @@ export function PokemonGame() {
                             )}
                             <button
                               type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction({ type: 'toggle_favorite', location: 'party', index: idx })
+                              }
+                              title={
+                                mon.isFavorite
+                                  ? 'Bỏ khóa Favorite (cho phép Release sau khi cất PC)'
+                                  : 'Khóa Favorite để bảo vệ chống Release nhầm'
+                              }
+                              className={`border px-1.5 py-0 text-[10px] ${
+                                mon.isFavorite
+                                  ? 'border-warning/70 bg-warning/20 text-warning font-semibold'
+                                  : 'border-base-300 text-base-content/60 hover:border-warning/50'
+                              }`}
+                            >
+                              {mon.isFavorite ? '🔒' : '🔓'}
+                            </button>
+                            <button
+                              type="button"
                               disabled={busy || trainer.party.length <= 1}
                               onClick={() => {
                                 if (swapPartySlot === idx) setSwapPartySlot(null);
@@ -1986,8 +3602,76 @@ export function PokemonGame() {
                             >
                               To PC
                             </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setRenameDraft(
+                                  renameDraft?.uid === mon.uid
+                                    ? null
+                                    : { uid: mon.uid, value: mon.nickname ?? '' },
+                                )
+                              }
+                              title="Đặt hoặc xóa biệt danh (tối đa 18 ký tự)"
+                              className="border border-base-300 bg-base-100 px-1.5 py-0 text-[10px] hover:border-info/60"
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCompareUids((prev) =>
+                                  prev.includes(mon.uid)
+                                    ? prev.filter((id) => id !== mon.uid)
+                                    : [...prev, mon.uid].slice(-2),
+                                )
+                              }
+                              title="Chọn vào bảng So sánh Chỉ số & DPS (tối đa 2 Pokémon)"
+                              className={`border px-1.5 py-0 text-[10px] ${
+                                compareUids.includes(mon.uid)
+                                  ? 'border-success bg-success/20 text-success font-semibold'
+                                  : 'border-base-300 text-base-content/70 hover:border-success/60'
+                              }`}
+                            >
+                              ⚖
+                            </button>
                           </div>
                         </div>
+                        {renameDraft?.uid === mon.uid && (
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
+                            <input
+                              type="text"
+                              maxLength={18}
+                              value={renameDraft.value}
+                              onChange={(e) => setRenameDraft({ uid: mon.uid, value: e.target.value })}
+                              placeholder="Nhập biệt danh (trống = xóa)..."
+                              className="w-36 border border-info/60 bg-base-100 px-1.5 py-0.5 text-[10px] outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                const nextName = renameDraft.value;
+                                setRenameDraft(null);
+                                void runAction({
+                                  type: 'rename_pokemon',
+                                  partyIndex: idx,
+                                  nickname: nextName,
+                                });
+                              }}
+                              className="border border-success bg-success/15 px-1.5 py-0.5 text-[9px] text-success font-semibold"
+                            >
+                              Lưu tên
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenameDraft(null)}
+                              className="border border-base-300 px-1.5 py-0.5 text-[9px]"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        )}
                         <div className="text-[10px] text-base-content/75">
                           HP {mon.hp}/{mon.maxHp} | EXP {mon.exp}/{mon.nextLevelExp} | [{mon.types.join('/')}] |{' '}
                           <span className="text-info">{formatNatureTag(mon.nature)}</span>
@@ -2037,6 +3721,137 @@ export function PokemonGame() {
                             </button>
                           </div>
                         )}
+                        {((trainer.bag.items?.['bottle-cap'] ?? 0) > 0 ||
+                          (trainer.bag.items?.['gold-bottle-cap'] ?? 0) > 0) && (
+                          <div className="flex flex-wrap items-center gap-1 text-[9px] pt-0.5">
+                            <span className="text-purple-300 font-semibold">Hyper Train:</span>
+                            {(trainer.bag.items?.['bottle-cap'] ?? 0) > 0 && (
+                              <>
+                                <select
+                                  aria-label="Hyper Train stat"
+                                  value={hyperStat}
+                                  onChange={(e) =>
+                                    setHyperStat(e.target.value as 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe')
+                                  }
+                                  className="border border-base-300 bg-base-100 px-1 py-0 text-[9px]"
+                                >
+                                  <option value="hp">HP ({mon.ivs?.hp ?? 15})</option>
+                                  <option value="atk">ATK ({mon.ivs?.atk ?? 15})</option>
+                                  <option value="def">DEF ({mon.ivs?.def ?? 15})</option>
+                                  <option value="spa">SPA ({mon.ivs?.spa ?? 15})</option>
+                                  <option value="spd">SPD ({mon.ivs?.spd ?? 15})</option>
+                                  <option value="spe">SPE ({mon.ivs?.spe ?? 15})</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction({
+                                      type: 'hyper_train',
+                                      partyIndex: idx,
+                                      stat: hyperStat,
+                                    })
+                                  }
+                                  className="border border-purple-400/60 bg-purple-500/15 px-1.5 py-0 text-[9px] text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
+                                >
+                                  Bottle Cap (x{trainer.bag.items?.['bottle-cap'] ?? 0}) → 31
+                                </button>
+                              </>
+                            )}
+                            {(trainer.bag.items?.['gold-bottle-cap'] ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction({
+                                    type: 'hyper_train',
+                                    partyIndex: idx,
+                                    stat: 'all',
+                                  })
+                                }
+                                className="border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold hover:bg-warning/25 disabled:opacity-40"
+                              >
+                                Gold Cap (x{trainer.bag.items?.['gold-bottle-cap'] ?? 0}) All→31
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {(() => {
+                          const totalEvs = mon.evs
+                            ? mon.evs.hp + mon.evs.atk + mon.evs.def + mon.evs.spa + mon.evs.spd + mon.evs.spe
+                            : 0;
+                          const ownedEvBerries = Object.entries(EV_REDUCING_BERRIES).filter(
+                            ([bk, statKey]) => (trainer.bag.berries?.[bk] ?? 0) > 0 && (mon.evs?.[statKey] ?? 0) > 0,
+                          );
+                          const hasPrism = (trainer.bag.items?.['tera-prism'] ?? 0) > 0;
+                          const hasMochi = (trainer.bag.items?.['fresh-start-mochi'] ?? 0) > 0 && totalEvs > 0;
+                          if (!hasPrism && !hasMochi && ownedEvBerries.length === 0) return null;
+                          return (
+                            <div className="flex flex-wrap items-center gap-1 text-[9px] pt-0.5">
+                              {hasPrism && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setTeraPickerIdx(teraPickerIdx === idx ? null : idx)}
+                                    className="border border-cyan-400/60 bg-cyan-500/15 px-1.5 py-0 text-[9px] text-cyan-300 font-semibold hover:bg-cyan-500/25 disabled:opacity-40"
+                                  >
+                                    💎 Đổi Tera (x{trainer.bag.items?.['tera-prism'] ?? 0})
+                                  </button>
+                                  {teraPickerIdx === idx && (
+                                    <select
+                                      aria-label="Chọn Tera Type mới"
+                                      defaultValue=""
+                                      onChange={(e) => {
+                                        const chosen = e.target.value;
+                                        if (!chosen) return;
+                                        setTeraPickerIdx(null);
+                                        void runAction({
+                                          type: 'change_tera_type',
+                                          partyIndex: idx,
+                                          teraType: chosen,
+                                        });
+                                      }}
+                                      className="border border-cyan-400/60 bg-base-100 px-1 py-0 text-[9px]"
+                                    >
+                                      <option value="">-- Chọn hệ Tera --</option>
+                                      {TERA_TYPES.filter((t) => t !== (mon.teraType ?? mon.types[0])).map((t) => (
+                                        <option key={t} value={t}>
+                                          {t.toUpperCase()}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </div>
+                              )}
+                              {hasMochi && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void runAction({ type: 'reset_pokemon_evs', partyIndex: idx })}
+                                  title="Dùng 1x Fresh-Start Mochi tẩy toàn bộ 510 EV về 0"
+                                  className="border border-error/60 bg-error/15 px-1.5 py-0 text-[9px] text-error font-semibold hover:bg-error/25 disabled:opacity-40"
+                                >
+                                  🧪 Tẩy EV Mochi (x{trainer.bag.items?.['fresh-start-mochi'] ?? 0})
+                                </button>
+                              )}
+                              {ownedEvBerries.map(([bk, statKey]) => (
+                                <button
+                                  key={bk}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction({ type: 'use_bag_item', itemKey: bk, partyIndex: idx })
+                                  }
+                                  title={`Giảm 10 ${statKey.toUpperCase()} EV (${BAG_ITEM_CATALOG[bk]?.name ?? bk})`}
+                                  className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-[9px] text-warning hover:bg-warning/20 disabled:opacity-40"
+                                >
+                                  -10 {statKey.toUpperCase()} EV ({trainer.bag.berries?.[bk] ?? 0})
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                         <div className="pt-0.5 space-y-1">
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="text-[9px] text-base-content/55">Skills (bấm để đổi):</span>
@@ -2215,6 +4030,88 @@ export function PokemonGame() {
                     );
                   })}
                 </div>
+
+                {(() => {
+                  const allRoster = [...trainer.party, ...trainer.box];
+                  const selectedCompare = compareUids
+                    .map((uid) => allRoster.find((m) => m.uid === uid))
+                    .filter((m): m is NonNullable<typeof m> => Boolean(m));
+                  if (selectedCompare.length === 0) return null;
+                  const monA = selectedCompare[0]!;
+                  const monB = selectedCompare[1] ?? null;
+                  const summaryA = summarizePokemonCombatMetrics(monA);
+                  const summaryB = monB ? summarizePokemonCombatMetrics(monB) : null;
+                  const statKeys = ['maxHp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
+                  return (
+                    <div className="border border-success/60 bg-base-100 p-2.5 space-y-2 text-[10px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1">
+                        <span className="font-semibold text-success">
+                          ⚖ So sánh Chỉ số &amp; DPS ({selectedCompare.length}/2 đã chọn — bấm nút ⚖ ở Party hoặc PC Box)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCompareUids([])}
+                          className="border border-base-300 px-1.5 py-0 text-[9px] hover:border-error/60"
+                        >
+                          Đóng [×]
+                        </button>
+                      </div>
+                      {!summaryB || !monB ? (
+                        <div className="text-base-content/70">
+                          Đã chọn #1:{' '}
+                          <span className="font-semibold text-info">{formatPokemonName(summaryA.displayName)}</span>{' '}
+                          (Lv.{summaryA.level} · BST {summaryA.bst} · IV {summaryA.ivTotal}/186 · EV{' '}
+                          {summaryA.evTotal}/510 · DPS Score {summaryA.estimatedDpsPower}). Hãy chọn thêm 1 Pokémon nữa để đối chiếu trực tiếp!
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-[10px]">
+                            <thead>
+                              <tr className="border-b border-base-300 text-base-content/70">
+                                <th className="py-1 pr-2">Chỉ số</th>
+                                <th className="py-1 pr-2 text-info">
+                                  {formatPokemonName(summaryA.displayName)} (Lv.{summaryA.level})
+                                </th>
+                                <th className="py-1 pr-2 text-warning">
+                                  {formatPokemonName(summaryB.displayName)} (Lv.{summaryB.level})
+                                </th>
+                                <th className="py-1">Chênh lệch</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-base-300/40">
+                              {statKeys.map((sk) => {
+                                const a = monA[sk];
+                                const b = monB[sk];
+                                const diff = a - b;
+                                return (
+                                  <tr key={sk}>
+                                    <td className="py-0.5 pr-2 uppercase text-base-content/60">
+                                      {sk === 'maxHp' ? 'HP' : sk}
+                                    </td>
+                                    <td className={`py-0.5 pr-2 ${diff > 0 ? 'text-success font-bold' : ''}`}>{a}</td>
+                                    <td className={`py-0.5 pr-2 ${diff < 0 ? 'text-success font-bold' : ''}`}>{b}</td>
+                                    <td className={diff > 0 ? 'text-info' : diff < 0 ? 'text-warning' : 'text-base-content/50'}>
+                                      {diff > 0 ? `+${diff} (A)` : diff < 0 ? `+${Math.abs(diff)} (B)` : '='}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr>
+                                <td className="py-0.5 pr-2 text-base-content/60">BST / IV / EV</td>
+                                <td className="py-0.5 pr-2">{summaryA.bst} / {summaryA.ivTotal} / {summaryA.evTotal}</td>
+                                <td className="py-0.5 pr-2">{summaryB.bst} / {summaryB.ivTotal} / {summaryB.evTotal}</td>
+                                <td className="text-base-content/70">
+                                  DPS: {summaryA.estimatedDpsPower} vs {summaryB.estimatedDpsPower} | 💎{' '}
+                                  {summaryA.teraType.toUpperCase()} vs {summaryB.teraType.toUpperCase()}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
@@ -2230,25 +4127,69 @@ export function PokemonGame() {
                       type="text"
                       value={pcSearch}
                       onChange={(e) => setPcSearch(e.target.value)}
-                      placeholder="tìm tên/hệ..."
+                      placeholder="tìm tên/hệ/biệt danh..."
                       className="w-28 border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] outline-none"
                     />
                     <select
                       aria-label="Filter PC Box"
                       value={pcFilter}
-                      onChange={(e) => setPcFilter(e.target.value as 'all' | 'usable' | 'locked')}
+                      onChange={(e) =>
+                        setPcFilter(
+                          e.target.value as
+                            | 'all'
+                            | 'usable'
+                            | 'locked'
+                            | 'shiny'
+                            | 'favorite'
+                            | 'legendary'
+                            | 'high_iv'
+                            | 'evolvable'
+                            | 'perfect_6iv'
+                            | 'breed_ready'
+                            | 'max_ev',
+                        )
+                      }
                       className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
                     >
                       <option value="all">All</option>
                       <option value="usable">Usable (≤ Lv.{levelCap})</option>
                       <option value="locked">Locked (&gt; Lv.{levelCap})</option>
+                      <option value="shiny">★ Shiny</option>
+                      <option value="favorite">🔒 Favorite</option>
+                      <option value="legendary">⭐ Legendary / Mythical</option>
+                      <option value="high_iv">📈 IV ≥ 150</option>
+                      <option value="perfect_6iv">💯 6×31 IV (186)</option>
+                      <option value="breed_ready">🥚 Sẵn sàng Lai</option>
+                      <option value="max_ev">⚡ Max EV (510)</option>
+                      <option value="evolvable">✨ Có thể tiến hóa</option>
+                    </select>
+                    <select
+                      aria-label="Filter PC Type"
+                      value={pcTypeFilter}
+                      onChange={(e) => setPcTypeFilter(e.target.value)}
+                      className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
+                    >
+                      <option value="all">Hệ: Tất cả</option>
+                      {TERA_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          Hệ {t.toUpperCase()}
+                        </option>
+                      ))}
                     </select>
                     <select
                       aria-label="Sort PC Box"
                       value={pcSort}
                       onChange={(e) =>
                         setPcSort(
-                          e.target.value as 'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex',
+                          e.target.value as
+                            | 'recent'
+                            | 'level_desc'
+                            | 'level_asc'
+                            | 'rarity_desc'
+                            | 'dex'
+                            | 'bst_desc'
+                            | 'iv_desc'
+                            | 'spe_desc',
                         )
                       }
                       className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
@@ -2257,6 +4198,9 @@ export function PokemonGame() {
                       <option value="level_desc">Level ↓</option>
                       <option value="level_asc">Level ↑</option>
                       <option value="rarity_desc">Rarity ↓</option>
+                      <option value="bst_desc">BST ↓</option>
+                      <option value="iv_desc">Tổng IV ↓</option>
+                      <option value="spe_desc">Tốc độ SPE ↓</option>
                       <option value="dex">Dex #</option>
                     </select>
                   </div>
@@ -2272,15 +4216,55 @@ export function PokemonGame() {
                     common: 1,
                   };
                   const q = pcSearch.trim().toLowerCase();
+                  const ivSumOf = (m: (typeof trainer.box)[number]) =>
+                    m.ivs ? m.ivs.hp + m.ivs.atk + m.ivs.def + m.ivs.spa + m.ivs.spd + m.ivs.spe : 0;
+                  const bstSumOf = (m: (typeof trainer.box)[number]) =>
+                    m.baseStats
+                      ? m.baseStats.hp + m.baseStats.atk + m.baseStats.def + m.baseStats.spa + m.baseStats.spd + m.baseStats.spe
+                      : 0;
+                  const evSumOf = (m: (typeof trainer.box)[number]) =>
+                    m.evs ? m.evs.hp + m.evs.atk + m.evs.def + m.evs.spa + m.evs.spd + m.evs.spe : 0;
                   const indexed = trainer.box
                     .map((mon, originalIdx) => ({ mon, originalIdx }))
                     .filter(({ mon }) => {
+                      if (pcTypeFilter !== 'all' && !mon.types.includes(pcTypeFilter) && mon.teraType !== pcTypeFilter) {
+                        return false;
+                      }
                       if (pcFilter === 'usable' && mon.level > levelCap) return false;
                       if (pcFilter === 'locked' && mon.level <= levelCap) return false;
+                      if (pcFilter === 'shiny' && !mon.isShiny) return false;
+                      if (pcFilter === 'favorite' && !mon.isFavorite) return false;
+                      if (
+                        pcFilter === 'legendary' &&
+                        mon.rarity !== 'legendary' &&
+                        mon.rarity !== 'mythical'
+                      ) {
+                        return false;
+                      }
+                      if (pcFilter === 'high_iv' && ivSumOf(mon) < 150) return false;
+                      if (pcFilter === 'perfect_6iv' && ivSumOf(mon) < 186) return false;
+                      if (pcFilter === 'max_ev' && evSumOf(mon) < 510) return false;
+                      if (
+                        pcFilter === 'breed_ready' &&
+                        (mon.breedCooldownUntilMs ?? 0) > nowMs
+                      ) {
+                        return false;
+                      }
+                      if (pcFilter === 'evolvable') {
+                        const evoOptions =
+                          (mon.evolutionBranches?.length ?? 0) > 0
+                            ? mon.evolutionBranches!
+                            : mon.nextEvolution
+                              ? [mon.nextEvolution]
+                              : [];
+                        if (!evoOptions.some((br) => mon.level >= br.minLevel)) return false;
+                      }
                       if (!q) return true;
                       return (
                         mon.name.toLowerCase().includes(q) ||
+                        (mon.nickname ?? '').toLowerCase().includes(q) ||
                         mon.types.some((t) => t.toLowerCase().includes(q)) ||
+                        (mon.teraType ?? '').toLowerCase().includes(q) ||
                         (mon.rarity ?? '').includes(q)
                       );
                     });
@@ -2295,7 +4279,10 @@ export function PokemonGame() {
                           (rarityRank[a.mon.rarity ?? 'common'] ?? 0) ||
                         b.mon.level - a.mon.level,
                     );
-                  } else if (pcSort === 'dex') indexed.sort((a, b) => a.mon.dexId - b.mon.dexId);
+                  } else if (pcSort === 'bst_desc') indexed.sort((a, b) => bstSumOf(b.mon) - bstSumOf(a.mon));
+                  else if (pcSort === 'iv_desc') indexed.sort((a, b) => ivSumOf(b.mon) - ivSumOf(a.mon));
+                  else if (pcSort === 'spe_desc') indexed.sort((a, b) => b.mon.spe - a.mon.spe);
+                  else if (pcSort === 'dex') indexed.sort((a, b) => a.mon.dexId - b.mon.dexId);
 
                   if (indexed.length === 0) {
                     return (
@@ -2319,13 +4306,42 @@ export function PokemonGame() {
                         return (
                           <div
                             key={mon.uid}
-                            className={`border p-2 flex items-center justify-between gap-2 ${
-                              isOverCap ? 'border-error/40 bg-error/5' : 'border-base-300 bg-base-100'
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                              inspectPokemonInDex(mon.dexId);
+                              setSelectedBoxUid((cur) => (cur === mon.uid ? null : mon.uid));
+                            }}
+                            title="Click thẻ để xem chi tiết trong Pokédex"
+                            className={`border p-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              selectedBoxUid === mon.uid
+                                ? 'border-warning bg-warning/10'
+                                : isOverCap
+                                  ? 'border-error/40 bg-error/5 hover:border-warning/60'
+                                  : 'border-base-300 bg-base-100 hover:border-warning/60'
                             }`}
                           >
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold truncate">{formatPokemonName(mon.name)}</span>
+                                <span className="font-semibold truncate">
+                                  {mon.nickname
+                                    ? `${mon.nickname} (${formatPokemonName(mon.name)})`
+                                    : formatPokemonName(mon.name)}
+                                </span>
+                                {mon.teraType && (
+                                  <span className="border border-cyan-400/50 bg-cyan-500/10 px-1 text-[8px] font-bold text-cyan-300 uppercase">
+                                    💎 {mon.teraType}
+                                  </span>
+                                )}
+                                {mon.isShiny && (
+                                  <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                    ★ SHINY
+                                  </span>
+                                )}
+                                {mon.isFavorite && (
+                                  <span className="border border-warning/70 bg-warning/15 px-1 text-[8px] font-bold text-warning">
+                                    🔒 FAV LOCK
+                                  </span>
+                                )}
                                 {mon.rarity && (
                                   <span
                                     className={`inline-flex items-center rounded-sm border px-1 py-0.5 text-[8px] font-bold uppercase leading-none ${RARITY_BADGE_CLASS[mon.rarity]}`}
@@ -2344,6 +4360,43 @@ export function PokemonGame() {
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCompareUids((prev) =>
+                                    prev.includes(mon.uid)
+                                      ? prev.filter((id) => id !== mon.uid)
+                                      : [...prev, mon.uid].slice(-2),
+                                  )
+                                }
+                                title="Chọn vào bảng So sánh Chỉ số & DPS (tối đa 2 Pokémon)"
+                                className={`border px-1.5 py-0.5 text-[10px] ${
+                                  compareUids.includes(mon.uid)
+                                    ? 'border-success bg-success/20 text-success font-semibold'
+                                    : 'border-base-300 text-base-content/70 hover:border-success/60'
+                                }`}
+                              >
+                                ⚖
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction({ type: 'toggle_favorite', location: 'box', index: originalIdx })
+                                }
+                                title={
+                                  mon.isFavorite
+                                    ? 'Bỏ khóa Favorite (cho phép Release)'
+                                    : 'Khóa Favorite để bảo vệ chống Release nhầm'
+                                }
+                                className={`border px-1.5 py-0.5 text-[10px] ${
+                                  mon.isFavorite
+                                    ? 'border-warning/70 bg-warning/20 text-warning font-semibold'
+                                    : 'border-base-300 text-base-content/60 hover:border-warning/50'
+                                }`}
+                              >
+                                {mon.isFavorite ? '🔒' : '🔓'}
+                              </button>
                               <button
                                 type="button"
                                 disabled={busy || isOverCap}
@@ -2372,9 +4425,13 @@ export function PokemonGame() {
                               </button>
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || Boolean(mon.isFavorite)}
                                 onClick={() => void runAction({ type: 'transfer_pc', boxIndex: originalIdx })}
-                                title="Release vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)"
+                                title={
+                                  mon.isFavorite
+                                    ? 'Đã khóa Favorite — hãy mở khóa trước khi Release'
+                                    : 'Release vĩnh viễn để nhận PokéYen (+Rare Candy nếu hiếm/Lv≥20)'
+                                }
                                 className="border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning disabled:opacity-35"
                               >
                                 Release
@@ -2647,65 +4704,121 @@ export function PokemonGame() {
             </div>
           ) : tab === 'daycare' ? (
             /* Daycare Breeding & Egg Incubator */
+            (() => {
+              const hatchStatus = getDailyEggHatchStatus(trainer, nowMs);
+              const todayHatchedDexSet = new Set(hatchStatus.hatchedDexIds);
+              const dailyLimitReached = hatchStatus.hatchCount >= MAX_DAILY_EGG_HATCHES;
+              return (
             <div className="space-y-3 max-w-4xl">
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
-                  <span className="font-semibold">// Pokémon Daycare & Breeding Incubator</span>
-                  <span className="text-[10px] text-base-content/60">
-                    Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian | Shiny: 1/64–1/128
+                  <span className="font-semibold">// Pokémon Daycare &amp; Breeding Incubator</span>
+                  <span className="text-[10px] font-semibold text-info">
+                    Nở hôm nay: {hatchStatus.hatchCount}/{MAX_DAILY_EGG_HATCHES} (Còn {hatchStatus.remainingHatches}) · 1 lần/loài/ngày · Cooldown lai: 3 ngày · Phí: ¥{EGG_HATCH_COST_YEN.toLocaleString('en-US')}
                   </span>
+                </div>
+                <div className="text-[10px] text-base-content/60">
+                  Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian ấp | Shiny: 1/64–1/128
                 </div>
 
                 {trainer.party.length < 2 ? (
                   <div className="text-[10px] text-base-content/60">
                     // Cần ít nhất 2 Pokémon (Lv.10+) trong Party để lai tạo!
                   </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                    <label className="flex items-center gap-1">
-                      <span className="text-base-content/60">Bố/Mẹ A (Loài):</span>
-                      <select
-                        value={breedParentA}
-                        onChange={(e) => setBreedParentA(Number(e.target.value))}
-                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
-                      >
-                        {trainer.party.map((m, idx) => (
-                          <option key={m.uid} value={idx}>
-                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <span className="text-base-content/60">Bố/Mẹ B (Egg Moves/IV):</span>
-                      <select
-                        value={breedParentB}
-                        onChange={(e) => setBreedParentB(Number(e.target.value))}
-                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
-                      >
-                        {trainer.party.map((m, idx) => (
-                          <option key={m.uid} value={idx}>
-                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy || breedParentA === breedParentB || (trainer.eggs?.length ?? 0) >= 6}
-                      onClick={() =>
-                        void runAction({
-                          type: 'breed_pokemon',
-                          parentAIndex: breedParentA,
-                          parentBIndex: breedParentB,
-                        })
-                      }
-                      className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
-                    >
-                      🥚 Đặt Trứng (Breed)
-                    </button>
-                  </div>
-                )}
+                ) : (() => {
+                  const safeParentA = Math.min(breedParentA, trainer.party.length - 1);
+                  const safeParentB = Math.min(breedParentB, trainer.party.length - 1);
+                  const monA = trainer.party[safeParentA];
+                  const monB = trainer.party[safeParentB];
+                  const levelTooLow = !monA || !monB || monA.level < 10 || monB.level < 10;
+                  const monARemMs = Math.max(0, (monA?.breedCooldownUntilMs ?? 0) - nowMs);
+                  const monBRemMs = Math.max(0, (monB?.breedCooldownUntilMs ?? 0) - nowMs);
+                  const parentOnCooldown = monARemMs > 0 || monBRemMs > 0;
+                  return (
+                    <div className="space-y-1.5 text-[10px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1">
+                          <span className="text-base-content/60">Bố/Mẹ A (Loài):</span>
+                          <select
+                            value={safeParentA}
+                            onChange={(e) => setBreedParentA(Number(e.target.value))}
+                            className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                          >
+                            {trainer.party.map((m, idx) => {
+                              const rem = Math.max(0, (m.breedCooldownUntilMs ?? 0) - nowMs);
+                              return (
+                                <option key={m.uid} value={idx}>
+                                  #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
+                                  {rem > 0 ? ` (Cooldown: ${formatBreedCooldownRemaining(rem)})` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <span className="text-base-content/60">Bố/Mẹ B (Egg Moves/IV):</span>
+                          <select
+                            value={safeParentB}
+                            onChange={(e) => setBreedParentB(Number(e.target.value))}
+                            className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                          >
+                            {trainer.party.map((m, idx) => {
+                              const rem = Math.max(0, (m.breedCooldownUntilMs ?? 0) - nowMs);
+                              return (
+                                <option key={m.uid} value={idx}>
+                                  #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
+                                  {rem > 0 ? ` (Cooldown: ${formatBreedCooldownRemaining(rem)})` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            safeParentA === safeParentB ||
+                            levelTooLow ||
+                            parentOnCooldown ||
+                            (trainer.eggs?.length ?? 0) >= 6
+                          }
+                          onClick={() =>
+                            void runAction({
+                              type: 'breed_pokemon',
+                              parentAIndex: safeParentA,
+                              parentBIndex: safeParentB,
+                            })
+                          }
+                          className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
+                        >
+                          🥚 Đặt Trứng (Breed)
+                        </button>
+                      </div>
+                      {safeParentA === safeParentB ? (
+                        <div className="text-[10px] text-warning/80">Chọn 2 Pokémon khác nhau.</div>
+                      ) : levelTooLow ? (
+                        <div className="text-[10px] text-warning/80">
+                          Cần cả 2 Pokémon đạt tối thiểu Lv.10 để lai tạo.
+                        </div>
+                      ) : parentOnCooldown ? (
+                        <div className="text-[10px] text-error/85">
+                          Đang hồi cooldown lai tạo (3 ngày):{' '}
+                          {[
+                            monARemMs > 0
+                              ? `${formatPokemonName(monA?.name ?? '')} (còn ${formatBreedCooldownRemaining(monARemMs)})`
+                              : '',
+                            monBRemMs > 0
+                              ? `${formatPokemonName(monB?.name ?? '')} (còn ${formatBreedCooldownRemaining(monBRemMs)})`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                          .
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })()}
 
                 <div className="pt-2 border-t border-base-300/60 space-y-1.5">
                   <div className="text-[10px] font-semibold text-info">
@@ -2720,6 +4833,7 @@ export function PokemonGame() {
                       {(trainer.eggs ?? []).map((egg) => {
                         const remMs = Math.max(0, egg.hatchAtMs - nowMs);
                         const ready = remMs === 0;
+                        const alreadyHatchedToday = todayHatchedDexSet.has(egg.speciesDexId);
                         const ivTotal =
                           egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
                         return (
@@ -2743,18 +4857,47 @@ export function PokemonGame() {
                                 Moves: {egg.eggMoves.map((m) => formatPokemonName(m.name)).join(', ')}
                               </div>
                             </div>
-                            {ready ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {ready ? (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    busy ||
+                                    trainer.yen < EGG_HATCH_COST_YEN ||
+                                    alreadyHatchedToday ||
+                                    dailyLimitReached
+                                  }
+                                  title={
+                                    dailyLimitReached
+                                      ? `Hôm nay đã nở đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} Pokémon (reset 00:00 UTC+7)`
+                                      : alreadyHatchedToday
+                                        ? 'Đã ấp nở loài này hôm nay (tối đa 1 lần/loài/ngày)'
+                                        : trainer.yen < EGG_HATCH_COST_YEN
+                                          ? `Cần ¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')} để ấp nở`
+                                          : undefined
+                                  }
+                                  onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
+                                  className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
+                                >
+                                  {dailyLimitReached
+                                    ? `Đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} hôm nay`
+                                    : alreadyHatchedToday
+                                      ? 'Đã nở (1/loài/ngày)'
+                                      : `🐣 Ấp nở! (¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})`}
+                                </button>
+                              ) : (
+                                <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
+                              )}
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
-                                className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
+                                title="Bỏ trứng này"
+                                onClick={() => void runAction({ type: 'discard_egg', eggId: egg.id })}
+                                className="border border-error/50 bg-error/10 px-2 py-1 text-error hover:bg-error/20 disabled:opacity-35"
                               >
-                                🐣 Ấp nở!
+                                🗑️ Bỏ
                               </button>
-                            ) : (
-                              <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
-                            )}
+                            </div>
                           </div>
                         );
                       })}
@@ -2763,6 +4906,8 @@ export function PokemonGame() {
                 </div>
               </div>
             </div>
+              );
+            })()
           ) : tab === 'bag' ? (
             /* Inventory Bag (PokéBalls, Medicine, Berries, Loot) */
             <div className="space-y-3 max-w-4xl">
@@ -2854,7 +4999,9 @@ export function PokemonGame() {
                         const alreadyKnowsTm =
                           tmSpec && targetMon ? targetMon.moves.some((m) => m.name === tmSpec.move.name) : false;
                         const canUse = Boolean(
-                          spec.healHp ||
+                          spec.evReduceStat ||
+                            spec.resetAllEvs ||
+                            spec.healHp ||
                             spec.restorePp ||
                             spec.cureStatus ||
                             spec.reviveHalf ||
@@ -2991,6 +5138,7 @@ export function PokemonGame() {
                       ['stone', 'Stones'],
                       ['held', 'Held Items'],
                       ['berry', 'Berries'],
+                      ['loot', 'Radar / Tera'],
                       ['tm', 'TM/HM'],
                     ] as const
                   ).map(([cat, label]) => (
@@ -3075,6 +5223,52 @@ export function PokemonGame() {
                     })}
                 </div>
               </div>
+
+              <div className="border border-purple-400/50 bg-base-200/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                  <span className="font-semibold text-purple-300">
+                    // Battle Points (BP) Shop — Cày Battle Tower để đổi vật phẩm hiếm
+                  </span>
+                  <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
+                    BP: {trainer.battlePoints ?? 0}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {BP_SHOP_CATALOG.map((bpItem) => {
+                    const ownedCount =
+                      bpItem.key === 'master-ball'
+                        ? trainer.bag.masterBall
+                        : (trainer.bag.items?.[bpItem.key] ?? 0);
+                    const unlockedCharm = Boolean(bpItem.isKeyUnlock && trainer.hasShinyCharm);
+                    return (
+                      <div
+                        key={bpItem.key}
+                        className="border border-base-300 bg-base-100 p-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold">
+                            {bpItem.name} — <span className="text-purple-300">{bpItem.bpCost} BP</span>{' '}
+                            {unlockedCharm ? (
+                              <span className="text-[9px] text-success font-bold">[OWNED]</span>
+                            ) : (
+                              <span className="text-[9px] text-base-content/50">(Có: {ownedCount})</span>
+                            )}
+                          </div>
+                          <div className="text-[9px] text-base-content/60">{bpItem.description}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy || (trainer.battlePoints ?? 0) < bpItem.bpCost || unlockedCharm}
+                          onClick={() => void runAction({ type: 'buy_bp_item', itemKey: bpItem.key, qty: 1 })}
+                          className="shrink-0 border border-purple-400/60 bg-purple-500/15 px-2 py-0.5 text-[10px] text-purple-300 hover:bg-purple-500/25 disabled:opacity-35"
+                        >
+                          {unlockedCharm ? '[MAX]' : '[Buy]'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -3112,10 +5306,32 @@ export function PokemonGame() {
           tab === 'pvp' && pvpMatch?.status === 'active' ? pvpMatch.you.party : trainer.party;
         return (
           <aside aria-label="Embedded Pokedex" className="hidden md:block md:w-1/3 min-w-[280px] min-h-0">
-            <Pokedex compact liveTarget={liveTarget} party={advisorParty} />
+            <Pokedex
+              compact
+              liveTarget={liveTarget}
+              party={advisorParty}
+              inspectDexId={inspectedDex?.dexId ?? null}
+              inspectNonce={inspectedDex?.nonce ?? 0}
+              caughtDexIds={trainer.caughtDexIds}
+              claimedDexMilestones={trainer.claimedDexMilestones}
+              busy={busy}
+              onClaimDexMilestone={(threshold) =>
+                void runAction({ type: 'claim_dex_milestone', threshold })
+              }
+            />
           </aside>
         );
       })()}
+      <PokemonPublicProfileModal
+        profile={inspectedProfile}
+        loading={profileLoading}
+        error={profileError}
+        onClose={() => {
+          setInspectedProfile(null);
+          setProfileError(null);
+          setProfileLoading(false);
+        }}
+      />
     </div>
   );
 }

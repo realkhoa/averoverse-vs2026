@@ -330,6 +330,16 @@ function createMockD1(): D1Database {
       updated_at: string;
     }
   >();
+  const pokemonTrainers = new Map<
+    string,
+    {
+      owner_id: string;
+      username: string;
+      display_name: string;
+      state_json: string;
+      updated_at: string;
+    }
+  >();
   const mutantMarketListings = new Map<
     string,
     {
@@ -340,6 +350,66 @@ function createMockD1(): D1Database {
       qty: number;
       price_coins: number;
       created_at: string;
+    }
+  >();
+  const worldRaids = new Map<
+    string,
+    {
+      raid_id: string;
+      boss_dex_id: number;
+      boss_name: string;
+      boss_title: string;
+      boss_level: number;
+      types_json: string;
+      tera_type: string;
+      max_hp: number;
+      current_hp: number;
+      started_at_ms: number;
+      ends_at_ms: number;
+      status: 'active' | 'defeated' | 'expired';
+    }
+  >();
+  const raidContributions = new Map<
+    string,
+    {
+      raid_id: string;
+      owner_id: string;
+      username: string;
+      display_name: string;
+      total_damage: number;
+      hits_count: number;
+      claimed: number;
+      updated_at: string;
+    }
+  >();
+  const pokemonTradeListings = new Map<
+    string,
+    {
+      id: string;
+      seller_id: string;
+      seller_username: string;
+      seller_display_name: string;
+      pokemon_json: string;
+      dex_id: number;
+      pokemon_name: string;
+      rarity: string;
+      level: number;
+      is_shiny: number;
+      price_yen: number;
+      created_at_ms: number;
+      status: 'open' | 'sold' | 'cancelled';
+    }
+  >();
+  const pokemonWonderPool = new Map<
+    string,
+    {
+      id: string;
+      owner_id: string;
+      owner_name: string;
+      pokemon_json: string;
+      rarity: string;
+      created_at_ms: number;
+      status: 'queued' | 'matched';
     }
   >();
   const serverLogs: Array<{
@@ -424,6 +494,9 @@ function createMockD1(): D1Database {
           if (query.includes('FROM stock_portfolios')) {
             return { results: Array.from(stockPortfolios.values()) as unknown as T[] };
           }
+          if (query.includes('FROM pokemon_trainers')) {
+            return { results: Array.from(pokemonTrainers.values()) as unknown as T[] };
+          }
           if (query.includes('FROM garden_crops')) {
             const active = gardenCrops
               .filter((c) => c.enabled === 1)
@@ -465,6 +538,31 @@ function createMockD1(): D1Database {
             );
             return { results: sorted as unknown as T[] };
           }
+          if (q.includes('FROM pokemon_world_raids')) {
+            const sorted = Array.from(worldRaids.values()).sort((a, b) => b.started_at_ms - a.started_at_ms);
+            return { results: sorted as unknown as T[] };
+          }
+          if (q.includes('FROM pokemon_raid_contributions WHERE raid_id = ?1')) {
+            const [raidId] = bound as [string];
+            const filtered = Array.from(raidContributions.values())
+              .filter((r) => r.raid_id === raidId)
+              .sort((a, b) => b.total_damage - a.total_damage);
+            return { results: filtered as unknown as T[] };
+          }
+          if (q.includes('FROM pokemon_trade_listings WHERE status = ?1')) {
+            const [status] = bound as [string];
+            const filtered = Array.from(pokemonTradeListings.values())
+              .filter((r) => r.status === status)
+              .sort((a, b) => b.created_at_ms - a.created_at_ms);
+            return { results: filtered as unknown as T[] };
+          }
+          if (q.includes('FROM pokemon_wonder_pool WHERE status = ?1 AND owner_id != ?2')) {
+            const [status, excludedOwnerId] = bound as [string, string];
+            const filtered = Array.from(pokemonWonderPool.values()).filter(
+              (r) => r.status === status && r.owner_id !== excludedOwnerId,
+            );
+            return { results: filtered as unknown as T[] };
+          }
           return { results: [] as T[] };
         },
         async first<T>() {
@@ -487,6 +585,18 @@ function createMockD1(): D1Database {
           if (q.includes('FROM stock_watchlists WHERE owner_id = ?1')) {
             const [ownerId] = bound as [string];
             return (stockWatchlists.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM pokemon_trainers WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            return (pokemonTrainers.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM pokemon_world_raids WHERE raid_id = ?1')) {
+            const [raidId] = bound as [string];
+            return (worldRaids.get(raidId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM pokemon_trade_listings WHERE id = ?1')) {
+            const [listingId] = bound as [string];
+            return (pokemonTradeListings.get(listingId) ?? null) as unknown as T | null;
           }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -541,6 +651,10 @@ function createMockD1(): D1Database {
             const [owner_id, username, display_name, state_json, rev, updated_at] =
               bound as [string, string, string, string, number, string];
             mutantGardens.set(owner_id, { owner_id, username, display_name, state_json, rev, updated_at });
+          } else if (query.includes('INSERT INTO pokemon_trainers')) {
+            const [owner_id, username, display_name, state_json, updated_at] =
+              bound as [string, string, string, string, string];
+            pokemonTrainers.set(owner_id, { owner_id, username, display_name, state_json, updated_at });
           } else if (query.startsWith('INSERT INTO garden_crops')) {
             const [
               id,
@@ -664,8 +778,189 @@ function createMockD1(): D1Database {
           } else if (query.startsWith('DELETE FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
             mutantMarketListings.delete(id);
+          } else if (query.startsWith('INSERT INTO pokemon_world_raids')) {
+            const [
+              raid_id,
+              boss_dex_id,
+              boss_name,
+              boss_title,
+              boss_level,
+              types_json,
+              tera_type,
+              max_hp,
+              current_hp,
+              started_at_ms,
+              ends_at_ms,
+              status,
+            ] = bound as [
+              string,
+              number,
+              string,
+              string,
+              number,
+              string,
+              string,
+              number,
+              number,
+              number,
+              number,
+              'active' | 'defeated' | 'expired',
+            ];
+            worldRaids.set(raid_id, {
+              raid_id,
+              boss_dex_id,
+              boss_name,
+              boss_title,
+              boss_level,
+              types_json,
+              tera_type,
+              max_hp,
+              current_hp,
+              started_at_ms,
+              ends_at_ms,
+              status,
+            });
+          } else if (query.startsWith('UPDATE pokemon_world_raids SET status = ?1 WHERE raid_id = ?2')) {
+            const [nextStatus, raidId, reqStatus] = bound as ['active' | 'defeated' | 'expired', string, string];
+            const found = worldRaids.get(raidId);
+            if (!found || found.status !== reqStatus) return { success: true, meta: { changes: 0 } };
+            found.status = nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('UPDATE pokemon_world_raids SET current_hp = MAX(0, current_hp - ?1)')) {
+            const [dmg, nextStatus, raidId, reqStatus] = bound as [number, 'active' | 'defeated', string, string];
+            const found = worldRaids.get(raidId);
+            if (!found || found.status !== reqStatus) return { success: true, meta: { changes: 0 } };
+            found.current_hp = Math.max(0, found.current_hp - dmg);
+            found.status = found.current_hp <= 0 ? 'defeated' : nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT INTO pokemon_raid_contributions')) {
+            const [raid_id, owner_id, username, display_name, dmg, updated_at] =
+              bound as [string, string, string, string, number, string];
+            const key = `${raid_id}:${owner_id}`;
+            const existing = raidContributions.get(key);
+            if (existing) {
+              existing.username = username;
+              existing.display_name = display_name;
+              existing.total_damage += dmg;
+              existing.hits_count += 1;
+              existing.updated_at = updated_at;
+            } else {
+              raidContributions.set(key, {
+                raid_id,
+                owner_id,
+                username,
+                display_name,
+                total_damage: dmg,
+                hits_count: 1,
+                claimed: 0,
+                updated_at,
+              });
+            }
+          } else if (query.startsWith('UPDATE pokemon_raid_contributions SET claimed = 1')) {
+            const [raidId, ownerId] = bound as [string, string];
+            const existing = raidContributions.get(`${raidId}:${ownerId}`);
+            if (!existing || existing.claimed !== 0) return { success: true, meta: { changes: 0 } };
+            existing.claimed = 1;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT INTO pokemon_trade_listings')) {
+            const [
+              id,
+              seller_id,
+              seller_username,
+              seller_display_name,
+              pokemon_json,
+              dex_id,
+              pokemon_name,
+              rarity,
+              level,
+              is_shiny,
+              price_yen,
+              created_at_ms,
+              status,
+            ] = bound as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              string,
+              string,
+              number,
+              number,
+              number,
+              number,
+              'open' | 'sold' | 'cancelled',
+            ];
+            pokemonTradeListings.set(id, {
+              id,
+              seller_id,
+              seller_username,
+              seller_display_name,
+              pokemon_json,
+              dex_id,
+              pokemon_name,
+              rarity,
+              level,
+              is_shiny,
+              price_yen,
+              created_at_ms,
+              status,
+            });
+          } else if (
+            query.startsWith(
+              'UPDATE pokemon_trade_listings SET status = ?1 WHERE id = ?2 AND status = ?3 AND seller_id = ?4',
+            )
+          ) {
+            const [nextStatus, id, reqStatus, sellerId] = bound as [
+              'open' | 'sold' | 'cancelled',
+              string,
+              string,
+              string,
+            ];
+            const existing = pokemonTradeListings.get(id);
+            if (!existing || existing.status !== reqStatus || existing.seller_id !== sellerId) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            existing.status = nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('UPDATE pokemon_trade_listings SET status = ?1 WHERE id = ?2 AND status = ?3')) {
+            const [nextStatus, id, reqStatus] = bound as ['open' | 'sold' | 'cancelled', string, string];
+            const existing = pokemonTradeListings.get(id);
+            if (!existing || existing.status !== reqStatus) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            existing.status = nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT INTO pokemon_wonder_pool')) {
+            const [id, owner_id, owner_name, pokemon_json, rarity, created_at_ms, status] = bound as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              'queued' | 'matched',
+            ];
+            pokemonWonderPool.set(id, {
+              id,
+              owner_id,
+              owner_name,
+              pokemon_json,
+              rarity,
+              created_at_ms,
+              status,
+            });
+          } else if (query.startsWith('UPDATE pokemon_wonder_pool SET status = ?1 WHERE id = ?2 AND status = ?3')) {
+            const [nextStatus, id, reqStatus] = bound as ['queued' | 'matched', string, string];
+            const existing = pokemonWonderPool.get(id);
+            if (!existing || existing.status !== reqStatus) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            existing.status = nextStatus;
+            return { success: true, meta: { changes: 1 } };
           }
-          return { success: true };
+          return { success: true, meta: { changes: 1 } };
         },
       };
       return stmt;
@@ -5668,5 +5963,706 @@ describe('Stock Watchlist Collections API', () => {
     );
     expect(specialAct.ok).toBe(true);
     expect(specialAct.state.restaurant?.dailySpecialDishId).toBe('pho_bo');
+  });
+
+  it('ranks Infinite Battle Tower climbers in /api/pokemon/tower-leaderboard and /api/leaderboard', async () => {
+    const env = createMockEnv();
+
+    // Seed three trainers via D1 pokemon_trainers table with distinct Battle Tower records
+    const insertSql =
+      'INSERT INTO pokemon_trainers (owner_id, username, display_name, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)';
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-low',
+        'ash_k',
+        'Ash Ketchum',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 12,
+          battleTowerStreak: 3,
+          battlePoints: 80,
+          pvpElo: 1120,
+          activePartyIndex: 0,
+          party: [{ dexId: 25, name: 'pikachu', level: 55 }],
+          towerLootLogs: [
+            {
+              floor: 10,
+              bp: 50,
+              yen: 25_000,
+              exp: 15_000,
+              items: [
+                { key: 'bottle-cap', name: 'Bottle Cap', qty: 1 },
+                { key: 'rare-candy', name: 'Rare Candy', qty: 2 },
+              ],
+              atMs: 1_700_000_200_000,
+            },
+          ],
+        }),
+        '2026-12-02T01:00:00Z',
+      )
+      .run();
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-top',
+        'red_champ',
+        'Champion Red',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 48,
+          battleTowerStreak: 48,
+          battlePoints: 950,
+          pvpElo: 1840,
+          activePartyIndex: 0,
+          party: [{ dexId: 6, name: 'charizard', level: 180 }],
+          towerLootLogs: [
+            {
+              floor: 25,
+              bp: 80,
+              yen: 62_500,
+              exp: 37_500,
+              items: [
+                { key: 'rare-candy', name: 'Rare Candy', qty: 3 },
+                { key: 'gold-bottle-cap', name: 'Gold Bottle Cap', qty: 1 },
+                { key: 'master-ball', name: 'Master Ball', qty: 1 },
+              ],
+              atMs: 1_700_000_100_000,
+            },
+          ],
+        }),
+        '2026-12-02T01:05:00Z',
+      )
+      .run();
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-zero',
+        'rookie',
+        'Rookie Trainer',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 0,
+          battleTowerStreak: 0,
+          battlePoints: 0,
+          party: [{ dexId: 1, name: 'bulbasaur', level: 5 }],
+        }),
+        '2026-12-02T01:10:00Z',
+      )
+      .run();
+
+    const towerLbRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/tower-leaderboard?guestId=climber-low'),
+      env,
+    );
+    expect(towerLbRes.status).toBe(200);
+    const towerLb = (await towerLbRes.json()) as {
+      entries: Array<{
+        rank: number;
+        ownerId: string;
+        bestFloor: number;
+        leadName: string;
+        recentLootLogs?: Array<{ floor: number; items: Array<{ key: string; qty: number }> }>;
+        topLootSummary?: Array<{ key: string; qty: number }>;
+      }>;
+      totalClimbers: number;
+      yourRank: number | null;
+      yourBestFloor: number;
+      globalRecentDrops?: Array<{ ownerId: string; floor: number }>;
+    };
+    expect(towerLb.totalClimbers).toBe(2);
+    expect(towerLb.entries.map((e) => [e.rank, e.ownerId, e.bestFloor])).toEqual([
+      [1, 'climber-top', 48],
+      [2, 'climber-low', 12],
+    ]);
+    expect(towerLb.entries[0].leadName).toBe('charizard');
+    expect(towerLb.entries[0].recentLootLogs?.[0]?.floor).toBe(25);
+    expect(towerLb.entries[0].topLootSummary?.[0]?.key).toBe('gold-bottle-cap');
+    expect(towerLb.entries[1].recentLootLogs?.[0]?.floor).toBe(10);
+    expect(towerLb.globalRecentDrops?.map((d) => [d.ownerId, d.floor])).toEqual([
+      ['climber-low', 10],
+      ['climber-top', 25],
+    ]);
+    expect(towerLb.yourRank).toBe(2);
+    expect(towerLb.yourBestFloor).toBe(12);
+
+    const globalLbRes = await handleRequest(new Request('https://averoverse.workers.dev/api/leaderboard'), env);
+    expect(globalLbRes.status).toBe(200);
+    const globalLb = (await globalLbRes.json()) as {
+      pokemonTower?: Array<{ rank: number; username: string; score: number }>;
+    };
+    expect(globalLb.pokemonTower?.map((e) => [e.rank, e.username, e.score])).toEqual([
+      [1, 'red_champ', 48],
+      [2, 'ash_k', 12],
+    ]);
+
+    // Public Trainer Profile endpoint safely returns career stats, party preview & MVP Ace
+    const profileRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/profile/red_champ'),
+      env,
+    );
+    expect(profileRes.status).toBe(200);
+    const profileJson = (await profileRes.json()) as {
+      profile: {
+        username: string;
+        pvpElo: number;
+        battleTowerBest: number;
+        partyPreview: Array<{ name: string }>;
+        mvpPokemon: { name: string } | null;
+      };
+    };
+    expect(profileJson.profile.username).toBe('red_champ');
+    expect(profileJson.profile.pvpElo).toBe(1840);
+    expect(profileJson.profile.battleTowerBest).toBe(48);
+    expect(profileJson.profile.partyPreview[0]?.name).toBe('charizard');
+    expect(profileJson.profile.mvpPokemon?.name).toBe('charizard');
+
+    const missingProfileRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/profile/nobody_xyz'),
+      env,
+    );
+    expect(missingProfileRes.status).toBe(404);
+
+    // Online PvP Ranked Leaderboard & Global Leaderboard pokemonPvp tab
+    const pvpLbRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/pvp-leaderboard?guestId=climber-top'),
+      env,
+    );
+    expect(pvpLbRes.status).toBe(200);
+    const pvpLb = (await pvpLbRes.json()) as {
+      seasonKey: string;
+      entries: Array<{ username: string; pvpElo: number; tier: string }>;
+      yourRank: number | null;
+      yourElo: number;
+    };
+    expect(pvpLb.seasonKey).toMatch(/^\d{4}-\d{2}$/);
+    expect(pvpLb.entries[0]?.username).toBe('red_champ');
+    expect(pvpLb.entries[0]?.pvpElo).toBe(1840);
+    expect(pvpLb.yourRank).toBe(1);
+
+    const globalLb2 = (await (await handleRequest(new Request('https://averoverse.workers.dev/api/leaderboard'), env)).json()) as {
+      pokemonPvp?: Array<{ username: string; score: number }>;
+    };
+    expect(globalLb2.pokemonPvp?.[0]?.username).toBe('red_champ');
+    expect(globalLb2.pokemonPvp?.[0]?.score).toBe(1840);
+
+    // Offline Mirror opponents listing excludes caller and exposes valid squads
+    const mirrorListRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/mirror-opponents?guestId=climber-zero'),
+      env,
+    );
+    expect(mirrorListRes.status).toBe(200);
+    const mirrorJson = (await mirrorListRes.json()) as {
+      opponents: Array<{ ownerId: string; leadName: string }>;
+    };
+    expect(mirrorJson.opponents.some((o) => o.ownerId === 'climber-zero')).toBe(false);
+    expect(mirrorJson.opponents.some((o) => o.ownerId === 'climber-top')).toBe(true);
+
+    // Self-challenge blocked
+    const selfMirrorRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'climber-zero',
+          action: { type: 'start_mirror_pvp', targetOwnerId: 'climber-zero' },
+        }),
+      }),
+      env,
+    );
+    expect(selfMirrorRes.status).toBe(400);
+
+    // Server-authoritative Mirror battle creation loads target party from D1 & keeps ELO unchanged
+    const startMirrorRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'climber-zero',
+          action: { type: 'start_mirror_pvp', targetOwnerId: 'climber-top' },
+        }),
+      }),
+      env,
+    );
+    expect(startMirrorRes.status).toBe(200);
+    const mirrorStarted = (await startMirrorRes.json()) as {
+      ok: boolean;
+      state: { pvpElo?: number; activeEncounter: { isMirrorPvp?: boolean; name: string } | null };
+    };
+    expect(mirrorStarted.ok).toBe(true);
+    expect(mirrorStarted.state.activeEncounter?.isMirrorPvp).toBe(true);
+    expect(mirrorStarted.state.activeEncounter?.name).toBe('charizard');
+    expect(mirrorStarted.state.pvpElo).toBe(1000);
+
+    // Cooperative World Raid Boss: GET overview, attack with tickets, kill boss, & claim Clone Lv.70 reward
+    const raidGetRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid?guestId=climber-top'),
+      env,
+    );
+    expect(raidGetRes.status).toBe(200);
+    const raidInit = (await raidGetRes.json()) as {
+      activeRaid: { raidId: string; currentHp: number; maxHp: number; status: string };
+      dailyTicketsUsed: number;
+      dailyTicketsMax: number;
+    };
+    expect(raidInit.activeRaid.status).toBe('active');
+    expect(raidInit.activeRaid.currentHp).toBe(raidInit.activeRaid.maxHp);
+    expect(raidInit.dailyTicketsMax).toBe(5);
+
+    const strikeRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/attack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top' }),
+      }),
+      env,
+    );
+    expect(strikeRes.status).toBe(200);
+    const strikeJson = (await strikeRes.json()) as {
+      ok: boolean;
+      damageDealt: number;
+      overview: {
+        activeRaid: { raidId: string; currentHp: number; maxHp: number };
+        leaderboard: Array<{ rank: number; ownerId: string; totalDamage: number }>;
+        dailyTicketsUsed: number;
+      };
+      trainer: { yen: number; careerStats?: { totalRaidDamage?: number; totalRaidsJoined?: number } };
+    };
+    expect(strikeJson.ok).toBe(true);
+    expect(strikeJson.damageDealt).toBeGreaterThan(0);
+    expect(strikeJson.overview.activeRaid.currentHp).toBeLessThan(raidInit.activeRaid.maxHp);
+    expect(strikeJson.overview.leaderboard[0]?.ownerId).toBe('climber-top');
+    expect(strikeJson.overview.dailyTicketsUsed).toBe(1);
+    expect(strikeJson.trainer.careerStats?.totalRaidDamage).toBe(strikeJson.damageDealt);
+
+    // Finish active raid cleanly via atomic D1 update & claim Top 1 MVP reward (+Clone Lv.70 & double-claim block)
+    const activeRaidId = strikeJson.overview.activeRaid.raidId;
+    await env.DB.prepare('UPDATE pokemon_world_raids SET current_hp = MAX(0, current_hp - ?1), status = ?2 WHERE raid_id = ?3 AND status = ?4')
+      .bind(999_999_999, 'defeated', activeRaidId, 'active')
+      .run();
+
+    const claimRaidRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top', raidId: activeRaidId }),
+      }),
+      env,
+    );
+    expect(claimRaidRes.status).toBe(200);
+    const claimJson = (await claimRaidRes.json()) as {
+      ok: boolean;
+      trainer: {
+        bag: { masterBall: number; items?: Record<string, number> };
+        party: Array<{ dexId: number; level: number }>;
+        box: Array<{ dexId: number; level: number }>;
+      };
+    };
+    expect(claimJson.ok).toBe(true);
+    expect(claimJson.trainer.bag.items?.['gold-bottle-cap']).toBeGreaterThanOrEqual(1);
+    expect(claimJson.trainer.bag.masterBall).toBeGreaterThanOrEqual(1);
+    expect(
+      [...claimJson.trainer.party, ...claimJson.trainer.box].some((m) => m.level === 70),
+    ).toBe(true);
+
+    const dupRaidClaimRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top', raidId: activeRaidId }),
+      }),
+      env,
+    );
+    expect(dupRaidClaimRes.status).toBe(400);
+  });
+
+  it('enforces auth, Favorite lock, 5% fee, cooldown preservation, atomic CAS buy, and Wonder Trade matching', async () => {
+    const env = createMockEnv();
+    const secret = env.SESSION_SECRET!;
+
+    const alice = {
+      id: 'user-alice-trade',
+      username: 'alice_trade',
+      email: 'alice.trade@example.com',
+      displayName: 'Alice Trade',
+      createdAt: '2026-12-02T02:00:00Z',
+    };
+    const bob = {
+      id: 'user-bob-trade',
+      username: 'bob_trade',
+      email: 'bob.trade@example.com',
+      displayName: 'Bob Trade',
+      createdAt: '2026-12-02T02:00:00Z',
+    };
+    const carol = {
+      id: 'user-carol-trade',
+      username: 'carol_trade',
+      email: 'carol.trade@example.com',
+      displayName: 'Carol Trade',
+      createdAt: '2026-12-02T02:00:00Z',
+    };
+    const aliceToken = await signSessionToken(alice, secret);
+    const bobToken = await signSessionToken(bob, secret);
+    const carolToken = await signSessionToken(carol, secret);
+
+    // 1. Guests must be rejected with HTTP 401 across all P2P Market & Wonder Trade endpoints
+    for (const [path, body] of [
+      ['/api/pokemon/trade/list', { guestId: 'guest-trade', boxIndex: 0, priceYen: 5_000 }],
+      ['/api/pokemon/trade/buy', { guestId: 'guest-trade', listingId: 'missing-id' }],
+      ['/api/pokemon/trade/cancel', { guestId: 'guest-trade', listingId: 'missing-id' }],
+      ['/api/pokemon/trade/wonder', { guestId: 'guest-trade', boxIndex: 0 }],
+    ] as const) {
+      const guestRes = await handleRequest(
+        new Request(`https://averoverse.workers.dev${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+      expect(guestRes.status).toBe(401);
+    }
+
+    // 2. Seed authenticated Alice (seller) and Bob (buyer) & Carol (concurrent buyer) in D1
+    const baseIvs = { hp: 20, atk: 20, def: 20, spa: 20, spd: 20, spe: 20 };
+    const zeroEvs = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    const insertSql =
+      'INSERT INTO pokemon_trainers (owner_id, username, display_name, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)';
+
+    const lockedCharmander = {
+      uid: 'alice-fav-charmander',
+      dexId: 4,
+      name: 'charmander',
+      types: ['fire'],
+      rarity: 'common',
+      nature: 'Adamant',
+      ivs: baseIvs,
+      evs: zeroEvs,
+      isShiny: false,
+      isFavorite: true,
+      level: 20,
+      exp: 0,
+      nextLevelExp: 200,
+      hp: 60,
+      maxHp: 60,
+      atk: 45,
+      def: 40,
+      spa: 45,
+      spd: 40,
+      spe: 50,
+      baseStats: { hp: 39, atk: 52, def: 43, spa: 60, spd: 50, spe: 65 },
+      moves: [{ name: 'ember', type: 'fire', category: 'special', power: 40, accuracy: 100, pp: 25, maxPp: 25 }],
+    };
+    const cooldownEndMs = 1_900_000_000_000;
+    const shinyGengar = {
+      uid: 'alice-shiny-gengar',
+      dexId: 94,
+      name: 'gengar',
+      types: ['ghost', 'poison'],
+      rarity: 'rare',
+      nature: 'Timid',
+      ivs: { hp: 31, atk: 12, def: 25, spa: 31, spd: 28, spe: 31 },
+      evs: zeroEvs,
+      isShiny: true,
+      isFavorite: false,
+      breedCooldownUntilMs: cooldownEndMs,
+      level: 45,
+      exp: 0,
+      nextLevelExp: 500,
+      hp: 130,
+      maxHp: 130,
+      atk: 75,
+      def: 70,
+      spa: 145,
+      spd: 90,
+      spe: 135,
+      baseStats: { hp: 60, atk: 65, def: 60, spa: 130, spd: 75, spe: 110 },
+      moves: [{ name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 }],
+    };
+    const wonderPikachu = {
+      uid: 'alice-wonder-pikachu',
+      dexId: 25,
+      name: 'pikachu',
+      types: ['electric'],
+      rarity: 'uncommon',
+      nature: 'Jolly',
+      ivs: baseIvs,
+      evs: zeroEvs,
+      isShiny: false,
+      isFavorite: false,
+      level: 22,
+      exp: 0,
+      nextLevelExp: 220,
+      hp: 58,
+      maxHp: 58,
+      atk: 55,
+      def: 42,
+      spa: 48,
+      spd: 46,
+      spe: 80,
+      baseStats: { hp: 35, atk: 55, def: 40, spa: 50, spd: 50, spe: 90 },
+      moves: [{ name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 }],
+    };
+
+    const bobEeveeCooldownMs = 1_850_000_000_000;
+    const bobBoxEevee = {
+      uid: 'bob-box-eevee',
+      dexId: 133,
+      name: 'eevee',
+      types: ['normal'],
+      rarity: 'uncommon',
+      nature: 'Modest',
+      ivs: baseIvs,
+      evs: zeroEvs,
+      isShiny: false,
+      isFavorite: false,
+      breedCooldownUntilMs: bobEeveeCooldownMs,
+      level: 18,
+      exp: 0,
+      nextLevelExp: 180,
+      hp: 55,
+      maxHp: 55,
+      atk: 40,
+      def: 42,
+      spa: 44,
+      spd: 52,
+      spe: 45,
+      baseStats: { hp: 55, atk: 55, def: 50, spa: 45, spd: 65, spe: 55 },
+      moves: [{ name: 'quick-attack', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 30, maxPp: 30 }],
+    };
+
+    await env.DB.prepare(insertSql)
+      .bind(
+        alice.id,
+        alice.username,
+        alice.displayName,
+        JSON.stringify({
+          starterChosen: true,
+          yen: 10_000,
+          caughtDexIds: [1, 4, 25, 94],
+          party: [{ dexId: 1, name: 'bulbasaur', level: 15 }],
+          box: [lockedCharmander, shinyGengar, wonderPikachu],
+        }),
+        '2026-12-02T02:01:00Z',
+      )
+      .run();
+
+    await env.DB.prepare(insertSql)
+      .bind(
+        bob.id,
+        bob.username,
+        bob.displayName,
+        JSON.stringify({
+          starterChosen: true,
+          yen: 100_000,
+          caughtDexIds: [7, 133],
+          party: [{ dexId: 7, name: 'squirtle', level: 15 }],
+          box: [bobBoxEevee],
+        }),
+        '2026-12-02T02:01:00Z',
+      )
+      .run();
+
+    await env.DB.prepare(insertSql)
+      .bind(
+        carol.id,
+        carol.username,
+        carol.displayName,
+        JSON.stringify({
+          starterChosen: true,
+          yen: 50_000,
+          caughtDexIds: [1],
+          party: [{ dexId: 1, name: 'bulbasaur', level: 10 }],
+          box: [],
+        }),
+        '2026-12-02T02:01:00Z',
+      )
+      .run();
+
+    // 3. Favorite 🔒 Pokémon cannot be listed on P2P Market or sent to Wonder Trade
+    const favListRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ boxIndex: 0, priceYen: 20_000 }),
+      }),
+      env,
+    );
+    expect(favListRes.status).toBe(400);
+
+    const favWonderRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/wonder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ boxIndex: 0 }),
+      }),
+      env,
+    );
+    expect(favWonderRes.status).toBe(400);
+
+    // 4. Alice lists shiny Gengar (boxIndex: 1) -> self-buy blocked -> cancel restores to Box
+    const listRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ boxIndex: 1, priceYen: 20_000 }),
+      }),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      ok: boolean;
+      trainer: { box: Array<{ uid: string }> };
+      listings: Array<{
+        id: string;
+        dexId: number;
+        isShiny: boolean;
+        priceYen: number;
+        pokemon: { uid: string; breedCooldownUntilMs?: number };
+      }>;
+    };
+    expect(listJson.ok).toBe(true);
+    expect(listJson.trainer.box.map((m) => m.uid)).toEqual(['alice-fav-charmander', 'alice-wonder-pikachu']);
+    expect(listJson.listings).toHaveLength(1);
+    const firstListingId = listJson.listings[0]!.id;
+    expect(listJson.listings[0]!.dexId).toBe(94);
+    expect(listJson.listings[0]!.isShiny).toBe(true);
+    expect(listJson.listings[0]!.pokemon.breedCooldownUntilMs).toBe(cooldownEndMs);
+
+    const selfBuyRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ listingId: firstListingId }),
+      }),
+      env,
+    );
+    expect(selfBuyRes.status).toBe(400);
+
+    const cancelRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ listingId: firstListingId }),
+      }),
+      env,
+    );
+    expect(cancelRes.status).toBe(200);
+    const cancelJson = (await cancelRes.json()) as {
+      ok: boolean;
+      trainer: { box: Array<{ uid: string; breedCooldownUntilMs?: number }> };
+      listings: unknown[];
+    };
+    expect(cancelJson.ok).toBe(true);
+    expect(cancelJson.listings).toHaveLength(0);
+    const restoredGengar = cancelJson.trainer.box.find((m) => m.uid === 'alice-shiny-gengar');
+    expect(restoredGengar?.breedCooldownUntilMs).toBe(cooldownEndMs);
+
+    // 5. Alice re-lists Gengar (now at boxIndex: 2), Bob buys -> 5% fee & cooldown preserved; Carol concurrent buy -> 409
+    const relistRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ boxIndex: 2, priceYen: 20_000 }),
+      }),
+      env,
+    );
+    expect(relistRes.status).toBe(200);
+    const relistJson = (await relistRes.json()) as { listings: Array<{ id: string }> };
+    const saleListingId = relistJson.listings[0]!.id;
+
+    const getListingsRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/listings'),
+      env,
+    );
+    expect(getListingsRes.status).toBe(200);
+    const publicListings = (await getListingsRes.json()) as { listings: Array<{ id: string }> };
+    expect(publicListings.listings.map((l) => l.id)).toEqual([saleListingId]);
+
+    const buyRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+        body: JSON.stringify({ listingId: saleListingId }),
+      }),
+      env,
+    );
+    expect(buyRes.status).toBe(200);
+    const buyJson = (await buyRes.json()) as {
+      ok: boolean;
+      trainer: {
+        yen: number;
+        caughtDexIds: number[];
+        box: Array<{ uid: string; dexId: number; isFavorite?: boolean; breedCooldownUntilMs?: number }>;
+      };
+      listings: unknown[];
+    };
+    expect(buyJson.ok).toBe(true);
+    expect(buyJson.listings).toHaveLength(0);
+    expect(buyJson.trainer.yen).toBe(80_000);
+    expect(buyJson.trainer.caughtDexIds).toContain(94);
+    const deliveredGengar = buyJson.trainer.box.find((m) => m.uid === 'alice-shiny-gengar');
+    expect(deliveredGengar?.isFavorite).toBe(false);
+    expect(deliveredGengar?.breedCooldownUntilMs).toBe(cooldownEndMs);
+
+    // Check seller credited 95% (20,000 - 1,000 fee = 19,000 => 10,000 + 19,000 = 29,000)
+    const aliceStateRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/state', {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      }),
+      env,
+    );
+    expect(aliceStateRes.status).toBe(200);
+    const aliceAfterSale = (await aliceStateRes.json()) as { state: { yen: number } };
+    expect(aliceAfterSale.state.yen).toBe(29_000);
+
+    // Duplicate/concurrent buy attempt by Carol gets HTTP 409 and preserves Carol's Yen
+    const raceBuyRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${carolToken}` },
+        body: JSON.stringify({ listingId: saleListingId }),
+      }),
+      env,
+    );
+    expect(raceBuyRes.status).toBe(409);
+
+    // 6. Wonder Trade: Bob swaps first (NPC Wonder Relay fallback & enqueues bob-box-eevee), Alice matches Bob's queued Eevee!
+    const bobWonderRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/wonder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+        body: JSON.stringify({ boxIndex: 0 }),
+      }),
+      env,
+    );
+    expect(bobWonderRes.status).toBe(200);
+    const bobWonderJson = (await bobWonderRes.json()) as {
+      ok: boolean;
+      partnerName: string | null;
+      receivedPokemon: { dexId: number; uid: string } | null;
+    };
+    expect(bobWonderJson.ok).toBe(true);
+    expect(bobWonderJson.partnerName).toBe('Professor Oak Wonder Relay');
+    expect(bobWonderJson.receivedPokemon?.dexId).toBeGreaterThan(0);
+
+    const aliceWonderRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/trade/wonder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` },
+        body: JSON.stringify({ boxIndex: 1 }),
+      }),
+      env,
+    );
+    expect(aliceWonderRes.status).toBe(200);
+    const aliceWonderJson = (await aliceWonderRes.json()) as {
+      ok: boolean;
+      partnerName: string | null;
+      receivedPokemon: { uid: string; dexId: number; breedCooldownUntilMs?: number } | null;
+      trainer: { box: Array<{ uid: string }> };
+    };
+    expect(aliceWonderJson.ok).toBe(true);
+    expect(aliceWonderJson.partnerName).toBe('Bob Trade');
+    expect(aliceWonderJson.receivedPokemon?.uid).toBe('bob-box-eevee');
+    expect(aliceWonderJson.receivedPokemon?.dexId).toBe(133);
+    expect(aliceWonderJson.receivedPokemon?.breedCooldownUntilMs).toBe(bobEeveeCooldownMs);
+    expect(aliceWonderJson.trainer.box.some((m) => m.uid === 'bob-box-eevee')).toBe(true);
   });
 });

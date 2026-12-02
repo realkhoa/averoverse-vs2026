@@ -704,13 +704,175 @@ export interface LeaderboardEntry {
 }
 
 /**
- * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, and Stock Paper Trading.
+ * @brief Server-wide recent Battle Tower drop entry across all climbers.
+ */
+export interface PokemonTowerGlobalDropEntry {
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly floor: number;
+  readonly bp: number;
+  readonly items: PokemonTowerLootItem[];
+  readonly atMs: number;
+}
+
+/**
+ * @brief Ranked climber entry returned by `GET /api/pokemon/tower-leaderboard`.
+ */
+export interface PokemonTowerLeaderboardEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly bestFloor: number;
+  readonly currentStreak: number;
+  readonly battlePoints: number;
+  readonly pvpElo: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly leadDexId: number;
+  readonly updatedAt: string;
+  readonly recentLootLogs?: PokemonTowerLootLogEntry[];
+  readonly topLootSummary?: PokemonTowerLootItem[];
+}
+
+/**
+ * @brief Full snapshot payload returned by `GET /api/pokemon/tower-leaderboard`.
+ */
+export interface PokemonTowerLeaderboardSnapshot {
+  readonly entries: PokemonTowerLeaderboardEntry[];
+  readonly totalClimbers: number;
+  readonly yourRank: number | null;
+  readonly yourBestFloor: number;
+  readonly globalRecentDrops?: PokemonTowerGlobalDropEntry[];
+  readonly generatedAt: string;
+}
+
+/**
+ * @brief Offline Async PvP Mirror opponent summary returned by `GET /api/pokemon/mirror-opponents`.
+ */
+export interface PokemonMirrorOpponent {
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly pvpElo: number;
+  readonly battleTowerBest: number;
+  readonly partyCount: number;
+  readonly avgLevel: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly leadDexId: number;
+  readonly party: PokemonOwnedInstance[];
+}
+
+/**
+ * @brief Ranked PvP ELO entry returned by `GET /api/pokemon/pvp-leaderboard`.
+ */
+export interface PokemonPvpLeaderboardEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly pvpElo: number;
+  readonly tier: string;
+  readonly pvpWins: number;
+  readonly pvpLosses: number;
+  readonly battleTowerBest: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly updatedAt: string;
+}
+
+/**
+ * @brief Full Online PvP Season leaderboard snapshot returned by `GET /api/pokemon/pvp-leaderboard`.
+ */
+export interface PokemonPvpLeaderboardSnapshot {
+  readonly seasonKey: string;
+  readonly entries: PokemonPvpLeaderboardEntry[];
+  readonly totalPlayers: number;
+  readonly yourRank: number | null;
+  readonly yourElo: number;
+  readonly seasonEndsInMs: number;
+  readonly generatedAt: string;
+}
+
+/**
+ * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, Stock Paper Trading, Pokémon Tower, and PvP ELO.
  */
 export interface LeaderboardSnapshot {
   readonly mutant: LeaderboardEntry[];
   readonly bistro: LeaderboardEntry[];
   readonly stock: LeaderboardEntry[];
+  readonly pokemonTower?: LeaderboardEntry[];
+  readonly pokemonPvp?: LeaderboardEntry[];
   readonly generatedAt: string;
+}
+
+/**
+ * @brief Shared D1 World Raid Boss encounter state rendered to all server trainers.
+ */
+export interface PokemonWorldRaidBossSnapshot {
+  readonly raidId: string;
+  readonly bossDexId: number;
+  readonly bossName: string;
+  readonly bossTitle: string;
+  readonly bossLevel: number;
+  readonly types: string[];
+  readonly teraType: string;
+  readonly maxHp: number;
+  readonly currentHp: number;
+  readonly startedAtMs: number;
+  readonly endsAtMs: number;
+  readonly status: 'active' | 'defeated' | 'expired';
+}
+
+/**
+ * @brief Single player's damage contribution entry inside a World Raid Boss leaderboard.
+ */
+export interface PokemonRaidContributionEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly totalDamage: number;
+  readonly hitsCount: number;
+  readonly claimed: boolean;
+}
+
+/**
+ * @brief Comprehensive server World Raid state + claimable rewards returned by `GET /api/pokemon/raid`.
+ */
+export interface PokemonWorldRaidOverview {
+  readonly activeRaid: PokemonWorldRaidBossSnapshot;
+  readonly leaderboard: PokemonRaidContributionEntry[];
+  readonly yourContribution: PokemonRaidContributionEntry | null;
+  readonly claimableRaids: Array<{
+    raid: PokemonWorldRaidBossSnapshot;
+    contribution: PokemonRaidContributionEntry;
+  }>;
+  readonly recentFinishedRaids: PokemonWorldRaidBossSnapshot[];
+  readonly dailyTicketsUsed: number;
+  readonly dailyTicketsMax: number;
+  readonly serverNowMs: number;
+}
+
+/**
+ * @brief Player-listed Pokémon escrow entry inside the authenticated P2P Pokémon Market (`pokemon_trade_listings`).
+ */
+export interface PokemonTradeListing {
+  readonly id: string;
+  readonly sellerId: string;
+  readonly sellerUsername: string;
+  readonly sellerDisplayName: string;
+  readonly pokemon: PokemonOwnedInstance;
+  readonly dexId: number;
+  readonly pokemonName: string;
+  readonly rarity: PokemonRarity;
+  readonly level: number;
+  readonly isShiny: boolean;
+  readonly priceYen: number;
+  readonly createdAtMs: number;
+  readonly status: 'open' | 'sold' | 'cancelled';
 }
 
 /**
@@ -868,7 +1030,34 @@ export interface PokemonStatStages {
 export type PokemonWeather = 'none' | 'sun' | 'rain' | 'sandstorm' | 'snow';
 export type PokemonTerrain = 'none' | 'electric' | 'grassy' | 'psychic' | 'misty';
 
+/**
+ * @brief Per-side battlefield entry hazards and damage-reducing screen turn counters.
+ */
+export interface PokemonSideEffects {
+  stealthRock: boolean;
+  spikesLayers: number;
+  toxicSpikesLayers: number;
+  stickyWeb: boolean;
+  reflectTurns: number;
+  lightScreenTurns: number;
+  auroraVeilTurns: number;
+}
+
+/**
+ * @brief Transient per-Pokémon combat states cleared upon switching out or ending battle.
+ */
+export interface PokemonVolatileState {
+  confusedTurns: number;
+  leechSeeded: boolean;
+  substituteHp: number;
+  tauntTurns: number;
+  choiceLockedMove?: string | null;
+  focusSashUsed?: boolean;
+  berryConsumed?: boolean;
+}
+
 export interface PokemonBattleFieldState {
+  battleTurn?: number;
   weather: PokemonWeather;
   weatherTurns: number;
   terrain: PokemonTerrain;
@@ -877,6 +1066,14 @@ export interface PokemonBattleFieldState {
   enemyStages: PokemonStatStages;
   playerProtected?: boolean;
   enemyProtected?: boolean;
+  playerTerastallized?: boolean;
+  playerTeraType?: string | null;
+  enemyTerastallized?: boolean;
+  enemyTeraType?: string | null;
+  playerSide?: PokemonSideEffects;
+  enemySide?: PokemonSideEffects;
+  playerVolatile?: PokemonVolatileState;
+  enemyVolatile?: PokemonVolatileState;
 }
 
 export interface PokemonEgg {
@@ -901,7 +1098,9 @@ export interface PokemonOwnedInstance {
   uid: string;
   dexId: number;
   name: string;
+  nickname?: string;
   types: string[];
+  teraType?: string;
   rarity?: PokemonRarity;
   nature?: string;
   ability?: string;
@@ -922,6 +1121,9 @@ export interface PokemonOwnedInstance {
   status?: PokemonStatusCondition | null;
   statusTurns?: number;
   isShiny?: boolean;
+  isFavorite?: boolean;
+  /** Epoch timestamp (ms) until which this Pokémon must rest before breeding again (3-day cooldown). */
+  breedCooldownUntilMs?: number;
   ivs?: PokemonStatSpread;
   evs?: PokemonStatSpread;
   isMega?: boolean;
@@ -949,6 +1151,7 @@ export interface PokemonWildEncounter {
   dexId: number;
   name: string;
   types: string[];
+  teraType?: string;
   level: number;
   hp: number;
   maxHp: number;
@@ -962,14 +1165,29 @@ export interface PokemonWildEncounter {
   catchRate: number;
   zoneId: string;
   rarity?: PokemonRarity;
+  /** Whether a wild Epic/Legendary/Mythical rarity aura boost has already been applied (prevents double-scaling). */
+  wildBoosted?: boolean;
   nature?: string;
   ability?: string;
+  heldItem?: string;
   status?: PokemonStatusCondition | null;
   statusTurns?: number;
   isShiny?: boolean;
   ivs?: PokemonStatSpread;
   isBoss?: boolean;
   bossTitle?: string;
+  /** Remaining boss team members queued behind the currently active boss Pokémon (Worlds 5+). */
+  bossQueue?: PokemonWildEncounter[];
+  /** 1-based index of the currently active boss Pokémon (e.g. 1 of 3). */
+  bossPartyIndex?: number;
+  /** Total Pokémon count carried by this boss (e.g. 3 for World 5+). */
+  bossPartyTotal?: number;
+  isTower?: boolean;
+  towerFloor?: number;
+  /** True when fighting an Offline Async PvP Mirror AI team (strictly 0 ELO change). */
+  isMirrorPvp?: boolean;
+  mirrorOwnerId?: string;
+  mirrorUsername?: string;
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -1026,6 +1244,162 @@ export interface PokemonTeamPreset {
 }
 
 /**
+ * @brief Single item entry dropped upon clearing an Infinite Battle Tower floor.
+ */
+export interface PokemonTowerLootItem {
+  key: string;
+  name: string;
+  qty: number;
+}
+
+/**
+ * @brief Persistent Battle Tower victory loot record shown in the Tower Loot Log.
+ */
+export interface PokemonTowerLootLogEntry {
+  floor: number;
+  bp: number;
+  yen: number;
+  exp: number;
+  items: PokemonTowerLootItem[];
+  isFirstClear?: boolean;
+  atMs: number;
+}
+
+/**
+ * @brief Active Poké Radar / Shiny Lure target tracking for boosted species encounters in a Wild Zone.
+ */
+export interface PokemonRadarState {
+  dexId: number;
+  pokemonName: string;
+  zoneId: string;
+  remainingUses: number;
+  bonusMult: number;
+  shinyMult?: number;
+}
+
+/**
+ * @brief Optional player Quality-of-Life combat and Tower automation preferences.
+ */
+export interface PokemonQolSettings {
+  autoHealAfterPve?: boolean;
+}
+
+/**
+ * @brief Reset cadence period for Pokémon trainer quests (`daily` UTC+7 date, `weekly` ISO week).
+ */
+export type PokemonQuestPeriod = 'daily' | 'weekly';
+
+/**
+ * @brief Activity counter category tracked by daily and weekly trainer quests.
+ */
+export type PokemonQuestKind =
+  | 'pve_win'
+  | 'catch_mon'
+  | 'tower_clear'
+  | 'farm_or_hatch'
+  | 'boss_or_raid'
+  | 'pvp_or_mirror';
+
+/**
+ * @brief Reward bundle granted upon claiming a completed quest or Pokédex milestone.
+ */
+export interface PokemonQuestReward {
+  yen?: number;
+  bp?: number;
+  itemKey?: string;
+  itemQty?: number;
+  itemName?: string;
+  badgeTitle?: string;
+}
+
+/**
+ * @brief Single daily or weekly quest objective stored on `PokemonTrainerState.questBoard`.
+ */
+export interface PokemonQuestProgress {
+  id: string;
+  title: string;
+  period: PokemonQuestPeriod;
+  kind: PokemonQuestKind;
+  target: number;
+  progress: number;
+  claimed: boolean;
+  reward: PokemonQuestReward;
+}
+
+/**
+ * @brief Synchronized Daily and Weekly quest board state with UTC+7 reset period keys.
+ */
+export interface PokemonQuestBoardState {
+  dailyKey: string;
+  weeklyKey: string;
+  items: PokemonQuestProgress[];
+}
+
+/**
+ * @brief Cumulative lifetime career telemetry tracked for a trainer's profile card.
+ */
+export interface PokemonCareerStats {
+  totalPveWins?: number;
+  totalCaught?: number;
+  totalShinyCaught?: number;
+  totalEggsHatched?: number;
+  totalTowerClears?: number;
+  totalBossDefeats?: number;
+  totalRaidDamage?: number;
+  totalRaidsJoined?: number;
+  totalMirrorWins?: number;
+  pvpOnlineWins?: number;
+  pvpOnlineLosses?: number;
+  winsByType?: Record<string, number>;
+  partnerBattles?: Record<string, number>;
+}
+
+/**
+ * @brief Safe public trainer profile returned by `GET /api/pokemon/profile/:username`.
+ */
+export interface PokemonPublicProfile {
+  ownerId: string;
+  username: string;
+  displayName: string;
+  pvpElo: number;
+  pvpWins: number;
+  pvpLosses: number;
+  pveWins: number;
+  battleTowerBest: number;
+  battleTowerStreak: number;
+  caughtDexCount: number;
+  defeatedBossZones: string[];
+  careerStats: PokemonCareerStats;
+  mvpPokemon: {
+    uid: string;
+    dexId: number;
+    name: string;
+    nickname?: string;
+    level: number;
+    isShiny?: boolean;
+    teraType?: string;
+    wins: number;
+  } | null;
+  partyPreview: Array<{
+    uid: string;
+    dexId: number;
+    name: string;
+    nickname?: string;
+    level: number;
+    types: string[];
+    teraType?: string;
+    rarity?: PokemonRarity;
+    isShiny?: boolean;
+  }>;
+  achievements: Array<{
+    id: string;
+    title: string;
+    unlocked: boolean;
+    progress: string;
+  }>;
+}
+
+/**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
 export interface PokemonTrainerState {
@@ -1052,6 +1426,30 @@ export interface PokemonTrainerState {
   dailyDispatchCount?: number;
   dailyLegendaryDispatchDate?: string;
   dailyLegendaryDispatchCount?: number;
+  dailyEggHatchDate?: string;
+  dailyEggHatchCount?: number;
+  dailyEggHatchedDexIds?: number[];
+  battlePoints?: number;
+  battleTowerStreak?: number;
+  battleTowerBest?: number;
+  towerLootLogs?: PokemonTowerLootLogEntry[];
+  hasShinyCharm?: boolean;
+  shinyChainDexId?: number | null;
+  shinyChainCount?: number;
+  activeRadar?: PokemonRadarState | null;
+  qolSettings?: PokemonQolSettings;
+  questBoard?: PokemonQuestBoardState;
+  claimedDexMilestones?: number[];
+  careerStats?: PokemonCareerStats;
+  dailyMirrorRewardDate?: string;
+  dailyMirrorRewardCount?: number;
+  dailyRaidDate?: string;
+  dailyRaidCount?: number;
+  pvpElo?: number;
+  pvpSeasonKey?: string;
+  pvpSeasonGames?: number;
+  pvpSeasonPeakElo?: number;
+  lastClaimedPvpSeason?: string;
   logs: string[];
 }
 
@@ -1094,8 +1492,30 @@ export type PokemonActionPayload =
   | { type: 'start_dispatch'; pokemonUid: string; missionId: string }
   | { type: 'claim_dispatch'; jobId: string }
   | { type: 'pve_mega_evolve' }
+  | { type: 'pve_terastallize' }
+  | { type: 'change_tera_type'; partyIndex: number; teraType: string }
+  | { type: 'rename_pokemon'; partyIndex?: number; boxIndex?: number; nickname: string }
+  | { type: 'reset_pokemon_evs'; partyIndex: number }
+  | { type: 'activate_radar'; dexId: number; pokemonName: string; zoneId: string; itemKey?: 'poke-radar' | 'shiny-lure' }
+  | { type: 'toggle_qol_setting'; key: 'autoHealAfterPve'; value: boolean }
+  | { type: 'auto_climb_tower'; maxFloors?: number }
   | { type: 'breed_pokemon'; parentAIndex: number; parentBIndex: number }
-  | { type: 'hatch_egg'; eggId: string };
+  | { type: 'hatch_egg'; eggId: string }
+  | { type: 'discard_egg'; eggId: string }
+  | { type: 'start_battle_tower' }
+  | { type: 'buy_bp_item'; itemKey: string; qty?: number }
+  | { type: 'hyper_train'; partyIndex: number; stat: keyof PokemonStatSpread | 'all' }
+  | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number }
+  | { type: 'claim_quest_reward'; questId: string }
+  | { type: 'claim_dex_milestone'; threshold: number }
+  | {
+      type: 'start_mirror_pvp';
+      targetOwnerId: string;
+      targetDisplayName?: string;
+      targetUsername?: string;
+      opponentParty?: PokemonOwnedInstance[];
+    }
+  | { type: 'claim_pvp_season_reward' };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.
@@ -1109,6 +1529,7 @@ export interface PokemonOnlineTrainer {
   partyCount: number;
   pvpWins: number;
   pvpLosses: number;
+  pvpElo?: number;
   inMatch: boolean;
 }
 
@@ -1119,6 +1540,7 @@ export type PokemonPvpTurnAction =
   | { type: 'move'; moveIndex: number }
   | { type: 'switch'; partyIndex: number }
   | { type: 'mega_evolve' }
+  | { type: 'terastallize' }
   | { type: 'forfeit' };
 
 /**
@@ -1138,6 +1560,14 @@ export interface PokemonPvpMatchSnapshot {
   terrainTurns?: number;
   youStages?: PokemonStatStages;
   oppStages?: PokemonStatStages;
+  youSide?: PokemonSideEffects;
+  oppSide?: PokemonSideEffects;
+  youVolatile?: PokemonVolatileState;
+  oppVolatile?: PokemonVolatileState;
+  youTerastallized?: boolean;
+  oppTerastallized?: boolean;
+  youTeraType?: string | null;
+  oppTeraType?: string | null;
   you: {
     ownerId: string;
     username: string;
@@ -1188,6 +1618,7 @@ export type PokemonArenaClientMessage =
       partyCount: number;
       pvpWins: number;
       pvpLosses: number;
+      pvpElo?: number;
     }
   | { type: 'challenge_player'; targetOwnerId: string }
   | { type: 'respond_challenge'; challengeId: string; accept: boolean }

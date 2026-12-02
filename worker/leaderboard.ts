@@ -13,8 +13,10 @@ import type {
   LeaderboardEntry,
   LeaderboardSnapshot,
   MutantMarketListing,
+  PokemonTrainerState,
 } from '../shared/types';
 import { loadOrCreateMutantGarden, saveMutantGardenRow } from './mutantGarden';
+import { getPvpRankTier } from '../src/pokemon/pokemonEngine';
 
 interface ListingRow {
   id: string;
@@ -170,10 +172,84 @@ export async function getLeaderboardSnapshot(db: D1Database): Promise<Leaderboar
     // Ignore missing stock_portfolios table
   }
 
+  const pokemonTowerEntries: LeaderboardEntry[] = [];
+  const pokemonPvpEntries: LeaderboardEntry[] = [];
+  try {
+    const res = await db
+      .prepare('SELECT username, display_name, state_json FROM pokemon_trainers LIMIT 150')
+      .all<{ username: string; display_name: string; state_json: string }>();
+    const parsedTower: Array<{ username: string; displayName: string; score: number; bp: number; detail: string }> = [];
+    const parsedPvp: Array<{ username: string; displayName: string; score: number; wins: number; detail: string }> = [];
+
+    for (const row of res.results ?? []) {
+      try {
+        const st = JSON.parse(row.state_json) as Partial<PokemonTrainerState>;
+        const best = typeof st.battleTowerBest === 'number' ? st.battleTowerBest : 0;
+        const streak = typeof st.battleTowerStreak === 'number' ? st.battleTowerStreak : 0;
+        const bp = typeof st.battlePoints === 'number' ? st.battlePoints : 0;
+        if (best > 0) {
+          parsedTower.push({
+            username: row.username,
+            displayName: row.display_name || row.username,
+            score: best,
+            bp,
+            detail: `Kỷ lục F${best} · Chuỗi ${streak} · ${bp} BP`,
+          });
+        }
+
+        const elo = typeof st.pvpElo === 'number' ? st.pvpElo : 1000;
+        const pvpWins = typeof st.pvpWins === 'number' ? st.pvpWins : 0;
+        const pvpLosses = typeof st.pvpLosses === 'number' ? st.pvpLosses : 0;
+        if (pvpWins + pvpLosses > 0 || elo !== 1000) {
+          const tier = getPvpRankTier(elo).tier;
+          parsedPvp.push({
+            username: row.username,
+            displayName: row.display_name || row.username,
+            score: elo,
+            wins: pvpWins,
+            detail: `${tier} · ${pvpWins}W/${pvpLosses}L · Tower F${best}`,
+          });
+        }
+      } catch {
+        // Ignore malformed trainer JSON cleanly
+      }
+    }
+
+    parsedTower
+      .sort((a, b) => b.score - a.score || b.bp - a.bp)
+      .slice(0, 15)
+      .forEach((item, idx) => {
+        pokemonTowerEntries.push({
+          rank: idx + 1,
+          username: item.username,
+          displayName: item.displayName,
+          score: item.score,
+          detail: item.detail,
+        });
+      });
+
+    parsedPvp
+      .sort((a, b) => b.score - a.score || b.wins - a.wins)
+      .slice(0, 15)
+      .forEach((item, idx) => {
+        pokemonPvpEntries.push({
+          rank: idx + 1,
+          username: item.username,
+          displayName: item.displayName,
+          score: item.score,
+          detail: item.detail,
+        });
+      });
+  } catch {
+    // Ignore missing pokemon_trainers table on fresh DB
+  }
+
   return {
     mutant: mutantEntries,
     bistro: bistroEntries,
     stock: stockEntries,
+    pokemonTower: pokemonTowerEntries,
+    pokemonPvp: pokemonPvpEntries,
     generatedAt: new Date().toISOString(),
   };
 }

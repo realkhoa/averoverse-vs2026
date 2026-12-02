@@ -13,6 +13,7 @@ import {
   attemptCatchWildPokemon,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
+  BREED_PARENT_COOLDOWN_MS,
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
@@ -20,18 +21,27 @@ import {
   createBattleFieldForMatch,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  EGG_HATCH_COST_YEN,
+  getDailyEggHatchStatus,
   getEffectiveSpeed,
   getMovePriority,
   getNatureMultiplier,
   getTrainerLevelCap,
+  getWorldBoss,
   grantExpAndLevelUp,
+  isZoneUnlocked,
+  MAX_DAILY_EGG_HATCHES,
+  MAX_POKEMON_LEVEL,
   MEGA_STONE_KEYS,
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
+  RARITY_CONFIG,
   recommendPartyCounters,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
+  WORLD_BOSSES,
+  ZONE_REWARD_CONFIG,
 } from '../pokemonEngine';
 
 describe('pokemonEngine', () => {
@@ -1025,6 +1035,9 @@ describe('pokemonEngine', () => {
       appliedMint.state.party[0]!.baseStats,
       appliedMint.state.party[0]!.level,
       'modest',
+      appliedMint.state.party[0]!.ivs,
+      appliedMint.state.party[0]!.evs,
+      appliedMint.state.party[0]!.rarity,
     );
     expect(appliedMint.state.party[0]!.spa).toBe(expectedModest.spa);
     expect(appliedMint.state.party[0]!.atk).toBe(expectedModest.atk);
@@ -1394,7 +1407,10 @@ describe('pokemonEngine', () => {
     expect(afterRun.state.party[0]!.name).toBe('charizard');
     expect(afterRun.state.party[0]!.types).toEqual(['fire', 'flying']);
 
-    // Breeding & Hatching Egg
+    // Breeding & Hatching Egg (3/day total limit, 1/species/day limit, and 3-day parent cooldown)
+    expect(MAX_DAILY_EGG_HATCHES).toBe(3);
+    expect(BREED_PARENT_COOLDOWN_MS).toBe(3 * 24 * 60 * 60 * 1000);
+
     const now = 1_000_000;
     const bred = applyPokemonActionPure(
       afterRun.state,
@@ -1405,13 +1421,480 @@ describe('pokemonEngine', () => {
     expect(bred.ok).toBe(true);
     expect(bred.state.eggs?.length).toBe(1);
     expect(bred.state.eggs![0]!.nature).toBe('timid');
+    expect(bred.state.party[0]!.breedCooldownUntilMs).toBe(now + BREED_PARENT_COOLDOWN_MS);
+    expect(bred.state.party[1]!.breedCooldownUntilMs).toBe(now + BREED_PARENT_COOLDOWN_MS);
+
+    expect(EGG_HATCH_COST_YEN).toBe(100_000);
+
+    // Parents on 3-day cooldown cannot breed again immediately
+    const cooldownBlocked = applyPokemonActionPure(
+      bred.state,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      now + 10_000,
+    );
+    expect(cooldownBlocked.ok).toBe(false);
+    expect(cooldownBlocked.actionLog.toLowerCase()).toContain('cooldown');
 
     const tooEarly = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 10_000);
     expect(tooEarly.ok).toBe(false);
 
-    const hatched = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 100_000);
-    expect(hatched.ok).toBe(true);
-    expect(hatched.state.eggs?.length).toBe(0);
-    expect(hatched.state.party.length).toBe(3);
+    const poorHatch = applyPokemonActionPure(
+      { ...bred.state, yen: 50_000 },
+      { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id },
+      () => 0.1,
+      now + 100_000,
+    );
+    expect(poorHatch.ok).toBe(false);
+    expect(poorHatch.state.eggs?.length).toBe(1);
+    expect(poorHatch.state.yen).toBe(50_000);
+
+    // Hatch #1 (Charizard dexId 6)
+    const hatched1 = applyPokemonActionPure(
+      { ...bred.state, yen: 600_000 },
+      { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id },
+      () => 0.1,
+      now + 100_000,
+    );
+    expect(hatched1.ok).toBe(true);
+    expect(hatched1.state.eggs?.length).toBe(0);
+    expect(hatched1.state.party.length).toBe(3);
+    expect(hatched1.state.yen).toBe(500_000);
+    expect(getDailyEggHatchStatus(hatched1.state, now + 100_000).hatchCount).toBe(1);
+    expect(getDailyEggHatchStatus(hatched1.state, now + 100_000).remainingHatches).toBe(2);
+
+    // Prepare additional fresh Lv.12+ parents in party to breed multiple different species on Day 1
+    const baseBulba = { ...hatched1.state.party[2]!, uid: 'p-bulba', dexId: 1, name: 'bulbasaur', level: 12, breedCooldownUntilMs: undefined };
+    const baseSquirtle = { ...hatched1.state.party[2]!, uid: 'p-squirtle', dexId: 7, name: 'squirtle', level: 12, breedCooldownUntilMs: undefined };
+    const baseEevee = { ...hatched1.state.party[2]!, uid: 'p-eevee', dexId: 133, name: 'eevee', level: 12, breedCooldownUntilMs: undefined };
+    const baseSnorlax = { ...hatched1.state.party[2]!, uid: 'p-snorlax', dexId: 143, name: 'snorlax', level: 12, breedCooldownUntilMs: undefined };
+    const baseGyarados = { ...hatched1.state.party[2]!, uid: 'p-gyarados', dexId: 130, name: 'gyarados', level: 12, breedCooldownUntilMs: undefined };
+    const freshHatchClone = { ...hatched1.state.party[2]!, uid: 'p-char-fresh', dexId: 6, name: 'charizard', level: 12, breedCooldownUntilMs: undefined };
+
+    const withFreshParents = {
+      ...hatched1.state,
+      party: [freshHatchClone, baseBulba, baseSquirtle, baseEevee, baseSnorlax, baseGyarados],
+    };
+
+    // Same-day second hatch of same species (Charizard dexId 6) must still be blocked
+    const bredSameSpecies = applyPokemonActionPure(
+      withFreshParents,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      now + 100_001,
+    );
+    expect(bredSameSpecies.ok).toBe(true);
+    const sameSpeciesEggId = bredSameSpecies.state.eggs![0]!.id;
+
+    const sameDaySpeciesBlocked = applyPokemonActionPure(
+      bredSameSpecies.state,
+      { type: 'hatch_egg', eggId: sameSpeciesEggId },
+      () => 0.1,
+      now + 200_001,
+    );
+    expect(sameDaySpeciesBlocked.ok).toBe(false);
+    expect(sameDaySpeciesBlocked.state.eggs?.length).toBe(1);
+    expect(sameDaySpeciesBlocked.state.yen).toBe(500_000);
+
+    // Swap fresh parents ready to breed Squirtle (#7) & Eevee (#133) -> Hatch #2 & Hatch #3 succeed today
+    const bredSquirtle = applyPokemonActionPure(
+      sameDaySpeciesBlocked.state,
+      { type: 'breed_pokemon', parentAIndex: 2, parentBIndex: 3 },
+      () => 0.1,
+      now + 200_002,
+    );
+    expect(bredSquirtle.ok).toBe(true);
+    const squirtleEggId = bredSquirtle.state.eggs![1]!.id;
+    const hatched2 = applyPokemonActionPure(
+      bredSquirtle.state,
+      { type: 'hatch_egg', eggId: squirtleEggId },
+      () => 0.1,
+      now + 300_002,
+    );
+    expect(hatched2.ok).toBe(true);
+    expect(getDailyEggHatchStatus(hatched2.state, now + 300_002).hatchCount).toBe(2);
+
+    // Put another fresh Eevee + Pikachu partner via party replace for Hatch #3
+    const withEeveePartner = {
+      ...hatched2.state,
+      party: [
+        hatched2.state.party[0]!,
+        hatched2.state.party[1]!,
+        { ...baseEevee, uid: 'p-eevee-2', breedCooldownUntilMs: undefined },
+        hatched2.state.party[4]!,
+        hatched2.state.party[5]!,
+        { ...baseBulba, uid: 'p-helper-2', dexId: 25, name: 'pikachu', breedCooldownUntilMs: undefined },
+      ],
+    };
+    const bredEevee = applyPokemonActionPure(
+      withEeveePartner,
+      { type: 'breed_pokemon', parentAIndex: 2, parentBIndex: 5 },
+      () => 0.1,
+      now + 300_003,
+    );
+    expect(bredEevee.ok).toBe(true);
+    const eeveeEggId = bredEevee.state.eggs![1]!.id;
+    const hatched3 = applyPokemonActionPure(
+      bredEevee.state,
+      { type: 'hatch_egg', eggId: eeveeEggId },
+      () => 0.1,
+      now + 400_003,
+    );
+    expect(hatched3.ok).toBe(true);
+    expect(hatched3.state.yen).toBe(300_000);
+    expect(getDailyEggHatchStatus(hatched3.state, now + 400_003).hatchCount).toBe(3);
+    expect(getDailyEggHatchStatus(hatched3.state, now + 400_003).remainingHatches).toBe(0);
+
+    // Hatch #4 on the same day (different species Snorlax #143) MUST be blocked by 3/day cap!
+    const bredSnorlax = applyPokemonActionPure(
+      { ...hatched3.state, yen: 500_000 },
+      { type: 'breed_pokemon', parentAIndex: 3, parentBIndex: 4 },
+      () => 0.1,
+      now + 400_004,
+    );
+    expect(bredSnorlax.ok).toBe(true);
+    const snorlaxEggId = bredSnorlax.state.eggs![1]!.id;
+    const fourthSameDayBlocked = applyPokemonActionPure(
+      bredSnorlax.state,
+      { type: 'hatch_egg', eggId: snorlaxEggId },
+      () => 0.1,
+      now + 500_004,
+    );
+    expect(fourthSameDayBlocked.ok).toBe(false);
+    expect(fourthSameDayBlocked.actionLog).toContain('3/3');
+    expect(fourthSameDayBlocked.state.yen).toBe(500_000);
+
+    // Next-day hatch resets BOTH 3/day cap and 1/species/day lock
+    const nextDayNow = now + 86_400_000 + 250_000;
+    expect(getDailyEggHatchStatus(fourthSameDayBlocked.state, nextDayNow).hatchCount).toBe(0);
+    const nextDayHatched = applyPokemonActionPure(
+      fourthSameDayBlocked.state,
+      { type: 'hatch_egg', eggId: sameSpeciesEggId },
+      () => 0.1,
+      nextDayNow,
+    );
+    expect(nextDayHatched.ok).toBe(true);
+    expect(nextDayHatched.state.yen).toBe(400_000);
+
+    // After 1 day, parent on 3-day cooldown (idx 0 / idx 1 from bred) is STILL blocked until full 3 days elapse
+    const restoredOriginals = {
+      ...nextDayHatched.state,
+      party: [
+        bred.state.party[0]!,
+        bred.state.party[1]!,
+        ...nextDayHatched.state.party.slice(2, 6),
+      ],
+    };
+    const stillOnCooldown = applyPokemonActionPure(
+      restoredOriginals,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      nextDayNow + 1000,
+    );
+    expect(stillOnCooldown.ok).toBe(false);
+
+    // Once full 3 days (BREED_PARENT_COOLDOWN_MS) elapse, original parents can breed again!
+    const afterThreeDays = now + BREED_PARENT_COOLDOWN_MS + 1000;
+    const breedAfterCooldown = applyPokemonActionPure(
+      restoredOriginals,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      afterThreeDays,
+    );
+    expect(breedAfterCooldown.ok).toBe(true);
+
+    // Discard egg removes egg without costing Yen and rejects unknown IDs
+    const discardInvalid = applyPokemonActionPure(
+      breedAfterCooldown.state,
+      { type: 'discard_egg', eggId: 'missing-egg-id' },
+      () => 0.1,
+      afterThreeDays + 2000,
+    );
+    expect(discardInvalid.ok).toBe(false);
+
+    const lastEggId = breedAfterCooldown.state.eggs![breedAfterCooldown.state.eggs!.length - 1]!.id;
+    const yenBeforeDiscard = breedAfterCooldown.state.yen;
+    const countBeforeDiscard = breedAfterCooldown.state.eggs!.length;
+    const discarded = applyPokemonActionPure(
+      breedAfterCooldown.state,
+      { type: 'discard_egg', eggId: lastEggId },
+      () => 0.1,
+      afterThreeDays + 3000,
+    );
+    expect(discarded.ok).toBe(true);
+    expect(discarded.state.eggs?.length).toBe(countBeforeDiscard - 1);
+    expect(discarded.state.yen).toBe(yenBeforeDiscard);
+  });
+
+  it('supports Worlds 5-8 progression up to Lv.200 and 3-Pokemon World Boss sequences', () => {
+    expect(MAX_POKEMON_LEVEL).toBe(300);
+
+    // Level scaling beyond Lv.100 up to Lv.200
+    const dragonBase = { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 };
+    const lv100 = computeScaledStats(dragonBase, 100);
+    const lv150 = computeScaledStats(dragonBase, 150);
+    const lv200 = computeScaledStats(dragonBase, 200);
+    expect(lv150.maxHp).toBeGreaterThan(lv100.maxHp);
+    expect(lv200.maxHp).toBeGreaterThan(lv150.maxHp);
+    expect(lv200.atk).toBeGreaterThan(lv150.atk);
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const leveledHigh = grantExpAndLevelUp(state.party[0]!, 50_000_000, MAX_POKEMON_LEVEL).mon;
+    expect(leveledHigh.level).toBe(300);
+
+    // Check sequential unlock ladder and 3-Pokemon rosters on Worlds 5-8
+    const newWorldIds = ['sinnoh-peak', 'kalos-citadel', 'ultra-space', 'hall-of-origin'];
+    const expectedCaps = [125, 150, 175, 200];
+    for (let i = 0; i < newWorldIds.length; i += 1) {
+      const boss = getWorldBoss(newWorldIds[i]!);
+      expect(boss).toBeDefined();
+      expect(boss!.unlocksCap).toBe(expectedCaps[i]);
+      expect(boss!.team?.length).toBe(3);
+    }
+    expect(WORLD_BOSSES.length).toBe(12);
+    expect(getTrainerLevelCap({ defeatedBossZones: newWorldIds })).toBe(200);
+
+    // Defeating World 1-4 unlocks World 5 (sinnoh-peak) while keeping World 6 locked
+    const testHeroBase = { hp: 255, atk: 255, def: 220, spa: 255, spd: 220, spe: 255 };
+    const testHeroIvs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+    const testHeroScaled = computeScaledStats(testHeroBase, 100, 'adamant', testHeroIvs);
+    state = {
+      ...state,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver', 'victory-road'],
+      party: [
+        {
+          ...state.party[0]!,
+          dexId: 384,
+          name: 'rayquaza',
+          types: ['dragon', 'flying'],
+          nature: 'adamant',
+          ivs: testHeroIvs,
+          baseStats: testHeroBase,
+          level: 100,
+          hp: testHeroScaled.maxHp,
+          maxHp: testHeroScaled.maxHp,
+          atk: testHeroScaled.atk,
+          def: testHeroScaled.def,
+          spa: testHeroScaled.spa,
+          spd: testHeroScaled.spd,
+          spe: testHeroScaled.spe,
+          moves: [
+            {
+              name: 'outrage',
+              type: 'dragon',
+              category: 'physical',
+              power: 250,
+              accuracy: 100,
+              pp: 20,
+              maxPp: 20,
+            },
+          ],
+        },
+      ],
+    };
+    expect(getTrainerLevelCap(state)).toBe(100);
+    expect(isZoneUnlocked(state, 'sinnoh-peak')).toBe(true);
+    expect(isZoneUnlocked(state, 'kalos-citadel')).toBe(false);
+
+    // Challenge World 5 Boss (Champion Cynthia): spawns 1/3 Spiritomb with 2 queued
+    const bossStart = applyPokemonActionPure(state, { type: 'challenge_boss', zoneId: 'sinnoh-peak' });
+    expect(bossStart.ok).toBe(true);
+    const enc1 = bossStart.state.activeEncounter!;
+    expect(enc1.name).toBe('spiritomb');
+    expect(enc1.level).toBe(96);
+    expect(enc1.bossPartyIndex).toBe(1);
+    expect(enc1.bossPartyTotal).toBe(3);
+    expect(enc1.bossQueue?.length).toBe(2);
+
+    // KO 1st boss Pokemon -> shifts to 2/3 Milotic without ending battle
+    const ko1 = applyPokemonActionPure(bossStart.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko1.ok).toBe(true);
+    const enc2 = ko1.state.activeEncounter!;
+    expect(enc2).not.toBeNull();
+    expect(enc2.name).toBe('milotic');
+    expect(enc2.level).toBe(98);
+    expect(enc2.bossPartyIndex).toBe(2);
+    expect(enc2.bossPartyTotal).toBe(3);
+    expect(enc2.bossQueue?.length).toBe(1);
+    expect(ko1.state.defeatedBossZones).not.toContain('sinnoh-peak');
+    expect(getTrainerLevelCap(ko1.state)).toBe(100);
+
+    // KO 2nd boss Pokemon -> shifts to 3/3 Garchomp (Ace)
+    const ko2 = applyPokemonActionPure(ko1.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko2.ok).toBe(true);
+    const enc3 = ko2.state.activeEncounter!;
+    expect(enc3).not.toBeNull();
+    expect(enc3.name).toBe('garchomp');
+    expect(enc3.level).toBe(102);
+    expect(enc3.bossPartyIndex).toBe(3);
+    expect(enc3.bossPartyTotal).toBe(3);
+    expect(enc3.bossQueue?.length).toBe(0);
+
+    // KO 3rd boss Pokemon -> victory, unlocks Lv.125 and World 6
+    const ko3 = applyPokemonActionPure(ko2.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko3.ok).toBe(true);
+    expect(ko3.state.activeEncounter).toBeNull();
+    expect(ko3.state.defeatedBossZones).toContain('sinnoh-peak');
+    expect(getTrainerLevelCap(ko3.state)).toBe(125);
+    expect(isZoneUnlocked(ko3.state, 'kalos-citadel')).toBe(true);
+
+    // Higher-world explore grants substantially higher EXP
+    const allUnlockedState = {
+      ...ko3.state,
+      defeatedBossZones: [
+        'route-1',
+        'cerulean',
+        'mt-silver',
+        'victory-road',
+        'sinnoh-peak',
+        'kalos-citadel',
+        'ultra-space',
+      ],
+      party: [{ ...ko3.state.party[0]!, exp: 0 }],
+    };
+    const dummyWild: PokemonWildEncounter = {
+      uid: 'wild-probe',
+      dexId: 493,
+      name: 'arceus',
+      level: 160,
+      hp: 500,
+      maxHp: 500,
+      atk: 120,
+      def: 120,
+      spa: 120,
+      spd: 120,
+      spe: 120,
+      baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+      catchRate: 3,
+      types: ['normal'],
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      zoneId: 'hall-of-origin',
+    };
+    const expW4 = applyPokemonActionPure(
+      allUnlockedState,
+      { type: 'explore_zone', zoneId: 'victory-road', candidates: [dummyWild] },
+      () => 0.5,
+    ).actionLog;
+    const expW8 = applyPokemonActionPure(
+      allUnlockedState,
+      { type: 'explore_zone', zoneId: 'hall-of-origin', candidates: [dummyWild] },
+      () => 0.5,
+    ).actionLog;
+    expect(expW4).toContain('+275 EXP/team');
+    expect(expW8).toContain('+3900 EXP/team');
+  });
+
+  it('supports Worlds 9-12 progression up to Lv.300, 4-5 Pokemon World Bosses, and boosted rare spawn weights', () => {
+    expect(MAX_POKEMON_LEVEL).toBe(300);
+    expect(WORLD_BOSSES.length).toBe(12);
+
+    const w9to12 = [
+      { id: 'paldea-crater', cap: 225, teamLen: 4, req: 'hall-of-origin' },
+      { id: 'galar-summit', cap: 250, teamLen: 4, req: 'paldea-crater' },
+      { id: 'distortion-abyss', cap: 275, teamLen: 4, req: 'galar-summit' },
+      { id: 'astral-nexus', cap: 300, teamLen: 5, req: 'distortion-abyss' },
+    ] as const;
+
+    let prevAceLevel = getWorldBoss('hall-of-origin')!.level;
+    let prevExploreBase = ZONE_REWARD_CONFIG['hall-of-origin']!.exploreBaseExp;
+    for (const spec of w9to12) {
+      const boss = getWorldBoss(spec.id);
+      expect(boss).toBeDefined();
+      expect(boss!.unlocksCap).toBe(spec.cap);
+      expect(boss!.requiresZoneId).toBe(spec.req);
+      expect(boss!.team?.length).toBe(spec.teamLen);
+      expect(boss!.level).toBeGreaterThan(prevAceLevel);
+      prevAceLevel = boss!.level;
+
+      const reward = ZONE_REWARD_CONFIG[spec.id];
+      expect(reward).toBeDefined();
+      expect(reward!.exploreBaseExp).toBeGreaterThan(prevExploreBase);
+      prevExploreBase = reward!.exploreBaseExp;
+    }
+
+    // World 9 locked until World 8 is defeated; World 12 unlocks cap Lv.300
+    const clearedW8 = {
+      defeatedBossZones: [
+        'route-1',
+        'cerulean',
+        'mt-silver',
+        'victory-road',
+        'sinnoh-peak',
+        'kalos-citadel',
+        'ultra-space',
+        'hall-of-origin',
+      ],
+    };
+    expect(isZoneUnlocked(clearedW8, 'paldea-crater')).toBe(true);
+    expect(isZoneUnlocked(clearedW8, 'galar-summit')).toBe(false);
+    expect(getTrainerLevelCap({ defeatedBossZones: ['astral-nexus'] })).toBe(300);
+
+    // Challenge World 12 Boss (Eternal Zenith): 5-Pokemon Pantheon queue
+    const heroBase = { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 };
+    const challenger = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const readyW12 = {
+      ...challenger,
+      defeatedBossZones: [...clearedW8.defeatedBossZones, 'paldea-crater', 'galar-summit', 'distortion-abyss'],
+      party: [
+        {
+          ...challenger.party[0]!,
+          level: 275,
+          baseStats: heroBase,
+        },
+      ],
+    };
+    const w12Challenge = applyPokemonActionPure(readyW12, {
+      type: 'challenge_boss',
+      zoneId: 'astral-nexus',
+    });
+    expect(w12Challenge.ok).toBe(true);
+    expect(w12Challenge.state.activeEncounter?.bossPartyIndex).toBe(1);
+    expect(w12Challenge.state.activeEncounter?.bossPartyTotal).toBe(5);
+    expect(w12Challenge.state.activeEncounter?.bossQueue?.length).toBe(4);
+    expect(w12Challenge.state.activeEncounter?.level).toBe(276);
+
+    // Compute scaled stats up to Lv.300 strictly exceeds Lv.200
+    const lv200Stats = computeScaledStats(heroBase, 200);
+    const lv300Stats = computeScaledStats(heroBase, 300);
+    expect(lv300Stats.maxHp).toBeGreaterThan(lv200Stats.maxHp);
+    expect(lv300Stats.atk).toBeGreaterThan(lv200Stats.atk);
+
+    // Boosted rare spawn weights & rareBonusMult increase rare+ picks on higher Worlds
+    expect(RARITY_CONFIG.rare.spawnWeight).toBeGreaterThanOrEqual(15);
+    expect(RARITY_CONFIG.epic.spawnWeight).toBeGreaterThanOrEqual(5.5);
+    expect(RARITY_CONFIG.legendary.spawnWeight).toBeGreaterThanOrEqual(1.2);
+    expect(RARITY_CONFIG.mythical.spawnWeight).toBeGreaterThanOrEqual(0.45);
+
+    const mixedPool = [
+      { id: 10, rarity: 'common' as const },
+      { id: 25, rarity: 'uncommon' as const },
+      { id: 131, rarity: 'rare' as const },
+      { id: 149, rarity: 'epic' as const },
+      { id: 150, rarity: 'legendary' as const },
+      { id: 151, rarity: 'mythical' as const },
+    ];
+    const allAllowed = new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical'] as const);
+    const countRarePicks = (mult: number) => {
+      let seed = 1337;
+      const rng = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      let hits = 0;
+      for (let i = 0; i < 600; i += 1) {
+        const [id] = pickWeightedWildIds(mixedPool, 1, allAllowed, rng, mult);
+        if (id === 131 || id === 149 || id === 150 || id === 151) hits += 1;
+      }
+      return hits;
+    };
+    const baseRareHits = countRarePicks(1.0);
+    const boostedRareHits = countRarePicks(1.6);
+    expect(boostedRareHits).toBeGreaterThan(baseRareHits);
   });
 });

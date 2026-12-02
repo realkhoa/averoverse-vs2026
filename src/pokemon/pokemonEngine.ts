@@ -13,21 +13,125 @@ import type {
   PokemonEvolutionOption,
   PokemonOwnedInstance,
   PokemonRarity,
+  PokemonSideEffects,
   PokemonStarterId,
   PokemonStatSpread,
   PokemonStatStages,
   PokemonStatusCondition,
   PokemonTerrain,
+  PokemonTowerLootItem,
+  PokemonTowerLootLogEntry,
   PokemonTrainerState,
   PokemonWeather,
   PokemonWildEncounter,
 } from '../../shared/types';
+import {
+  applyAutoHeldBerry,
+  applyCompetitiveMoveEffect,
+  applyDamageWithSubstitute,
+  applyEntryHazards,
+  applyVolatileEndOfTurn,
+  BP_SHOP_CATALOG,
+  buildBattleTowerEncounter,
+  COMPETITIVE_HELD_ITEMS,
+  COMPETITIVE_MOVE_EFFECTS,
+  computePvpEloDelta,
+  computeTrainerAchievements,
+  createEmptySideEffects,
+  createEmptyVolatileState,
+  getBattleTowerFloorProfile,
+  getEffectiveShinyRate,
+  getHeldItemSpDefMultiplier,
+  getHeldItemSpeedMultiplier,
+  getPvpRankTier,
+  getPvpSeasonRewardBundle,
+  getScreenDamageMultiplier,
+  getVnSeasonMonthInfo,
+  HYPER_TRAIN_ITEMS,
+  isChoiceItem,
+  MAX_DAILY_MIRROR_REWARDS,
+  MIN_PVP_SEASON_GAMES,
+  resolveVolatilePreMove,
+  tickSideScreens,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
+  TOWER_TICKET_SPEC,
+} from './pokemonCompetitive';
+import {
+  computeContextualCatchMultiplier,
+  EV_REDUCING_BERRIES,
+  MAX_AUTO_CLIMB_FLOORS,
+  PHASE1_UTILITY_ITEMS,
+  resolveTerastalModifiers,
+  rollInitialTeraType,
+  sanitizePokemonNickname,
+  summarizePokemonCombatMetrics,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
+  TERA_TYPES,
+} from './pokemonCombatMechanics';
+import {
+  applyCareerDelta,
+  applyQuestIncrement,
+  applyRewardItemToBag,
+  DEX_MILESTONES,
+  getVnDateKey,
+  getVnIsoWeekKey,
+  resolveMvpAndTopTypes,
+  syncQuestBoard,
+} from './pokemonQuests';
 import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
 import itemsCatalogRaw from './itemsCatalogStatic.json';
 import naturesStaticRaw from './naturesStatic.json';
 import abilitiesCatalogRaw from './abilitiesCatalogStatic.json';
 import battleMechanicsRaw from './battleMechanicsStatic.json';
+
+export {
+  applyAutoHeldBerry,
+  applyCareerDelta,
+  applyCompetitiveMoveEffect,
+  applyDamageWithSubstitute,
+  applyEntryHazards,
+  applyQuestIncrement,
+  applyRewardItemToBag,
+  applyVolatileEndOfTurn,
+  BP_SHOP_CATALOG,
+  computeContextualCatchMultiplier,
+  computePvpEloDelta,
+  computeTrainerAchievements,
+  createEmptySideEffects,
+  createEmptyVolatileState,
+  DEX_MILESTONES,
+  EV_REDUCING_BERRIES,
+  getBattleTowerFloorProfile,
+  getEffectiveShinyRate,
+  getPvpRankTier,
+  getPvpSeasonRewardBundle,
+  getVnDateKey,
+  getVnIsoWeekKey,
+  getVnSeasonMonthInfo,
+  MAX_AUTO_CLIMB_FLOORS,
+  MAX_DAILY_MIRROR_REWARDS,
+  MIN_PVP_SEASON_GAMES,
+  resolveMvpAndTopTypes,
+  resolveTerastalModifiers,
+  resolveVolatilePreMove,
+  rollInitialTeraType,
+  sanitizePokemonNickname,
+  summarizePokemonCombatMetrics,
+  syncQuestBoard,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
+  TERA_TYPES,
+  tickSideScreens,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
+};
 
 export const MYTHICAL_DEX_IDS = new Set([
   151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649,
@@ -42,17 +146,120 @@ export const LEGENDARY_DEX_IDS = new Set([
   1016, 1017, 1024,
 ]);
 
+/**
+ * @brief Rarity tier configuration governing spawn weights, capture rates, IV floors, owned stat scaling, and wild Epic+ aura multipliers.
+ */
 export const RARITY_CONFIG: Record<
   PokemonRarity,
-  { label: string; spawnWeight: number; catchRate: number; rewardMultiplier: number }
+  {
+    label: string;
+    spawnWeight: number;
+    catchRate: number;
+    rewardMultiplier: number;
+    ivFloor: number;
+    ownedStatMult: number;
+    wildHpMult: number;
+    wildStatMult: number;
+    wildSpeMult: number;
+    wildHpWorldStep: number;
+    wildStatWorldStep: number;
+    wildSpeWorldStep: number;
+  }
 > = {
-  common: { label: 'COMMON', spawnWeight: 55, catchRate: 210, rewardMultiplier: 1.0 },
-  uncommon: { label: 'UNCOMMON', spawnWeight: 28, catchRate: 145, rewardMultiplier: 1.15 },
-  rare: { label: 'RARE', spawnWeight: 12, catchRate: 90, rewardMultiplier: 1.35 },
-  epic: { label: 'EPIC', spawnWeight: 4, catchRate: 50, rewardMultiplier: 1.6 },
-  legendary: { label: 'LEGENDARY', spawnWeight: 0.7, catchRate: 20, rewardMultiplier: 2.3 },
-  mythical: { label: 'MYTHICAL', spawnWeight: 0.25, catchRate: 12, rewardMultiplier: 3.0 },
+  common: {
+    label: 'COMMON',
+    spawnWeight: 50,
+    catchRate: 210,
+    rewardMultiplier: 1.0,
+    ivFloor: 0,
+    ownedStatMult: 1.0,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
+  },
+  uncommon: {
+    label: 'UNCOMMON',
+    spawnWeight: 27,
+    catchRate: 145,
+    rewardMultiplier: 1.15,
+    ivFloor: 4,
+    ownedStatMult: 1.03,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
+  },
+  rare: {
+    label: 'RARE',
+    spawnWeight: 15,
+    catchRate: 90,
+    rewardMultiplier: 1.35,
+    ivFloor: 12,
+    ownedStatMult: 1.1,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
+  },
+  epic: {
+    label: 'EPIC',
+    spawnWeight: 5.8,
+    catchRate: 50,
+    rewardMultiplier: 1.6,
+    ivFloor: 18,
+    ownedStatMult: 1.18,
+    wildHpMult: 1.45,
+    wildStatMult: 1.22,
+    wildSpeMult: 1.1,
+    wildHpWorldStep: 0.07,
+    wildStatWorldStep: 0.025,
+    wildSpeWorldStep: 0.015,
+  },
+  legendary: {
+    label: 'LEGENDARY',
+    spawnWeight: 1.3,
+    catchRate: 20,
+    rewardMultiplier: 2.3,
+    ivFloor: 24,
+    ownedStatMult: 1.28,
+    wildHpMult: 1.85,
+    wildStatMult: 1.38,
+    wildSpeMult: 1.18,
+    wildHpWorldStep: 0.12,
+    wildStatWorldStep: 0.035,
+    wildSpeWorldStep: 0.02,
+  },
+  mythical: {
+    label: 'MYTHICAL',
+    spawnWeight: 0.5,
+    catchRate: 12,
+    rewardMultiplier: 3.0,
+    ivFloor: 27,
+    ownedStatMult: 1.38,
+    wildHpMult: 2.25,
+    wildStatMult: 1.52,
+    wildSpeMult: 1.25,
+    wildHpWorldStep: 0.18,
+    wildStatWorldStep: 0.045,
+    wildSpeWorldStep: 0.025,
+  },
 };
+
+/**
+ * @brief Returns true when a rarity tier triggers Wild Epic+ combat aura scaling in wild encounters.
+ * @param rarity Optional Pokémon rarity tier.
+ * @return True for `epic`, `legendary`, or `mythical` tiers.
+ */
+export function isWildRarityBoosted(rarity?: PokemonRarity): boolean {
+  return rarity === 'epic' || rarity === 'legendary' || rarity === 'mythical';
+}
 
 export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
   common: 'border-base-content/30 bg-base-300/60 text-base-content/80',
@@ -64,6 +271,25 @@ export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
 };
 
 export const BASE_LEVEL_CAP = 12;
+
+/**
+ * @brief Maximum Pokémon level achievable across all unlocked Worlds (Worlds 1–12).
+ */
+export const MAX_POKEMON_LEVEL = 300;
+
+/**
+ * @brief Definition for an individual Pokémon fielded by a World Boss.
+ */
+export interface WorldBossMemberSpec {
+  dexId: number;
+  pokemonName: string;
+  types: string[];
+  level: number;
+  rarity: PokemonRarity;
+  ability?: string;
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+}
 
 export interface WorldBossSpec {
   zoneId: string;
@@ -80,7 +306,34 @@ export interface WorldBossSpec {
   rarity: PokemonRarity;
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
+  /** Ordered roster for multi-Pokémon bosses (Worlds 5–12); last entry is the boss ace. */
+  team?: WorldBossMemberSpec[];
 }
+
+/**
+ * @brief Zone-tiered exploration EXP and PvE battle EXP/Yen multipliers across Worlds 1–12.
+ */
+export interface ZoneRewardSpec {
+  exploreBaseExp: number;
+  exploreSpanExp: number;
+  battleExpMult: number;
+  battleYenMult: number;
+}
+
+export const ZONE_REWARD_CONFIG: Record<string, ZoneRewardSpec> = {
+  'route-1': { exploreBaseExp: 8, exploreSpanExp: 8, battleExpMult: 1.0, battleYenMult: 1.0 },
+  cerulean: { exploreBaseExp: 25, exploreSpanExp: 20, battleExpMult: 1.5, battleYenMult: 1.0 },
+  'mt-silver': { exploreBaseExp: 80, exploreSpanExp: 60, battleExpMult: 2.2, battleYenMult: 1.0 },
+  'victory-road': { exploreBaseExp: 200, exploreSpanExp: 150, battleExpMult: 3.2, battleYenMult: 1.0 },
+  'sinnoh-peak': { exploreBaseExp: 480, exploreSpanExp: 300, battleExpMult: 4.5, battleYenMult: 2.2 },
+  'kalos-citadel': { exploreBaseExp: 950, exploreSpanExp: 500, battleExpMult: 6.2, battleYenMult: 3.2 },
+  'ultra-space': { exploreBaseExp: 1800, exploreSpanExp: 800, battleExpMult: 8.5, battleYenMult: 4.5 },
+  'hall-of-origin': { exploreBaseExp: 3200, exploreSpanExp: 1400, battleExpMult: 11.5, battleYenMult: 6.0 },
+  'paldea-crater': { exploreBaseExp: 5400, exploreSpanExp: 2200, battleExpMult: 15.0, battleYenMult: 8.0 },
+  'galar-summit': { exploreBaseExp: 8600, exploreSpanExp: 3400, battleExpMult: 19.5, battleYenMult: 10.5 },
+  'distortion-abyss': { exploreBaseExp: 13500, exploreSpanExp: 5200, battleExpMult: 25.0, battleYenMult: 13.5 },
+  'astral-nexus': { exploreBaseExp: 21000, exploreSpanExp: 8000, battleExpMult: 32.0, battleYenMult: 18.0 },
+};
 
 export const WORLD_BOSSES: WorldBossSpec[] = [
   {
@@ -167,6 +420,625 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
       { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
+  {
+    zoneId: 'sinnoh-peak',
+    zoneName: 'Mt. Coronet Peak',
+    bossName: 'Champion Cynthia',
+    unlocksCap: 125,
+    requiresZoneId: 'victory-road',
+    rewardYen: 65_000,
+    rewardExp: 42_000,
+    dexId: 445,
+    pokemonName: 'garchomp',
+    types: ['dragon', 'ground'],
+    level: 102,
+    rarity: 'epic',
+    baseStats: { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+    moves: [
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+      { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+    ],
+    team: [
+      {
+        dexId: 442,
+        pokemonName: 'spiritomb',
+        types: ['ghost', 'dark'],
+        level: 96,
+        rarity: 'epic',
+        ability: 'pressure',
+        baseStats: { hp: 50, atk: 92, def: 108, spa: 92, spd: 108, spe: 35 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dark-pulse', type: 'dark', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'will-o-wisp', type: 'fire', category: 'status', power: null, accuracy: 85, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 350,
+        pokemonName: 'milotic',
+        types: ['water'],
+        level: 98,
+        rarity: 'epic',
+        ability: 'marvel-scale',
+        baseStats: { hp: 95, atk: 60, def: 79, spa: 100, spd: 125, spe: 81 },
+        moves: [
+          { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 445,
+        pokemonName: 'garchomp',
+        types: ['dragon', 'ground'],
+        level: 102,
+        rarity: 'epic',
+        ability: 'rough-skin',
+        baseStats: { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+        moves: [
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'kalos-citadel',
+    zoneName: 'Lumiose Citadel',
+    bossName: 'Champion Leon',
+    unlocksCap: 150,
+    requiresZoneId: 'sinnoh-peak',
+    rewardYen: 120_000,
+    rewardExp: 85_000,
+    dexId: 6,
+    pokemonName: 'charizard',
+    types: ['fire', 'flying'],
+    level: 126,
+    rarity: 'epic',
+    baseStats: { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+    moves: [
+      { name: 'fire-blast', type: 'fire', category: 'special', power: 110, accuracy: 85, pp: 5, maxPp: 5 },
+      { name: 'air-slash', type: 'flying', category: 'special', power: 75, accuracy: 95, pp: 15, maxPp: 15 },
+      { name: 'solar-beam', type: 'grass', category: 'special', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 887,
+        pokemonName: 'dragapult',
+        types: ['dragon', 'ghost'],
+        level: 120,
+        rarity: 'epic',
+        ability: 'infiltrator',
+        baseStats: { hp: 88, atk: 120, def: 75, spa: 100, spd: 75, spe: 142 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 681,
+        pokemonName: 'aegislash',
+        types: ['steel', 'ghost'],
+        level: 122,
+        rarity: 'epic',
+        ability: 'clear-body',
+        baseStats: { hp: 60, atk: 140, def: 140, spa: 140, spd: 140, spe: 60 },
+        moves: [
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'protect', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 6,
+        pokemonName: 'charizard',
+        types: ['fire', 'flying'],
+        level: 126,
+        rarity: 'epic',
+        ability: 'drought',
+        baseStats: { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+        moves: [
+          { name: 'fire-blast', type: 'fire', category: 'special', power: 110, accuracy: 85, pp: 5, maxPp: 5 },
+          { name: 'air-slash', type: 'flying', category: 'special', power: 75, accuracy: 95, pp: 15, maxPp: 15 },
+          { name: 'solar-beam', type: 'grass', category: 'special', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'ultra-space',
+    zoneName: 'Ultra Megalopolis',
+    bossName: 'Boss Giovanni EX',
+    unlocksCap: 175,
+    requiresZoneId: 'kalos-citadel',
+    rewardYen: 220_000,
+    rewardExp: 160_000,
+    dexId: 150,
+    pokemonName: 'mewtwo',
+    types: ['psychic'],
+    level: 152,
+    rarity: 'legendary',
+    baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+    moves: [
+      { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 248,
+        pokemonName: 'tyranitar',
+        types: ['rock', 'dark'],
+        level: 145,
+        rarity: 'epic',
+        ability: 'sand-stream',
+        baseStats: { hp: 100, atk: 134, def: 110, spa: 95, spd: 100, spe: 61 },
+        moves: [
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 487,
+        pokemonName: 'giratina',
+        types: ['ghost', 'dragon'],
+        level: 148,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 150, atk: 100, def: 120, spa: 100, spd: 120, spe: 90 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'will-o-wisp', type: 'fire', category: 'status', power: null, accuracy: 85, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 150,
+        pokemonName: 'mewtwo',
+        types: ['psychic'],
+        level: 152,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'hall-of-origin',
+    zoneName: 'Hall of Origin',
+    bossName: 'Creator Arceus',
+    unlocksCap: 200,
+    requiresZoneId: 'ultra-space',
+    rewardYen: 400_000,
+    rewardExp: 320_000,
+    dexId: 493,
+    pokemonName: 'arceus',
+    types: ['normal'],
+    level: 182,
+    rarity: 'mythical',
+    baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+    moves: [
+      { name: 'hyper-beam', type: 'normal', category: 'special', power: 150, accuracy: 90, pp: 5, maxPp: 5 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 483,
+        pokemonName: 'dialga',
+        types: ['steel', 'dragon'],
+        level: 172,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 100, atk: 120, def: 120, spa: 150, spd: 100, spe: 90 },
+        moves: [
+          { name: 'flash-cannon', type: 'steel', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 484,
+        pokemonName: 'palkia',
+        types: ['water', 'dragon'],
+        level: 175,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 90, atk: 120, def: 100, spa: 150, spd: 120, spe: 100 },
+        moves: [
+          { name: 'hydro-pump', type: 'water', category: 'special', power: 110, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 493,
+        pokemonName: 'arceus',
+        types: ['normal'],
+        level: 182,
+        rarity: 'mythical',
+        ability: 'multiscale',
+        baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+        moves: [
+          { name: 'hyper-beam', type: 'normal', category: 'special', power: 150, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'paldea-crater',
+    zoneName: 'Area Zero Crater',
+    bossName: 'Prof. Sada & Turo',
+    unlocksCap: 225,
+    requiresZoneId: 'hall-of-origin',
+    rewardYen: 650_000,
+    rewardExp: 550_000,
+    dexId: 1008,
+    pokemonName: 'miraidon',
+    types: ['electric', 'dragon'],
+    level: 208,
+    rarity: 'legendary',
+    baseStats: { hp: 100, atk: 85, def: 100, spa: 135, spd: 115, spe: 135 },
+    moves: [
+      { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+      { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'overheat', type: 'fire', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 987,
+        pokemonName: 'flutter-mane',
+        types: ['ghost', 'fairy'],
+        level: 196,
+        rarity: 'epic',
+        ability: 'levitate',
+        baseStats: { hp: 55, atk: 55, def: 55, spa: 135, spd: 135, spe: 135 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'mystical-fire', type: 'fire', category: 'special', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 1006,
+        pokemonName: 'iron-valiant',
+        types: ['fairy', 'fighting'],
+        level: 200,
+        rarity: 'epic',
+        ability: 'clear-body',
+        baseStats: { hp: 74, atk: 130, def: 90, spa: 120, spd: 60, spe: 116 },
+        moves: [
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'psyshock', type: 'psychic', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 1007,
+        pokemonName: 'koraidon',
+        types: ['fighting', 'dragon'],
+        level: 204,
+        rarity: 'legendary',
+        ability: 'orichalcum-pulse',
+        baseStats: { hp: 100, atk: 135, def: 115, spa: 85, spd: 100, spe: 135 },
+        moves: [
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 1008,
+        pokemonName: 'miraidon',
+        types: ['electric', 'dragon'],
+        level: 208,
+        rarity: 'legendary',
+        ability: 'hadron-engine',
+        baseStats: { hp: 100, atk: 85, def: 100, spa: 135, spd: 115, spe: 135 },
+        moves: [
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'overheat', type: 'fire', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'galar-summit',
+    zoneName: 'Crown Tundra Summit',
+    bossName: 'Sovereign Calyrex',
+    unlocksCap: 250,
+    requiresZoneId: 'paldea-crater',
+    rewardYen: 950_000,
+    rewardExp: 880_000,
+    dexId: 890,
+    pokemonName: 'eternatus',
+    types: ['poison', 'dragon'],
+    level: 234,
+    rarity: 'legendary',
+    baseStats: { hp: 140, atk: 85, def: 95, spa: 145, spd: 95, spe: 130 },
+    moves: [
+      { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 888,
+        pokemonName: 'zacian',
+        types: ['fairy', 'steel'],
+        level: 222,
+        rarity: 'legendary',
+        ability: 'clear-body',
+        baseStats: { hp: 92, atk: 130, def: 115, spa: 80, spd: 115, spe: 138 },
+        moves: [
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'play-rough', type: 'fairy', category: 'physical', power: 90, accuracy: 90, pp: 10, maxPp: 10 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 889,
+        pokemonName: 'zamazenta',
+        types: ['fighting', 'steel'],
+        level: 225,
+        rarity: 'legendary',
+        ability: 'clear-body',
+        baseStats: { hp: 92, atk: 130, def: 115, spa: 80, spd: 115, spe: 138 },
+        moves: [
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-fang', type: 'ice', category: 'physical', power: 65, accuracy: 95, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 898,
+        pokemonName: 'calyrex',
+        types: ['psychic', 'grass'],
+        level: 229,
+        rarity: 'legendary',
+        ability: 'magic-guard',
+        baseStats: { hp: 100, atk: 80, def: 80, spa: 145, spd: 100, spe: 130 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'energy-ball', type: 'grass', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 890,
+        pokemonName: 'eternatus',
+        types: ['poison', 'dragon'],
+        level: 234,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 140, atk: 85, def: 95, spa: 145, spd: 95, spe: 130 },
+        moves: [
+          { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'distortion-abyss',
+    zoneName: 'Distortion Abyss',
+    bossName: 'Void Warden Volo',
+    unlocksCap: 275,
+    requiresZoneId: 'galar-summit',
+    rewardYen: 1_400_000,
+    rewardExp: 1_400_000,
+    dexId: 384,
+    pokemonName: 'rayquaza',
+    types: ['dragon', 'flying'],
+    level: 262,
+    rarity: 'legendary',
+    baseStats: { hp: 105, atk: 150, def: 90, spa: 150, spd: 90, spe: 95 },
+    moves: [
+      { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'hurricane', type: 'flying', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 491,
+        pokemonName: 'darkrai',
+        types: ['dark'],
+        level: 248,
+        rarity: 'mythical',
+        ability: 'pressure',
+        baseStats: { hp: 70, atk: 90, def: 90, spa: 135, spd: 90, spe: 125 },
+        moves: [
+          { name: 'dark-pulse', type: 'dark', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'focus-blast', type: 'fighting', category: 'special', power: 120, accuracy: 70, pp: 5, maxPp: 5 },
+          { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 382,
+        pokemonName: 'kyogre',
+        types: ['water'],
+        level: 252,
+        rarity: 'legendary',
+        ability: 'drizzle',
+        baseStats: { hp: 100, atk: 100, def: 90, spa: 150, spd: 140, spe: 90 },
+        moves: [
+          { name: 'hydro-pump', type: 'water', category: 'special', power: 110, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunder', type: 'electric', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+          { name: 'calm-mind', type: 'psychic', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 383,
+        pokemonName: 'groudon',
+        types: ['ground'],
+        level: 256,
+        rarity: 'legendary',
+        ability: 'drought',
+        baseStats: { hp: 100, atk: 150, def: 140, spa: 100, spd: 90, spe: 90 },
+        moves: [
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 384,
+        pokemonName: 'rayquaza',
+        types: ['dragon', 'flying'],
+        level: 262,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        baseStats: { hp: 105, atk: 150, def: 90, spa: 150, spd: 90, spe: 95 },
+        moves: [
+          { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'hurricane', type: 'flying', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'astral-nexus',
+    zoneName: 'Astral Nexus Apex',
+    bossName: 'Eternal Zenith',
+    unlocksCap: 300,
+    requiresZoneId: 'distortion-abyss',
+    rewardYen: 2_200_000,
+    rewardExp: 2_400_000,
+    dexId: 800,
+    pokemonName: 'necrozma',
+    types: ['psychic', 'dragon'],
+    level: 296,
+    rarity: 'legendary',
+    baseStats: { hp: 97, atk: 157, def: 127, spa: 157, spd: 127, spe: 129 },
+    moves: [
+      { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 250,
+        pokemonName: 'ho-oh',
+        types: ['fire', 'flying'],
+        level: 276,
+        rarity: 'legendary',
+        ability: 'regenerator',
+        baseStats: { hp: 106, atk: 130, def: 90, spa: 110, spd: 154, spe: 90 },
+        moves: [
+          { name: 'sacred-fire', type: 'fire', category: 'physical', power: 100, accuracy: 95, pp: 5, maxPp: 5 },
+          { name: 'brave-bird', type: 'flying', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 249,
+        pokemonName: 'lugia',
+        types: ['psychic', 'flying'],
+        level: 280,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        baseStats: { hp: 106, atk: 90, def: 130, spa: 90, spd: 154, spe: 110 },
+        moves: [
+          { name: 'aeroblast', type: 'flying', category: 'special', power: 100, accuracy: 95, pp: 5, maxPp: 5 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 386,
+        pokemonName: 'deoxys',
+        types: ['psychic'],
+        level: 285,
+        rarity: 'mythical',
+        ability: 'pressure',
+        baseStats: { hp: 50, atk: 150, def: 50, spa: 150, spd: 50, spe: 150 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'superpower', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 151,
+        pokemonName: 'mew',
+        types: ['psychic'],
+        level: 290,
+        rarity: 'mythical',
+        ability: 'magic-guard',
+        baseStats: { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 800,
+        pokemonName: 'necrozma',
+        types: ['psychic', 'dragon'],
+        level: 296,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        baseStats: { hp: 97, atk: 157, def: 127, spa: 157, spd: 127, spe: 129 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
 ];
 
 /**
@@ -210,36 +1082,80 @@ export function getTrainerLevelCap(state: Pick<PokemonTrainerState, 'defeatedBos
 }
 
 /**
- * @brief Builds a PvE encounter snapshot for a World Boss battle.
+ * @brief Builds a single World Boss team member encounter snapshot.
+ * @param boss Parent WorldBossSpec metadata.
+ * @param member Roster member stats and move definition.
+ * @param idx Zero-based position in the boss roster.
+ * @param total Total Pokémon carried by the boss.
+ * @return Constructed PokemonWildEncounter for that roster slot.
+ */
+function buildBossMemberEncounter(
+  boss: WorldBossSpec,
+  member: WorldBossMemberSpec,
+  idx: number,
+  total: number,
+): PokemonWildEncounter {
+  const scaled = computeScaledStats(member.baseStats, member.level);
+  const hpMult = total > 1 ? 1.65 : 2.4;
+  const atkMult = total > 1 ? 1.2 : 1.25;
+  const defMult = total > 1 ? 1.15 : 1.2;
+  const speMult = total > 1 ? 1.1 : 1.15;
+  const bossHp = Math.round(scaled.maxHp * hpMult);
+  return {
+    uid: `boss-${boss.zoneId}-${idx + 1}-${Date.now()}`,
+    dexId: member.dexId,
+    name: member.pokemonName,
+    types: [...member.types],
+    level: member.level,
+    hp: bossHp,
+    maxHp: bossHp,
+    atk: Math.round(scaled.atk * atkMult),
+    def: Math.round(scaled.def * defMult),
+    spa: Math.round(scaled.spa * atkMult),
+    spd: Math.round(scaled.spd * defMult),
+    spe: Math.round(scaled.spe * speMult),
+    baseStats: { ...member.baseStats },
+    moves: member.moves.map((m) => ({ ...m })),
+    catchRate: 0,
+    zoneId: boss.zoneId,
+    rarity: member.rarity,
+    ability: member.ability,
+    isBoss: true,
+    bossTitle: `${boss.bossName} (${boss.zoneName})`,
+    bossPartyIndex: idx + 1,
+    bossPartyTotal: total,
+  };
+}
+
+/**
+ * @brief Builds a PvE encounter snapshot for a World Boss battle (single or multi-Pokémon team).
  * @param zoneId Target zone ID.
- * @return Boss PokemonWildEncounter or null if zoneId has no boss.
+ * @return Lead Boss PokemonWildEncounter (with `bossQueue` when `boss.team` has >1 Pokémon) or null.
  */
 export function buildWorldBossEncounter(zoneId: string): PokemonWildEncounter | null {
   const boss = getWorldBoss(zoneId);
   if (!boss) return null;
-  const scaled = computeScaledStats(boss.baseStats, boss.level);
-  const bossHp = Math.round(scaled.maxHp * 2.4);
-  return {
-    uid: `boss-${boss.zoneId}-${Date.now()}`,
-    dexId: boss.dexId,
-    name: boss.pokemonName,
-    types: [...boss.types],
-    level: boss.level,
-    hp: bossHp,
-    maxHp: bossHp,
-    atk: Math.round(scaled.atk * 1.25),
-    def: Math.round(scaled.def * 1.2),
-    spa: Math.round(scaled.spa * 1.25),
-    spd: Math.round(scaled.spd * 1.2),
-    spe: Math.round(scaled.spe * 1.15),
-    baseStats: { ...boss.baseStats },
-    moves: boss.moves.map((m) => ({ ...m })),
-    catchRate: 0,
-    zoneId: boss.zoneId,
-    rarity: boss.rarity,
-    isBoss: true,
-    bossTitle: `${boss.bossName} (${boss.zoneName})`,
-  };
+  const roster: WorldBossMemberSpec[] =
+    boss.team && boss.team.length > 0
+      ? boss.team
+      : [
+          {
+            dexId: boss.dexId,
+            pokemonName: boss.pokemonName,
+            types: boss.types,
+            level: boss.level,
+            rarity: boss.rarity,
+            baseStats: boss.baseStats,
+            moves: boss.moves,
+          },
+        ];
+  const encounters = roster.map((member, idx) => buildBossMemberEncounter(boss, member, idx, roster.length));
+  const [lead, ...rest] = encounters;
+  if (!lead) return null;
+  if (rest.length > 0) {
+    lead.bossQueue = rest;
+  }
+  return lead;
 }
 
 /**
@@ -259,11 +1175,32 @@ export function classifyPokemonRarity(dexId: number, baseStatTotal?: number): Po
 }
 
 /**
+ * @brief Resolves a Pokémon's effective rarity tier from an explicit tag or its Dex ID / Base Stat Total.
+ * @param dexId National Pokédex ID.
+ * @param baseStats Optional base stat spread used to calculate Base Stat Total if no explicit rarity is stored.
+ * @param explicitRarity Optional stored rarity tier.
+ * @return Resolved PokemonRarity tier.
+ */
+export function resolvePokemonRarity(
+  dexId: number,
+  baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+  explicitRarity?: PokemonRarity,
+): PokemonRarity {
+  if (explicitRarity) return explicitRarity;
+  const bst = baseStats
+    ? baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe
+    : undefined;
+  return classifyPokemonRarity(dexId, bst);
+}
+
+/**
  * @brief Selects `count` Pokémon IDs from a weighted rarity pool without uniform legendary inflation.
  * @param pool Candidate entries with `id` and `rarity`.
  * @param count Number of picks requested.
  * @param allowedRarities Set of allowed rarities for the zone.
  * @param rng Random generator in `[0, 1)`.
+ * @param rareBonusMult Optional zone multiplier (`>= 1`) slightly boosting `rare`..`mythical` spawn weights.
+ * @param radar Optional active Poké Radar / Shiny Lure boosting target `dexId` weight.
  * @return Array of selected Pokédex IDs.
  */
 export function pickWeightedWildIds(
@@ -271,12 +1208,27 @@ export function pickWeightedWildIds(
   count: number,
   allowedRarities: ReadonlySet<PokemonRarity>,
   rng: () => number = Math.random,
+  rareBonusMult: number = 1,
+  radar?: { dexId: number; bonusMult: number } | null,
 ): number[] {
   const eligible = pool.filter((p) => allowedRarities.has(p.rarity));
   const source = eligible.length > 0 ? eligible : pool;
   if (source.length === 0) return [];
 
-  const weights = source.map((p) => RARITY_CONFIG[p.rarity].spawnWeight);
+  const bonus = Math.max(1, rareBonusMult);
+  const weights = source.map((p) => {
+    const base = RARITY_CONFIG[p.rarity].spawnWeight;
+    const isRareTier =
+      p.rarity === 'rare' ||
+      p.rarity === 'epic' ||
+      p.rarity === 'legendary' ||
+      p.rarity === 'mythical';
+    const rarityWeighted = isRareTier ? base * bonus : base;
+    if (radar && radar.dexId === p.id && radar.bonusMult > 1) {
+      return rarityWeighted * radar.bonusMult;
+    }
+    return rarityWeighted;
+  });
   const totalWeight = weights.reduce((s, w) => s + w, 0);
   const picked: number[] = [];
 
@@ -482,6 +1434,80 @@ export function getDispatchDailyStatus(
   };
 }
 
+/**
+ * @brief Maximum total Pokémon eggs a trainer may hatch per calendar day (UTC+7).
+ */
+export const MAX_DAILY_EGG_HATCHES = 3;
+
+/**
+ * @brief Cooldown applied to each parent Pokémon after participating in Daycare breeding (3 days = 72 hours).
+ */
+export const BREED_PARENT_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * @brief Formats a remaining breeding cooldown duration into a concise human-readable label.
+ * @param remainingMs Remaining cooldown duration in milliseconds.
+ * @return Concise Vietnamese duration string (e.g., `2 ngày 14g`, `3g 15p`, or `45s`).
+ */
+export function formatBreedCooldownRemaining(remainingMs: number): string {
+  const clamped = Math.max(0, Math.ceil(remainingMs / 1000));
+  const days = Math.floor(clamped / 86_400);
+  const hours = Math.floor((clamped % 86_400) / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (days > 0) return hours > 0 ? `${days} ngày ${hours}g` : `${days} ngày`;
+  if (hours > 0) return mins > 0 ? `${hours}g ${mins}p` : `${hours}g`;
+  if (mins > 0) return `${mins}p ${secs}s`;
+  return `${Math.max(1, secs)}s`;
+}
+
+/**
+ * @brief Computes today's Daycare hatch quota usage and per-species history (resets at 00:00 UTC+7).
+ * @param state Trainer state holding `dailyEggHatchDate`, `dailyEggHatchCount`, and `dailyEggHatchedDexIds`.
+ * @param nowMs Current epoch timestamp in milliseconds.
+ * @return Daily hatch status containing `dayKey`, `hatchedDexIds`, `hatchCount`, `remainingHatches`, and `maxPerDay`.
+ */
+export function getDailyEggHatchStatus(
+  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchCount' | 'dailyEggHatchedDexIds'>,
+  nowMs: number = Date.now(),
+): {
+  dayKey: string;
+  hatchedDexIds: number[];
+  hatchCount: number;
+  remainingHatches: number;
+  maxPerDay: number;
+} {
+  const dayKey = getDispatchDayKey(nowMs);
+  const sameDay = state.dailyEggHatchDate === dayKey;
+  const hatchedDexIds =
+    sameDay && Array.isArray(state.dailyEggHatchedDexIds)
+      ? Array.from(new Set(state.dailyEggHatchedDexIds))
+      : [];
+  const rawCount = sameDay ? Math.max(0, Math.floor(state.dailyEggHatchCount ?? 0)) : 0;
+  const hatchCount = Math.max(rawCount, hatchedDexIds.length);
+  return {
+    dayKey,
+    hatchedDexIds,
+    hatchCount,
+    remainingHatches: Math.max(0, MAX_DAILY_EGG_HATCHES - hatchCount),
+    maxPerDay: MAX_DAILY_EGG_HATCHES,
+  };
+}
+
+/**
+ * @brief Computes today's hatched Pokémon species Dex IDs (resets at 00:00 UTC+7).
+ * @param state Trainer state holding `dailyEggHatchDate`, `dailyEggHatchCount`, and `dailyEggHatchedDexIds`.
+ * @param nowMs Current epoch timestamp in milliseconds.
+ * @return `{ dayKey, hatchedDexIds }` for the current UTC+7 calendar day.
+ */
+export function getDailyHatchedDexIds(
+  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchCount' | 'dailyEggHatchedDexIds'>,
+  nowMs: number = Date.now(),
+): { dayKey: string; hatchedDexIds: number[] } {
+  const status = getDailyEggHatchStatus(state, nowMs);
+  return { dayKey: status.dayKey, hatchedDexIds: status.hatchedDexIds };
+}
+
 export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
   {
     id: 'patrol-1m',
@@ -522,6 +1548,11 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
   },
 ];
 
+/**
+ * @brief Yen cost charged when hatching an egg in the Daycare incubator.
+ */
+export const EGG_HATCH_COST_YEN = 100_000;
+
 export const POKEMON_SHOP_PRICES: Record<string, number> = {
   redBall: 200,
   greatBall: 600,
@@ -561,6 +1592,9 @@ export interface BagItemSpec {
   mintNature?: string;
   abilitySwitch?: 'species' | 'random';
   cureStatus?: PokemonStatusCondition | 'all';
+  evReduceStat?: 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe';
+  evReduceAmount?: number;
+  resetAllEvs?: boolean;
 }
 
 export const BAG_ITEM_CATALOG: Record<string, BagItemSpec> = {
@@ -858,7 +1892,10 @@ const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBal
  * @param state Raw PokemonTrainerState from D1 or local cache.
  * @return Normalized PokemonTrainerState.
  */
-export function normalizeTrainerState(state: PokemonTrainerState): PokemonTrainerState {
+export function normalizeTrainerState(
+  state: PokemonTrainerState,
+  nowMs: number = Date.now(),
+): PokemonTrainerState {
   const defeatedBossZones = Array.isArray(state.defeatedBossZones) ? [...state.defeatedBossZones] : [];
   const cap = getTrainerLevelCap({ defeatedBossZones });
   const rawParty = Array.isArray(state.party) ? state.party : [];
@@ -883,26 +1920,107 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     activePartyIndex = 0;
   }
 
-  const backfillMoves = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
+  const backfillMoves = (rawM: PokemonOwnedInstance): PokemonOwnedInstance => {
+    const safeTypes = Array.isArray(rawM.types) && rawM.types.length > 0 ? rawM.types : ['normal'];
+    const safeMoves = Array.isArray(rawM.moves) ? rawM.moves : [];
+    const safeBase = rawM.baseStats ?? { hp: 60, atk: 60, def: 60, spa: 60, spd: 60, spe: 60 };
+    const m: PokemonOwnedInstance = {
+      ...rawM,
+      uid: rawM.uid || `legacy-${rawM.dexId}`,
+      types: safeTypes,
+      moves: safeMoves,
+      baseStats: safeBase,
+      hp: typeof rawM.hp === 'number' ? rawM.hp : 100,
+      maxHp: typeof rawM.maxHp === 'number' ? rawM.maxHp : 100,
+      atk: typeof rawM.atk === 'number' && Number.isFinite(rawM.atk) ? rawM.atk : 70,
+      def: typeof rawM.def === 'number' && Number.isFinite(rawM.def) ? rawM.def : 70,
+      spa: typeof rawM.spa === 'number' && Number.isFinite(rawM.spa) ? rawM.spa : 70,
+      spd: typeof rawM.spd === 'number' && Number.isFinite(rawM.spd) ? rawM.spd : 70,
+      spe: typeof rawM.spe === 'number' && Number.isFinite(rawM.spe) ? rawM.spe : 70,
+    };
     if (Array.isArray(m.unlockedMoves)) return m;
-    const known = new Set(m.moves.map((mv) => mv.name));
+    const known = new Set(safeMoves.map((mv) => mv.name));
     const unlocked: PokemonBattleMove[] = [];
     for (let lv = 2; lv <= m.level; lv += 1) {
-      unlocked.push(...resolveLevelUpUnlocks(m.dexId, m.types, lv, known));
+      unlocked.push(...resolveLevelUpUnlocks(m.dexId, safeTypes, lv, known));
     }
     return { ...m, unlockedMoves: unlocked };
   };
 
+  const syncOwnedRarityPower = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
+    const withMoves = backfillMoves(m);
+    const teraType = withMoves.teraType ?? withMoves.types[0] ?? 'normal';
+    const rarity = resolvePokemonRarity(withMoves.dexId, withMoves.baseStats, withMoves.rarity);
+    if (withMoves.isMega || RARITY_CONFIG[rarity].ownedStatMult <= 1) {
+      return withMoves.rarity && withMoves.teraType ? withMoves : { ...withMoves, rarity, teraType };
+    }
+    const scaled = computeScaledStats(
+      withMoves.baseStats,
+      withMoves.level,
+      withMoves.nature,
+      withMoves.ivs,
+      withMoves.evs,
+      rarity,
+    );
+    const nextMaxHp = Math.max(withMoves.maxHp, scaled.maxHp);
+    const hpGain = Math.max(0, nextMaxHp - withMoves.maxHp);
+    const nextHp = withMoves.hp <= 0 ? 0 : Math.min(nextMaxHp, withMoves.hp + hpGain);
+    return {
+      ...withMoves,
+      rarity,
+      teraType,
+      maxHp: nextMaxHp,
+      hp: nextHp,
+      atk: Math.max(withMoves.atk, scaled.atk),
+      def: Math.max(withMoves.def, scaled.def),
+      spa: Math.max(withMoves.spa, scaled.spa),
+      spd: Math.max(withMoves.spd, scaled.spd),
+      spe: Math.max(withMoves.spe, scaled.spe),
+    };
+  };
+
   return {
     ...state,
-    party: party.map(backfillMoves),
-    box: box.map(backfillMoves),
+    party: party.map(syncOwnedRarityPower),
+    box: box.map(syncOwnedRarityPower),
     activePartyIndex,
+    pveWins: state.pveWins ?? 0,
+    pvpWins: state.pvpWins ?? 0,
+    pvpLosses: state.pvpLosses ?? 0,
+    caughtDexIds: Array.isArray(state.caughtDexIds) ? state.caughtDexIds : [],
+    logs: Array.isArray(state.logs) ? state.logs : [],
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
     dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
     teamPresets: Array.isArray(state.teamPresets) ? state.teamPresets : [],
     eggs: Array.isArray(state.eggs) ? state.eggs : [],
+    battlePoints: state.battlePoints ?? 0,
+    battleTowerStreak: state.battleTowerStreak ?? 0,
+    battleTowerBest: state.battleTowerBest ?? 0,
+    towerLootLogs: Array.isArray(state.towerLootLogs) ? state.towerLootLogs.slice(0, 50) : [],
+    hasShinyCharm: Boolean(state.hasShinyCharm),
+    shinyChainDexId: state.shinyChainDexId ?? null,
+    shinyChainCount: state.shinyChainCount ?? 0,
+    activeRadar:
+      state.activeRadar && (state.activeRadar.remainingUses ?? 0) > 0 ? state.activeRadar : null,
+    qolSettings: { ...(state.qolSettings ?? {}) },
+    questBoard: syncQuestBoard(state.questBoard, nowMs),
+    claimedDexMilestones: Array.isArray(state.claimedDexMilestones) ? state.claimedDexMilestones : [],
+    careerStats: applyCareerDelta(state.careerStats, {}),
+    dailyMirrorRewardDate: state.dailyMirrorRewardDate ?? getVnDateKey(nowMs),
+    dailyMirrorRewardCount: state.dailyMirrorRewardCount ?? 0,
+    pvpElo: state.pvpElo ?? 1000,
+    ...(() => {
+      const curSeason = getVnSeasonMonthInfo(nowMs).seasonKey;
+      const curElo = state.pvpElo ?? 1000;
+      const sameSeason = state.pvpSeasonKey === curSeason;
+      return {
+        pvpSeasonKey: curSeason,
+        pvpSeasonGames: sameSeason ? (state.pvpSeasonGames ?? 0) : 0,
+        pvpSeasonPeakElo: sameSeason ? Math.max(curElo, state.pvpSeasonPeakElo ?? curElo) : curElo,
+        lastClaimedPvpSeason: state.lastClaimedPvpSeason,
+      };
+    })(),
     berryPlots: Array.from({ length: MAX_BERRY_PLOTS }, (_, slot) => {
       const existing = state.berryPlots?.find((p) => p.slot === slot);
       return existing ?? { slot, berryKey: null, plantedAtMs: 0, readyAtMs: 0, watered: false };
@@ -1192,6 +2310,49 @@ for (const ms of BATTLE_MECH_DATA.megaStones) {
   }
 }
 
+for (const item of COMPETITIVE_HELD_ITEMS) {
+  BAG_ITEM_CATALOG[item.key] = { ...item };
+  POKEMON_SHOP_PRICES[item.key] = item.buyYen;
+  if (!ALL_SHOP_ITEM_KEYS.includes(item.key)) {
+    ALL_SHOP_ITEM_KEYS.push(item.key);
+  }
+}
+
+for (const item of HYPER_TRAIN_ITEMS) {
+  BAG_ITEM_CATALOG[item.key] = { ...item };
+}
+
+BAG_ITEM_CATALOG[TOWER_TICKET_ITEM_KEY] = { ...TOWER_TICKET_SPEC };
+POKEMON_SHOP_PRICES[TOWER_TICKET_ITEM_KEY] = TOWER_TICKET_PRICE_YEN;
+if (!ALL_SHOP_ITEM_KEYS.includes(TOWER_TICKET_ITEM_KEY)) {
+  ALL_SHOP_ITEM_KEYS.unshift(TOWER_TICKET_ITEM_KEY);
+}
+
+for (const uItem of PHASE1_UTILITY_ITEMS) {
+  BAG_ITEM_CATALOG[uItem.key] = {
+    key: uItem.key,
+    name: uItem.name,
+    kind: uItem.kind,
+    description: uItem.description,
+    buyYen: uItem.buyYen,
+    sellYen: uItem.sellYen,
+    resetAllEvs: uItem.resetAllEvs,
+  };
+  POKEMON_SHOP_PRICES[uItem.key] = uItem.buyYen;
+  if (!ALL_SHOP_ITEM_KEYS.includes(uItem.key)) {
+    ALL_SHOP_ITEM_KEYS.push(uItem.key);
+  }
+}
+
+for (const [berryKey, statKey] of Object.entries(EV_REDUCING_BERRIES)) {
+  if (BAG_ITEM_CATALOG[berryKey]) {
+    BAG_ITEM_CATALOG[berryKey].evReduceStat = statKey;
+    BAG_ITEM_CATALOG[berryKey].evReduceAmount = 10;
+    BAG_ITEM_CATALOG[berryKey].description =
+      `Berry tẩy EV (60s). Giảm -10 EV ${statKey.toUpperCase()} để build lại chỉ số.`;
+  }
+}
+
 const STATUS_CURE_MAP: Record<string, PokemonStatusCondition | 'all'> = {
   antidote: 'poison',
   'burn-heal': 'burn',
@@ -1240,6 +2401,22 @@ export function rollRandomIvs(rng: () => number = Math.random): PokemonStatSprea
 }
 
 /**
+ * @brief Rolls Individual Values (`0..31`) respecting guaranteed minimum IV floors for higher rarity tiers.
+ * @param rarity Target Pokémon rarity tier (defaults to `'common'`).
+ * @param rng Optional deterministic RNG in `[0, 1)`.
+ * @return Rolled IV spread with each stat bounded within `[RARITY_CONFIG[rarity].ivFloor, 31]`.
+ */
+export function rollIvsForRarity(
+  rarity: PokemonRarity = 'common',
+  rng: () => number = Math.random,
+): PokemonStatSpread {
+  const floor = Math.max(0, Math.min(31, RARITY_CONFIG[rarity]?.ivFloor ?? 0));
+  const span = 32 - floor;
+  const roll = () => Math.min(31, floor + Math.floor(rng() * span));
+  return { hp: roll(), atk: roll(), def: roll(), spa: roll(), spd: roll(), spe: roll() };
+}
+
+/**
  * @brief Rolls whether a spawned or bred Pokémon is Shiny.
  * @param rng Optional deterministic RNG in `[0, 1)`.
  * @param rate Shiny probability (defaults to `1 / 512`).
@@ -1277,12 +2454,13 @@ export function getStageMultiplier(stage: number): number {
  * @return Effective battle Speed integer.
  */
 export function getEffectiveSpeed(
-  mon: { spe: number; status?: PokemonStatusCondition | null; ability?: string },
+  mon: { spe: number; status?: PokemonStatusCondition | null; ability?: string; heldItem?: string },
   stages?: PokemonStatStages,
   weather: PokemonWeather = 'none',
   terrain: PokemonTerrain = 'none',
 ): number {
   let spe = mon.spe * getStageMultiplier(stages?.spe ?? 0);
+  spe *= getHeldItemSpeedMultiplier(mon.heldItem);
   if (mon.status === 'paralysis' && mon.ability !== 'quick-feet') {
     spe *= 0.5;
   } else if (mon.status && mon.ability === 'quick-feet') {
@@ -1302,6 +2480,68 @@ export function getEffectiveSpeed(
  * @param attackerAbility Optional attacker ability key.
  * @return Effective priority bracket integer.
  */
+/**
+ * @brief Converts an opponent trainer's real party into a full multi-Pokémon AI Mirror PvP encounter (strictly 0 ELO).
+ * @param opponentDisplayName Opponent display name shown in battle UI.
+ * @param opponentParty Up to 6 opponent Pokémon preserving moves, nature, ability, IVs, EVs, held items, and Tera Type.
+ * @param targetOwnerId Optional opponent owner ID.
+ * @param targetUsername Optional opponent handle.
+ * @return Lead `PokemonWildEncounter` carrying `bossQueue` teammates or null when opponent has no Pokémon.
+ */
+export function buildMirrorPvpEncounter(
+  opponentDisplayName: string,
+  opponentParty: PokemonOwnedInstance[],
+  targetOwnerId?: string,
+  targetUsername?: string,
+): PokemonWildEncounter | null {
+  const valid = opponentParty.filter((m) => m && m.level > 0).slice(0, 6);
+  if (valid.length === 0) return null;
+
+  const toMirrorMember = (mon: PokemonOwnedInstance, idx: number): PokemonWildEncounter => ({
+    uid: `mirror-${targetOwnerId ?? 'ai'}-${idx}-${mon.dexId}-${Date.now().toString(36)}`,
+    dexId: mon.dexId,
+    name: mon.nickname ? `${mon.nickname} (${mon.name})` : mon.name,
+    types: Array.isArray(mon.types) && mon.types.length > 0 ? [...mon.types] : ['normal'],
+    teraType: mon.teraType ?? mon.types?.[0] ?? 'normal',
+    rarity: mon.rarity,
+    nature: mon.nature,
+    ability: mon.ability,
+    heldItem: mon.heldItem,
+    ivs: mon.ivs ? { ...mon.ivs } : undefined,
+    isShiny: mon.isShiny,
+    level: mon.level,
+    hp: Math.max(1, mon.maxHp),
+    maxHp: Math.max(1, mon.maxHp),
+    atk: Math.max(1, mon.atk),
+    def: Math.max(1, mon.def),
+    spa: Math.max(1, mon.spa),
+    spd: Math.max(1, mon.spd),
+    spe: Math.max(1, mon.spe),
+    baseStats: { ...mon.baseStats },
+    moves:
+      Array.isArray(mon.moves) && mon.moves.length > 0
+        ? mon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }))
+        : [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+    catchRate: 0,
+    zoneId: 'mirror-arena',
+    isMirrorPvp: true,
+    isBoss: false,
+    isTower: false,
+    mirrorOwnerId: targetOwnerId,
+    mirrorUsername: targetUsername,
+    bossTitle: `Mirror: ${opponentDisplayName}`,
+    bossPartyIndex: idx + 1,
+    bossPartyTotal: valid.length,
+  });
+
+  const members = valid.map(toMirrorMember);
+  const [lead, ...rest] = members;
+  return {
+    ...lead!,
+    bossQueue: rest,
+  };
+}
+
 export function getMovePriority(move: PokemonBattleMove, attackerAbility?: string): number {
   const mech = MOVE_MECHANICS[move.name];
   let prio = mech?.priority ?? 0;
@@ -1317,11 +2557,81 @@ export function getMovePriority(move: PokemonBattleMove, attackerAbility?: strin
  * @param p2Mon Enemy/Opponent active Pokémon.
  * @return Initialized `PokemonBattleFieldState` and entry log lines.
  */
+/**
+ * @brief Applies switch-in weather, terrain, or Intimidate abilities onto the battle field.
+ * @param mon Incoming Pokémon whose ability triggers on entry.
+ * @param targetMon Active opposing Pokémon targeted by Intimidate.
+ * @param field Mutable battle field state updated with weather/terrain changes.
+ * @param targetStages Opposing stat stage object mutated by Intimidate.
+ * @return Log lines emitted by the entry ability.
+ */
+export function applyPokemonEntryAbility(
+  mon: { name: string; ability?: string },
+  targetMon: { name: string; ability?: string },
+  field: PokemonBattleFieldState,
+  targetStages: PokemonStatStages,
+): string[] {
+  const entryLogs: string[] = [];
+  const ab = mon.ability;
+  if (!ab) return entryLogs;
+
+  if (ab === 'drought' || ab === 'orichalcum-pulse') {
+    field.weather = 'sun';
+    field.weatherTurns = 5;
+    entryLogs.push(`☀ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi nắng gắt (Sun 5 lượt)!`);
+  } else if (ab === 'drizzle' || ab === 'primordial-sea') {
+    field.weather = 'rain';
+    field.weatherTurns = 5;
+    entryLogs.push(`🌧 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi mưa lớn (Rain 5 lượt)!`);
+  } else if (ab === 'sand-stream') {
+    field.weather = 'sandstorm';
+    field.weatherTurns = 5;
+    entryLogs.push(`🏜 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] tạo Bão Cát (Sandstorm 5 lượt)!`);
+  } else if (ab === 'snow-warning') {
+    field.weather = 'snow';
+    field.weatherTurns = 5;
+    entryLogs.push(`❄ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi Bão Tuyết (Snow 5 lượt)!`);
+  } else if (ab === 'electric-surge' || ab === 'hadron-engine') {
+    field.terrain = 'electric';
+    field.terrainTurns = 5;
+    entryLogs.push(`⚡ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Electric Terrain!`);
+  } else if (ab === 'grassy-surge') {
+    field.terrain = 'grassy';
+    field.terrainTurns = 5;
+    entryLogs.push(`🌿 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Grassy Terrain!`);
+  } else if (ab === 'psychic-surge') {
+    field.terrain = 'psychic';
+    field.terrainTurns = 5;
+    entryLogs.push(`🔮 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Psychic Terrain!`);
+  } else if (ab === 'misty-surge') {
+    field.terrain = 'misty';
+    field.terrainTurns = 5;
+    entryLogs.push(`🌫 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Misty Terrain!`);
+  } else if (ab === 'intimidate') {
+    const tAb = targetMon.ability;
+    if (tAb === 'clear-body' || tAb === 'white-smoke' || tAb === 'hyper-cutter' || tAb === 'full-metal-body') {
+      entryLogs.push(`${targetMon.name.toUpperCase()} [${formatAbilityName(tAb)}] chặn Intimidate!`);
+    } else {
+      targetStages.atk = clampStage(targetStages.atk - 1);
+      entryLogs.push(`💢 ${mon.name.toUpperCase()} [Intimidate] giảm -1 ATK của ${targetMon.name.toUpperCase()}!`);
+    }
+  }
+
+  return entryLogs;
+}
+
+/**
+ * @brief Initializes Weather, Terrain, and Switch-In Abilities (Drought/Drizzle/Intimidate/etc.) at battle start.
+ * @param p1Mon Player active Pokémon.
+ * @param p2Mon Enemy/Opponent active Pokémon.
+ * @return Initialized `PokemonBattleFieldState` and entry log lines.
+ */
 export function createBattleFieldForMatch(
   p1Mon: { name: string; ability?: string },
   p2Mon: { name: string; ability?: string },
 ): { field: PokemonBattleFieldState; entryLogs: string[] } {
   const field: PokemonBattleFieldState = {
+    battleTurn: 1,
     weather: 'none',
     weatherTurns: 0,
     terrain: 'none',
@@ -1330,61 +2640,19 @@ export function createBattleFieldForMatch(
     enemyStages: createEmptyStages(),
     playerProtected: false,
     enemyProtected: false,
+    playerTerastallized: false,
+    playerTeraType: null,
+    enemyTerastallized: false,
+    enemyTeraType: null,
+    playerSide: createEmptySideEffects(),
+    enemySide: createEmptySideEffects(),
+    playerVolatile: createEmptyVolatileState(),
+    enemyVolatile: createEmptyVolatileState(),
   };
-  const entryLogs: string[] = [];
-
-  const applyEntry = (
-    mon: { name: string; ability?: string },
-    targetMon: { name: string; ability?: string },
-    targetStages: PokemonStatStages,
-  ) => {
-    const ab = mon.ability;
-    if (!ab) return;
-    if (ab === 'drought' || ab === 'orichalcum-pulse') {
-      field.weather = 'sun';
-      field.weatherTurns = 5;
-      entryLogs.push(`☀ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi nắng gắt (Sun 5 lượt)!`);
-    } else if (ab === 'drizzle' || ab === 'primordial-sea') {
-      field.weather = 'rain';
-      field.weatherTurns = 5;
-      entryLogs.push(`🌧 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi mưa lớn (Rain 5 lượt)!`);
-    } else if (ab === 'sand-stream') {
-      field.weather = 'sandstorm';
-      field.weatherTurns = 5;
-      entryLogs.push(`🏜 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] tạo Bão Cát (Sandstorm 5 lượt)!`);
-    } else if (ab === 'snow-warning') {
-      field.weather = 'snow';
-      field.weatherTurns = 5;
-      entryLogs.push(`❄ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi Bão Tuyết (Snow 5 lượt)!`);
-    } else if (ab === 'electric-surge' || ab === 'hadron-engine') {
-      field.terrain = 'electric';
-      field.terrainTurns = 5;
-      entryLogs.push(`⚡ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Electric Terrain!`);
-    } else if (ab === 'grassy-surge') {
-      field.terrain = 'grassy';
-      field.terrainTurns = 5;
-      entryLogs.push(`🌿 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Grassy Terrain!`);
-    } else if (ab === 'psychic-surge') {
-      field.terrain = 'psychic';
-      field.terrainTurns = 5;
-      entryLogs.push(`🔮 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Psychic Terrain!`);
-    } else if (ab === 'misty-surge') {
-      field.terrain = 'misty';
-      field.terrainTurns = 5;
-      entryLogs.push(`🌫 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Misty Terrain!`);
-    } else if (ab === 'intimidate') {
-      const tAb = targetMon.ability;
-      if (tAb === 'clear-body' || tAb === 'white-smoke' || tAb === 'hyper-cutter' || tAb === 'full-metal-body') {
-        entryLogs.push(`${targetMon.name.toUpperCase()} [${formatAbilityName(tAb)}] chặn Intimidate!`);
-      } else {
-        targetStages.atk = clampStage(targetStages.atk - 1);
-        entryLogs.push(`💢 ${mon.name.toUpperCase()} [Intimidate] giảm -1 ATK của ${targetMon.name.toUpperCase()}!`);
-      }
-    }
-  };
-
-  applyEntry(p1Mon, p2Mon, field.enemyStages);
-  applyEntry(p2Mon, p1Mon, field.playerStages);
+  const entryLogs = [
+    ...applyPokemonEntryAbility(p1Mon, p2Mon, field, field.enemyStages),
+    ...applyPokemonEntryAbility(p2Mon, p1Mon, field, field.playerStages),
+  ];
   return { field, entryLogs };
 }
 
@@ -1428,7 +2696,8 @@ export function applyMegaEvolution(mon: PokemonOwnedInstance): {
   };
   const nextTypes = stone.typesOverride ? [...stone.typesOverride] : [...mon.types];
   const nextAbility = stone.abilityOverride ?? mon.ability;
-  const scaled = computeScaledStats(boostedBase, mon.level, mon.nature, mon.ivs, mon.evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, mon.baseStats, mon.rarity);
+  const scaled = computeScaledStats(boostedBase, mon.level, mon.nature, mon.ivs, mon.evs, monRarity);
   const transformed: PokemonOwnedInstance = {
     ...mon,
     name: stone.megaName.toLowerCase(),
@@ -1465,7 +2734,8 @@ export function applyMegaEvolution(mon: PokemonOwnedInstance): {
 export function revertMegaEvolution(mon: PokemonOwnedInstance): PokemonOwnedInstance {
   if (!mon.isMega || !mon.megaBaseBackup) return mon;
   const backup = mon.megaBaseBackup;
-  const scaled = computeScaledStats(backup.baseStats, mon.level, mon.nature, mon.ivs, mon.evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, backup.baseStats, mon.rarity);
+  const scaled = computeScaledStats(backup.baseStats, mon.level, mon.nature, mon.ivs, mon.evs, monRarity);
   return {
     ...mon,
     name: backup.name,
@@ -1503,7 +2773,8 @@ export function awardEvPoints(
   const delta = Math.min(amount, remainingTotal, remainingStat);
   if (delta <= 0) return mon;
   evs[statTarget] += delta;
-  const scaled = computeScaledStats(mon.baseStats, mon.level, mon.nature, mon.ivs, evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, mon.baseStats, mon.rarity);
+  const scaled = computeScaledStats(mon.baseStats, mon.level, mon.nature, mon.ivs, evs, monRarity);
   const hpDiff = Math.max(0, scaled.maxHp - mon.maxHp);
   return {
     ...mon,
@@ -1630,12 +2901,13 @@ export function recommendPartyCounters(
 }
 
 /**
- * @brief Computes scaled HP and combat stats for a Pokémon at a given level with Nature, IVs, and EVs.
+ * @brief Computes scaled HP and combat stats for a Pokémon at a given level with Nature, IVs, EVs, and optional rarity scaling.
  * @param base Base stats from Pokédex.
- * @param level Target level (1..100).
+ * @param level Target level (1..MAX_POKEMON_LEVEL).
  * @param nature Optional Pokémon Nature applying +10% / -10% stat modifiers.
  * @param ivs Optional IV spread (defaults to 15 per stat when omitted).
  * @param evs Optional EV spread (0..252 per stat).
+ * @param rarity Optional rarity tier applying `ownedStatMult` power scaling (`1.0x` when omitted).
  * @return Scaled HP and combat stats.
  */
 export function computeScaledStats(
@@ -1644,15 +2916,19 @@ export function computeScaledStats(
   nature?: string,
   ivs?: PokemonStatSpread,
   evs?: PokemonStatSpread,
+  rarity?: PokemonRarity,
 ): { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number } {
-  const lv = Math.max(1, Math.min(100, Math.floor(level)));
+  const lv = Math.max(1, Math.min(MAX_POKEMON_LEVEL, Math.floor(level)));
+  const rarityMult = rarity ? (RARITY_CONFIG[rarity]?.ownedStatMult ?? 1) : 1;
   const iv = (stat: keyof PokemonStatSpread) => ivs?.[stat] ?? 15;
   const evBonus = (stat: keyof PokemonStatSpread) => Math.floor((evs?.[stat] ?? 0) / 4);
   const scale = (b: number, stat: NatureStatKey) => {
     const raw = Math.max(5, Math.floor(((2 * b + iv(stat) + evBonus(stat)) * lv) / 100) + 5);
-    return Math.max(5, Math.floor(raw * getNatureMultiplier(nature, stat)));
+    const natured = Math.max(5, Math.floor(raw * getNatureMultiplier(nature, stat)));
+    return rarityMult > 1 ? Math.max(5, Math.round(natured * rarityMult)) : natured;
   };
-  const maxHp = Math.max(12, Math.floor(((2 * base.hp + iv('hp') + evBonus('hp')) * lv) / 100) + lv + 10);
+  const rawMaxHp = Math.max(12, Math.floor(((2 * base.hp + iv('hp') + evBonus('hp')) * lv) / 100) + lv + 10);
+  const maxHp = rarityMult > 1 ? Math.max(12, Math.round(rawMaxHp * rarityMult)) : rawMaxHp;
   return {
     maxHp,
     atk: scale(base.atk, 'atk'),
@@ -1660,6 +2936,125 @@ export function computeScaledStats(
     spa: scale(base.spa, 'spa'),
     spd: scale(base.spd, 'spd'),
     spe: scale(base.spe, 'spe'),
+  };
+}
+
+/**
+ * @brief Resolves the 1-based World tier index (`1..12`) for a wild zone identifier.
+ * @param zoneId Zone identifier such as `route-1`, `sinnoh-peak`, or `astral-nexus`.
+ * @return 1-based World number (`1` when omitted or unknown).
+ */
+export function getWorldTierIndex(zoneId?: string): number {
+  if (!zoneId) return 1;
+  const idx = WORLD_BOSSES.findIndex((b) => b.zoneId === zoneId);
+  return idx >= 0 ? idx + 1 : 1;
+}
+
+/**
+ * @brief Computes world-progressive wild combat aura multipliers for a given rarity and World zone.
+ * @details World 1 uses the base `RARITY_CONFIG` wild aura multipliers; each subsequent World (`2..12`)
+ *          linearly amplifies HP, attack/defense, and speed multipliers for `epic`, `legendary`, and `mythical`
+ *          wild encounters while keeping `common`..`rare` at `1.0x`.
+ * @param rarity Pokémon rarity tier.
+ * @param zoneId Optional zone identifier determining the World tier (`1..12`).
+ * @return Object containing `worldTier`, `hpMult`, `statMult`, and `speMult` rounded to 2 decimal places.
+ */
+export function getWildRarityWorldMultipliers(
+  rarity: PokemonRarity,
+  zoneId?: string,
+): { worldTier: number; hpMult: number; statMult: number; speMult: number } {
+  const worldTier = getWorldTierIndex(zoneId);
+  const cfg = RARITY_CONFIG[rarity];
+  if (!isWildRarityBoosted(rarity)) {
+    return {
+      worldTier,
+      hpMult: cfg.wildHpMult,
+      statMult: cfg.wildStatMult,
+      speMult: cfg.wildSpeMult,
+    };
+  }
+  const extraWorlds = Math.max(0, worldTier - 1);
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    worldTier,
+    hpMult: round2(cfg.wildHpMult + extraWorlds * cfg.wildHpWorldStep),
+    statMult: round2(cfg.wildStatMult + extraWorlds * cfg.wildStatWorldStep),
+    speMult: round2(cfg.wildSpeMult + extraWorlds * cfg.wildSpeWorldStep),
+  };
+}
+
+/**
+ * @brief Formats the localized Wild Epic+ World Aura log suffix for ambush, engage, and quick-battle logs.
+ * @param encounter Encounter metadata containing rarity, zoneId, and boost flags.
+ * @return Formatted Aura badge string or empty string for unboosted/Boss/Tower/Mirror foes.
+ */
+function formatWildAuraNote(
+  encounter: Pick<PokemonWildEncounter, 'wildBoosted' | 'isBoss' | 'isTower' | 'isMirrorPvp' | 'rarity' | 'zoneId'>,
+): string {
+  if (!encounter.wildBoosted || encounter.isBoss || encounter.isTower || encounter.isMirrorPvp || !encounter.rarity) {
+    return '';
+  }
+  const aura = getWildRarityWorldMultipliers(encounter.rarity, encounter.zoneId);
+  return ` ⚡ Khí chất W${aura.worldTier} ${encounter.rarity.toUpperCase()} (×${aura.hpMult} HP / ×${aura.statMult} STAT)!`;
+}
+
+/**
+ * @brief Applies an idempotent World-scaled Wild Epic+ Rarity Aura boost to wild `epic`, `legendary`, and `mythical` encounters.
+ * @details Enforces tier IV floors, computes rarity-scaled baseline stats, and multiplies wild HP, combat stats,
+ *          and speed by `getWildRarityWorldMultipliers(rarity, encounter.zoneId)`. Skips World Bosses, Battle Tower
+ *          enemies, already-boosted encounters (`wildBoosted: true`), and `common`/`uncommon`/`rare` wild encounters.
+ * @param encounter Wild encounter candidate to inspect and optionally empower.
+ * @param rng Optional deterministic RNG in `[0, 1)` used when backfilling missing IVs.
+ * @return Boosted encounter with `wildBoosted: true` (for Epic+) or original encounter unchanged.
+ */
+export function applyWildRarityBoost(
+  encounter: PokemonWildEncounter,
+  rng: () => number = Math.random,
+): PokemonWildEncounter {
+  if (encounter.isBoss || encounter.isTower || encounter.wildBoosted) {
+    return encounter;
+  }
+  const rarity = resolvePokemonRarity(encounter.dexId, encounter.baseStats, encounter.rarity);
+  const cfg = RARITY_CONFIG[rarity];
+  if (!isWildRarityBoosted(rarity)) {
+    return encounter.rarity === rarity ? encounter : { ...encounter, rarity };
+  }
+
+  const worldMult = getWildRarityWorldMultipliers(rarity, encounter.zoneId);
+  const fallbackIvs = rollIvsForRarity(rarity, rng);
+  const boostedIvs: PokemonStatSpread = {
+    hp: Math.max(cfg.ivFloor, encounter.ivs?.hp ?? fallbackIvs.hp),
+    atk: Math.max(cfg.ivFloor, encounter.ivs?.atk ?? fallbackIvs.atk),
+    def: Math.max(cfg.ivFloor, encounter.ivs?.def ?? fallbackIvs.def),
+    spa: Math.max(cfg.ivFloor, encounter.ivs?.spa ?? fallbackIvs.spa),
+    spd: Math.max(cfg.ivFloor, encounter.ivs?.spd ?? fallbackIvs.spd),
+    spe: Math.max(cfg.ivFloor, encounter.ivs?.spe ?? fallbackIvs.spe),
+  };
+
+  const baseScaled = computeScaledStats(
+    encounter.baseStats,
+    encounter.level,
+    encounter.nature,
+    boostedIvs,
+    undefined,
+    rarity,
+  );
+  const maxHp = Math.max(12, Math.round(Math.max(encounter.maxHp, baseScaled.maxHp) * worldMult.hpMult));
+  const hpRatio = encounter.maxHp > 0 ? encounter.hp / encounter.maxHp : 1;
+  const hp = encounter.hp <= 0 ? 0 : Math.max(1, Math.min(maxHp, Math.round(maxHp * hpRatio)));
+
+  return {
+    ...encounter,
+    rarity,
+    ivs: boostedIvs,
+    hp,
+    maxHp,
+    atk: Math.max(5, Math.round(Math.max(encounter.atk, baseScaled.atk) * worldMult.statMult)),
+    def: Math.max(5, Math.round(Math.max(encounter.def, baseScaled.def) * worldMult.statMult)),
+    spa: Math.max(5, Math.round(Math.max(encounter.spa, baseScaled.spa) * worldMult.statMult)),
+    spd: Math.max(5, Math.round(Math.max(encounter.spd, baseScaled.spd) * worldMult.statMult)),
+    spe: Math.max(5, Math.round(Math.max(encounter.spe, baseScaled.spe) * worldMult.speMult)),
+    wildBoosted: true,
   };
 }
 
@@ -1700,6 +3095,14 @@ export function createInitialTrainerState(): PokemonTrainerState {
     pvpWins: 0,
     pvpLosses: 0,
     caughtDexIds: [],
+    battlePoints: 0,
+    battleTowerStreak: 0,
+    battleTowerBest: 0,
+    towerLootLogs: [],
+    hasShinyCharm: false,
+    shinyChainDexId: null,
+    shinyChainCount: 0,
+    pvpElo: 1000,
     logs: ['Chào mừng Trainer! Hãy chọn 1 trong 5 Starter Pokémon để nhận Starter Kit (5 Red Ball + 1 Master Ball).'],
   };
 }
@@ -1770,6 +3173,9 @@ export interface BattleDamageContext {
   weather?: PokemonWeather;
   terrain?: PokemonTerrain;
   defenderProtected?: boolean;
+  defenderSide?: PokemonSideEffects;
+  defenderFocusSashUsed?: boolean;
+  defenderSubstituteActive?: boolean;
 }
 
 export interface BattleDamageResult {
@@ -1783,7 +3189,9 @@ export interface BattleDamageResult {
   protectedSelf?: boolean;
   absorbedHeal?: number;
   sturdyTriggered?: boolean;
+  focusSashTriggered?: boolean;
   contactRecoil?: number;
+  lifeOrbRecoil?: number;
   drainHeal?: number;
   drainBackfire?: number;
   recoilDamage?: number;
@@ -1893,16 +3301,21 @@ export function computeBattleDamage(
     maxHp?: number;
     status?: PokemonStatusCondition | null;
     stages?: PokemonStatStages;
+    isTerastallized?: boolean;
+    teraType?: string | null;
   },
   defender: {
     types: string[];
     def: number;
     spd: number;
     ability?: string;
+    heldItem?: string;
     hp?: number;
     maxHp?: number;
     status?: PokemonStatusCondition | null;
     stages?: PokemonStatStages;
+    isTerastallized?: boolean;
+    teraType?: string | null;
   },
   move: PokemonBattleMove,
   rng: () => number = Math.random,
@@ -1912,6 +3325,7 @@ export function computeBattleDamage(
   const rawDefAb = defender.ability ? ABILITY_CATALOG[defender.ability] : undefined;
   const defAb = atkAb?.bypassAbility ? undefined : rawDefAb;
   const mech = MOVE_MECHANICS[move.name];
+  const compEff = COMPETITIVE_MOVE_EFFECTS[move.name];
   const weather: PokemonWeather =
     atkAb?.key === 'cloud-nine' ||
     atkAb?.key === 'air-lock' ||
@@ -1923,14 +3337,31 @@ export function computeBattleDamage(
 
   const accBase = move.accuracy ?? 100;
   const accMult = atkAb?.accuracyMult ?? 1;
-  const alwaysHits = Boolean(atkAb?.alwaysHit || defAb?.alwaysHit || mech?.isProtect || (move.category === 'status' && !mech?.status && !mech?.targetStages));
+  const targetsOpponentStatus = Boolean(
+    mech?.status ||
+      mech?.targetStages ||
+      compEff?.inflictConfusion ||
+      compEff?.setLeechSeed ||
+      compEff?.inflictTaunt,
+  );
+  const alwaysHits = Boolean(
+    atkAb?.alwaysHit ||
+      defAb?.alwaysHit ||
+      mech?.isProtect ||
+      (move.category === 'status' && !targetsOpponentStatus),
+  );
   if (!alwaysHits && rng() * 100 > accBase * accMult) {
     return { hit: false, damage: 0, effectiveness: 1, stab: false, critical: false };
   }
 
+  const bypassProtectForFieldMove = Boolean(
+    compEff && (compEff.setHazard || compEff.setScreen || compEff.createSubstitute || compEff.defogClear),
+  );
+
   // Protect check
   if (
     context.defenderProtected &&
+    !bypassProtectForFieldMove &&
     !mech?.isProtect &&
     !mech?.healFraction &&
     !mech?.setWeather &&
@@ -1944,17 +3375,20 @@ export function computeBattleDamage(
 
   // Self-Protect / Heal / Weather / Terrain / Pure Status moves
   if (move.category === 'status' || !move.power || move.power <= 0) {
+    const subBlockedStatus = Boolean(context.defenderSubstituteActive && atkAb?.key !== 'infiltrator');
     const selfHeal =
       mech?.healFraction && attacker.maxHp ? Math.max(1, Math.round(attacker.maxHp * mech.healFraction)) : undefined;
     let appliedStatus: PokemonStatusCondition | null | undefined;
-    if (mech?.status && rng() < (mech.statusChance ?? 1)) {
+    if (!subBlockedStatus && mech?.status && rng() < (mech.statusChance ?? 1)) {
       const bypassForPoison = atkAb?.key === 'corrosion' && (mech.status === 'poison' || mech.status === 'toxic');
       if (bypassForPoison || canInflictStatus(defender, mech.status, terrain, Boolean(atkAb?.bypassAbility))) {
         if (!defender.status) appliedStatus = mech.status;
       }
     }
     const targetStageDeltas =
-      mech?.targetStages && rng() < (mech.targetStageChance ?? 1) ? { ...mech.targetStages } : undefined;
+      !subBlockedStatus && mech?.targetStages && rng() < (mech.targetStageChance ?? 1)
+        ? { ...mech.targetStages }
+        : undefined;
     return {
       hit: true,
       damage: 0,
@@ -1999,17 +3433,31 @@ export function computeBattleDamage(
     atkStat *= 0.5;
   }
   let defStat = Math.max(1, (move.category === 'physical' ? defender.def : defender.spd) * getStageMultiplier(defStage));
-  if (weather === 'sandstorm' && defender.types.includes('rock') && move.category === 'special') {
+  if (move.category === 'special') {
+    defStat *= getHeldItemSpDefMultiplier(defender.heldItem);
+  }
+  const teraMod = resolveTerastalModifiers({
+    attackerTypes: attacker.types,
+    attackerTerastallized: attacker.isTerastallized,
+    attackerTeraType: attacker.teraType,
+    attackerAbilityStabMult: atkAb?.stabMult,
+    defenderTypes: defender.types,
+    defenderTerastallized: defender.isTerastallized,
+    defenderTeraType: defender.teraType,
+    effectiveMoveType,
+  });
+
+  if (weather === 'sandstorm' && teraMod.defenderTypes.includes('rock') && move.category === 'special') {
     defStat *= 1.5;
   }
-  if (weather === 'snow' && defender.types.includes('ice') && move.category === 'physical') {
+  if (weather === 'snow' && teraMod.defenderTypes.includes('ice') && move.category === 'physical') {
     defStat *= 1.5;
   }
 
-  const stab = attacker.types.includes(effectiveMoveType);
+  const stab = teraMod.hasStab;
 
   let effectiveness = 1;
-  for (const defType of defender.types) {
+  for (const defType of teraMod.defenderTypes) {
     if (
       atkAb?.scrappy &&
       defType === 'ghost' &&
@@ -2110,8 +3558,12 @@ export function computeBattleDamage(
     }
   }
 
-  const stabMult = stab ? (atkAb?.stabMult ?? 1.5) : 1;
+  const stabMult = teraMod.stabMult;
   const critMult = critical ? (atkAb?.critMult ?? 1.5) : 1;
+  const screenMult =
+    atkAb?.key === 'infiltrator'
+      ? 1
+      : getScreenDamageMultiplier(context.defenderSide, move.category, critical);
   const randomFactor = 0.85 + rng() * 0.15;
   const baseDamage = (((2 * attacker.level) / 5 + 2) * move.power * (atkStat / defStat)) / 50 + 2;
   const singleHitDamage = Math.max(
@@ -2125,6 +3577,7 @@ export function computeBattleDamage(
         abilityOffMult *
         abilityDefMult *
         weatherTerrainMult *
+        screenMult *
         randomFactor,
     ),
   );
@@ -2146,6 +3599,7 @@ export function computeBattleDamage(
 
   let sturdyTriggered = false;
   if (
+    !context.defenderSubstituteActive &&
     defAb?.sturdy &&
     defender.hp !== undefined &&
     defender.maxHp !== undefined &&
@@ -2156,9 +3610,41 @@ export function computeBattleDamage(
     sturdyTriggered = true;
   }
 
-  const contactRecoil =
+  let focusSashTriggered = false;
+  if (
+    !sturdyTriggered &&
+    !context.defenderSubstituteActive &&
+    defender.heldItem === 'focus-sash' &&
+    !context.defenderFocusSashUsed &&
+    defender.hp !== undefined &&
+    defender.maxHp !== undefined &&
+    defender.hp >= defender.maxHp &&
+    finalDamage >= defender.hp
+  ) {
+    finalDamage = Math.max(0, defender.hp - 1);
+    focusSashTriggered = true;
+  }
+
+  let contactRecoil =
     move.category === 'physical' && defAb?.contactRecoilFraction && attacker.maxHp && atkAb?.key !== 'long-reach'
       ? Math.max(1, Math.round(attacker.maxHp * defAb.contactRecoilFraction))
+      : 0;
+  if (
+    move.category === 'physical' &&
+    defender.heldItem === 'rocky-helmet' &&
+    attacker.maxHp &&
+    atkAb?.key !== 'long-reach' &&
+    atkAb?.key !== 'magic-guard'
+  ) {
+    contactRecoil += Math.max(1, Math.round(attacker.maxHp / 6));
+  }
+
+  const lifeOrbRecoil =
+    attacker.heldItem === 'life-orb' &&
+    finalDamage > 0 &&
+    attacker.maxHp &&
+    atkAb?.key !== 'magic-guard'
+      ? Math.max(1, Math.round(attacker.maxHp * 0.1))
       : 0;
 
   let drainHeal = 0;
@@ -2177,8 +3663,10 @@ export function computeBattleDamage(
       ? Math.max(1, Math.round(finalDamage * mech.recoilFraction))
       : 0;
 
+  const subBlockedHitSecondary = Boolean(context.defenderSubstituteActive && atkAb?.key !== 'infiltrator');
+
   let appliedStatus: PokemonStatusCondition | null = null;
-  if (mech?.status && defAb?.key !== 'shield-dust' && atkAb?.key !== 'sheer-force') {
+  if (!subBlockedHitSecondary && mech?.status && defAb?.key !== 'shield-dust' && atkAb?.key !== 'sheer-force') {
     const chance = atkAb?.key === 'serene-grace' ? Math.min(1, (mech.statusChance ?? 0.1) * 2) : (mech.statusChance ?? 0.1);
     if (rng() < chance && canInflictStatus(defender, mech.status, terrain, Boolean(atkAb?.bypassAbility))) {
       appliedStatus = mech.status;
@@ -2186,13 +3674,23 @@ export function computeBattleDamage(
   }
 
   let flinched = false;
-  if (mech?.flinchChance && defAb?.key !== 'inner-focus' && defAb?.key !== 'shield-dust' && atkAb?.key !== 'sheer-force') {
+  if (
+    !subBlockedHitSecondary &&
+    mech?.flinchChance &&
+    defAb?.key !== 'inner-focus' &&
+    defAb?.key !== 'shield-dust' &&
+    atkAb?.key !== 'sheer-force'
+  ) {
     const chance = atkAb?.key === 'serene-grace' ? Math.min(1, mech.flinchChance * 2) : mech.flinchChance;
     if (rng() < chance) flinched = true;
   }
 
   const targetStageDeltas =
-    mech?.targetStages && defAb?.key !== 'shield-dust' && atkAb?.key !== 'sheer-force' && rng() < (mech.targetStageChance ?? 1)
+    !subBlockedHitSecondary &&
+    mech?.targetStages &&
+    defAb?.key !== 'shield-dust' &&
+    atkAb?.key !== 'sheer-force' &&
+    rng() < (mech.targetStageChance ?? 1)
       ? { ...mech.targetStages }
       : undefined;
 
@@ -2204,7 +3702,9 @@ export function computeBattleDamage(
     critical,
     hitsCount: hitsCount > 1 ? hitsCount : undefined,
     sturdyTriggered,
+    focusSashTriggered,
     contactRecoil,
+    lifeOrbRecoil,
     drainHeal,
     drainBackfire,
     recoilDamage,
@@ -2369,30 +3869,32 @@ export function applyEndOfTurnEffects(
 }
 
 /**
- * @brief Evaluates whether throwing a Pokéball catches the target wild Pokémon.
+ * @brief Evaluates whether throwing a Pokéball catches the target wild Pokémon, incorporating dynamic specialized ball bonuses.
  * @param encounter Current wild encounter.
- * @param ballType `'redBall' | 'greatBall' | 'masterBall'`.
+ * @param ballType `'redBall' | 'greatBall' | 'masterBall'` or specialized item key (`'quick-ball'`, `'timer-ball'`, `'dusk-ball'`, `'repeat-ball'`, etc.).
  * @param rng Random generator in `[0, 1)`.
- * @return Catch outcome and calculated probability.
+ * @param context Optional turn/caught/timestamp context for specialized PokéBall conditions.
+ * @return Catch outcome, calculated probability, and bonus reason string.
  */
 export function attemptCatchWildPokemon(
   encounter: PokemonWildEncounter,
   ballType: string,
   rng: () => number = Math.random,
-): { caught: boolean; probability: number } {
+  context: { battleTurn?: number; caughtDexIds?: number[]; nowMs?: number } = {},
+): { caught: boolean; probability: number; bonusReason?: string } {
   if (ballType === 'masterBall' || ballType === 'master-ball') {
-    return { caught: true, probability: 1 };
+    return { caught: true, probability: 1, bonusReason: '100%' };
   }
-  const ballBonus =
-    ballType === 'greatBall'
-      ? 1.5
-      : ballType === 'redBall'
-        ? 1.0
-        : (BAG_ITEM_CATALOG[ballType]?.catchMult ?? 1.0);
+  const { mult: ballBonus, reason } = computeContextualCatchMultiplier(
+    encounter,
+    ballType,
+    context,
+    BAG_ITEM_CATALOG[ballType]?.catchMult ?? 1.0,
+  );
   const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
   const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
   const probability = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * ballBonus) / 255));
-  return { caught: rng() <= probability, probability };
+  return { caught: rng() <= probability, probability, bonusReason: reason };
 }
 
 const LEVEL_UP_MOVES_DATA = levelUpMovesStaticRaw as unknown as {
@@ -2457,13 +3959,13 @@ function resolveLevelUpUnlocks(
  * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, skill unlocks, and automatic evolution.
  * @param mon Owned Pokémon instance.
  * @param gainedExp EXP awarded.
- * @param maxLevel Optional maximum level cap (defaults to 100; pass `getTrainerLevelCap(state)` during gameplay).
+ * @param maxLevel Optional maximum level cap (defaults to MAX_POKEMON_LEVEL; pass `getTrainerLevelCap(state)` during gameplay).
  * @return Updated Pokémon instance and optional event log message.
  */
 export function grantExpAndLevelUp(
   mon: PokemonOwnedInstance,
   gainedExp: number,
-  maxLevel: number = 100,
+  maxLevel: number = MAX_POKEMON_LEVEL,
 ): { mon: PokemonOwnedInstance; log: string | null } {
   const prevMaxHp = mon.maxHp;
   const prevAtk = mon.atk;
@@ -2471,7 +3973,7 @@ export function grantExpAndLevelUp(
   const prevSpa = mon.spa;
   const prevSpd = mon.spd;
   const prevSpe = mon.spe;
-  const cap = Math.max(1, Math.min(100, Math.floor(maxLevel)));
+  const cap = Math.max(1, Math.min(MAX_POKEMON_LEVEL, Math.floor(maxLevel)));
 
   let next: PokemonOwnedInstance = {
     ...mon,
@@ -2497,8 +3999,10 @@ export function grantExpAndLevelUp(
       readyEvoName = next.nextEvolution.name;
     }
 
-    const scaled = computeScaledStats(next.baseStats, next.level, next.nature, next.ivs, next.evs);
+    const nextRarity = resolvePokemonRarity(next.dexId, next.baseStats, next.rarity);
+    const scaled = computeScaledStats(next.baseStats, next.level, next.nature, next.ivs, next.evs, nextRarity);
     const hpDiff = Math.max(0, scaled.maxHp - next.maxHp);
+    next.rarity = nextRarity;
     next.maxHp = scaled.maxHp;
     next.hp = Math.min(next.maxHp, next.hp + hpDiff);
     next.atk = scaled.atk;
@@ -2545,39 +4049,144 @@ export function grantExpAndLevelUp(
 }
 
 /**
- * @brief Converts a caught wild encounter into an owned Pokémon instance.
+ * @brief Converts a caught wild encounter into an owned Pokémon instance with clean rarity-scaled stats.
  * @param encounter Caught wild Pokémon encounter.
- * @return Owned Pokémon instance.
+ * @return Owned Pokémon instance with guaranteed rarity IV floor and owned rarity stat scaling (no wild aura HP bloat).
  */
 function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance {
+  const rarity = resolvePokemonRarity(encounter.dexId, encounter.baseStats, encounter.rarity);
+  const floor = RARITY_CONFIG[rarity].ivFloor;
+  const fallbackIvs = rollIvsForRarity(rarity);
+  const ivs: PokemonStatSpread = encounter.ivs
+    ? {
+        hp: Math.max(floor, encounter.ivs.hp),
+        atk: Math.max(floor, encounter.ivs.atk),
+        def: Math.max(floor, encounter.ivs.def),
+        spa: Math.max(floor, encounter.ivs.spa),
+        spd: Math.max(floor, encounter.ivs.spd),
+        spe: Math.max(floor, encounter.ivs.spe),
+      }
+    : fallbackIvs;
+  const evs = createEmptyEvs();
+  const scaled = computeScaledStats(
+    encounter.baseStats,
+    encounter.level,
+    encounter.nature,
+    ivs,
+    evs,
+    rarity,
+  );
+  const hpRatio = encounter.maxHp > 0 ? Math.max(1, encounter.hp) / encounter.maxHp : 1;
+  const ownedHp = Math.max(1, Math.min(scaled.maxHp, Math.round(scaled.maxHp * hpRatio)));
+
   return {
     uid: encounter.uid,
     dexId: encounter.dexId,
     name: encounter.name,
     types: [...encounter.types],
-    rarity: encounter.rarity,
+    teraType: encounter.teraType ?? rollInitialTeraType(encounter.types),
+    rarity,
     nature: encounter.nature,
     ability: encounter.ability ?? rollAbilityForDex(encounter.dexId),
-    ivs: encounter.ivs ? { ...encounter.ivs } : rollRandomIvs(),
-    evs: createEmptyEvs(),
+    ivs,
+    evs,
     isShiny: encounter.isShiny ?? false,
     status: encounter.status ?? null,
     statusTurns: encounter.statusTurns ?? 0,
     level: encounter.level,
     exp: 0,
     nextLevelExp: expForNextLevel(encounter.level),
-    hp: Math.max(1, encounter.hp),
-    maxHp: encounter.maxHp,
-    atk: encounter.atk,
-    def: encounter.def,
-    spa: encounter.spa,
-    spd: encounter.spd,
-    spe: encounter.spe,
+    hp: ownedHp,
+    maxHp: scaled.maxHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
     baseStats: { ...encounter.baseStats },
     moves: encounter.moves.map((m) => ({ ...m })),
     nextEvolution: encounter.nextEvolution ? { ...encounter.nextEvolution } : undefined,
     evolutionBranches: encounter.evolutionBranches?.map((b) => ({ ...b })),
   };
+}
+
+/**
+ * @brief Consumes 1 charge from an active Poké Radar/Lure when scanning or encountering in its target zone.
+ * @param radar Active radar state or null.
+ * @param zoneId Zone ID where exploration or encounter began.
+ * @return Remaining radar state (null when depleted) and optional status note.
+ */
+function consumeRadarForZone(
+  radar: PokemonTrainerState['activeRadar'],
+  zoneId: string,
+): { nextRadar: PokemonTrainerState['activeRadar']; radarNote: string } {
+  if (!radar || radar.zoneId !== zoneId || radar.remainingUses <= 0) {
+    return { nextRadar: radar ?? null, radarNote: '' };
+  }
+  const rem = radar.remainingUses - 1;
+  if (rem <= 0) {
+    return { nextRadar: null, radarNote: ` (Radar ${radar.pokemonName.toUpperCase()} đã hết lượt)` };
+  }
+  return {
+    nextRadar: { ...radar, remainingUses: rem },
+    radarNote: ` (Radar ${radar.pokemonName.toUpperCase()}: còn ${rem} lượt)`,
+  };
+}
+
+/**
+ * @brief Optionally auto-heals the active party Pokémon after PvE victory using Bag healing items.
+ * @param mon Active party lead after combat.
+ * @param bag Mutable copy of trainer's bag.
+ * @param enabled Whether `qolSettings.autoHealAfterPve` is enabled.
+ * @return Optional descriptive log message if healing was applied.
+ */
+function tryAutoHealLeadAfterVictory(
+  mon: PokemonOwnedInstance | undefined,
+  bag: PokemonTrainerState['bag'],
+  enabled?: boolean,
+): string | null {
+  if (!enabled || !mon || mon.hp <= 0 || mon.hp >= Math.round(mon.maxHp * 0.65)) {
+    return null;
+  }
+  if ((bag.potion ?? 0) > 0) {
+    bag.potion -= 1;
+    mon.hp = Math.min(mon.maxHp, mon.hp + 30);
+    return `💊 Auto-Heal: Potion (+30 HP -> ${mon.hp}/${mon.maxHp})`;
+  }
+  if ((bag.berries?.['oran-berry'] ?? 0) > 0) {
+    bag.berries = { ...(bag.berries ?? {}), 'oran-berry': bag.berries!['oran-berry']! - 1 };
+    mon.hp = Math.min(mon.maxHp, mon.hp + 25);
+    return `🫐 Auto-Heal: Oran Berry (+25 HP -> ${mon.hp}/${mon.maxHp})`;
+  }
+  if ((bag.superPotion ?? 0) > 0) {
+    bag.superPotion = (bag.superPotion ?? 0) - 1;
+    mon.hp = Math.min(mon.maxHp, mon.hp + 70);
+    return `💊 Auto-Heal: Super Potion (+70 HP -> ${mon.hp}/${mon.maxHp})`;
+  }
+  return null;
+}
+
+/**
+ * @brief Grants +2 EV points to the attacking Pokémon based on the defeated opponent's highest base stat.
+ * @param mon Active Pokémon receiving EV points.
+ * @param baseStats Defeated opponent's base stat spread.
+ * @return Updated Pokémon instance with EV points added.
+ */
+function awardDefeatedPokemonEvs(
+  mon: PokemonOwnedInstance,
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+): PokemonOwnedInstance {
+  const topStat = (
+    [
+      ['hp', baseStats.hp],
+      ['atk', baseStats.atk],
+      ['def', baseStats.def],
+      ['spa', baseStats.spa],
+      ['spd', baseStats.spd],
+      ['spe', baseStats.spe],
+    ] as Array<[keyof PokemonStatSpread, number]>
+  ).sort((a, b) => b[1] - a[1])[0]![0];
+  return awardEvPoints(mon, topStat, 2);
 }
 
 /**
@@ -2593,11 +4202,115 @@ export function applyPokemonActionPure(
   rng: () => number = Math.random,
   nowMs: number = Date.now(),
 ): { ok: boolean; state: PokemonTrainerState; actionLog: string } {
-  const prev = normalizeTrainerState(rawPrev);
+  const prev = normalizeTrainerState(rawPrev, nowMs);
   const pushLogs = (state: PokemonTrainerState, msg: string): PokemonTrainerState => ({
     ...state,
     logs: [msg, ...state.logs].slice(0, 30),
   });
+
+  /**
+   * @brief Returns the first party index eligible to fight (HP > 0, within Level Cap, and not Dispatched).
+   */
+  const findNextEligiblePartyIndex = (
+    party: PokemonOwnedInstance[],
+    levelCap: number,
+    dispatched: ReadonlySet<string>,
+  ): number => party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
+
+  /**
+   * @brief Deep-clones an optional `PokemonBattleFieldState` so turn mutations remain pure.
+   */
+  const cloneBattleField = (bf?: PokemonBattleFieldState | null): PokemonBattleFieldState | null => {
+    if (!bf) return null;
+    return {
+      ...bf,
+      playerStages: { ...bf.playerStages },
+      enemyStages: { ...bf.enemyStages },
+      playerSide: { ...(bf.playerSide ?? createEmptySideEffects()) },
+      enemySide: { ...(bf.enemySide ?? createEmptySideEffects()) },
+      playerVolatile: { ...(bf.playerVolatile ?? createEmptyVolatileState()) },
+      enemyVolatile: { ...(bf.enemyVolatile ?? createEmptyVolatileState()) },
+    };
+  };
+
+  /**
+   * @brief Resolves a PvE active Pokémon fainting by switching in the next eligible teammate
+   *        (applying field entry hazards/abilities) or ending the battle cleanly on full wipe.
+   */
+  const resolvePlayerFaintInPve = (params: {
+    party: PokemonOwnedInstance[];
+    currentPartyIndex: number;
+    enc: PokemonWildEncounter;
+    field: PokemonBattleFieldState | null;
+    levelCap: number;
+    dispatched: ReadonlySet<string>;
+    logs: string[];
+  }): {
+    party: PokemonOwnedInstance[];
+    activePartyIndex: number;
+    activeEncounter: PokemonWildEncounter | null;
+    battleField: PokemonBattleFieldState | null;
+    wiped: boolean;
+  } => {
+    let workingParty = params.party;
+    const f = params.field;
+    while (true) {
+      const nextIdx = findNextEligiblePartyIndex(workingParty, params.levelCap, params.dispatched);
+      if (nextIdx === -1) {
+        params.logs.push(
+          params.enc.isMirrorPvp
+            ? '🤖 Thua trận Offline Mirror Arena (0 ELO thay đổi)! Đội hình đã được hồi phục.'
+            : params.enc.isTower
+              ? 'Toàn đội kiệt sức tại Battle Tower! Chuỗi thắng trở về 0.'
+              : 'Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.',
+        );
+        workingParty = workingParty.map(revertMegaEvolution);
+        if (params.enc.isMirrorPvp) {
+          workingParty = workingParty.map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+        }
+        return {
+          party: workingParty,
+          activePartyIndex: params.currentPartyIndex,
+          activeEncounter: null,
+          battleField: null,
+          wiped: true,
+        };
+      }
+      const nextMon = workingParty[nextIdx]!;
+      params.logs.push(`Tung ${nextMon.name.toUpperCase()} ra sân!`);
+      if (f) {
+        f.playerStages = createEmptyStages();
+        f.playerProtected = false;
+        f.playerVolatile = createEmptyVolatileState();
+        params.logs.push(
+          ...applyEntryHazards(
+            nextMon,
+            f.playerSide ?? createEmptySideEffects(),
+            f.playerStages,
+            getBattleTypeMultiplier,
+          ),
+        );
+        if (nextMon.hp <= 0) {
+          params.logs.push(`${nextMon.name.toUpperCase()} gục ngay khi vào sân vì bẫy!`);
+          continue;
+        }
+        params.logs.push(...applyPokemonEntryAbility(nextMon, params.enc, f, f.enemyStages));
+      }
+      return {
+        party: workingParty,
+        activePartyIndex: nextIdx,
+        activeEncounter: params.enc,
+        battleField: f,
+        wiped: false,
+      };
+    }
+  };
 
   switch (action.type) {
     case 'choose_starter': {
@@ -2651,7 +4364,7 @@ export function applyPokemonActionPure(
       if (prev.activeEncounter) {
         return { ok: false, state: prev, actionLog: 'Bạn đang trong trận PvE, hãy xử lý xong trước khi Explore tiếp.' };
       }
-      const candidates = action.candidates.slice(0, 4);
+      const candidates = action.candidates.slice(0, 4).map((c) => applyWildRarityBoost(c, rng));
       if (candidates.length === 0) {
         return { ok: false, state: prev, actionLog: 'Không tìm thấy dấu vết Pokémon ở khu vực này.' };
       }
@@ -2668,7 +4381,8 @@ export function applyPokemonActionPure(
             : prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
         if (leadIdx >= 0) {
           const ambusher = candidates[0]!;
-          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!`;
+          const auraNote = formatWildAuraNote(ambusher);
+          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!${auraNote}`;
           return {
             ok: true,
             state: pushLogs(
@@ -2707,27 +4421,22 @@ export function applyPokemonActionPure(
       }
 
       // Zone-scaled exploration EXP shared across all alive party members
-      const zoneTier =
-        action.zoneId === 'victory-road'
-          ? 4
-          : action.zoneId === 'mt-silver'
-            ? 3
-            : action.zoneId === 'cerulean'
-              ? 2
-              : 1;
-      const tierBaseExp = zoneTier === 4 ? 200 : zoneTier === 3 ? 80 : zoneTier === 2 ? 25 : 8;
-      const tierSpan = zoneTier === 4 ? 150 : zoneTier === 3 ? 60 : zoneTier === 2 ? 20 : 8;
-      const exploreExp = tierBaseExp + Math.floor(rng() * tierSpan);
+      const zoneReward = ZONE_REWARD_CONFIG[action.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
+      const exploreExp = zoneReward.exploreBaseExp + Math.floor(rng() * zoneReward.exploreSpanExp);
       const exploreCap = getTrainerLevelCap(prev);
       const nextParty = prev.party.map((member) => {
         if (member.hp <= 0) return member;
         return grantExpAndLevelUp(member, exploreExp, exploreCap).mon;
       });
 
-      const log = `Explore ${action.zoneId}: phát hiện ${candidates.length} Pokémon hoang dã${foundItemText} (+${exploreExp} EXP/team)!`;
+      const { nextRadar, radarNote } = consumeRadarForZone(prev.activeRadar, action.zoneId);
+      const log = `Explore ${action.zoneId}: phát hiện ${candidates.length} Pokémon hoang dã${foundItemText} (+${exploreExp} EXP/team)!${radarNote}`;
       return {
         ok: true,
-        state: pushLogs({ ...prev, bag: nextBag, party: nextParty, spottedWild: candidates }, log),
+        state: pushLogs(
+          { ...prev, bag: nextBag, party: nextParty, spottedWild: candidates, activeRadar: nextRadar },
+          log,
+        ),
         actionLog: log,
       };
     }
@@ -2757,21 +4466,23 @@ export function applyPokemonActionPure(
           actionLog: 'Khu vực của Pokémon này chưa mở khóa! Hãy hạ Boss map trước đó.',
         };
       }
+      const boostedTarget = applyWildRarityBoost(target, rng);
       const curLead = prev.party[prev.activePartyIndex];
       const leadIdx =
         curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const leadMon = prev.party[leadIdx]!;
-      const initField = createBattleFieldForMatch(leadMon, target);
-      const log = `Khiêu chiến ${target.name.toUpperCase()} (Lv.${target.level})!${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
+      const initField = createBattleFieldForMatch(leadMon, boostedTarget);
+      const auraNote = formatWildAuraNote(boostedTarget);
+      const log = `Khiêu chiến ${boostedTarget.name.toUpperCase()} (Lv.${boostedTarget.level})!${auraNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
             activePartyIndex: leadIdx,
-            activeEncounter: target,
+            activeEncounter: boostedTarget,
             battleField: initField.field,
             spottedWild: list.filter((c) => c.uid !== action.uid),
           },
@@ -2806,21 +4517,25 @@ export function applyPokemonActionPure(
           actionLog: `Không có Pokémon rảnh rỗi hợp lệ (<= Lv.${levelCap}, không đi Dispatch) để chiến đấu!`,
         };
       }
+      const boostedEncounter = applyWildRarityBoost(action.encounter, rng);
       const curLead = prev.party[prev.activePartyIndex];
       const leadIdx =
         curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const leadMon = prev.party[leadIdx]!;
-      const initField = createBattleFieldForMatch(leadMon, action.encounter);
+      const initField = createBattleFieldForMatch(leadMon, boostedEncounter);
+      const { nextRadar, radarNote } = consumeRadarForZone(prev.activeRadar, boostedEncounter.zoneId);
       const next: PokemonTrainerState = {
         ...prev,
         activePartyIndex: leadIdx,
-        activeEncounter: action.encounter,
+        activeEncounter: boostedEncounter,
         battleField: initField.field,
+        activeRadar: nextRadar,
       };
-      const shinyTag = action.encounter.isShiny ? ' ★ SHINY!' : '';
-      const log = `Gặp ${action.encounter.name.toUpperCase()}${shinyTag} hoang dã (Lv.${action.encounter.level})!${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
+      const shinyTag = boostedEncounter.isShiny ? ' ★ SHINY!' : '';
+      const auraNote = formatWildAuraNote(boostedEncounter);
+      const log = `Gặp ${boostedEncounter.name.toUpperCase()}${shinyTag} hoang dã (Lv.${boostedEncounter.level})!${auraNote}${radarNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return { ok: true, state: pushLogs(next, log), actionLog: log };
     }
 
@@ -2866,7 +4581,9 @@ export function applyPokemonActionPure(
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const bossField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
-      const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${boss.pokemonName.toUpperCase()} (Lv.${boss.level})!${bossField.entryLogs.length ? ` | ${bossField.entryLogs.join(' | ')}` : ''}`;
+      const rosterTag =
+        (encounter.bossPartyTotal ?? 1) > 1 ? ` [1/${encounter.bossPartyTotal}]` : '';
+      const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${encounter.name.toUpperCase()} (Lv.${encounter.level})${rosterTag}!${bossField.entryLogs.length ? ` | ${bossField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs({ ...prev, activePartyIndex: leadIdx, activeEncounter: encounter, battleField: bossField.field }, log),
@@ -2904,26 +4621,55 @@ export function applyPokemonActionPure(
 
       const logs: string[] = [];
       let nextEnc = { ...enc };
-      const field: PokemonBattleFieldState = prev.battleField
-        ? {
-            ...prev.battleField,
-            playerStages: { ...prev.battleField.playerStages },
-            enemyStages: { ...prev.battleField.enemyStages },
-            playerProtected: false,
-            enemyProtected: false,
-          }
-        : createBattleFieldForMatch(playerMon, nextEnc).field;
+      const rawField = prev.battleField ?? createBattleFieldForMatch(playerMon, nextEnc).field;
+      const field: PokemonBattleFieldState = {
+        ...rawField,
+        playerStages: { ...rawField.playerStages },
+        enemyStages: { ...rawField.enemyStages },
+        playerProtected: false,
+        enemyProtected: false,
+        playerSide: rawField.playerSide ? { ...rawField.playerSide } : createEmptySideEffects(),
+        enemySide: rawField.enemySide ? { ...rawField.enemySide } : createEmptySideEffects(),
+        playerVolatile: rawField.playerVolatile ? { ...rawField.playerVolatile } : createEmptyVolatileState(),
+        enemyVolatile: rawField.enemyVolatile ? { ...rawField.enemyVolatile } : createEmptyVolatileState(),
+      };
 
-      let enemyMove = nextEnc.moves[Math.floor(rng() * nextEnc.moves.length)] ?? nextEnc.moves[0];
-      if (nextEnc.isBoss && nextEnc.moves.length > 1) {
+      const aiCandidates = nextEnc.moves.filter(
+        (m) =>
+          !((nextEnc.heldItem === 'assault-vest' || (field.enemyVolatile?.tauntTurns ?? 0) > 0) &&
+            m.category === 'status') &&
+          !(nextEnc.heldItem && isChoiceItem(nextEnc.heldItem) &&
+            field.enemyVolatile?.choiceLockedMove &&
+            field.enemyVolatile.choiceLockedMove !== m.name),
+      );
+      const aiPool = aiCandidates.length > 0 ? aiCandidates : nextEnc.moves;
+      let enemyMove = aiPool[Math.floor(rng() * aiPool.length)] ?? aiPool[0];
+      if (
+        (nextEnc.isBoss ||
+          nextEnc.isTower ||
+          nextEnc.isMirrorPvp ||
+          nextEnc.wildBoosted ||
+          isWildRarityBoosted(nextEnc.rarity)) &&
+        aiPool.length > 1
+      ) {
         let bestScore = -1;
-        for (const candidate of nextEnc.moves) {
+        for (const candidate of aiPool) {
           const sim = computeBattleDamage(
-            { ...nextEnc, stages: field.enemyStages },
-            { ...playerMon, stages: field.playerStages },
+            {
+              ...nextEnc,
+              stages: field.enemyStages,
+              isTerastallized: field.enemyTerastallized,
+              teraType: field.enemyTeraType ?? nextEnc.teraType,
+            },
+            {
+              ...playerMon,
+              stages: field.playerStages,
+              isTerastallized: field.playerTerastallized,
+              teraType: field.playerTeraType ?? playerMon.teraType,
+            },
             candidate,
             () => 0.5,
-            { weather: field.weather, terrain: field.terrain },
+            { weather: field.weather, terrain: field.terrain, defenderSide: field.playerSide },
           );
           const expected = sim.damage * ((candidate.accuracy ?? 100) / 100);
           if (expected > bestScore) {
@@ -2955,12 +4701,33 @@ export function applyPokemonActionPure(
         logs.push(...pre.logs);
         if (!pre.canAct) return;
 
+        const preVol = resolveVolatilePreMove(playerMon, field.playerVolatile!, move, rng);
+        logs.push(...preVol.logs);
+        if (!preVol.canAct) return;
+
         const res = computeBattleDamage(
-          { ...playerMon, stages: field.playerStages },
-          { ...nextEnc, stages: field.enemyStages },
+          {
+            ...playerMon,
+            stages: field.playerStages,
+            isTerastallized: field.playerTerastallized,
+            teraType: field.playerTeraType ?? playerMon.teraType,
+          },
+          {
+            ...nextEnc,
+            stages: field.enemyStages,
+            isTerastallized: field.enemyTerastallized,
+            teraType: field.enemyTeraType ?? nextEnc.teraType,
+          },
           move,
           rng,
-          { weather: field.weather, terrain: field.terrain, defenderProtected: field.enemyProtected },
+          {
+            weather: field.weather,
+            terrain: field.terrain,
+            defenderProtected: field.enemyProtected,
+            defenderSide: field.enemySide,
+            defenderFocusSashUsed: field.enemyVolatile!.focusSashUsed,
+            defenderSubstituteActive: field.enemyVolatile!.substituteHp > 0,
+          },
         );
         if (!res.hit) {
           logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
@@ -2997,7 +4764,13 @@ export function applyPokemonActionPure(
         }
 
         if (res.damage > 0) {
-          nextEnc.hp = Math.max(0, nextEnc.hp - res.damage);
+          const hitOut = applyDamageWithSubstitute({
+            defender: nextEnc,
+            defenderVolatile: field.enemyVolatile!,
+            attackerAbility: playerMon.ability,
+            damage: res.damage,
+            focusSashTriggered: res.focusSashTriggered,
+          });
           const tags: string[] = [];
           if (res.hitsCount) tags.push(`${res.hitsCount} hits`);
           if (res.critical) tags.push('CRIT!');
@@ -3007,7 +4780,34 @@ export function applyPokemonActionPure(
           if (res.sturdyTriggered) tags.push('Sturdy (1 HP)!');
           const tagStr = tags.length > 0 ? ` [${tags.join(' ')}]` : '';
           logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${tagStr}.`);
-        } else if (move.category === 'status' && !res.selfHeal && !res.weatherSet && !res.terrainSet && !res.selfStageDeltas && !res.targetStageDeltas && !res.appliedStatus) {
+          logs.push(...hitOut.logs);
+        }
+
+        const compLogs = applyCompetitiveMoveEffect({
+          move,
+          attacker: playerMon,
+          defender: nextEnc,
+          attackerSide: field.playerSide!,
+          defenderSide: field.enemySide!,
+          attackerVolatile: field.playerVolatile!,
+          defenderVolatile: field.enemyVolatile!,
+          defenderStages: field.enemyStages,
+          weather: field.weather,
+          damageDealt: res.damage,
+        });
+        logs.push(...compLogs);
+
+        if (
+          res.damage === 0 &&
+          compLogs.length === 0 &&
+          move.category === 'status' &&
+          !res.selfHeal &&
+          !res.weatherSet &&
+          !res.terrainSet &&
+          !res.selfStageDeltas &&
+          !res.targetStageDeltas &&
+          !res.appliedStatus
+        ) {
           logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name}!`);
         }
 
@@ -3034,10 +4834,16 @@ export function applyPokemonActionPure(
           playerMon.hp = Math.max(0, playerMon.hp - res.recoilDamage);
           logs.push(`💥 ${playerMon.name.toUpperCase()} chịu -${res.recoilDamage} dmg phản lực (Recoil)!`);
         }
+        if (res.lifeOrbRecoil && res.lifeOrbRecoil > 0) {
+          playerMon.hp = Math.max(0, playerMon.hp - res.lifeOrbRecoil);
+          logs.push(`💎 ${playerMon.name.toUpperCase()} mất -${res.lifeOrbRecoil} HP do Life Orb!`);
+        }
         if (res.contactRecoil && res.contactRecoil > 0) {
           playerMon.hp = Math.max(0, playerMon.hp - res.contactRecoil);
-          logs.push(`${playerMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(nextEnc.ability)}!`);
+          logs.push(`${playerMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(nextEnc.ability) || 'Rocky Helmet'}!`);
         }
+        logs.push(...applyAutoHeldBerry(nextEnc, field.enemyVolatile!));
+        logs.push(...applyAutoHeldBerry(playerMon, field.playerVolatile!));
       };
 
       const executeEnemyTurn = () => {
@@ -3052,12 +4858,33 @@ export function applyPokemonActionPure(
         logs.push(...pre.logs);
         if (!pre.canAct) return;
 
+        const preVol = resolveVolatilePreMove(nextEnc, field.enemyVolatile!, enemyMove, rng);
+        logs.push(...preVol.logs);
+        if (!preVol.canAct) return;
+
         const res = computeBattleDamage(
-          { ...nextEnc, stages: field.enemyStages },
-          { ...playerMon, stages: field.playerStages },
+          {
+            ...nextEnc,
+            stages: field.enemyStages,
+            isTerastallized: field.enemyTerastallized,
+            teraType: field.enemyTeraType ?? nextEnc.teraType,
+          },
+          {
+            ...playerMon,
+            stages: field.playerStages,
+            isTerastallized: field.playerTerastallized,
+            teraType: field.playerTeraType ?? playerMon.teraType,
+          },
           enemyMove,
           rng,
-          { weather: field.weather, terrain: field.terrain, defenderProtected: field.playerProtected },
+          {
+            weather: field.weather,
+            terrain: field.terrain,
+            defenderProtected: field.playerProtected,
+            defenderSide: field.playerSide,
+            defenderFocusSashUsed: field.playerVolatile!.focusSashUsed,
+            defenderSubstituteActive: field.playerVolatile!.substituteHp > 0,
+          },
         );
         if (!res.hit) {
           logs.push(`${nextEnc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
@@ -3093,7 +4920,13 @@ export function applyPokemonActionPure(
         }
 
         if (res.damage > 0) {
-          playerMon.hp = Math.max(0, playerMon.hp - res.damage);
+          const hitOut = applyDamageWithSubstitute({
+            defender: playerMon,
+            defenderVolatile: field.playerVolatile!,
+            attackerAbility: nextEnc.ability,
+            damage: res.damage,
+            focusSashTriggered: res.focusSashTriggered,
+          });
           const eTags: string[] = [];
           if (res.hitsCount) eTags.push(`${res.hitsCount} hits`);
           if (res.critical) eTags.push('CRIT!');
@@ -3102,7 +4935,22 @@ export function applyPokemonActionPure(
           if (res.sturdyTriggered) eTags.push('Sturdy!');
           const eTagStr = eTags.length > 0 ? ` [${eTags.join(' ')}]` : '';
           logs.push(`${nextEnc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg${eTagStr}!`);
+          logs.push(...hitOut.logs);
         }
+
+        const compLogs = applyCompetitiveMoveEffect({
+          move: enemyMove,
+          attacker: nextEnc,
+          defender: playerMon,
+          attackerSide: field.enemySide!,
+          defenderSide: field.playerSide!,
+          attackerVolatile: field.enemyVolatile!,
+          defenderVolatile: field.playerVolatile!,
+          defenderStages: field.playerStages,
+          weather: field.weather,
+          damageDealt: res.damage,
+        });
+        logs.push(...compLogs);
 
         const selfLog = applyStageDeltas(nextEnc, field.enemyStages, res.selfStageDeltas, false);
         if (selfLog) logs.push(`📈 ${selfLog}`);
@@ -3121,10 +4969,16 @@ export function applyPokemonActionPure(
         if (res.recoilDamage && res.recoilDamage > 0) {
           nextEnc.hp = Math.max(0, nextEnc.hp - res.recoilDamage);
         }
+        if (res.lifeOrbRecoil && res.lifeOrbRecoil > 0) {
+          nextEnc.hp = Math.max(0, nextEnc.hp - res.lifeOrbRecoil);
+          logs.push(`💎 ${nextEnc.name.toUpperCase()} mất -${res.lifeOrbRecoil} HP do Life Orb!`);
+        }
         if (res.contactRecoil && res.contactRecoil > 0) {
           nextEnc.hp = Math.max(0, nextEnc.hp - res.contactRecoil);
-          logs.push(`${nextEnc.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(playerMon.ability)}!`);
+          logs.push(`${nextEnc.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(playerMon.ability) || 'Rocky Helmet'}!`);
         }
+        logs.push(...applyAutoHeldBerry(playerMon, field.playerVolatile!));
+        logs.push(...applyAutoHeldBerry(nextEnc, field.enemyVolatile!));
       };
 
       if (playerFirst) {
@@ -3137,9 +4991,15 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp > 0 && playerMon.hp > 0) {
         logs.push(...applyEndOfTurnEffects(playerMon, field.playerStages, field.weather, field.terrain));
+        logs.push(...applyVolatileEndOfTurn(playerMon, nextEnc, field.playerVolatile!));
         if (playerMon.hp > 0) {
           logs.push(...applyEndOfTurnEffects(nextEnc, field.enemyStages, field.weather, field.terrain));
+          logs.push(...applyVolatileEndOfTurn(nextEnc, playerMon, field.enemyVolatile!));
         }
+        logs.push(...applyAutoHeldBerry(playerMon, field.playerVolatile!));
+        logs.push(...applyAutoHeldBerry(nextEnc, field.enemyVolatile!));
+        logs.push(...tickSideScreens(field.playerSide!, 'bạn'));
+        logs.push(...tickSideScreens(field.enemySide!, 'đối thủ'));
         if (field.weather !== 'none') {
           field.weatherTurns -= 1;
           if (field.weatherTurns <= 0) {
@@ -3158,20 +5018,331 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
+        if (
+          (nextEnc.isBoss || nextEnc.isTower || nextEnc.isMirrorPvp) &&
+          Array.isArray(nextEnc.bossQueue) &&
+          nextEnc.bossQueue.length > 0
+        ) {
+          const splitExp = nextEnc.isMirrorPvp
+            ? Math.max(250, Math.round(nextEnc.level * 40))
+            : nextEnc.isTower
+              ? Math.max(
+                  500,
+                  Math.floor(((nextEnc.towerFloor ?? 1) * 1_500) / Math.max(2, nextEnc.bossPartyTotal ?? 2)),
+                )
+              : Math.max(
+                  500,
+                  Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
+                );
+          const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
+          for (let i = 0; i < party.length; i += 1) {
+            const member = party[i];
+            if (!member) continue;
+            if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+            const amount = i === prev.activePartyIndex ? splitExp : benchSplitExp;
+            const lvl = grantExpAndLevelUp(member, amount, levelCap);
+            party[i] = lvl.mon;
+            if (lvl.log) logs.push(lvl.log);
+          }
+          if (party[prev.activePartyIndex]) {
+            party[prev.activePartyIndex] = awardDefeatedPokemonEvs(
+              party[prev.activePartyIndex]!,
+              nextEnc.baseStats,
+            );
+          }
+
+          const [incomingBoss, ...restQueue] = nextEnc.bossQueue;
+          const totalTeam = nextEnc.bossPartyTotal ?? 1 + nextEnc.bossQueue.length;
+          const nextIdx = (nextEnc.bossPartyIndex ?? 1) + 1;
+          const nextBossEnc: PokemonWildEncounter = {
+            ...incomingBoss!,
+            bossQueue: restQueue,
+            bossPartyIndex: nextIdx,
+            bossPartyTotal: totalTeam,
+          };
+          field.enemyStages = createEmptyStages();
+          field.enemyProtected = false;
+          field.enemyTerastallized = false;
+          field.enemyTeraType = null;
+          field.battleTurn = (field.battleTurn ?? 1) + 1;
+          field.enemyVolatile = createEmptyVolatileState();
+          const hazardLogs = applyEntryHazards(
+            nextBossEnc,
+            field.enemySide!,
+            field.enemyStages,
+            getBattleTypeMultiplier,
+          );
+          const entryLogs = applyPokemonEntryAbility(
+            nextBossEnc,
+            party[prev.activePartyIndex]!,
+            field,
+            field.playerStages,
+          );
+          logs.push(...hazardLogs, ...entryLogs);
+          const trainerLabel = nextEnc.bossTitle ?? (nextEnc.isTower ? 'Tháp Đấu' : 'Boss');
+          logs.push(
+            `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${trainerLabel} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
+          );
+          const nextState: PokemonTrainerState = {
+            ...prev,
+            party,
+            activeEncounter: nextBossEnc,
+            battleField: field,
+            logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+          };
+          return {
+            ok: true,
+            state: nextState,
+            actionLog: logs[0] ?? `${trainerLabel} tung ra Pokémon tiếp theo!`,
+          };
+        }
+
+        if (nextEnc.isTower) {
+          const floor = nextEnc.towerFloor ?? (prev.battleTowerStreak ?? 0) + 1;
+          const profile = getBattleTowerFloorProfile(floor);
+          const prevBest = prev.battleTowerBest ?? 0;
+          const isFirstClear = floor > prevBest;
+          const nextStreak = floor;
+          const nextBest = Math.max(prevBest, nextStreak);
+          // Only first-time clears award full BP/Yen/EXP & rare milestones; re-clears grant 1 BP & basic supply
+          const bpGain = isFirstClear ? profile.rewardBp : 1;
+          const fullFloorYen = floor * TOWER_FLOOR_BASE_YEN;
+          const rewardYen = isFirstClear ? fullFloorYen : Math.max(300, Math.round(fullFloorYen * 0.3));
+          const gainedExp = isFirstClear ? floor * 1_500 : Math.max(300, Math.round(floor * 1_500 * 0.35));
+          const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
+          for (let i = 0; i < party.length; i += 1) {
+            const member = party[i];
+            if (!member) continue;
+            if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+            const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
+            const lvl = grantExpAndLevelUp(member, amount, levelCap);
+            party[i] = lvl.mon;
+            if (lvl.log) logs.push(lvl.log);
+          }
+          if (party[prev.activePartyIndex]) {
+            party[prev.activePartyIndex] = awardDefeatedPokemonEvs(
+              party[prev.activePartyIndex]!,
+              nextEnc.baseStats,
+            );
+          }
+          const towerBagItems = { ...(prev.bag.items ?? {}) };
+          const towerBagBerries = { ...(prev.bag.berries ?? {}) };
+          let towerMasterBalls = prev.bag.masterBall ?? 0;
+          const lootItems: PokemonTowerLootItem[] = [];
+
+          /**
+           * @brief Credits a Battle Tower floor item drop to the trainer's bag and records it in lootItems.
+           * @param itemKey Catalog key of the dropped item.
+           * @param qty Quantity awarded.
+           * @param bucket Target bag storage bucket (`item` | `berry` | `masterBall`).
+           */
+          const addLoot = (itemKey: string, qty: number, bucket: 'item' | 'berry' | 'masterBall') => {
+            if (qty <= 0) return;
+            if (bucket === 'masterBall') {
+              towerMasterBalls += qty;
+            } else if (bucket === 'berry') {
+              towerBagBerries[itemKey] = (towerBagBerries[itemKey] ?? 0) + qty;
+            } else {
+              towerBagItems[itemKey] = (towerBagItems[itemKey] ?? 0) + qty;
+            }
+            const displayName =
+              itemKey === 'master-ball'
+                ? 'Master Ball'
+                : (BAG_ITEM_CATALOG[itemKey]?.name ?? TM_HM_CATALOG[itemKey]?.name ?? itemKey);
+            const existing = lootItems.find((entry) => entry.key === itemKey);
+            if (existing) {
+              existing.qty += qty;
+            } else {
+              lootItems.push({ key: itemKey, name: displayName, qty });
+            }
+          };
+
+          const supplyRoll = rng();
+          if (isFirstClear) {
+            // Standard per-floor Battle Tower supply drop (first clear)
+            if (supplyRoll < 0.4) {
+              addLoot('rare-candy', 1, 'item');
+            } else if (supplyRoll < 0.7) {
+              addLoot('sitrus-berry', 1, 'berry');
+            } else if (supplyRoll < 0.9) {
+              addLoot('nugget', 1, 'item');
+            } else {
+              const stoneKey =
+                EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+              addLoot(stoneKey, 1, 'item');
+            }
+
+            // Boss milestone floors (every 5th floor) grant bonus Rare Candy + Stone or TM
+            if (floor % 5 === 0) {
+              addLoot('rare-candy', floor >= 25 ? 2 : 1, 'item');
+              if (rng() < 0.5 && TM_ONLY_KEYS.length > 0) {
+                const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
+                addLoot(tmKey, 1, 'item');
+              } else {
+                const stoneKey =
+                  EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+                addLoot(stoneKey, 1, 'item');
+              }
+            }
+
+            // Special Hyper Training cap milestone (F10 Bottle Cap / F25 Gold Bottle Cap)
+            if (profile.bonusDrop) {
+              addLoot(profile.bonusDrop, 1, 'item');
+            }
+
+            // Major Boss floors (every 10th floor) drop a competitive Held Item
+            if (floor % 10 === 0 && COMPETITIVE_HELD_ITEMS.length > 0) {
+              const pickedHeld =
+                COMPETITIVE_HELD_ITEMS[Math.floor(rng() * COMPETITIVE_HELD_ITEMS.length)] ??
+                COMPETITIVE_HELD_ITEMS[0]!;
+              addLoot(pickedHeld.key, 1, 'item');
+            }
+
+            // Apex Quarter-Century milestone (every 25th floor) awards a Master Ball
+            if (floor % 25 === 0) {
+              addLoot('master-ball', 1, 'masterBall');
+            }
+          } else {
+            // Re-clear consolation supply only (prevents farming rare milestones & BP)
+            if (supplyRoll < 0.5) {
+              addLoot('sitrus-berry', 1, 'berry');
+            } else if (supplyRoll < 0.8) {
+              addLoot('oran-berry', 1, 'berry');
+            } else {
+              addLoot('nugget', 1, 'item');
+            }
+          }
+
+          const nextTowerBag = {
+            ...prev.bag,
+            masterBall: towerMasterBalls,
+            berries: towerBagBerries,
+            items: towerBagItems,
+          };
+          const lootEntry: PokemonTowerLootLogEntry = {
+            floor,
+            bp: bpGain,
+            yen: rewardYen,
+            exp: gainedExp,
+            items: lootItems,
+            isFirstClear,
+            atMs: Date.now(),
+          };
+          const nextTowerLootLogs = [lootEntry, ...(prev.towerLootLogs ?? [])].slice(0, 50);
+          const lootSummaryText = lootItems.map((it) => `${it.name} x${it.qty}`).join(', ');
+          const towerHealedParty = party.map(revertMegaEvolution).map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+          const clearTag = isFirstClear ? '✨ VƯỢT LẦN ĐẦU' : '↻ LEO LẠI (1 BP)';
+          logs.push(
+            `🗼 [${clearTag}] BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP | 🎁 Nhặt được: ${lootSummaryText} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
+          );
+          const towerLead = towerHealedParty[prev.activePartyIndex];
+          const next: PokemonTrainerState = {
+            ...prev,
+            yen: prev.yen + rewardYen,
+            bag: nextTowerBag,
+            battlePoints: (prev.battlePoints ?? 0) + bpGain,
+            battleTowerStreak: nextStreak,
+            battleTowerBest: nextBest,
+            towerLootLogs: nextTowerLootLogs,
+            party: towerHealedParty,
+            activeEncounter: null,
+            battleField: null,
+            questBoard: applyQuestIncrement(
+              prev.questBoard,
+              { pve_win: 1, tower_clear: 1, pvp_or_mirror: 1 },
+              nowMs,
+            ),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalPveWins: 1,
+              totalTowerClears: 1,
+              leadUid: towerLead?.uid,
+              leadTypes: towerLead?.types,
+              leadWinsDelta: 1,
+            }),
+            pveWins: prev.pveWins + 1,
+            logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+          };
+          return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng Battle Tower!' };
+        }
+
+        if (nextEnc.isMirrorPvp) {
+          const todayKey = getVnDateKey(nowMs);
+          const mirrorCount = prev.dailyMirrorRewardDate === todayKey ? (prev.dailyMirrorRewardCount ?? 0) : 0;
+          const withinCap = mirrorCount < MAX_DAILY_MIRROR_REWARDS;
+          const totalOpps = Math.max(1, nextEnc.bossPartyTotal ?? 1);
+          const rewardYen = withinCap
+            ? Math.min(12_000, Math.max(3_000, Math.round(nextEnc.level * 90 + totalOpps * 500)))
+            : 500;
+          const rewardBp = withinCap ? 2 : 0;
+          const gainedExp = Math.max(400, Math.round(nextEnc.level * 65 * totalOpps));
+          const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
+
+          for (let i = 0; i < party.length; i += 1) {
+            const member = party[i];
+            if (!member) continue;
+            if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+            const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
+            const lvl = grantExpAndLevelUp(member, amount, levelCap);
+            party[i] = lvl.mon;
+            if (lvl.log) logs.push(lvl.log);
+          }
+
+          const mirrorHealedParty = party.map(revertMegaEvolution).map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+          const leadMirror = mirrorHealedParty[prev.activePartyIndex];
+          const nextCount = withinCap ? mirrorCount + 1 : mirrorCount;
+          const modeLabel = withinCap
+            ? `Thưởng ngày ${nextCount}/${MAX_DAILY_MIRROR_REWARDS}`
+            : `Practice (đủ ${MAX_DAILY_MIRROR_REWARDS}/${MAX_DAILY_MIRROR_REWARDS} lượt thưởng ngày)`;
+          logs.push(
+            `🤖 THẮNG OFFLINE MIRROR (${nextEnc.bossTitle ?? 'AI'} — 0 ELO)! [${modeLabel}]: +${rewardYen.toLocaleString('en-US')} ¥${rewardBp > 0 ? `, +${rewardBp} BP` : ''}, +${gainedExp} EXP — Đội hình đã hồi phục!`,
+          );
+
+          const next: PokemonTrainerState = {
+            ...prev,
+            yen: prev.yen + rewardYen,
+            battlePoints: (prev.battlePoints ?? 0) + rewardBp,
+            party: mirrorHealedParty,
+            activeEncounter: null,
+            battleField: null,
+            dailyMirrorRewardDate: todayKey,
+            dailyMirrorRewardCount: nextCount,
+            // Strict 0 ELO guarantee: never alter pvpElo, pvpWins, or pvpLosses
+            pvpElo: prev.pvpElo ?? 1000,
+            pvpWins: prev.pvpWins,
+            pvpLosses: prev.pvpLosses,
+            questBoard: applyQuestIncrement(prev.questBoard, { pvp_or_mirror: 3 }, nowMs),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalMirrorWins: 1,
+              leadUid: leadMirror?.uid,
+              leadTypes: leadMirror?.types,
+              leadWinsDelta: 1,
+            }),
+            logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+          };
+          return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng Offline Mirror Arena (0 ELO)!' };
+        }
+
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
-        const zoneExpMult =
-          nextEnc.zoneId === 'victory-road'
-            ? 3.2
-            : nextEnc.zoneId === 'mt-silver'
-              ? 2.2
-              : nextEnc.zoneId === 'cerulean'
-                ? 1.5
-                : 1.0;
+        const zoneReward = ZONE_REWARD_CONFIG[nextEnc.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
         const gainedExp = bossSpec
           ? bossSpec.rewardExp
-          : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneExpMult));
+          : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneReward.battleExpMult));
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
-        const rewardYen = bossSpec ? bossSpec.rewardYen : Math.max(80, Math.round(nextEnc.level * 25 * mult));
+        const rewardYen = bossSpec
+          ? bossSpec.rewardYen
+          : Math.max(80, Math.round(nextEnc.level * 25 * mult * zoneReward.battleYenMult));
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {
@@ -3195,13 +5366,14 @@ export function applyPokemonActionPure(
         if (nextEnc.isBoss) {
           const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
           const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
+          const candyBonus = (nextEnc.bossPartyTotal ?? 1) > 1 ? 4 : 2;
           nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
           nextBag.items[tmKey] = (nextBag.items[tmKey] ?? 0) + 1;
-          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
+          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + candyBonus;
           lootDropped.push(
             `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`,
             `+1 ${TM_HM_CATALOG[tmKey]?.name ?? tmKey}`,
-            '+2 Rare Candy',
+            `+${candyBonus} Rare Candy`,
           );
         } else {
           // Wild Pokémon loot drop: 70% Berry/Ball/Potion/Stardust + rarity-scaled Stone drop
@@ -3262,23 +5434,46 @@ export function applyPokemonActionPure(
         } else {
           logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥${lootStr}.`);
         }
-        // Award EV based on defeated opponent's highest base stat
-        const bs = nextEnc.baseStats;
-        const evStatEntry = (
-          [
-            ['hp', bs.hp],
-            ['atk', bs.atk],
-            ['def', bs.def],
-            ['spa', bs.spa],
-            ['spd', bs.spd],
-            ['spe', bs.spe],
-          ] as Array<[keyof PokemonStatSpread, number]>
-        ).sort((a, b) => b[1] - a[1])[0]!;
         if (party[prev.activePartyIndex]) {
-          party[prev.activePartyIndex] = awardEvPoints(party[prev.activePartyIndex]!, evStatEntry[0], 2);
+          party[prev.activePartyIndex] = awardDefeatedPokemonEvs(
+            party[prev.activePartyIndex]!,
+            nextEnc.baseStats,
+          );
         }
 
+        const nextChainDex = nextEnc.isBoss ? (prev.shinyChainDexId ?? null) : nextEnc.dexId;
+        const nextChainCount = nextEnc.isBoss
+          ? (prev.shinyChainCount ?? 0)
+          : prev.shinyChainDexId === nextEnc.dexId
+            ? (prev.shinyChainCount ?? 0) + 1
+            : 1;
+
         const revertedParty = party.map(revertMegaEvolution);
+        const leadWinMon = revertedParty[prev.activePartyIndex];
+        const autoHealNote = tryAutoHealLeadAfterVictory(
+          leadWinMon,
+          nextBag,
+          prev.qolSettings?.autoHealAfterPve,
+        );
+        if (autoHealNote) logs.push(autoHealNote);
+        const nextQuestBoard = applyQuestIncrement(
+          prev.questBoard,
+          {
+            pve_win: 1,
+            tower_clear: nextEnc.isTower ? 1 : 0,
+            pvp_or_mirror: nextEnc.isTower ? 1 : 0,
+            boss_or_raid: nextEnc.isBoss ? 1 : 0,
+          },
+          nowMs,
+        );
+        const nextCareerStats = applyCareerDelta(prev.careerStats, {
+          totalPveWins: 1,
+          totalTowerClears: nextEnc.isTower ? 1 : 0,
+          totalBossDefeats: nextEnc.isBoss ? 1 : 0,
+          leadUid: leadWinMon?.uid,
+          leadTypes: leadWinMon?.types,
+          leadWinsDelta: 1,
+        });
         const next: PokemonTrainerState = {
           ...prev,
           yen: prev.yen + rewardYen,
@@ -3287,25 +5482,36 @@ export function applyPokemonActionPure(
           activeEncounter: null,
           battleField: null,
           defeatedBossZones,
+          shinyChainDexId: nextChainDex,
+          shinyChainCount: nextChainCount,
+          questBoard: nextQuestBoard,
+          careerStats: nextCareerStats,
           pveWins: prev.pveWins + 1,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         };
         return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng trận PvE!' };
       }
 
+      field.battleTurn = (field.battleTurn ?? 1) + 1;
+
       if (playerMon.hp <= 0) {
         logs.push(`${playerMon.name.toUpperCase()} đã gục!`);
-        const aliveIdx = party.findIndex((m) => m.hp > 0);
-        if (aliveIdx === -1) {
-          logs.push('Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.');
-          party = party.map(revertMegaEvolution);
-        }
+        const resolved = resolvePlayerFaintInPve({
+          party,
+          currentPartyIndex: prev.activePartyIndex,
+          enc: nextEnc,
+          field,
+          levelCap,
+          dispatched: getDispatchedUidSet(prev),
+          logs,
+        });
         const next: PokemonTrainerState = {
           ...prev,
-          party,
-          activePartyIndex: aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? nextEnc : null,
-          battleField: aliveIdx >= 0 ? field : null,
+          party: resolved.party,
+          activePartyIndex: resolved.activePartyIndex,
+          activeEncounter: resolved.activeEncounter,
+          battleField: resolved.battleField,
+          battleTowerStreak: resolved.wiped && nextEnc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         };
         return { ok: true, state: next, actionLog: logs[0] ?? 'Pokémon đã gục!' };
@@ -3326,8 +5532,25 @@ export function applyPokemonActionPure(
       if (!enc) {
         return { ok: false, state: prev, actionLog: 'Không có Pokémon hoang dã để bắt.' };
       }
-      if (enc.isBoss) {
-        return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball để bắt World Boss!' };
+      if (enc.isBoss || enc.isTower || enc.isMirrorPvp) {
+        return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball trong World Boss, Battle Tower hoặc Mirror PvP!' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      const leadMon = prev.party[prev.activePartyIndex];
+      if (!leadMon || leadMon.hp <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Pokémon hiện tại đã gục! Hãy đổi Pokémon còn HP ra sân trước khi ném bóng.',
+        };
+      }
+      if (leadMon.level > levelCap || dispatched.has(leadMon.uid)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Pokémon hiện tại không đủ điều kiện chiến đấu! Hãy đổi Pokémon hợp lệ ra sân.',
+        };
       }
       const isLegacyBall =
         action.ballType === 'redBall' || action.ballType === 'greatBall' || action.ballType === 'masterBall';
@@ -3341,13 +5564,22 @@ export function applyPokemonActionPure(
       const nextBag = isLegacyBall
         ? { ...prev.bag, [action.ballType]: count - 1 }
         : { ...prev.bag, items: { ...(prev.bag.items ?? {}), [action.ballType]: count - 1 } };
-      const catchRes = attemptCatchWildPokemon(enc, action.ballType, rng);
+      const catchRes = attemptCatchWildPokemon(enc, action.ballType, rng, {
+        battleTurn: prev.battleField?.battleTurn ?? 1,
+        caughtDexIds: prev.caughtDexIds,
+        nowMs,
+      });
 
       if (catchRes.caught) {
         const caughtMon = encounterToOwned(enc);
+        if (action.ballType === 'heal-ball') {
+          caughtMon.hp = caughtMon.maxHp;
+          caughtMon.status = null;
+          caughtMon.statusTurns = 0;
+          caughtMon.moves = caughtMon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }));
+        }
         const party = prev.party.map(revertMegaEvolution);
         const box = [...prev.box];
-        const levelCap = getTrainerLevelCap(prev);
         let dest = 'đội hình';
         let capNote = '';
         if (caughtMon.level > levelCap) {
@@ -3361,7 +5593,9 @@ export function applyPokemonActionPure(
           dest = 'PC Box';
         }
         const shinyTag = caughtMon.isShiny ? ' ★ SHINY!' : '';
-        const log = `Bắt thành công ${caughtMon.name.toUpperCase()}${shinyTag} (Lv.${caughtMon.level}) bằng ${ballLabel}! Đã chuyển vào ${dest}.${capNote}`;
+        const healNote = action.ballType === 'heal-ball' ? ' [Heal Ball: Hồi đầy HP!]' : '';
+        const nextChainCount = prev.shinyChainDexId === caughtMon.dexId ? (prev.shinyChainCount ?? 0) + 1 : 1;
+        const log = `Bắt thành công ${caughtMon.name.toUpperCase()}${shinyTag} (Lv.${caughtMon.level}) bằng ${ballLabel}! Đã chuyển vào ${dest}.${capNote}${healNote}`;
         const next: PokemonTrainerState = {
           ...prev,
           bag: nextBag,
@@ -3370,39 +5604,72 @@ export function applyPokemonActionPure(
           activeEncounter: null,
           battleField: null,
           caughtDexIds: Array.from(new Set([...prev.caughtDexIds, caughtMon.dexId])),
+          shinyChainDexId: caughtMon.dexId,
+          shinyChainCount: nextChainCount,
+          questBoard: applyQuestIncrement(prev.questBoard, { catch_mon: 1 }, nowMs),
+          careerStats: applyCareerDelta(prev.careerStats, {
+            totalCaught: 1,
+            totalShinyCaught: caughtMon.isShiny ? 1 : 0,
+          }),
         };
         return { ok: true, state: pushLogs(next, log), actionLog: log };
       }
 
       // Wild Pokémon counter-attacks on failed catch
-      let party = prev.party.map((m) => ({ ...m }));
-      const activeMon = party[prev.activePartyIndex];
-      let counterLog = `Ôi không! ${enc.name.toUpperCase()} đã thoát khỏi ${ballLabel}!`;
+      let party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      let nextActiveIdx = prev.activePartyIndex;
+      const activeMon = party[nextActiveIdx];
       let nextEnc: PokemonWildEncounter | null = enc;
-      let nextField: PokemonBattleFieldState | null | undefined = prev.battleField;
-      if (activeMon && activeMon.hp > 0) {
-        const enemyMove = enc.moves[0];
-        if (enemyMove) {
-          const dmgRes = computeBattleDamage(enc, activeMon, enemyMove, rng);
-          if (dmgRes.hit && dmgRes.damage > 0) {
-            activeMon.hp = Math.max(0, activeMon.hp - dmgRes.damage);
-            counterLog += ` (${enc.name.toUpperCase()} phản công gây ${dmgRes.damage} dmg)`;
-            if (activeMon.hp <= 0 && party.every((m) => m.hp <= 0)) {
-              nextEnc = null;
-              nextField = null;
-              party = party.map(revertMegaEvolution);
-            }
+      let nextField = cloneBattleField(prev.battleField);
+      const turnLogs: string[] = [`Ôi không! ${enc.name.toUpperCase()} đã thoát khỏi ${ballLabel}!`];
+
+      if (activeMon && activeMon.hp > 0 && enc.moves.length > 0) {
+        const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0]!;
+        const dmgRes = computeBattleDamage(
+          enc,
+          activeMon,
+          enemyMove,
+          rng,
+          nextField
+            ? { weather: nextField.weather, terrain: nextField.terrain, defenderSide: nextField.playerSide }
+            : {},
+        );
+        if (!dmgRes.hit) {
+          turnLogs[0] += ` (${enc.name.toUpperCase()} phản công nhưng trượt!)`;
+        } else if (dmgRes.damage > 0) {
+          activeMon.hp = Math.max(0, activeMon.hp - dmgRes.damage);
+          turnLogs[0] += ` (${enc.name.toUpperCase()} phản công gây ${dmgRes.damage} dmg)`;
+          if (activeMon.hp <= 0) {
+            turnLogs.push(`${activeMon.name.toUpperCase()} đã gục!`);
+            const resolved = resolvePlayerFaintInPve({
+              party,
+              currentPartyIndex: nextActiveIdx,
+              enc,
+              field: nextField,
+              levelCap,
+              dispatched,
+              logs: turnLogs,
+            });
+            party = resolved.party;
+            nextActiveIdx = resolved.activePartyIndex;
+            nextEnc = resolved.activeEncounter;
+            nextField = resolved.battleField;
           }
         }
+      }
+      if (nextField) {
+        nextField.battleTurn = (nextField.battleTurn ?? 1) + 1;
       }
       const next: PokemonTrainerState = {
         ...prev,
         bag: nextBag,
         party,
+        activePartyIndex: nextActiveIdx,
         activeEncounter: nextEnc,
-        battleField: nextField ?? null,
+        battleField: nextField,
+        logs: [...turnLogs.reverse(), ...prev.logs].slice(0, 30),
       };
-      return { ok: true, state: pushLogs(next, counterLog), actionLog: counterLog };
+      return { ok: true, state: next, actionLog: turnLogs[0] ?? 'Ném bóng thất bại!' };
     }
 
     case 'pve_guard': {
@@ -3413,6 +5680,7 @@ export function applyPokemonActionPure(
         return { ok: false, state: prev, actionLog: 'Không có trận PvE hợp lệ.' };
       }
       const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
       if (playerMon.level > levelCap) {
         return {
           ok: false,
@@ -3428,11 +5696,22 @@ export function applyPokemonActionPure(
       const logs: string[] = [
         `${playerMon.name.toUpperCase()} vào thế Guard (+${healAmt} HP, +2 PP các chiêu, giảm 50% sát thương lượt này).`,
       ];
+      let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
         const res = computeBattleDamage(
-          enc,
-          { ...playerMon, def: Math.round(playerMon.def * 2), spd: Math.round(playerMon.spd * 2) },
+          {
+            ...enc,
+            isTerastallized: nextField?.enemyTerastallized,
+            teraType: nextField?.enemyTeraType ?? enc.teraType,
+          },
+          {
+            ...playerMon,
+            def: Math.round(playerMon.def * 2),
+            spd: Math.round(playerMon.spd * 2),
+            isTerastallized: nextField?.playerTerastallized,
+            teraType: nextField?.playerTeraType ?? playerMon.teraType,
+          },
           enemyMove,
           rng,
         );
@@ -3443,17 +5722,39 @@ export function applyPokemonActionPure(
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} gây ${res.damage} dmg (đã đỡ).`);
         }
       }
-      const aliveIdx = party.findIndex((m) => m.hp > 0);
-      if (playerMon.hp <= 0 && aliveIdx === -1) {
-        logs.push('Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.');
+      if (nextField) {
+        nextField.battleTurn = (nextField.battleTurn ?? 1) + 1;
+      }
+      let nextActiveIdx = prev.activePartyIndex;
+      let nextEnc: PokemonWildEncounter | null = enc;
+      let wiped = false;
+      let finalParty = party;
+      if (playerMon.hp <= 0) {
+        logs.push(`${playerMon.name.toUpperCase()} đã gục!`);
+        const resolved = resolvePlayerFaintInPve({
+          party: finalParty,
+          currentPartyIndex: nextActiveIdx,
+          enc,
+          field: nextField,
+          levelCap,
+          dispatched,
+          logs,
+        });
+        finalParty = resolved.party;
+        nextActiveIdx = resolved.activePartyIndex;
+        nextEnc = resolved.activeEncounter;
+        nextField = resolved.battleField;
+        wiped = resolved.wiped;
       }
       return {
         ok: true,
         state: {
           ...prev,
-          party,
-          activePartyIndex: playerMon.hp > 0 ? prev.activePartyIndex : aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? enc : null,
+          party: finalParty,
+          activePartyIndex: nextActiveIdx,
+          activeEncounter: nextEnc,
+          battleField: nextField,
+          battleTowerStreak: wiped && enc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         },
         actionLog: logs[0] ?? 'Guard thành công.',
@@ -3464,6 +5765,8 @@ export function applyPokemonActionPure(
       const enc = prev.activeEncounter;
       const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
       const mon = party[prev.activePartyIndex];
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
       const reqSpec = BAG_ITEM_CATALOG[action.itemKey];
       const canCureStatus = Boolean(
         reqSpec?.cureStatus && mon?.status && (reqSpec.cureStatus === 'all' || reqSpec.cureStatus === mon.status),
@@ -3525,9 +5828,23 @@ export function applyPokemonActionPure(
         `Dùng ${label} hồi +${healAmount} HP${curedText} cho ${mon.name.toUpperCase()} (${mon.hp}/${mon.maxHp}).`,
       ];
 
+      let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
-        const res = computeBattleDamage(enc, mon, enemyMove, rng);
+        const res = computeBattleDamage(
+          {
+            ...enc,
+            isTerastallized: nextField?.enemyTerastallized,
+            teraType: nextField?.enemyTeraType ?? enc.teraType,
+          },
+          {
+            ...mon,
+            isTerastallized: nextField?.playerTerastallized,
+            teraType: nextField?.playerTeraType ?? mon.teraType,
+          },
+          enemyMove,
+          rng,
+        );
         if (!res.hit) {
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
         } else {
@@ -3535,15 +5852,40 @@ export function applyPokemonActionPure(
           logs.push(`${enc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg!`);
         }
       }
-      const aliveIdx = party.findIndex((m) => m.hp > 0);
+      if (nextField) {
+        nextField.battleTurn = (nextField.battleTurn ?? 1) + 1;
+      }
+      let nextActiveIdx = prev.activePartyIndex;
+      let nextEnc: PokemonWildEncounter | null = enc;
+      let wiped = false;
+      let finalParty = party;
+      if (mon.hp <= 0) {
+        logs.push(`${mon.name.toUpperCase()} đã gục!`);
+        const resolved = resolvePlayerFaintInPve({
+          party: finalParty,
+          currentPartyIndex: nextActiveIdx,
+          enc,
+          field: nextField,
+          levelCap,
+          dispatched,
+          logs,
+        });
+        finalParty = resolved.party;
+        nextActiveIdx = resolved.activePartyIndex;
+        nextEnc = resolved.activeEncounter;
+        nextField = resolved.battleField;
+        wiped = resolved.wiped;
+      }
       return {
         ok: true,
         state: {
           ...prev,
           bag,
-          party,
-          activePartyIndex: mon.hp > 0 ? prev.activePartyIndex : aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? enc : null,
+          party: finalParty,
+          activePartyIndex: nextActiveIdx,
+          activeEncounter: nextEnc,
+          battleField: nextField,
+          battleTowerStreak: wiped && enc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         },
         actionLog: logs[0] ?? 'Đã dùng vật phẩm.',
@@ -3600,10 +5942,22 @@ export function applyPokemonActionPure(
             ...prev.battleField,
             playerStages: createEmptyStages(),
             enemyStages: { ...prev.battleField.enemyStages },
+            playerSide: prev.battleField.playerSide ? { ...prev.battleField.playerSide } : createEmptySideEffects(),
+            enemySide: prev.battleField.enemySide ? { ...prev.battleField.enemySide } : createEmptySideEffects(),
+            playerVolatile: createEmptyVolatileState(),
+            enemyVolatile: prev.battleField.enemyVolatile
+              ? { ...prev.battleField.enemyVolatile }
+              : createEmptyVolatileState(),
           }
         : undefined;
       let extraLog = '';
       if (nextField && prev.activeEncounter) {
+        const hazardLogs = applyEntryHazards(
+          party[action.partyIndex]!,
+          nextField.playerSide!,
+          nextField.playerStages,
+          getBattleTypeMultiplier,
+        );
         const switchIn = createBattleFieldForMatch(target, prev.activeEncounter);
         if (switchIn.field.weather !== 'none') {
           nextField.weather = switchIn.field.weather;
@@ -3616,7 +5970,9 @@ export function applyPokemonActionPure(
         if (switchIn.field.enemyStages.atk < 0) {
           nextField.enemyStages.atk = clampStage(nextField.enemyStages.atk + switchIn.field.enemyStages.atk);
         }
-        if (switchIn.entryLogs.length > 0) extraLog = ` | ${switchIn.entryLogs[0]}`;
+        const berryLogs = applyAutoHeldBerry(party[action.partyIndex]!, nextField.playerVolatile!);
+        const notes = [...hazardLogs, ...switchIn.entryLogs.slice(0, 1), ...berryLogs];
+        if (notes.length > 0) extraLog = ` | ${notes.join(' | ')}`;
       }
       const log = `Đổi ra ${target.name.toUpperCase()} (Lv.${target.level})!${extraLog}`;
       return {
@@ -3633,11 +5989,20 @@ export function applyPokemonActionPure(
       if (!prev.activeEncounter) {
         return { ok: false, state: prev, actionLog: 'Không có trận PvE nào đang diễn ra.' };
       }
-      const log = `Đã rút lui an toàn khỏi ${prev.activeEncounter.name.toUpperCase()}.`;
+      const wasTower = Boolean(prev.activeEncounter.isTower);
+      const log = wasTower
+        ? `Đã rút lui khỏi Battle Tower (Tầng #${prev.activeEncounter.towerFloor ?? 1}) — chuỗi thắng trở về 0.`
+        : `Đã rút lui an toàn khỏi ${prev.activeEncounter.name.toUpperCase()}.`;
       return {
         ok: true,
         state: pushLogs(
-          { ...prev, party: prev.party.map(revertMegaEvolution), activeEncounter: null, battleField: null },
+          {
+            ...prev,
+            party: prev.party.map(revertMegaEvolution),
+            activeEncounter: null,
+            battleField: null,
+            battleTowerStreak: wasTower ? 0 : prev.battleTowerStreak,
+          },
           log,
         ),
         actionLog: log,
@@ -3773,13 +6138,22 @@ export function applyPokemonActionPure(
               spd: Math.round(target.baseStats.spd * 1.25),
               spe: Math.round(target.baseStats.spe * 1.25),
             };
-        const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
+        const nextRarity = resolvePokemonRarity(matchedBranch.dexId, nextBaseStats);
+        const scaled = computeScaledStats(
+          nextBaseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          target.evs,
+          nextRarity,
+        );
         const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
         party[action.partyIndex] = {
           ...target,
           dexId: matchedBranch.dexId,
           name: matchedBranch.name,
           types: [...matchedBranch.types],
+          rarity: nextRarity,
           baseStats: nextBaseStats,
           maxHp: scaled.maxHp,
           hp: Math.min(scaled.maxHp, target.hp + hpDiff),
@@ -3822,6 +6196,62 @@ export function applyPokemonActionPure(
         target.status = null;
         target.statusTurns = 0;
         log = `Dùng ${spec.name} chữa khỏi trạng thái cho ${target.name.toUpperCase()}!`;
+      } else if (spec.resetAllEvs) {
+        const curEvs = target.evs ?? createEmptyEvs();
+        const evSum = curEvs.hp + curEvs.atk + curEvs.def + curEvs.spa + curEvs.spd + curEvs.spe;
+        if (evSum <= 0) {
+          return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} chưa có điểm EV nào để tẩy!` };
+        }
+        target.evs = createEmptyEvs();
+        const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+        const scaled = computeScaledStats(
+          target.baseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          target.evs,
+          targetRarity,
+        );
+        target.maxHp = scaled.maxHp;
+        target.hp = target.hp > 0 ? Math.min(scaled.maxHp, target.hp) : 0;
+        target.atk = scaled.atk;
+        target.def = scaled.def;
+        target.spa = scaled.spa;
+        target.spd = scaled.spd;
+        target.spe = scaled.spe;
+        log = `🍡 Dùng ${spec.name} tẩy sạch toàn bộ ${evSum} EV của ${target.name.toUpperCase()} về 0!`;
+      } else if (spec.evReduceStat) {
+        const statKey = spec.evReduceStat;
+        const curEvs: PokemonStatSpread = { ...(target.evs ?? createEmptyEvs()) };
+        if (curEvs[statKey] <= 0) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `EV ${statKey.toUpperCase()} của ${target.name.toUpperCase()} đã ở mức 0!`,
+          };
+        }
+        const amt = spec.evReduceAmount ?? 10;
+        const nextVal = Math.max(0, curEvs[statKey] - amt);
+        const diff = curEvs[statKey] - nextVal;
+        curEvs[statKey] = nextVal;
+        target.evs = curEvs;
+        const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+        const scaled = computeScaledStats(
+          target.baseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          curEvs,
+          targetRarity,
+        );
+        target.maxHp = scaled.maxHp;
+        target.hp = target.hp > 0 ? Math.min(scaled.maxHp, target.hp) : 0;
+        target.atk = scaled.atk;
+        target.def = scaled.def;
+        target.spa = scaled.spa;
+        target.spd = scaled.spd;
+        target.spe = scaled.spe;
+        log = `🫐 Dùng ${spec.name} giảm -${diff} EV ${statKey.toUpperCase()} của ${target.name.toUpperCase()} (còn ${nextVal} EV)!`;
       } else if (spec.healHp) {
         const cures =
           spec.cureStatus &&
@@ -3879,7 +6309,16 @@ export function applyPokemonActionPure(
           target.baseStats = { ...target.baseStats, [statKey]: target.baseStats[statKey] + 5 };
           const evUpdated = awardEvPoints(target, statKey, 10);
           target.evs = evUpdated.evs;
-          const scaled = computeScaledStats(target.baseStats, target.level, target.nature, target.ivs, target.evs);
+          const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+          target.rarity = targetRarity;
+          const scaled = computeScaledStats(
+            target.baseStats,
+            target.level,
+            target.nature,
+            target.ivs,
+            target.evs,
+            targetRarity,
+          );
           const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
           target.maxHp = scaled.maxHp;
           target.hp = Math.min(scaled.maxHp, target.hp + hpDiff);
@@ -3892,7 +6331,19 @@ export function applyPokemonActionPure(
         }
       } else if (spec.mintNature) {
         target.nature = spec.mintNature;
-        const scaled = computeScaledStats(target.baseStats, target.level, target.nature);
+        const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+        target.rarity = targetRarity;
+        const scaled = computeScaledStats(
+          target.baseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          target.evs,
+          targetRarity,
+        );
+        const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+        target.maxHp = scaled.maxHp;
+        target.hp = target.hp > 0 ? Math.min(scaled.maxHp, target.hp + hpDiff) : 0;
         target.atk = scaled.atk;
         target.def = scaled.def;
         target.spa = scaled.spa;
@@ -4170,7 +6621,15 @@ export function applyPokemonActionPure(
       const log = `Thu hoạch ô #${action.slot + 1}: +${yieldQty}x ${growthSpec?.name ?? plot.berryKey}${bonusText}`;
       return {
         ok: true,
-        state: pushLogs({ ...prev, bag: nextBag, berryPlots: plots }, log),
+        state: pushLogs(
+          {
+            ...prev,
+            bag: nextBag,
+            berryPlots: plots,
+            questBoard: applyQuestIncrement(prev.questBoard, { farm_or_hatch: 1 }, nowMs),
+          },
+          log,
+        ),
         actionLog: log,
       };
     }
@@ -4364,6 +6823,13 @@ export function applyPokemonActionPure(
       if (!bMon) {
         return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong PC Box để Release.' };
       }
+      if (bMon.isFavorite) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${bMon.name.toUpperCase()} đang được khóa yêu thích (★ Lock), hãy mở khóa trước khi Release!`,
+        };
+      }
       const box = [...prev.box];
       box.splice(action.boxIndex, 1);
       const mult = bMon.rarity ? RARITY_CONFIG[bMon.rarity].rewardMultiplier : 1;
@@ -4454,13 +6920,22 @@ export function applyPokemonActionPure(
             spd: Math.round(target.baseStats.spd * 1.2),
             spe: Math.round(target.baseStats.spe * 1.2),
           };
-      const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
+      const nextRarity = resolvePokemonRarity(choice.dexId, nextBaseStats);
+      const scaled = computeScaledStats(
+        nextBaseStats,
+        target.level,
+        target.nature,
+        target.ivs,
+        target.evs,
+        nextRarity,
+      );
       const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
       party[action.partyIndex] = {
         ...target,
         dexId: choice.dexId,
         name: choice.name,
         types: [...choice.types],
+        rarity: nextRarity,
         baseStats: nextBaseStats,
         maxHp: scaled.maxHp,
         hp: Math.min(scaled.maxHp, target.hp + hpDiff),
@@ -4716,17 +7191,47 @@ export function applyPokemonActionPure(
       if (dispatched.has(parentA.uid) || dispatched.has(parentB.uid)) {
         return { ok: false, state: prev, actionLog: 'Pokémon đang đi Dispatch không thể tham gia lai tạo.' };
       }
+      const cooldownParts: string[] = [];
+      if ((parentA.breedCooldownUntilMs ?? 0) > nowMs) {
+        cooldownParts.push(
+          `${parentA.name.toUpperCase()} (còn ${formatBreedCooldownRemaining(parentA.breedCooldownUntilMs! - nowMs)})`,
+        );
+      }
+      if ((parentB.breedCooldownUntilMs ?? 0) > nowMs) {
+        cooldownParts.push(
+          `${parentB.name.toUpperCase()} (còn ${formatBreedCooldownRemaining(parentB.breedCooldownUntilMs! - nowMs)})`,
+        );
+      }
+      if (cooldownParts.length > 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Pokémon đang hồi cooldown lai tạo (3 ngày): ${cooldownParts.join(', ')}!`,
+        };
+      }
+
+      // Preserve Parent A base species (if starter preset exists use its base form, otherwise Parent A's stats)
+      const basePreset = Object.values(STARTER_PRESETS).find(
+        (p) => p.dexId === parentA.dexId || p.nextEvolution?.dexId === parentA.dexId,
+      );
+      const speciesDexId = basePreset ? basePreset.dexId : parentA.dexId;
+      const speciesName = basePreset ? basePreset.name : parentA.name;
+      const types = basePreset ? [...basePreset.types] : [...parentA.types];
+      const baseStats = basePreset ? { ...basePreset.baseStats } : { ...parentA.baseStats };
+      const speciesRarity = resolvePokemonRarity(speciesDexId, baseStats);
+      const ivFloor = RARITY_CONFIG[speciesRarity].ivFloor;
 
       const statKeys: Array<keyof PokemonStatSpread> = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
       const inheritCount =
         parentA.heldItem === 'destiny-knot' || parentB.heldItem === 'destiny-knot' ? 5 : 3;
-      const ivs = rollRandomIvs(rng);
+      const ivs = rollIvsForRarity(speciesRarity, rng);
       const aIvs = parentA.ivs ?? rollRandomIvs(rng);
       const bIvs = parentB.ivs ?? rollRandomIvs(rng);
       const shuffled = [...statKeys].sort(() => rng() - 0.5);
       for (let i = 0; i < inheritCount; i += 1) {
         const k = shuffled[i]!;
-        ivs[k] = rng() < 0.5 ? aIvs[k] : bIvs[k];
+        const inherited = rng() < 0.5 ? aIvs[k] : bIvs[k];
+        ivs[k] = Math.max(ivFloor, inherited);
       }
 
       const nature =
@@ -4738,16 +7243,10 @@ export function applyPokemonActionPure(
 
       const ability =
         parentA.ability && rng() < 0.7 ? parentA.ability : rollAbilityForDex(parentA.dexId, rng);
-      const isShiny = rollIsShiny(rng, parentA.isShiny || parentB.isShiny ? 1 / 64 : 1 / 128);
-
-      // Preserve Parent A base species (if starter preset exists use its base form, otherwise Parent A's stats)
-      const basePreset = Object.values(STARTER_PRESETS).find(
-        (p) => p.dexId === parentA.dexId || p.nextEvolution?.dexId === parentA.dexId,
+      const isShiny = rollIsShiny(
+        rng,
+        getEffectiveShinyRate(prev, undefined, parentA.isShiny || parentB.isShiny ? 1 / 64 : 1 / 128),
       );
-      const speciesDexId = basePreset ? basePreset.dexId : parentA.dexId;
-      const speciesName = basePreset ? basePreset.name : parentA.name;
-      const types = basePreset ? [...basePreset.types] : [...parentA.types];
-      const baseStats = basePreset ? { ...basePreset.baseStats } : { ...parentA.baseStats };
 
       const baseMoves = basePreset
         ? basePreset.moves.slice(0, 2).map((m) => ({ ...m, pp: m.maxPp }))
@@ -4777,8 +7276,14 @@ export function applyPokemonActionPure(
         hatchAtMs: nowMs + hatchDurationMs,
       };
       eggs.push(egg);
-      const log = `🥚 Đã tạo Trứng ${speciesName.toUpperCase()} (${parentA.name.toUpperCase()} x ${parentB.name.toUpperCase()})! Nở sau ${Math.round(hatchDurationMs / 1000)}s.`;
-      return { ok: true, state: pushLogs({ ...prev, eggs }, log), actionLog: log };
+      const nextCooldownUntil = nowMs + BREED_PARENT_COOLDOWN_MS;
+      const party = prev.party.map((m, i) =>
+        i === action.parentAIndex || i === action.parentBIndex
+          ? { ...m, breedCooldownUntilMs: nextCooldownUntil }
+          : m,
+      );
+      const log = `🥚 Đã tạo Trứng ${speciesName.toUpperCase()} (${parentA.name.toUpperCase()} x ${parentB.name.toUpperCase()})! Nở sau ${Math.round(hatchDurationMs / 1000)}s (Bố/mẹ nghỉ lai 3 ngày).`;
+      return { ok: true, state: pushLogs({ ...prev, party, eggs }, log), actionLog: log };
     }
 
     case 'hatch_egg': {
@@ -4792,17 +7297,42 @@ export function applyPokemonActionPure(
         const rem = Math.ceil((egg.hatchAtMs - nowMs) / 1000);
         return { ok: false, state: prev, actionLog: `Trứng chưa sẵn sàng nở (còn ${rem}s)!` };
       }
+      const { dayKey, hatchedDexIds, hatchCount, maxPerDay } = getDailyEggHatchStatus(prev, nowMs);
+      if (hatchCount >= maxPerDay) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Hôm nay bạn đã ấp nở đủ tối đa ${maxPerDay}/${maxPerDay} Pokémon! Hãy quay lại sau 00:00 (UTC+7).`,
+        };
+      }
+      if (hatchedDexIds.includes(egg.speciesDexId)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${egg.speciesName.toUpperCase()} đã được ấp nở hôm nay rồi! Mỗi loài Pokémon chỉ được ấp nở 1 lần/ngày (reset 00:00).`,
+        };
+      }
+      if (prev.yen < EGG_HATCH_COST_YEN) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không đủ tiền ấp nở Trứng! Cần ¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')} (hiện có ¥${prev.yen.toLocaleString('en-US')}).`,
+        };
+      }
       eggs.splice(idx, 1);
 
       const level = 5;
       const evs = createEmptyEvs();
-      const scaled = computeScaledStats(egg.baseStats, level, egg.nature, egg.ivs, evs);
+      const eggRarity = resolvePokemonRarity(egg.speciesDexId, egg.baseStats);
+      const scaled = computeScaledStats(egg.baseStats, level, egg.nature, egg.ivs, evs, eggRarity);
       const preset = Object.values(STARTER_PRESETS).find((p) => p.dexId === egg.speciesDexId);
       const hatched: PokemonOwnedInstance = {
         uid: `hatch-${egg.speciesDexId}-${Date.now().toString(36)}`,
         dexId: egg.speciesDexId,
         name: egg.speciesName,
         types: [...egg.types],
+        teraType: rollInitialTeraType(egg.types, rng),
+        rarity: eggRarity,
         nature: egg.nature,
         ability: egg.ability,
         ivs: { ...egg.ivs },
@@ -4835,16 +7365,856 @@ export function applyPokemonActionPure(
       const shinyNote = hatched.isShiny ? ' ★ SHINY!' : '';
       const ivTotal =
         egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
-      const log = `🐣 TRỨNG ĐÃ NỞ! ${hatched.name.toUpperCase()}${shinyNote} (Lv.5, IV: ${ivTotal}/186, Trait: ${formatAbilityName(hatched.ability)}) -> ${dest}!`;
+      const log = `🐣 TRỨNG ĐÃ NỞ! ${hatched.name.toUpperCase()}${shinyNote} (Lv.5, IV: ${ivTotal}/186, Trait: ${formatAbilityName(hatched.ability)}) -> ${dest} (-¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})!`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
+            yen: prev.yen - EGG_HATCH_COST_YEN,
             eggs,
             party,
             box,
             caughtDexIds: Array.from(new Set([...prev.caughtDexIds, hatched.dexId])),
+            dailyEggHatchDate: dayKey,
+            dailyEggHatchCount: hatchCount + 1,
+            dailyEggHatchedDexIds: Array.from(new Set([...hatchedDexIds, egg.speciesDexId])),
+            questBoard: applyQuestIncrement(prev.questBoard, { farm_or_hatch: 2 }, nowMs),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalEggsHatched: 1,
+              totalShinyCaught: hatched.isShiny ? 1 : 0,
+            }),
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'discard_egg': {
+      const eggs = [...(prev.eggs ?? [])];
+      const idx = eggs.findIndex((e) => e.id === action.eggId);
+      if (idx === -1) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Trứng này.' };
+      }
+      const [removed] = eggs.splice(idx, 1);
+      const log = `🗑️ Đã bỏ Trứng ${removed!.speciesName.toUpperCase()}.`;
+      return { ok: true, state: pushLogs({ ...prev, eggs }, log), actionLog: log };
+    }
+
+    case 'start_battle_tower': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi vào Battle Tower.' };
+      }
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu hiện tại trước khi leo Tháp!' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      const compliantAliveIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
+      if (compliantAliveIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP, không đi Dispatch) để vào Battle Tower!`,
+        };
+      }
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : compliantAliveIdx;
+      const floor = (prev.battleTowerStreak ?? 0) + 1;
+      const needsTicket = floor === 1;
+      const ticketCount = prev.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+      if (needsTicket && ticketCount <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) để mở lượt leo Tháp mới từ Tầng 1! Hãy mua vé trong Tab Tháp hoặc PokéMart.`,
+        };
+      }
+      const nextBag = needsTicket
+        ? {
+            ...prev.bag,
+            items: { ...(prev.bag.items ?? {}), [TOWER_TICKET_ITEM_KEY]: ticketCount - 1 },
+          }
+        : prev.bag;
+      const profile = getBattleTowerFloorProfile(floor);
+      const encounter = buildBattleTowerEncounter(floor, rng, computeScaledStats);
+      const towerField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
+      const teamLabel = profile.teamSize > 1 ? `${profile.teamSize} Pokémon, ` : '';
+      const bossNote = profile.isMajorBoss
+        ? ' [APEX BOSS]'
+        : profile.isMilestoneBoss
+          ? ' [BOSS]'
+          : '';
+      const ticketNote = needsTicket ? ' | 🎫 -1x Tower Ticket' : '';
+      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${ticketNote}${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            bag: nextBag,
+            activePartyIndex: leadIdx,
+            activeEncounter: encounter,
+            battleField: towerField.field,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'buy_bp_item': {
+      const spec = BP_SHOP_CATALOG.find((item) => item.key === action.itemKey);
+      if (!spec) {
+        return { ok: false, state: prev, actionLog: 'Vật phẩm BP Shop không hợp lệ.' };
+      }
+      const curBp = prev.battlePoints ?? 0;
+      if (spec.isKeyUnlock && spec.key === 'shiny-charm') {
+        if (prev.hasShinyCharm) {
+          return { ok: false, state: prev, actionLog: 'Bạn đã sở hữu Shiny Charm rồi!' };
+        }
+        if (curBp < spec.bpCost) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `Không đủ Battle Points! Cần ${spec.bpCost} BP (hiện có ${curBp} BP).`,
+          };
+        }
+        const log = `🔮 Đổi ${spec.bpCost} BP nhận bảo vật SHINY CHARM (3x tỉ lệ Shiny vĩnh viễn)!`;
+        return {
+          ok: true,
+          state: pushLogs({ ...prev, battlePoints: curBp - spec.bpCost, hasShinyCharm: true }, log),
+          actionLog: log,
+        };
+      }
+      const qty = Math.max(1, Math.min(99, Math.floor(action.qty ?? 1)));
+      const totalCost = spec.bpCost * qty;
+      if (curBp < totalCost) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không đủ Battle Points! Cần ${totalCost} BP (hiện có ${curBp} BP).`,
+        };
+      }
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}) },
+      };
+      if (spec.key === 'master-ball') {
+        nextBag.masterBall = (nextBag.masterBall ?? 0) + qty;
+      } else {
+        nextBag.items[spec.key] = (nextBag.items[spec.key] ?? 0) + qty;
+      }
+      const log = `🏅 Đổi ${totalCost} BP nhận ${qty}x ${spec.name}!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, battlePoints: curBp - totalCost, bag: nextBag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'hyper_train': {
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu trước khi Hyper Training!' };
+      }
+      const target = prev.party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong đội hình.' };
+      }
+      const isGold = action.stat === 'all';
+      const itemKey = isGold ? 'gold-bottle-cap' : 'bottle-cap';
+      const count = prev.bag.items?.[itemKey] ?? 0;
+      if (count <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Bạn cần 1x ${BAG_ITEM_CATALOG[itemKey]?.name ?? itemKey} trong Bag/BP Shop để Hyper Training!`,
+        };
+      }
+      const curIvs: PokemonStatSpread = {
+        hp: target.ivs?.hp ?? 15,
+        atk: target.ivs?.atk ?? 15,
+        def: target.ivs?.def ?? 15,
+        spa: target.ivs?.spa ?? 15,
+        spd: target.ivs?.spd ?? 15,
+        spe: target.ivs?.spe ?? 15,
+      };
+      if (isGold) {
+        const allMax = (Object.keys(curIvs) as Array<keyof PokemonStatSpread>).every((k) => curIvs[k] >= 31);
+        if (allMax) {
+          return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} đã đạt 6x 31 IV tối đa!` };
+        }
+      } else if (curIvs[action.stat as keyof PokemonStatSpread] >= 31) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `IV ${String(action.stat).toUpperCase()} của ${target.name.toUpperCase()} đã đạt tối đa 31!`,
+        };
+      }
+
+      const nextIvs: PokemonStatSpread = isGold
+        ? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }
+        : { ...curIvs, [action.stat]: 31 };
+      const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+      const scaled = computeScaledStats(
+        target.baseStats,
+        target.level,
+        target.nature,
+        nextIvs,
+        target.evs,
+        targetRarity,
+      );
+      const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+      const party = [...prev.party];
+      party[action.partyIndex] = {
+        ...target,
+        rarity: targetRarity,
+        ivs: nextIvs,
+        maxHp: scaled.maxHp,
+        hp: Math.min(scaled.maxHp, target.hp + hpDiff),
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+      };
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), [itemKey]: count - 1 },
+      };
+      const labelStat = isGold ? 'toàn bộ 6 IV' : `IV ${String(action.stat).toUpperCase()}`;
+      const log = `⚡ HYPER TRAINING! Dùng ${BAG_ITEM_CATALOG[itemKey]?.name ?? itemKey} nâng ${labelStat} của ${target.name.toUpperCase()} lên 31!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, bag: nextBag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'toggle_favorite': {
+      const listKey = action.location === 'party' ? 'party' : 'box';
+      const arr = [...prev[listKey]];
+      const target = arr[action.index];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon để khóa/mở khóa.' };
+      }
+      const nextFav = !target.isFavorite;
+      arr[action.index] = { ...target, isFavorite: nextFav };
+      const log = nextFav
+        ? `🔒 Đã khóa yêu thích (★ Lock) ${target.name.toUpperCase()}!`
+        : `🔓 Đã mở khóa ${target.name.toUpperCase()}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, [listKey]: arr }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'pve_terastallize': {
+      if (!prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Chỉ có thể kích hoạt Terastal khi đang trong trận đấu!' };
+      }
+      const lead = prev.party[prev.activePartyIndex];
+      if (!lead || lead.hp <= 0) {
+        return { ok: false, state: prev, actionLog: 'Pokémon hiện tại đã gục, không thể Terastallize.' };
+      }
+      const rawField = prev.battleField ?? createBattleFieldForMatch(lead, prev.activeEncounter).field;
+      if (rawField.playerTerastallized) {
+        return { ok: false, state: prev, actionLog: 'Mỗi trận đấu chỉ được kích hoạt Terastal 1 lần!' };
+      }
+      const orbCount = prev.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+      if (orbCount <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần 1x Tera Orb trong Bag (mua tại PokéMart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ / BP Shop) để kích hoạt Terastal!`,
+        };
+      }
+      const teraType = lead.teraType ?? lead.types[0] ?? 'normal';
+      const nextField: PokemonBattleFieldState = {
+        ...rawField,
+        playerTerastallized: true,
+        playerTeraType: teraType,
+      };
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), [TERA_ORB_ITEM_KEY]: orbCount - 1 },
+      };
+      const log = `💎 TERASTAL (-1x Tera Orb)! ${lead.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()} (STAB trùng hệ gốc ×2.0)!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, bag: nextBag, battleField: nextField }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'change_tera_type': {
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu trước khi đổi Tera Type!' };
+      }
+      const target = prev.party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong đội hình.' };
+      }
+      const nextTera = action.teraType.toLowerCase();
+      if (!(TERA_TYPES as readonly string[]).includes(nextTera)) {
+        return { ok: false, state: prev, actionLog: `Tera Type "${action.teraType}" không hợp lệ.` };
+      }
+      const count = prev.bag.items?.['tera-prism'] ?? 0;
+      if (count <= 0) {
+        return { ok: false, state: prev, actionLog: 'Cần 1x Tera Prism (mua tại Mart / BP Shop) để đổi Tera Type!' };
+      }
+      const curTera = target.teraType ?? target.types[0] ?? 'normal';
+      if (curTera === nextTera) {
+        return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} đã mang Tera Type ${nextTera.toUpperCase()} rồi!` };
+      }
+      const party = [...prev.party];
+      party[action.partyIndex] = { ...target, teraType: nextTera };
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), 'tera-prism': count - 1 },
+      };
+      const log = `💎 TERA PRISM! Tera Type của ${target.name.toUpperCase()} đã đổi từ ${curTera.toUpperCase()} -> ${nextTera.toUpperCase()}!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, bag: nextBag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'rename_pokemon': {
+      const listKey = action.boxIndex !== undefined ? 'box' : 'party';
+      const idx = action.boxIndex !== undefined ? action.boxIndex : (action.partyIndex ?? -1);
+      const arr = [...prev[listKey]];
+      const target = arr[idx];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon để đổi tên.' };
+      }
+      const clean = sanitizePokemonNickname(action.nickname);
+      arr[idx] = { ...target, nickname: clean || undefined };
+      const log = clean
+        ? `✏️ Đã đặt biệt danh "${clean}" cho ${target.name.toUpperCase()}!`
+        : `✏️ Đã xóa biệt danh của ${target.name.toUpperCase()}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, [listKey]: arr }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'reset_pokemon_evs': {
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu trước khi tẩy EV!' };
+      }
+      const target = prev.party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong đội hình.' };
+      }
+      const count = prev.bag.items?.['fresh-start-mochi'] ?? 0;
+      if (count <= 0) {
+        return { ok: false, state: prev, actionLog: 'Cần 1x Fresh-Start Mochi trong Bag (mua tại Mart / BP Shop)!' };
+      }
+      const curEvs = target.evs ?? createEmptyEvs();
+      const evSum = curEvs.hp + curEvs.atk + curEvs.def + curEvs.spa + curEvs.spd + curEvs.spe;
+      if (evSum <= 0) {
+        return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} chưa có điểm EV nào để tẩy!` };
+      }
+      const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+      const zeroEvs = createEmptyEvs();
+      const scaled = computeScaledStats(
+        target.baseStats,
+        target.level,
+        target.nature,
+        target.ivs,
+        zeroEvs,
+        targetRarity,
+      );
+      const party = [...prev.party];
+      party[action.partyIndex] = {
+        ...target,
+        evs: zeroEvs,
+        maxHp: scaled.maxHp,
+        hp: target.hp > 0 ? Math.min(scaled.maxHp, target.hp) : 0,
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+      };
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), 'fresh-start-mochi': count - 1 },
+      };
+      const log = `🍡 Dùng Fresh-Start Mochi tẩy sạch ${evSum} EV của ${target.name.toUpperCase()} về 0!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party, bag: nextBag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'activate_radar': {
+      const itemKey = action.itemKey === 'shiny-lure' ? 'shiny-lure' : 'poke-radar';
+      if (!isZoneUnlocked(prev, action.zoneId)) {
+        return { ok: false, state: prev, actionLog: 'Khu vực này chưa mở khóa!' };
+      }
+      if (!Number.isInteger(action.dexId) || action.dexId < 1 || action.dexId > 1025) {
+        return { ok: false, state: prev, actionLog: 'Dex ID mục tiêu không hợp lệ.' };
+      }
+      const count = prev.bag.items?.[itemKey] ?? 0;
+      if (count <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Bạn đã hết ${BAG_ITEM_CATALOG[itemKey]?.name ?? itemKey}! Hãy mua tại PokéMart / BP Shop.`,
+        };
+      }
+      const isLure = itemKey === 'shiny-lure';
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), [itemKey]: count - 1 },
+      };
+      const activeRadar = {
+        dexId: action.dexId,
+        pokemonName: action.pokemonName.toLowerCase(),
+        zoneId: action.zoneId,
+        remainingUses: isLure ? 15 : 10,
+        bonusMult: isLure ? 6 : 8,
+        shinyMult: isLure ? 1.5 : 1,
+      };
+      const log = `📡 Kích hoạt ${BAG_ITEM_CATALOG[itemKey]?.name ?? itemKey}: khóa ${action.pokemonName.toUpperCase()} tại ${action.zoneId} (${activeRadar.remainingUses} lượt, ${activeRadar.bonusMult}x tỉ lệ gặp${isLure ? ', +50% ★ Shiny' : ''})!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, bag: nextBag, activeRadar }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'toggle_qol_setting': {
+      const nextQol = { ...(prev.qolSettings ?? {}), [action.key]: Boolean(action.value) };
+      const log = `⚙️ Tự động hồi HP sau trận PvE: ${nextQol.autoHealAfterPve ? 'BẬT' : 'TẮT'}.`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, qolSettings: nextQol }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'auto_climb_tower': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước.' };
+      }
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu hiện tại trước khi Auto-Climb!' };
+      }
+      const curStreak = prev.battleTowerStreak ?? 0;
+      const personalBest = prev.battleTowerBest ?? 0;
+      if (curStreak >= personalBest) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Chỉ Auto-Climb được các tầng đã vượt qua kỷ lục (F${personalBest}). Hãy tự đánh tầng mới F${curStreak + 1}!`,
+        };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      let workingParty = prev.party.map((m) => ({
+        ...revertMegaEvolution(m),
+        moves: m.moves.map((mv) => ({ ...mv })),
+      }));
+      const firstValidIdx = workingParty.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
+      if (firstValidIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP, không Dispatch) để Auto-Climb Tháp!`,
+        };
+      }
+
+      const maxSweep = Math.min(MAX_AUTO_CLIMB_FLOORS, Math.max(1, Math.floor(action.maxFloors ?? MAX_AUTO_CLIMB_FLOORS)));
+      const endFloor = Math.min(personalBest, curStreak + maxSweep);
+      const nextBag = {
+        ...prev.bag,
+        berries: { ...(prev.bag.berries ?? {}) },
+        items: { ...(prev.bag.items ?? {}) },
+      };
+
+      let ticketSpent = false;
+      if (curStreak === 0) {
+        const ticketQty = nextBag.items[TOWER_TICKET_ITEM_KEY] ?? 0;
+        if (ticketQty <= 0) {
+          return {
+            ok: false,
+            state: prev,
+            actionLog: `Cần 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) để mở lượt Auto-Climb từ F1!`,
+          };
+        }
+        nextBag.items[TOWER_TICKET_ITEM_KEY] = ticketQty - 1;
+        ticketSpent = true;
+      }
+
+      let nextStreak = curStreak;
+      let totalBp = 0;
+      let totalYen = 0;
+      let totalExp = 0;
+      let clearedCount = 0;
+      let stoppedByLoss = false;
+      const newLootLogs: PokemonTowerLootLogEntry[] = [];
+
+      for (let floor = curStreak + 1; floor <= endFloor; floor += 1) {
+        let foe: PokemonWildEncounter | null = buildBattleTowerEncounter(floor, rng, computeScaledStats);
+        let simIdx =
+          workingParty[prev.activePartyIndex] &&
+          workingParty[prev.activePartyIndex]!.hp > 0 &&
+          workingParty[prev.activePartyIndex]!.level <= levelCap &&
+          !dispatched.has(workingParty[prev.activePartyIndex]!.uid)
+            ? prev.activePartyIndex
+            : firstValidIdx;
+        let safetyTurns = 0;
+        let wonFloor = false;
+
+        while (foe && safetyTurns < 60) {
+          safetyTurns += 1;
+          const pMon = workingParty[simIdx];
+          if (!pMon || pMon.hp <= 0) {
+            const nextAlly = workingParty.findIndex(
+              (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+            );
+            if (nextAlly === -1) break;
+            simIdx = nextAlly;
+            continue;
+          }
+
+          // Pick player's best damaging move vs current foe
+          let pMove = pMon.moves[0]!;
+          let bestExp = -1;
+          for (const mv of pMon.moves) {
+            const sim = computeBattleDamage(pMon, foe, mv, () => 0.5);
+            const score = sim.damage * ((mv.accuracy ?? 100) / 100);
+            if (score > bestExp) {
+              bestExp = score;
+              pMove = mv;
+            }
+          }
+
+          let eMove = foe.moves[0]!;
+          let bestEnemy = -1;
+          for (const mv of foe.moves) {
+            const sim = computeBattleDamage(foe, pMon, mv, () => 0.5);
+            const score = sim.damage * ((mv.accuracy ?? 100) / 100);
+            if (score > bestEnemy) {
+              bestEnemy = score;
+              eMove = mv;
+            }
+          }
+
+          const pSpe = getEffectiveSpeed(pMon, createEmptyStages(), 'none', 'none');
+          const eSpe = getEffectiveSpeed(foe, createEmptyStages(), 'none', 'none');
+          const pFirst = pSpe >= eSpe;
+
+          const hitFoe = () => {
+            if (!foe || pMon.hp <= 0) return;
+            const dmg = computeBattleDamage(pMon, foe, pMove, rng);
+            if (dmg.hit && dmg.damage > 0) foe.hp = Math.max(0, foe.hp - dmg.damage);
+          };
+          const hitPlayer = () => {
+            if (!foe || foe.hp <= 0 || pMon.hp <= 0) return;
+            const dmg = computeBattleDamage(foe, pMon, eMove, rng);
+            if (dmg.hit && dmg.damage > 0) pMon.hp = Math.max(0, pMon.hp - dmg.damage);
+          };
+
+          if (pFirst) {
+            hitFoe();
+            hitPlayer();
+          } else {
+            hitPlayer();
+            hitFoe();
+          }
+
+          if (foe.hp <= 0) {
+            if (foe.bossQueue && foe.bossQueue.length > 0) {
+              const queue: PokemonWildEncounter[] = foe.bossQueue;
+              const nextMember: PokemonWildEncounter = queue[0]!;
+              const restQueue: PokemonWildEncounter[] = queue.slice(1);
+              foe = { ...nextMember, bossQueue: restQueue };
+            } else {
+              wonFloor = true;
+              foe = null;
+            }
+          }
+        }
+
+        if (!wonFloor) {
+          stoppedByLoss = true;
+          nextStreak = 0;
+          workingParty = workingParty.map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+          break;
+        }
+
+        // Floor re-clear credit (strictly 1 BP & reduced Yen/EXP & basic supply, preserving First-Clear integrity)
+        const floorBp = 1;
+        const floorYen = Math.max(300, Math.round(floor * TOWER_FLOOR_BASE_YEN * 0.3));
+        const floorExp = Math.max(300, Math.round(floor * 1_500 * 0.35));
+        const benchExp = Math.max(200, Math.floor(floorExp * 0.5));
+        for (let i = 0; i < workingParty.length; i += 1) {
+          const mem = workingParty[i]!;
+          if (i !== simIdx && mem.hp <= 0) continue;
+          const gained = i === simIdx ? floorExp : benchExp;
+          workingParty[i] = grantExpAndLevelUp(mem, gained, levelCap).mon;
+        }
+        workingParty = workingParty.map((m) => ({
+          ...m,
+          hp: m.maxHp,
+          status: null,
+          statusTurns: 0,
+          moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+        }));
+
+        const supplyRoll = rng();
+        const dropKey = supplyRoll < 0.5 ? 'sitrus-berry' : supplyRoll < 0.8 ? 'oran-berry' : 'nugget';
+        if (dropKey === 'nugget') nextBag.items.nugget = (nextBag.items.nugget ?? 0) + 1;
+        else nextBag.berries[dropKey] = (nextBag.berries[dropKey] ?? 0) + 1;
+
+        newLootLogs.unshift({
+          floor,
+          bp: floorBp,
+          yen: floorYen,
+          exp: floorExp,
+          items: [{ key: dropKey, name: BAG_ITEM_CATALOG[dropKey]?.name ?? dropKey, qty: 1 }],
+          isFirstClear: false,
+          atMs: nowMs + floor,
+        });
+
+        nextStreak = floor;
+        clearedCount += 1;
+        totalBp += floorBp;
+        totalYen += floorYen;
+        totalExp += floorExp;
+      }
+
+      const nextLootLogs = [...newLootLogs, ...(prev.towerLootLogs ?? [])].slice(0, 50);
+      const ticketTag = ticketSpent ? ' (-1x Tower Ticket)' : '';
+      const stopTag = stoppedByLoss ? ' — Dừng do gục đội (chuỗi về F0)!' : '';
+      const log = `⚡ AUTO-CLIMB THÁP: Vượt ${clearedCount} tầng (F${curStreak + 1}→F${curStreak + clearedCount})${ticketTag}: +${totalBp} BP, +${totalYen.toLocaleString('en-US')} ¥, +${totalExp.toLocaleString('en-US')} EXP${stopTag}`;
+      const leadWin = workingParty[firstValidIdx];
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + totalYen,
+            bag: nextBag,
+            party: workingParty,
+            battlePoints: (prev.battlePoints ?? 0) + totalBp,
+            battleTowerStreak: nextStreak,
+            towerLootLogs: nextLootLogs,
+            questBoard:
+              clearedCount > 0
+                ? applyQuestIncrement(
+                    prev.questBoard,
+                    { tower_clear: clearedCount, pvp_or_mirror: clearedCount },
+                    nowMs,
+                  )
+                : prev.questBoard,
+            careerStats:
+              clearedCount > 0
+                ? applyCareerDelta(prev.careerStats, {
+                    totalTowerClears: clearedCount,
+                    leadUid: leadWin?.uid,
+                    leadTypes: leadWin?.types,
+                    leadWinsDelta: clearedCount,
+                  })
+                : prev.careerStats,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_quest_reward': {
+      const board = syncQuestBoard(prev.questBoard, nowMs);
+      const qIdx = board.items.findIndex((q) => q.id === action.questId);
+      if (qIdx === -1) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy nhiệm vụ này.' };
+      }
+      const quest = board.items[qIdx]!;
+      if (quest.claimed) {
+        return { ok: false, state: prev, actionLog: 'Bạn đã nhận thưởng nhiệm vụ này rồi.' };
+      }
+      if (quest.progress < quest.target) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Chưa hoàn thành nhiệm vụ (${quest.progress}/${quest.target}).`,
+        };
+      }
+      const nextItems = board.items.map((it, i) => (i === qIdx ? { ...it, claimed: true } : it));
+      const nextBag = applyRewardItemToBag(prev.bag, quest.reward);
+      const gainYen = quest.reward.yen ?? 0;
+      const gainBp = quest.reward.bp ?? 0;
+      const rewardParts: string[] = [];
+      if (gainYen > 0) rewardParts.push(`+${gainYen.toLocaleString('en-US')} ¥`);
+      if (gainBp > 0) rewardParts.push(`+${gainBp} BP`);
+      if (quest.reward.itemKey && quest.reward.itemQty) {
+        rewardParts.push(`+${quest.reward.itemQty}x ${quest.reward.itemName ?? quest.reward.itemKey}`);
+      }
+      const log = `📋 Nhận thưởng Quest "${quest.title}": ${rewardParts.join(', ')}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + gainYen,
+            battlePoints: (prev.battlePoints ?? 0) + gainBp,
+            bag: nextBag,
+            questBoard: { ...board, items: nextItems },
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_dex_milestone': {
+      const spec = DEX_MILESTONES.find((m) => m.threshold === action.threshold);
+      if (!spec) {
+        return { ok: false, state: prev, actionLog: 'Mốc Pokédex không hợp lệ.' };
+      }
+      const claimedList = prev.claimedDexMilestones ?? [];
+      if (claimedList.includes(spec.threshold)) {
+        return { ok: false, state: prev, actionLog: `Bạn đã nhận mốc Pokédex ${spec.threshold} loài rồi.` };
+      }
+      if (prev.caughtDexIds.length < spec.threshold) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần bắt ít nhất ${spec.threshold} loài (hiện có ${prev.caughtDexIds.length}).`,
+        };
+      }
+      const nextBag = applyRewardItemToBag(prev.bag, spec.reward);
+      const gainYen = spec.reward.yen ?? 0;
+      const gainBp = spec.reward.bp ?? 0;
+      const rewardParts: string[] = [];
+      if (gainYen > 0) rewardParts.push(`+${gainYen.toLocaleString('en-US')} ¥`);
+      if (gainBp > 0) rewardParts.push(`+${gainBp} BP`);
+      if (spec.reward.itemKey && spec.reward.itemQty) {
+        rewardParts.push(`+${spec.reward.itemQty}x ${spec.reward.itemName ?? spec.reward.itemKey}`);
+      }
+      const log = `📖 Nhận mốc Pokédex ${spec.threshold} loài (${spec.title}): ${rewardParts.join(', ')}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + gainYen,
+            battlePoints: (prev.battlePoints ?? 0) + gainBp,
+            bag: nextBag,
+            claimedDexMilestones: [...claimedList, spec.threshold].sort((a, b) => a - b),
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'start_mirror_pvp': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi đấu Mirror Arena.' };
+      }
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu hiện tại trước khi khiêu chiến Mirror Arena.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      const validIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
+      if (validIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP, không Dispatch) để đấu Mirror Arena!`,
+        };
+      }
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : validIdx;
+      const oppName = action.targetDisplayName || action.targetUsername || action.targetOwnerId;
+      const mirrorEnc = buildMirrorPvpEncounter(
+        oppName,
+        action.opponentParty ?? [],
+        action.targetOwnerId,
+        action.targetUsername,
+      );
+      if (!mirrorEnc) {
+        return { ok: false, state: prev, actionLog: 'Đội hình Mirror đối thủ đang trống hoặc không hợp lệ.' };
+      }
+      const fieldInit = createBattleFieldForMatch(prev.party[leadIdx]!, mirrorEnc);
+      const log = `🤖 Bắt đầu Offline Mirror PvP gặp ${oppName} (${mirrorEnc.bossPartyTotal ?? 1} Pokémon — KHÔNG TÍNH ELO)!${fieldInit.entryLogs.length ? ` | ${fieldInit.entryLogs.join(' | ')}` : ''}`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            activePartyIndex: leadIdx,
+            activeEncounter: mirrorEnc,
+            battleField: fieldInit.field,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_pvp_season_reward': {
+      const { seasonKey } = getVnSeasonMonthInfo(nowMs);
+      if (prev.lastClaimedPvpSeason === seasonKey) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Bạn đã nhận thưởng Ranked PvP mùa ${seasonKey} rồi!`,
+        };
+      }
+      const seasonGames = prev.pvpSeasonKey === seasonKey ? (prev.pvpSeasonGames ?? 0) : 0;
+      const lifetimeOnline = (prev.careerStats?.pvpOnlineWins ?? prev.pvpWins) + (prev.careerStats?.pvpOnlineLosses ?? prev.pvpLosses);
+      if (seasonGames < MIN_PVP_SEASON_GAMES && lifetimeOnline < MIN_PVP_SEASON_GAMES) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần đánh ít nhất ${MIN_PVP_SEASON_GAMES} trận PvP Online tính ELO trong mùa ${seasonKey} để nhận quà (hiện tại: ${seasonGames}/${MIN_PVP_SEASON_GAMES}).`,
+        };
+      }
+      const peakElo = Math.max(prev.pvpElo ?? 1000, prev.pvpSeasonPeakElo ?? 1000);
+      const bundle = getPvpSeasonRewardBundle(peakElo);
+      const nextBag = applyRewardItemToBag(prev.bag, bundle);
+      const log = `🏆 Nhận thưởng PvP Ranked Season ${seasonKey} [${bundle.tier} · Peak ${peakElo} ELO]: +${bundle.yen.toLocaleString('en-US')} ¥, +${bundle.bp} BP, +${bundle.itemQty}x ${bundle.itemName}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + bundle.yen,
+            battlePoints: (prev.battlePoints ?? 0) + bundle.bp,
+            bag: nextBag,
+            pvpSeasonKey: seasonKey,
+            lastClaimedPvpSeason: seasonKey,
           },
           log,
         ),

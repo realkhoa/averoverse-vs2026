@@ -10,9 +10,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PokemonOwnedInstance, PokemonRarity } from '../../shared/types';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
+import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
   ABILITY_CATALOG,
   classifyPokemonRarity,
+  DEX_MILESTONES,
   formatAbilityName,
   RARITY_BADGE_CLASS,
   RARITY_CONFIG,
@@ -130,6 +132,9 @@ function shortTypeCode(type: PokemonType): string {
  * @param props Optional `{ compact }` flag when embedded in the 1/3 split pane of `pokemon.ts`.
  * @return Pokedex JSX element.
  */
+/**
+ * @brief Live battlefield target passed from PvE/PvP into embedded Pokédex.
+ */
 export interface PokedexLiveTarget {
   dexId: number;
   name: string;
@@ -140,14 +145,32 @@ export interface PokedexLiveTarget {
   mode: 'pvp' | 'pve';
 }
 
+/**
+ * @brief Stealth Visual Studio 2026 ASCII Pokédex workspace component.
+ * @param props Optional configuration: `compact` embeds 1/3 layout, `liveTarget` pins battle advisor,
+ *              `party` feeds counter recommendations, `inspectDexId` and `inspectNonce` jump to selected Pokédex species.
+ * @return Pokedex JSX element.
+ */
 export function Pokedex({
   compact = false,
   liveTarget = null,
   party = [],
+  inspectDexId = null,
+  inspectNonce = 0,
+  caughtDexIds,
+  claimedDexMilestones,
+  onClaimDexMilestone,
+  busy = false,
 }: {
   compact?: boolean;
   liveTarget?: PokedexLiveTarget | null;
   party?: PokemonOwnedInstance[];
+  inspectDexId?: number | null;
+  inspectNonce?: number;
+  caughtDexIds?: number[];
+  claimedDexMilestones?: number[];
+  onClaimDexMilestone?: (threshold: number) => void;
+  busy?: boolean;
 } = {}) {
   const [livePinned, setLivePinned] = useState(true);
   const [directory, setDirectory] = useState<PokemonSummary[]>(STARTER_POKEDEX_LIST);
@@ -287,6 +310,14 @@ export function Pokedex({
     setViewMode('inspector');
     setSelectedSkill(null);
   }, [liveDexId]);
+
+  useEffect(() => {
+    if (!inspectDexId || inspectDexId <= 0) return;
+    setLivePinned(false);
+    setSelectedId(inspectDexId);
+    setViewMode('inspector');
+    setSelectedSkill(null);
+  }, [inspectDexId, inspectNonce]);
 
   useEffect(() => {
     if (selectedId === null) return;
@@ -491,6 +522,38 @@ export function Pokedex({
             </label>
           )}
         </div>
+        {caughtDexIds && (
+          <div className="w-full border-t border-base-300/70 pt-1 flex flex-wrap items-center justify-between gap-1.5 text-[9px]">
+            <span className="text-info font-semibold">
+              📖 Pokédex Caught: {caughtDexIds.length}/1025
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {DEX_MILESTONES.map((ms) => {
+                const claimed = Boolean(claimedDexMilestones?.includes(ms.threshold));
+                const unlocked = caughtDexIds.length >= ms.threshold;
+                const canClaim = unlocked && !claimed && Boolean(onClaimDexMilestone);
+                return (
+                  <button
+                    key={ms.threshold}
+                    type="button"
+                    disabled={busy || !canClaim}
+                    onClick={() => canClaim && onClaimDexMilestone?.(ms.threshold)}
+                    title={`${ms.title} — Quà: +¥${(ms.reward.yen ?? 0).toLocaleString('en-US')}${ms.reward.itemName ? ` +${ms.reward.itemQty ?? 1}x ${ms.reward.itemName}` : ''}`}
+                    className={`border px-1.5 py-0 font-semibold ${
+                      claimed
+                        ? 'border-success/50 bg-success/10 text-success'
+                        : canClaim
+                          ? 'border-warning bg-warning/20 text-warning hover:bg-warning/30 animate-pulse'
+                          : 'border-base-300 text-base-content/45'
+                    } disabled:opacity-60`}
+                  >
+                    {claimed ? `✓ ${ms.threshold}` : canClaim ? `🎁 ${ms.threshold}` : ms.threshold}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Mode 3: Full Skills Catalog (938 Moves) */}
@@ -1183,9 +1246,13 @@ export function Pokedex({
 
                     <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start">
                       {showAsciiBuffer && (
-                        <pre className="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70">
-                          {asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
-                        </pre>
+                        <PokemonAsciiAvatar
+                          dexId={detail.id}
+                          name={detail.name}
+                          spriteUrl={detail.spriteUrl}
+                          ascii={asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
+                          preClassName="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70"
+                        />
                       )}
 
                       {/* Watch Key-Value Properties */}
