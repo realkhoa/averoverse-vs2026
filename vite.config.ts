@@ -12,6 +12,7 @@ export default defineConfig({
     exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'mediabunny'],
   },
   build: {
+    reportCompressedSize: false,
     rollupOptions: {
       output: {
         manualChunks: {

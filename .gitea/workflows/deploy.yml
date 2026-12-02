@@ -36,7 +36,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run unit tests
-        run: bun run test
+        run: bun run test -- --fileParallelism=false
 
       - name: Build frontend & Worker types
         run: bun run build
