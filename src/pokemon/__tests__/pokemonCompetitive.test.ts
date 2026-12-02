@@ -21,6 +21,7 @@ import {
   computeTrainerAchievements,
   createEmptySideEffects,
   createEmptyVolatileState,
+  getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getHeldItemSpDefMultiplier,
   getHeldItemSpeedMultiplier,
@@ -445,7 +446,9 @@ describe('pokemonCompetitive helpers & engine', () => {
       spe: lv * 2,
     }));
     expect(floor10.isTower).toBe(true);
-    expect(floor10.level).toBe(Math.min(200, 48 + 40));
+    expect(floor10.bossPartyTotal).toBe(3);
+    expect(floor10.level).toBe(48 + 40 - 2);
+    expect(floor10.bossQueue?.[1]?.level).toBe(48 + 40);
 
     // BP Shop purchases Shiny Charm (key unlock, cannot buy twice) & Bottle Cap
     const boughtCharm = applyPokemonActionPure(t, { type: 'buy_bp_item', itemKey: 'shiny-charm', qty: 1 });
@@ -599,5 +602,144 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(tIds.has('side-light-screen')).toBe(true);
     expect(tIds.has('side-aurora-veil')).toBe(true);
     expect(tIds.has('team-shiny-charm')).toBe(true);
+  });
+
+  it('scales Infinite Battle Tower levels, stats, multi-Pokemon teams, and milestone drops without ceiling', () => {
+    const f1 = getBattleTowerFloorProfile(1);
+    const f5 = getBattleTowerFloorProfile(5);
+    const f10 = getBattleTowerFloorProfile(10);
+    const f25 = getBattleTowerFloorProfile(25);
+    const f50 = getBattleTowerFloorProfile(50);
+    const f100 = getBattleTowerFloorProfile(100);
+
+    // Infinite uncapped level scaling (above old Lv.200 ceiling)
+    expect(f1.enemyLevel).toBe(52);
+    expect(f10.enemyLevel).toBe(88);
+    expect(f50.enemyLevel).toBe(248);
+    expect(f100.enemyLevel).toBe(448);
+    expect(f50.enemyLevel).toBeGreaterThan(200);
+    expect(f100.enemyLevel).toBeGreaterThan(f50.enemyLevel);
+
+    // Strictly escalating multipliers & team sizes (1 -> 6)
+    expect(f10.hpMultiplier).toBeGreaterThan(f1.hpMultiplier);
+    expect(f50.statMultiplier).toBeGreaterThan(f25.statMultiplier);
+    expect(f100.statMultiplier).toBeGreaterThan(f50.statMultiplier);
+    expect(f1.teamSize).toBe(1);
+    expect(f5.teamSize).toBe(2);
+    expect(f10.teamSize).toBe(3);
+    expect(f25.teamSize).toBe(4);
+    expect(f50.teamSize).toBe(5);
+    expect(f100.teamSize).toBe(6);
+    expect(f10.bonusDrop).toBe('bottle-cap');
+    expect(f25.bonusDrop).toBe('gold-bottle-cap');
+
+    // Encounter builder constructs multi-Pokémon team and guarantees Legendary/Mythical ace on milestones
+    const floor50Enc = buildBattleTowerEncounter(50, () => 0.1, (_b, lv) => ({
+      maxHp: lv * 3,
+      atk: lv * 2,
+      def: lv * 2,
+      spa: lv * 2,
+      spd: lv * 2,
+      spe: lv * 2,
+    }));
+    expect(floor50Enc.isTower).toBe(true);
+    expect(floor50Enc.bossPartyTotal).toBe(5);
+    expect(floor50Enc.bossQueue).toHaveLength(4);
+    const floor50Ace = floor50Enc.bossQueue![floor50Enc.bossQueue!.length - 1]!;
+    expect(floor50Ace.level).toBe(248);
+    expect(['legendary', 'mythical']).toContain(floor50Ace.rarity);
+
+    // Multi-Pokémon Tower floor combat progression & milestone Bottle Cap drop on F10
+    const climber = makeTrainer('charmander', {
+      battlePoints: 100,
+      battleTowerStreak: 9,
+      battleTowerBest: 9,
+      defeatedBossZones: [
+        'route-1',
+        'viridian-forest',
+        'mt-moon',
+        'cerulean-cape',
+        'rock-tunnel',
+        'safari-zone',
+        'power-plant',
+        'victory-road',
+      ],
+    });
+    climber.party[0] = {
+      ...climber.party[0]!,
+      name: 'charizard',
+      dexId: 6,
+      types: ['fire', 'flying'],
+      level: 100,
+      hp: 500,
+      maxHp: 500,
+      atk: 300,
+      spa: 350,
+      spe: 320,
+      moves: [
+        {
+          name: 'flamethrower',
+          type: 'fire',
+          category: 'special',
+          power: 95,
+          accuracy: 100,
+          pp: 15,
+          maxPp: 15,
+        },
+      ],
+    };
+
+    const twoMonF10: PokemonWildEncounter = {
+      ...makeEncounter({ hp: 1, maxHp: 200, isTower: true, towerFloor: 10, level: 86 }),
+      bossPartyIndex: 1,
+      bossPartyTotal: 2,
+      bossTitle: 'Apex Tower F10',
+      bossQueue: [
+        makeEncounter({
+          uid: 'tower-f10-ace',
+          dexId: 150,
+          name: 'mewtwo',
+          types: ['psychic'],
+          rarity: 'legendary',
+          hp: 1,
+          maxHp: 300,
+          isTower: true,
+          towerFloor: 10,
+          level: 88,
+        }),
+      ],
+    };
+    const midState: PokemonTrainerState = {
+      ...climber,
+      activeEncounter: twoMonF10,
+      battleField: {
+        weather: 'none',
+        weatherTurns: 0,
+        terrain: 'none',
+        terrainTurns: 0,
+        playerProtected: false,
+        enemyProtected: false,
+        playerStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        enemyStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        playerSide: createEmptySideEffects(),
+        enemySide: createEmptySideEffects(),
+        playerVolatile: createEmptyVolatileState(),
+        enemyVolatile: createEmptyVolatileState(),
+      },
+    };
+
+    const koFirst = applyPokemonActionPure(midState, { type: 'pve_fight', moveIndex: 0 }, () => 0.99);
+    expect(koFirst.ok).toBe(true);
+    expect(koFirst.state.activeEncounter).not.toBeNull();
+    expect(koFirst.state.activeEncounter?.name).toBe('mewtwo');
+    expect(koFirst.state.activeEncounter?.bossPartyIndex).toBe(2);
+
+    const koSecond = applyPokemonActionPure(koFirst.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.99);
+    expect(koSecond.ok).toBe(true);
+    expect(koSecond.state.activeEncounter).toBeNull();
+    expect(koSecond.state.battleTowerStreak).toBe(10);
+    expect(koSecond.state.battleTowerBest).toBe(10);
+    expect(koSecond.state.battlePoints).toBe(100 + f10.rewardBp);
+    expect(koSecond.state.bag.items?.['bottle-cap']).toBe(1);
   });
 });

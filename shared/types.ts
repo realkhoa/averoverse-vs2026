@@ -691,12 +691,42 @@ export interface LeaderboardEntry {
 }
 
 /**
- * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, and Stock Paper Trading.
+ * @brief Ranked climber entry returned by `GET /api/pokemon/tower-leaderboard`.
+ */
+export interface PokemonTowerLeaderboardEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly bestFloor: number;
+  readonly currentStreak: number;
+  readonly battlePoints: number;
+  readonly pvpElo: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly leadDexId: number;
+  readonly updatedAt: string;
+}
+
+/**
+ * @brief Full snapshot payload returned by `GET /api/pokemon/tower-leaderboard`.
+ */
+export interface PokemonTowerLeaderboardSnapshot {
+  readonly entries: PokemonTowerLeaderboardEntry[];
+  readonly totalClimbers: number;
+  readonly yourRank: number | null;
+  readonly yourBestFloor: number;
+  readonly generatedAt: string;
+}
+
+/**
+ * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, Stock Paper Trading, and Pokémon Tower.
  */
 export interface LeaderboardSnapshot {
   readonly mutant: LeaderboardEntry[];
   readonly bistro: LeaderboardEntry[];
   readonly stock: LeaderboardEntry[];
+  readonly pokemonTower?: LeaderboardEntry[];
   readonly generatedAt: string;
 }
 

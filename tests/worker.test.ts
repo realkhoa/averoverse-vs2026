@@ -306,6 +306,16 @@ function createMockD1(): D1Database {
       updated_at: string;
     }
   >();
+  const pokemonTrainers = new Map<
+    string,
+    {
+      owner_id: string;
+      username: string;
+      display_name: string;
+      state_json: string;
+      updated_at: string;
+    }
+  >();
   const mutantMarketListings = new Map<
     string,
     {
@@ -400,6 +410,9 @@ function createMockD1(): D1Database {
           if (query.includes('FROM stock_portfolios')) {
             return { results: Array.from(stockPortfolios.values()) as unknown as T[] };
           }
+          if (query.includes('FROM pokemon_trainers')) {
+            return { results: Array.from(pokemonTrainers.values()) as unknown as T[] };
+          }
           if (query.includes('FROM garden_crops')) {
             const active = gardenCrops
               .filter((c) => c.enabled === 1)
@@ -464,6 +477,10 @@ function createMockD1(): D1Database {
             const [ownerId] = bound as [string];
             return (stockWatchlists.get(ownerId) ?? null) as unknown as T | null;
           }
+          if (q.includes('FROM pokemon_trainers WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            return (pokemonTrainers.get(ownerId) ?? null) as unknown as T | null;
+          }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
             return (mutantMarketListings.get(id) ?? null) as unknown as T | null;
@@ -517,6 +534,10 @@ function createMockD1(): D1Database {
             const [owner_id, username, display_name, state_json, rev, updated_at] =
               bound as [string, string, string, string, number, string];
             mutantGardens.set(owner_id, { owner_id, username, display_name, state_json, rev, updated_at });
+          } else if (query.includes('INSERT INTO pokemon_trainers')) {
+            const [owner_id, username, display_name, state_json, updated_at] =
+              bound as [string, string, string, string, string];
+            pokemonTrainers.set(owner_id, { owner_id, username, display_name, state_json, updated_at });
           } else if (query.startsWith('INSERT INTO garden_crops')) {
             const [
               id,
@@ -5007,5 +5028,92 @@ describe('Stock Watchlist Collections API', () => {
     const normalized = normalizeWatchlistCollections([{ id: 'c1', name: '  T+  ', symbols: ['ssi', 'SSI'] }], 'missing');
     expect(normalized.activeCollectionId).toBe('c1');
     expect(normalized.collections[0].symbols).toEqual(['SSI']);
+  });
+
+  it('ranks Infinite Battle Tower climbers in /api/pokemon/tower-leaderboard and /api/leaderboard', async () => {
+    const env = createMockEnv();
+
+    // Seed three trainers via D1 pokemon_trainers table with distinct Battle Tower records
+    const insertSql =
+      'INSERT INTO pokemon_trainers (owner_id, username, display_name, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)';
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-low',
+        'ash_k',
+        'Ash Ketchum',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 12,
+          battleTowerStreak: 3,
+          battlePoints: 80,
+          pvpElo: 1120,
+          activePartyIndex: 0,
+          party: [{ dexId: 25, name: 'pikachu', level: 55 }],
+        }),
+        '2026-12-02T01:00:00Z',
+      )
+      .run();
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-top',
+        'red_champ',
+        'Champion Red',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 48,
+          battleTowerStreak: 48,
+          battlePoints: 950,
+          pvpElo: 1840,
+          activePartyIndex: 0,
+          party: [{ dexId: 6, name: 'charizard', level: 180 }],
+        }),
+        '2026-12-02T01:05:00Z',
+      )
+      .run();
+    await env.DB.prepare(insertSql)
+      .bind(
+        'climber-zero',
+        'rookie',
+        'Rookie Trainer',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 0,
+          battleTowerStreak: 0,
+          battlePoints: 0,
+          party: [{ dexId: 1, name: 'bulbasaur', level: 5 }],
+        }),
+        '2026-12-02T01:10:00Z',
+      )
+      .run();
+
+    const towerLbRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/tower-leaderboard?guestId=climber-low'),
+      env,
+    );
+    expect(towerLbRes.status).toBe(200);
+    const towerLb = (await towerLbRes.json()) as {
+      entries: Array<{ rank: number; ownerId: string; bestFloor: number; leadName: string }>;
+      totalClimbers: number;
+      yourRank: number | null;
+      yourBestFloor: number;
+    };
+    expect(towerLb.totalClimbers).toBe(2);
+    expect(towerLb.entries.map((e) => [e.rank, e.ownerId, e.bestFloor])).toEqual([
+      [1, 'climber-top', 48],
+      [2, 'climber-low', 12],
+    ]);
+    expect(towerLb.entries[0].leadName).toBe('charizard');
+    expect(towerLb.yourRank).toBe(2);
+    expect(towerLb.yourBestFloor).toBe(12);
+
+    const globalLbRes = await handleRequest(new Request('https://averoverse.workers.dev/api/leaderboard'), env);
+    expect(globalLbRes.status).toBe(200);
+    const globalLb = (await globalLbRes.json()) as {
+      pokemonTower?: Array<{ rank: number; username: string; score: number }>;
+    };
+    expect(globalLb.pokemonTower?.map((e) => [e.rank, e.username, e.score])).toEqual([
+      [1, 'red_champ', 48],
+      [2, 'ash_k', 12],
+    ]);
   });
 });

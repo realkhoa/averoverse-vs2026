@@ -17,12 +17,14 @@ import type {
   PokemonPvpTurnAction,
   PokemonRarity,
   PokemonStarterId,
+  PokemonTowerLeaderboardSnapshot,
   PokemonTrainerState,
   PokemonWildEncounter,
 } from '../../shared/types';
 import {
   AUTH_CHANGED_EVENT,
   buildPokemonArenaWebSocketUrl,
+  fetchPokemonTowerLeaderboard,
   fetchPokemonTrainerState,
   postPokemonAction,
 } from '../services/workerApi';
@@ -38,6 +40,7 @@ import {
 import {
   BP_SHOP_CATALOG,
   computeTrainerAchievements,
+  getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
 } from './pokemonCompetitive';
@@ -92,7 +95,7 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
+type GameTab = 'pve' | 'tower' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -340,6 +343,8 @@ export function PokemonGame() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRev, setAuthRev] = useState(0);
+  const [towerLeaderboard, setTowerLeaderboard] = useState<PokemonTowerLeaderboardSnapshot | null>(null);
+  const [towerLbLoading, setTowerLbLoading] = useState(false);
 
   // ASCII sprites cache for active PvE and PvP combatant portraits
   const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
@@ -387,9 +392,28 @@ export function PokemonGame() {
     }
   }, [guestId]);
 
+  const loadTowerLeaderboard = useCallback(async () => {
+    setTowerLbLoading(true);
+    try {
+      const lb = await fetchPokemonTowerLeaderboard(guestId);
+      setTowerLeaderboard(lb);
+    } catch {
+      // Ignore transient leaderboard fetch failures
+    } finally {
+      setTowerLbLoading(false);
+    }
+  }, [guestId]);
+
   useEffect(() => {
     void loadTrainer();
   }, [loadTrainer, authRev]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (tab === 'tower' || (trainer.battleTowerBest ?? 0) > 0) {
+      void loadTowerLeaderboard();
+    }
+  }, [hydrated, tab, trainer.battleTowerBest, trainer.battleTowerStreak, loadTowerLeaderboard]);
 
   useEffect(() => {
     const onAuth = () => setAuthRev((v) => v + 1);
@@ -623,6 +647,9 @@ export function PokemonGame() {
         const res = await postPokemonAction(guestId, action);
         setTrainer(res.state);
         setFeedback({ ok: res.ok, text: res.actionLog });
+        if (res.ok && action.type === 'start_battle_tower') {
+          setTab('pve');
+        }
       } catch (err) {
         setFeedback({
           ok: false,
@@ -875,6 +902,7 @@ export function PokemonGame() {
                 {(
                   [
                     { id: 'pve', label: 'PvE Wild' },
+                    { id: 'tower', label: `🗼 Tower (F${trainer.battleTowerBest ?? 0})` },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
@@ -1115,14 +1143,28 @@ export function PokemonGame() {
                         </button>
                       );
                     })()}
+                    {(() => {
+                      const nextFloor = (trainer.battleTowerStreak ?? 0) + 1;
+                      const towerPreview = getBattleTowerFloorProfile(nextFloor);
+                      return (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void runAction({ type: 'start_battle_tower' })}
+                          title={`Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${towerPreview.rewardBp} BP`}
+                          className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
+                        >
+                          [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · Best: F{trainer.battleTowerBest ?? 0})
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => void runAction({ type: 'start_battle_tower' })}
-                      title="Thử thách Tháp Đấu Vô Tận (Lv.50 → Lv.200) để nhận Battle Points (BP)"
-                      className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
+                      onClick={() => setTab('tower')}
+                      title="Xem chi tiết Tháp Vô Hạn & Bảng Xếp Hạng Leo Tháp"
+                      className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/15"
                     >
-                      [4] 🗼 Battle Tower (Streak: {trainer.battleTowerStreak ?? 0} | Best: {trainer.battleTowerBest ?? 0})
+                      [🏆 BXH Tháp]
                     </button>
                     <button
                       type="button"
@@ -1404,10 +1446,12 @@ export function PokemonGame() {
                         }
                         preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
                       />
-                      {trainer.activeEncounter.isBoss && (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
+                      {(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower) &&
+                        (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
                         <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                           <span className="text-[9px] text-warning font-semibold">
-                            Đội Boss ({1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
+                            {trainer.activeEncounter.isTower ? 'Đội Tháp' : 'Đội Boss'} (
+                            {1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
                             {trainer.activeEncounter.bossPartyTotal} còn lại):
                           </span>
                           <span className="border border-warning bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold text-warning">
@@ -1619,6 +1663,180 @@ export function PokemonGame() {
                   ))}
                 </div>
               </div>
+            </div>
+          ) : tab === 'tower' ? (
+            /* Endless Infinite Battle Tower & Global Tower Leaderboard */
+            <div className="space-y-3 max-w-4xl">
+              {(() => {
+                const currentStreak = trainer.battleTowerStreak ?? 0;
+                const personalBest = trainer.battleTowerBest ?? 0;
+                const nextFloor = currentStreak + 1;
+                const nextProfile = getBattleTowerFloorProfile(nextFloor);
+                return (
+                  <div className="space-y-3">
+                    {/* Tower Status & Next Floor Forecast */}
+                    <div className="border border-purple-400/60 bg-base-200/30 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold text-purple-300">
+                          // Tháp Vô Hạn (Endless Infinite Battle Tower) — Càng lên cao càng mạnh, không giới hạn cấp
+                        </span>
+                        <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
+                          BP: {trainer.battlePoints ?? 0} | Hạng:{' '}
+                          {towerLeaderboard?.yourRank ? `#${towerLeaderboard.yourRank}/${towerLeaderboard.totalClimbers}` : 'Chưa xếp hạng'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Chuỗi hiện tại</div>
+                          <div className="text-sm font-bold text-info">Tầng F{currentStreak}</div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Kỷ lục cá nhân</div>
+                          <div className="text-sm font-bold text-warning">Tầng F{personalBest}</div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Tầng kế tiếp</div>
+                          <div className="text-sm font-bold text-purple-300">
+                            F{nextFloor} {nextProfile.isMajorBoss ? '👑 APEX' : nextProfile.isMilestoneBoss ? '⚔ BOSS' : `(Tier ${nextProfile.tier})`}
+                          </div>
+                        </div>
+                        <div className="border border-base-300 bg-base-100 p-2">
+                          <div className="text-base-content/55">Độ khó F{nextFloor}</div>
+                          <div className="font-semibold text-error">
+                            Lv.{nextProfile.enemyLevel} · {nextProfile.teamSize} Pokémon
+                          </div>
+                          <div className="text-[9px] text-base-content/60">
+                            HP x{nextProfile.hpMultiplier} · ATK x{nextProfile.statMultiplier} · SPE x{nextProfile.speedMultiplier}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300/80 bg-base-100 p-2 text-[10px]">
+                        <div>
+                          <span className="font-semibold text-success">Phần thưởng F{nextFloor}:</span>{' '}
+                          <span>+{nextProfile.rewardBp} BP</span>,{' '}
+                          <span>+{(nextFloor * 2_500).toLocaleString('en-US')} ¥</span>,{' '}
+                          <span>+{(nextFloor * 1_500).toLocaleString('en-US')} EXP</span>
+                          {nextProfile.bonusDrop && (
+                            <span className="ml-1.5 border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
+                              🎁 Mốc thưởng: +1x {nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}
+                            </span>
+                          )}
+                          <div className="text-[9px] text-base-content/55 mt-0.5">
+                            *Thua hoặc bỏ chạy sẽ reset chuỗi về F0 (Kỷ lục F{personalBest} và BP vẫn giữ nguyên). Tự hồi full HP/PP sau mỗi tầng thắng!
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {trainer.activeEncounter ? (
+                            <button
+                              type="button"
+                              onClick={() => setTab('pve')}
+                              className="border border-warning bg-warning/20 px-3 py-1.5 font-semibold text-warning hover:bg-warning/30"
+                            >
+                              [⚔ Tiếp tục trận đang đấu]
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runAction({ type: 'start_battle_tower' })}
+                              className="border border-purple-400 bg-purple-500/20 px-3 py-1.5 font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
+                            >
+                              [⚔ Leo Tầng F{nextFloor}]
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runAction({ type: 'heal_center' })}
+                            className="border border-base-300 bg-base-200 px-2.5 py-1.5 text-base-content/80 hover:bg-base-300/60"
+                          >
+                            [Heal]
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTab('mart')}
+                            className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/10"
+                          >
+                            [🛒 BP Shop]
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Global Infinite Tower Leaderboard */}
+                    <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold">
+                          // Bảng Xếp Hạng Tháp Vô Hạn ({towerLeaderboard?.totalClimbers ?? 0} huấn luyện viên)
+                        </span>
+                        <button
+                          type="button"
+                          disabled={towerLbLoading}
+                          onClick={() => void loadTowerLeaderboard()}
+                          className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
+                        >
+                          {towerLbLoading ? 'Đang tải...' : '[↻ Làm mới BXH]'}
+                        </button>
+                      </div>
+
+                      {!towerLeaderboard || towerLeaderboard.entries.length === 0 ? (
+                        <div className="p-3 text-base-content/55 text-[10px]">
+                          // Chưa có ai chinh phục Tháp Vô Hạn. Hãy là người đầu tiên ghi tên lên bảng vàng!
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-base-300/60 border border-base-300 bg-base-100">
+                          {towerLeaderboard.entries.map((entry) => {
+                            const medal =
+                              entry.rank === 1
+                                ? '🥇'
+                                : entry.rank === 2
+                                  ? '🥈'
+                                  : entry.rank === 3
+                                    ? '🥉'
+                                    : `#${entry.rank}`;
+                            const tier = getPvpRankTier(entry.pvpElo);
+                            const isSelf =
+                              entry.ownerId === guestId ||
+                              (towerLeaderboard.yourRank !== null && entry.rank === towerLeaderboard.yourRank);
+                            return (
+                              <div
+                                key={`${entry.ownerId}-${entry.rank}`}
+                                className={`px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 ${
+                                  isSelf ? 'bg-purple-500/10' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="w-7 text-center font-bold text-warning">{medal}</span>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-semibold truncate">{entry.displayName}</span>
+                                      <span className="text-[10px] text-base-content/50">@{entry.username}</span>
+                                      <span className={`border px-1 py-0 text-[8px] font-bold ${tier.badgeClass}`}>
+                                        {tier.tier} {entry.pvpElo}
+                                      </span>
+                                    </div>
+                                    <div className="text-[9px] text-base-content/60">
+                                      Lead: {formatPokemonName(entry.leadName)} Lv.{entry.leadLevel} | Chuỗi:{' '}
+                                      F{entry.currentStreak} | BP: {entry.battlePoints}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <span className="border border-purple-400/70 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                                    Kỷ lục F{entry.bestFloor}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           ) : tab === 'pvp' ? (
             /* PvP Lobby & Real-time Arena */

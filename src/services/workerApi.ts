@@ -1291,6 +1291,27 @@ export async function fetchPokemonTrainerState(
 }
 
 /**
+ * @brief Fetches the server-wide Infinite Battle Tower rankings and the caller's standing.
+ * @param guestId Persistent guest ID when not signed in.
+ * @return Hydrated `PokemonTowerLeaderboardSnapshot`.
+ */
+export async function fetchPokemonTowerLeaderboard(
+  guestId: string,
+): Promise<import('../../shared/types').PokemonTowerLeaderboardSnapshot> {
+  const response = await fetch(
+    `/api/pokemon/tower-leaderboard?guestId=${encodeURIComponent(guestId)}`,
+    {
+      headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+      cache: 'no-store',
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Battle Tower leaderboard (${response.status})`);
+  }
+  return (await response.json()) as import('../../shared/types').PokemonTowerLeaderboardSnapshot;
+}
+
+/**
  * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
  * @param guestId Persistent guest ID when not signed in.
  * @param action Discriminated PokemonActionPayload.

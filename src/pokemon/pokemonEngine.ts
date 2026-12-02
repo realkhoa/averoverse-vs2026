@@ -37,6 +37,7 @@ import {
   computeTrainerAchievements,
   createEmptySideEffects,
   createEmptyVolatileState,
+  getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getHeldItemSpDefMultiplier,
   getHeldItemSpeedMultiplier,
@@ -65,6 +66,7 @@ export {
   computeTrainerAchievements,
   createEmptySideEffects,
   createEmptyVolatileState,
+  getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
   resolveVolatilePreMove,
@@ -3835,11 +3837,16 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
-        if (nextEnc.isBoss && Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
-          const splitExp = Math.max(
-            500,
-            Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
-          );
+        if ((nextEnc.isBoss || nextEnc.isTower) && Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
+          const splitExp = nextEnc.isTower
+            ? Math.max(
+                500,
+                Math.floor(((nextEnc.towerFloor ?? 1) * 1_500) / Math.max(2, nextEnc.bossPartyTotal ?? 2)),
+              )
+            : Math.max(
+                500,
+                Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
+              );
           const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
@@ -3882,8 +3889,9 @@ export function applyPokemonActionPure(
             field.playerStages,
           );
           logs.push(...hazardLogs, ...entryLogs);
+          const trainerLabel = nextEnc.bossTitle ?? (nextEnc.isTower ? 'Tháp Đấu' : 'Boss');
           logs.push(
-            `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${nextEnc.bossTitle ?? 'Boss'} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
+            `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${trainerLabel} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
           );
           const nextState: PokemonTrainerState = {
             ...prev,
@@ -3892,14 +3900,19 @@ export function applyPokemonActionPure(
             battleField: field,
             logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
           };
-          return { ok: true, state: nextState, actionLog: logs[0] ?? 'Boss tung ra Pokémon tiếp theo!' };
+          return {
+            ok: true,
+            state: nextState,
+            actionLog: logs[0] ?? `${trainerLabel} tung ra Pokémon tiếp theo!`,
+          };
         }
 
         if (nextEnc.isTower) {
           const floor = nextEnc.towerFloor ?? (prev.battleTowerStreak ?? 0) + 1;
+          const profile = getBattleTowerFloorProfile(floor);
           const nextStreak = floor;
           const nextBest = Math.max(prev.battleTowerBest ?? 0, nextStreak);
-          const bpGain = 5 + floor * 2;
+          const bpGain = profile.rewardBp;
           const rewardYen = floor * 2_500;
           const gainedExp = floor * 1_500;
           const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
@@ -3918,6 +3931,17 @@ export function applyPokemonActionPure(
               nextEnc.baseStats,
             );
           }
+          const towerBagItems = { ...(prev.bag.items ?? {}) };
+          let dropNote = '';
+          if (profile.bonusDrop) {
+            towerBagItems[profile.bonusDrop] = (towerBagItems[profile.bonusDrop] ?? 0) + 1;
+            const itemName = BAG_ITEM_CATALOG[profile.bonusDrop]?.name ?? profile.bonusDrop;
+            dropNote = ` | 🎁 Mốc F${floor}: +1x ${itemName}!`;
+          }
+          const nextTowerBag = {
+            ...prev.bag,
+            items: towerBagItems,
+          };
           const towerHealedParty = party.map(revertMegaEvolution).map((m) => ({
             ...m,
             hp: m.maxHp,
@@ -3926,11 +3950,12 @@ export function applyPokemonActionPure(
             moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
           }));
           logs.push(
-            `🗼 CHIẾN THẮNG BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
+            `🗼 CHIẾN THẮNG BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP${dropNote} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
           );
           const next: PokemonTrainerState = {
             ...prev,
             yen: prev.yen + rewardYen,
+            bag: nextTowerBag,
             battlePoints: (prev.battlePoints ?? 0) + bpGain,
             battleTowerStreak: nextStreak,
             battleTowerBest: nextBest,
@@ -5737,9 +5762,16 @@ export function applyPokemonActionPure(
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const floor = (prev.battleTowerStreak ?? 0) + 1;
+      const profile = getBattleTowerFloorProfile(floor);
       const encounter = buildBattleTowerEncounter(floor, rng, computeScaledStats);
       const towerField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
-      const log = `🗼 BATTLE TOWER — Tầng #${floor}: Đối thủ tung ${encounter.name.toUpperCase()} (Lv.${encounter.level})!${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
+      const teamLabel = profile.teamSize > 1 ? `${profile.teamSize} Pokémon, ` : '';
+      const bossNote = profile.isMajorBoss
+        ? ' [APEX BOSS]'
+        : profile.isMilestoneBoss
+          ? ' [BOSS]'
+          : '';
+      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(

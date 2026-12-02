@@ -3,7 +3,12 @@
  * @brief Authoritative Cloudflare D1 persistence and PvE/Trainer action executor for AveroVerse Pokémon.
  */
 
-import type { PokemonActionPayload, PokemonTrainerState } from '../shared/types';
+import type {
+  PokemonActionPayload,
+  PokemonTowerLeaderboardEntry,
+  PokemonTowerLeaderboardSnapshot,
+  PokemonTrainerState,
+} from '../shared/types';
 import {
   applyPokemonActionPure,
   computePvpEloDelta,
@@ -195,4 +200,76 @@ export async function recordPokemonPvpOutcome(
   }
 
   return { winnerElo: eloRes.winnerNext, loserElo: eloRes.loserNext, delta: eloRes.delta };
+}
+
+/**
+ * @brief Queries Cloudflare D1 `pokemon_trainers` and ranks players by Infinite Battle Tower record.
+ * @param db Cloudflare D1 database binding.
+ * @param callerOwnerId Optional trainer ownerId to compute personal rank (`yourRank`).
+ * @return Snapshot containing top 25 climbers, total climber count, and caller standing.
+ */
+export async function getPokemonTowerLeaderboard(
+  db: D1Database,
+  callerOwnerId?: string,
+): Promise<PokemonTowerLeaderboardSnapshot> {
+  await ensurePokemonTable(db);
+  const { results } = await db
+    .prepare('SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers LIMIT 200')
+    .all<PokemonTrainerRow>();
+
+  const rows: Array<Omit<PokemonTowerLeaderboardEntry, 'rank'>> = [];
+  let callerBestFloor = 0;
+
+  for (const row of results ?? []) {
+    try {
+      const state = JSON.parse(row.state_json) as Partial<PokemonTrainerState>;
+      const bestFloor = typeof state.battleTowerBest === 'number' ? state.battleTowerBest : 0;
+      if (callerOwnerId && row.owner_id === callerOwnerId) {
+        callerBestFloor = bestFloor;
+      }
+      if (bestFloor <= 0) continue;
+
+      const party = Array.isArray(state.party) ? state.party : [];
+      const activeIdx = typeof state.activePartyIndex === 'number' ? state.activePartyIndex : 0;
+      const lead = party[activeIdx] ?? party[0];
+      rows.push({
+        ownerId: row.owner_id,
+        username: row.username,
+        displayName: row.display_name || row.username,
+        bestFloor,
+        currentStreak: typeof state.battleTowerStreak === 'number' ? state.battleTowerStreak : 0,
+        battlePoints: typeof state.battlePoints === 'number' ? state.battlePoints : 0,
+        pvpElo: typeof state.pvpElo === 'number' ? state.pvpElo : 1000,
+        leadName: lead?.name ?? 'unknown',
+        leadLevel: lead?.level ?? 0,
+        leadDexId: lead?.dexId ?? 25,
+        updatedAt: row.updated_at ?? '',
+      });
+    } catch {
+      // Skip malformed JSON records cleanly
+    }
+  }
+
+  rows.sort(
+    (a, b) =>
+      b.bestFloor - a.bestFloor ||
+      b.currentStreak - a.currentStreak ||
+      b.battlePoints - a.battlePoints ||
+      b.pvpElo - a.pvpElo ||
+      a.updatedAt.localeCompare(b.updatedAt),
+  );
+
+  const callerIndex = callerOwnerId ? rows.findIndex((r) => r.ownerId === callerOwnerId) : -1;
+  const entries: PokemonTowerLeaderboardEntry[] = rows.slice(0, 25).map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }));
+
+  return {
+    entries,
+    totalClimbers: rows.length,
+    yourRank: callerIndex >= 0 ? callerIndex + 1 : null,
+    yourBestFloor: callerBestFloor,
+    generatedAt: new Date().toISOString(),
+  };
 }

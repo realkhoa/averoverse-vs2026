@@ -94,7 +94,7 @@ import {
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
 } from '../src/restaurant/restaurantEngine';
-import { executePokemonAction, loadOrCreatePokemonTrainer } from './pokemon';
+import { executePokemonAction, getPokemonTowerLeaderboard, loadOrCreatePokemonTrainer } from './pokemon';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -2143,6 +2143,12 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const player = await resolvePlayerIdentity(request, sessionSecret);
     const state = await loadOrCreatePokemonTrainer(env.DB, player.ownerId, player.username, player.displayName);
     return jsonResponse({ state }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/tower-leaderboard' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const snapshot = await getPokemonTowerLeaderboard(env.DB, player.ownerId);
+    return jsonResponse(snapshot, 200, request);
   }
 
   if (url.pathname === '/api/pokemon/action' && request.method === 'POST') {

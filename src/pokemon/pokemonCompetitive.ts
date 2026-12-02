@@ -721,47 +721,227 @@ const TOWER_TEMPLATES: TowerTemplateSpec[] = [
       { name: 'brick-break', type: 'fighting', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
+  {
+    dexId: 150,
+    name: 'mewtwo',
+    types: ['psychic'],
+    rarity: 'legendary',
+    ability: 'pressure',
+    heldItem: 'choice-specs',
+    baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+    moves: [
+      { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+      { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+  },
+  {
+    dexId: 382,
+    name: 'kyogre',
+    types: ['water'],
+    rarity: 'legendary',
+    ability: 'drizzle',
+    heldItem: 'choice-scarf',
+    baseStats: { hp: 100, atk: 100, def: 90, spa: 150, spd: 140, spe: 90 },
+    moves: [
+      { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'thunder', type: 'electric', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'calm-mind', type: 'psychic', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+    ],
+  },
+  {
+    dexId: 383,
+    name: 'groudon',
+    types: ['ground'],
+    rarity: 'legendary',
+    ability: 'drought',
+    heldItem: 'assault-vest',
+    baseStats: { hp: 100, atk: 150, def: 140, spa: 100, spd: 90, spe: 90 },
+    moves: [
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+      { name: 'brick-break', type: 'fighting', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+  },
+  {
+    dexId: 376,
+    name: 'metagross',
+    types: ['steel', 'psychic'],
+    rarity: 'epic',
+    ability: 'clear-body',
+    heldItem: 'assault-vest',
+    baseStats: { hp: 80, atk: 135, def: 130, spa: 95, spd: 90, spe: 70 },
+    moves: [
+      { name: 'meteor-mash', type: 'steel', category: 'physical', power: 90, accuracy: 90, pp: 10, maxPp: 10 },
+      { name: 'zen-headbutt', type: 'psychic', category: 'physical', power: 80, accuracy: 90, pp: 15, maxPp: 15 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'bullet-punch', type: 'steel', category: 'physical', power: 40, accuracy: 100, pp: 30, maxPp: 30 },
+    ],
+  },
+  {
+    dexId: 149,
+    name: 'dragonite',
+    types: ['dragon', 'flying'],
+    rarity: 'epic',
+    ability: 'multiscale',
+    heldItem: 'lum-berry',
+    baseStats: { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 },
+    moves: [
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-dance', type: 'dragon', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+    ],
+  },
+  {
+    dexId: 748,
+    name: 'toxapex',
+    types: ['poison', 'water'],
+    rarity: 'rare',
+    ability: 'regenerator',
+    heldItem: 'rocky-helmet',
+    baseStats: { hp: 50, atk: 63, def: 152, spa: 53, spd: 142, spe: 35 },
+    moves: [
+      { name: 'scald', type: 'water', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'toxic-spikes', type: 'poison', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+  },
+  {
+    dexId: 493,
+    name: 'arceus',
+    types: ['normal'],
+    rarity: 'mythical',
+    ability: 'multitype',
+    heldItem: 'life-orb',
+    baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+    moves: [
+      { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'shadow-claw', type: 'ghost', category: 'physical', power: 70, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+    ],
+  },
+  {
+    dexId: 888,
+    name: 'zacian',
+    types: ['fairy', 'steel'],
+    rarity: 'legendary',
+    ability: 'intrepid-sword',
+    heldItem: 'focus-sash',
+    baseStats: { hp: 92, atk: 150, def: 115, spa: 80, spd: 115, spe: 138 },
+    moves: [
+      { name: 'play-rough', type: 'fairy', category: 'physical', power: 90, accuracy: 90, pp: 10, maxPp: 10 },
+      { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+  },
 ];
 
 /**
- * @brief Generates a scaling competitive Battle Tower encounter for the given floor number.
- * @param floor 1-based Battle Tower floor (`streak + 1`).
- * @param rng Random generator in `[0, 1)`.
- * @param computeStatsFn Callback calculating level-scaled stats (`computeScaledStats`).
- * @return Constructed Battle Tower `PokemonWildEncounter` carrying an ability, held item, and 4 moves.
+ * @brief Deterministic scaling metadata describing an Infinite Battle Tower floor.
  */
-export function buildBattleTowerEncounter(
-  floor: number,
-  rng: () => number,
+export interface BattleTowerFloorProfile {
+  floor: number;
+  tier: number;
+  enemyLevel: number;
+  isMilestoneBoss: boolean;
+  isMajorBoss: boolean;
+  teamSize: number;
+  hpMultiplier: number;
+  statMultiplier: number;
+  speedMultiplier: number;
+  rewardBp: number;
+  bonusDrop: 'bottle-cap' | 'gold-bottle-cap' | null;
+}
+
+/**
+ * @brief Computes infinite uncapped scaling, enemy team size, and rewards for a Battle Tower floor.
+ * @param floor 1-based Battle Tower floor number (`streak + 1`).
+ * @return Structured `BattleTowerFloorProfile`.
+ */
+export function getBattleTowerFloorProfile(floor: number): BattleTowerFloorProfile {
+  const safeFloor = Math.max(1, Math.floor(floor));
+  const tier = Math.floor((safeFloor - 1) / 10) + 1;
+  const enemyLevel = 48 + safeFloor * 4;
+  const isMilestoneBoss = safeFloor % 5 === 0;
+  const isMajorBoss = safeFloor % 10 === 0;
+  const baseTeamSize = safeFloor >= 50 ? 4 : safeFloor >= 25 ? 3 : safeFloor >= 10 ? 2 : 1;
+  const teamSize = Math.min(
+    6,
+    baseTeamSize + (isMilestoneBoss ? 1 : 0) + (safeFloor >= 100 && isMajorBoss ? 1 : 0),
+  );
+  const hpMultiplier = Number(
+    ((isMajorBoss ? 1.75 : isMilestoneBoss ? 1.45 : 1.15) * (1 + (safeFloor - 1) * 0.035)).toFixed(2),
+  );
+  const statMultiplier = Number(
+    ((1.05 + (safeFloor - 1) * 0.022) * (isMilestoneBoss ? 1.12 : 1)).toFixed(2),
+  );
+  const speedMultiplier = Number((1.0 + Math.min(2.5, (safeFloor - 1) * 0.015)).toFixed(2));
+  const rewardBp = 5 + safeFloor * 2 + (isMilestoneBoss ? 10 : 0) + (isMajorBoss ? 15 : 0);
+  const bonusDrop: 'bottle-cap' | 'gold-bottle-cap' | null =
+    safeFloor % 25 === 0 ? 'gold-bottle-cap' : safeFloor % 10 === 0 ? 'bottle-cap' : null;
+
+  return {
+    floor: safeFloor,
+    tier,
+    enemyLevel,
+    isMilestoneBoss,
+    isMajorBoss,
+    teamSize,
+    hpMultiplier,
+    statMultiplier,
+    speedMultiplier,
+    rewardBp,
+    bonusDrop,
+  };
+}
+
+/**
+ * @brief Generates a single scaled Battle Tower combatant instance from a template spec.
+ * @param chosen Template species and competitive kit.
+ * @param profile Floor scaling profile.
+ * @param memberLevel Actual combat level for this slot.
+ * @param slotIndex 1-based slot index inside the floor's team.
+ * @param computeStatsFn Callback calculating level-scaled stats (`computeScaledStats`).
+ * @return Configured `PokemonWildEncounter` combatant.
+ */
+function instantiateTowerCombatant(
+  chosen: TowerTemplateSpec,
+  profile: BattleTowerFloorProfile,
+  memberLevel: number,
+  slotIndex: number,
   computeStatsFn: (
     base: PokemonStatSpread,
     level: number,
   ) => { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number },
 ): PokemonWildEncounter {
-  const safeFloor = Math.max(1, Math.floor(floor));
-  const pool =
-    safeFloor % 5 === 0
-      ? TOWER_TEMPLATES
-      : TOWER_TEMPLATES.filter((t) => t.rarity !== 'legendary');
-  const chosen = pool[Math.floor(rng() * pool.length)] ?? TOWER_TEMPLATES[0]!;
-  const level = Math.min(200, 48 + safeFloor * 4);
-  const scaled = computeStatsFn(chosen.baseStats, level);
-  const hpMult = safeFloor % 5 === 0 ? 1.5 : 1.25;
-  const maxHp = Math.round(scaled.maxHp * hpMult);
+  const scaled = computeStatsFn(chosen.baseStats, memberLevel);
+  const maxHp = Math.max(1, Math.round(scaled.maxHp * profile.hpMultiplier));
+  const title = profile.isMajorBoss
+    ? `Apex Tower F${profile.floor}`
+    : profile.isMilestoneBoss
+      ? `Tower Boss F${profile.floor}`
+      : `Battle Tower F${profile.floor}`;
 
   return {
-    uid: `tower-f${safeFloor}-${chosen.dexId}-${Date.now()}`,
+    uid: `tower-f${profile.floor}-s${slotIndex}-${chosen.dexId}-${Date.now()}`,
     dexId: chosen.dexId,
     name: chosen.name,
     types: [...chosen.types],
-    level,
+    level: memberLevel,
     hp: maxHp,
     maxHp,
-    atk: Math.round(scaled.atk * 1.1),
-    def: Math.round(scaled.def * 1.1),
-    spa: Math.round(scaled.spa * 1.1),
-    spd: Math.round(scaled.spd * 1.1),
-    spe: Math.round(scaled.spe * 1.05),
+    atk: Math.max(1, Math.round(scaled.atk * profile.statMultiplier)),
+    def: Math.max(1, Math.round(scaled.def * profile.statMultiplier)),
+    spa: Math.max(1, Math.round(scaled.spa * profile.statMultiplier)),
+    spd: Math.max(1, Math.round(scaled.spd * profile.statMultiplier)),
+    spe: Math.max(1, Math.round(scaled.spe * profile.speedMultiplier)),
     baseStats: { ...chosen.baseStats },
     moves: chosen.moves.map((m) => ({ ...m })),
     catchRate: 0,
@@ -771,9 +951,66 @@ export function buildBattleTowerEncounter(
     heldItem: chosen.heldItem,
     isBoss: false,
     isTower: true,
-    towerFloor: safeFloor,
-    bossTitle: `Battle Tower F${safeFloor}`,
+    towerFloor: profile.floor,
+    bossTitle: title,
     ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+  };
+}
+
+/**
+ * @brief Generates an infinitely scaling, multi-Pokémon Battle Tower encounter for the given floor number.
+ * @param floor 1-based Battle Tower floor (`streak + 1`).
+ * @param rng Random generator in `[0, 1)`.
+ * @param computeStatsFn Callback calculating level-scaled stats (`computeScaledStats`).
+ * @return Lead `PokemonWildEncounter` carrying `bossQueue` teammates when `teamSize > 1`.
+ */
+export function buildBattleTowerEncounter(
+  floor: number,
+  rng: () => number,
+  computeStatsFn: (
+    base: PokemonStatSpread,
+    level: number,
+  ) => { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+): PokemonWildEncounter {
+  const profile = getBattleTowerFloorProfile(floor);
+  const nonLegendPool = TOWER_TEMPLATES.filter((t) => t.rarity !== 'legendary' && t.rarity !== 'mythical');
+  const legendPool = TOWER_TEMPLATES.filter((t) => t.rarity === 'legendary' || t.rarity === 'mythical');
+  const basePool = profile.floor >= 20 ? TOWER_TEMPLATES : nonLegendPool;
+
+  const picked: TowerTemplateSpec[] = [];
+  const usedDex = new Set<number>();
+
+  // Reserve the final slot on milestone floors for a Legendary/Mythical Ace.
+  const preAceSlots = profile.isMilestoneBoss ? Math.max(0, profile.teamSize - 1) : profile.teamSize;
+  for (let i = 0; i < preAceSlots; i += 1) {
+    const candidates = basePool.filter((t) => !usedDex.has(t.dexId));
+    const pool = candidates.length > 0 ? candidates : basePool;
+    const chosen = pool[Math.floor(rng() * pool.length)] ?? TOWER_TEMPLATES[0]!;
+    usedDex.add(chosen.dexId);
+    picked.push(chosen);
+  }
+
+  if (profile.isMilestoneBoss) {
+    const aceCandidates = legendPool.filter((t) => !usedDex.has(t.dexId));
+    const pool = aceCandidates.length > 0 ? aceCandidates : legendPool;
+    const ace = pool[Math.floor(rng() * pool.length)] ?? TOWER_TEMPLATES[6]!;
+    usedDex.add(ace.dexId);
+    picked.push(ace);
+  }
+
+  const members = picked.map((spec, idx) => {
+    const isAce = idx === picked.length - 1;
+    const memberLevel =
+      picked.length > 1 && !isAce ? Math.max(50, profile.enemyLevel - 2) : profile.enemyLevel;
+    return instantiateTowerCombatant(spec, profile, memberLevel, idx + 1, computeStatsFn);
+  });
+
+  const lead = members[0]!;
+  return {
+    ...lead,
+    bossQueue: members.slice(1),
+    bossPartyIndex: 1,
+    bossPartyTotal: members.length,
   };
 }
 

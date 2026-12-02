@@ -13,6 +13,7 @@ import type {
   LeaderboardEntry,
   LeaderboardSnapshot,
   MutantMarketListing,
+  PokemonTrainerState,
 } from '../shared/types';
 import { loadOrCreateMutantGarden, saveMutantGardenRow } from './mutantGarden';
 
@@ -170,10 +171,57 @@ export async function getLeaderboardSnapshot(db: D1Database): Promise<Leaderboar
     // Ignore missing stock_portfolios table
   }
 
+  const pokemonTowerEntries: LeaderboardEntry[] = [];
+  try {
+    const res = await db
+      .prepare('SELECT username, display_name, state_json FROM pokemon_trainers LIMIT 100')
+      .all<{ username: string; display_name: string; state_json: string }>();
+    const parsed = (res.results ?? [])
+      .map((row) => {
+        try {
+          const st = JSON.parse(row.state_json) as Partial<PokemonTrainerState>;
+          const best = typeof st.battleTowerBest === 'number' ? st.battleTowerBest : 0;
+          const streak = typeof st.battleTowerStreak === 'number' ? st.battleTowerStreak : 0;
+          const bp = typeof st.battlePoints === 'number' ? st.battlePoints : 0;
+          return {
+            username: row.username,
+            displayName: row.display_name || row.username,
+            score: best,
+            bp,
+            detail: `Kỷ lục F${best} · Chuỗi ${streak} · ${bp} BP`,
+          };
+        } catch {
+          return {
+            username: row.username,
+            displayName: row.display_name || row.username,
+            score: 0,
+            bp: 0,
+            detail: 'Kỷ lục F0',
+          };
+        }
+      })
+      .filter((item) => item.score > 0);
+    parsed
+      .sort((a, b) => b.score - a.score || b.bp - a.bp)
+      .slice(0, 15)
+      .forEach((item, idx) => {
+        pokemonTowerEntries.push({
+          rank: idx + 1,
+          username: item.username,
+          displayName: item.displayName,
+          score: item.score,
+          detail: item.detail,
+        });
+      });
+  } catch {
+    // Ignore missing pokemon_trainers table on fresh DB
+  }
+
   return {
     mutant: mutantEntries,
     bistro: bistroEntries,
     stock: stockEntries,
+    pokemonTower: pokemonTowerEntries,
     generatedAt: new Date().toISOString(),
   };
 }
