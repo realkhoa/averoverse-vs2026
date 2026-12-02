@@ -20,6 +20,7 @@ import {
   createBattleFieldForMatch,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  EGG_HATCH_COST_YEN,
   getEffectiveSpeed,
   getMovePriority,
   getNatureMultiplier,
@@ -1406,12 +1407,30 @@ describe('pokemonEngine', () => {
     expect(bred.state.eggs?.length).toBe(1);
     expect(bred.state.eggs![0]!.nature).toBe('timid');
 
+    expect(EGG_HATCH_COST_YEN).toBe(100_000);
+
     const tooEarly = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 10_000);
     expect(tooEarly.ok).toBe(false);
 
-    const hatched = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 100_000);
+    const poorHatch = applyPokemonActionPure(
+      { ...bred.state, yen: 50_000 },
+      { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id },
+      () => 0.1,
+      now + 100_000,
+    );
+    expect(poorHatch.ok).toBe(false);
+    expect(poorHatch.state.eggs?.length).toBe(1);
+    expect(poorHatch.state.yen).toBe(50_000);
+
+    const hatched = applyPokemonActionPure(
+      { ...bred.state, yen: 150_000 },
+      { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id },
+      () => 0.1,
+      now + 100_000,
+    );
     expect(hatched.ok).toBe(true);
     expect(hatched.state.eggs?.length).toBe(0);
     expect(hatched.state.party.length).toBe(3);
+    expect(hatched.state.yen).toBe(50_000);
   });
 });

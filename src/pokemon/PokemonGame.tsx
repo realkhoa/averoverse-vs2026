@@ -47,6 +47,7 @@ import {
   computeScaledStats,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
+  EGG_HATCH_COST_YEN,
   formatAbilityName,
   formatNatureTag,
   getBattleTypeMultiplier,
@@ -2667,7 +2668,7 @@ export function PokemonGame() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
                   <span className="font-semibold">// Pokémon Daycare & Breeding Incubator</span>
                   <span className="text-[10px] text-base-content/60">
-                    Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian | Shiny: 1/64–1/128
+                    Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian | Shiny: 1/64–1/128 | Phí ấp nở: ¥{EGG_HATCH_COST_YEN.toLocaleString('en-US')}
                   </span>
                 </div>
 
@@ -2782,11 +2783,16 @@ export function PokemonGame() {
                             {ready ? (
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || trainer.yen < EGG_HATCH_COST_YEN}
+                                title={
+                                  trainer.yen < EGG_HATCH_COST_YEN
+                                    ? `Cần ¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')} để ấp nở`
+                                    : undefined
+                                }
                                 onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
                                 className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
                               >
-                                🐣 Ấp nở!
+                                🐣 Ấp nở! (¥{EGG_HATCH_COST_YEN.toLocaleString('en-US')})
                               </button>
                             ) : (
                               <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>

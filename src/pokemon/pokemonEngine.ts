@@ -522,6 +522,11 @@ export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
   },
 ];
 
+/**
+ * @brief Yen cost charged when hatching an egg in the Daycare incubator.
+ */
+export const EGG_HATCH_COST_YEN = 100_000;
+
 export const POKEMON_SHOP_PRICES: Record<string, number> = {
   redBall: 200,
   greatBall: 600,
@@ -4792,6 +4797,13 @@ export function applyPokemonActionPure(
         const rem = Math.ceil((egg.hatchAtMs - nowMs) / 1000);
         return { ok: false, state: prev, actionLog: `Trứng chưa sẵn sàng nở (còn ${rem}s)!` };
       }
+      if (prev.yen < EGG_HATCH_COST_YEN) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không đủ tiền ấp nở Trứng! Cần ¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')} (hiện có ¥${prev.yen.toLocaleString('en-US')}).`,
+        };
+      }
       eggs.splice(idx, 1);
 
       const level = 5;
@@ -4835,12 +4847,13 @@ export function applyPokemonActionPure(
       const shinyNote = hatched.isShiny ? ' ★ SHINY!' : '';
       const ivTotal =
         egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
-      const log = `🐣 TRỨNG ĐÃ NỞ! ${hatched.name.toUpperCase()}${shinyNote} (Lv.5, IV: ${ivTotal}/186, Trait: ${formatAbilityName(hatched.ability)}) -> ${dest}!`;
+      const log = `🐣 TRỨNG ĐÃ NỞ! ${hatched.name.toUpperCase()}${shinyNote} (Lv.5, IV: ${ivTotal}/186, Trait: ${formatAbilityName(hatched.ability)}) -> ${dest} (-¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})!`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
+            yen: prev.yen - EGG_HATCH_COST_YEN,
             eggs,
             party,
             box,
