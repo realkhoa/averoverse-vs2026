@@ -346,6 +346,17 @@ export function PokemonGame() {
   const [towerLeaderboard, setTowerLeaderboard] = useState<PokemonTowerLeaderboardSnapshot | null>(null);
   const [towerLbLoading, setTowerLbLoading] = useState(false);
   const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
+  const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
+  const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
+
+  /**
+   * @brief Opens the Pokédex inspector for the clicked Party or PC Box species.
+   * @param dexId National Pokédex ID to display.
+   */
+  const inspectPokemonInDex = useCallback((dexId: number) => {
+    setInspectedDex({ dexId, nonce: Date.now() });
+    setShowPokedex(true);
+  }, []);
 
   // ASCII sprites cache for active PvE and PvP combatant portraits
   const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
@@ -2535,7 +2546,9 @@ export function PokemonGame() {
                         </button>
                       </>
                     ) : (
-                      <span>Mẹo: Bấm ↑/↓ hoặc &quot;Chọn đổi&quot; để xếp vị trí trong đội &amp; đổi đúng ô với PC</span>
+                      <span>
+                        Mẹo: Click thẻ Pokémon để chọn &amp; xem Pokédex; bấm ↑/↓, &quot;Đổi ↔ #N&quot; hoặc &quot;Swap&quot; ở PC để xếp đội hình
+                      </span>
                     )}
                   </div>
                 </div>
@@ -2627,12 +2640,19 @@ export function PokemonGame() {
                     return (
                       <div
                         key={mon.uid}
-                        className={`border p-2 space-y-1 transition-colors ${
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                          inspectPokemonInDex(mon.dexId);
+                          setSelectedBoxUid(null);
+                          setSwapPartySlot((cur) => (cur === idx ? null : idx));
+                        }}
+                        title="Click thẻ để chọn &amp; xem chi tiết trong Pokédex"
+                        className={`border p-2 space-y-1 transition-colors cursor-pointer ${
                           isSwapSource
-                            ? 'border-warning bg-warning/10'
+                            ? 'border-warning bg-warning/10 ring-1 ring-warning/60'
                             : isLead
-                              ? 'border-info/70 bg-info/10'
-                              : 'border-base-300 bg-base-100'
+                              ? 'border-info/70 bg-info/10 hover:border-warning/60'
+                              : 'border-base-300 bg-base-100 hover:border-warning/60'
                         }`}
                       >
                         <PokemonEffectBadgeBar
@@ -2670,6 +2690,11 @@ export function PokemonGame() {
                                 LEAD
                               </span>
                             )}
+                            {isSwapSource && (
+                              <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning uppercase">
+                                SELECTED
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
                             <button
@@ -2690,25 +2715,7 @@ export function PokemonGame() {
                             >
                               ↓
                             </button>
-                            {swapPartySlot === null ? (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setSwapPartySlot(idx)}
-                                title="Chọn slot này để đổi vị trí trong Party hoặc đổi với PC Box"
-                                className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-[10px] text-warning"
-                              >
-                                Chọn đổi
-                              </button>
-                            ) : isSwapSource ? (
-                              <button
-                                type="button"
-                                onClick={() => setSwapPartySlot(null)}
-                                className="border border-warning bg-warning/20 px-1.5 py-0 text-[10px] text-warning font-semibold"
-                              >
-                                Đang chọn
-                              </button>
-                            ) : (
+                            {swapPartySlot !== null && !isSwapSource && (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -3192,8 +3199,18 @@ export function PokemonGame() {
                         return (
                           <div
                             key={mon.uid}
-                            className={`border p-2 flex items-center justify-between gap-2 ${
-                              isOverCap ? 'border-error/40 bg-error/5' : 'border-base-300 bg-base-100'
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                              inspectPokemonInDex(mon.dexId);
+                              setSelectedBoxUid((cur) => (cur === mon.uid ? null : mon.uid));
+                            }}
+                            title="Click thẻ để xem chi tiết trong Pokédex"
+                            className={`border p-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              selectedBoxUid === mon.uid
+                                ? 'border-warning bg-warning/10'
+                                : isOverCap
+                                  ? 'border-error/40 bg-error/5 hover:border-warning/60'
+                                  : 'border-base-300 bg-base-100 hover:border-warning/60'
                             }`}
                           >
                             <div className="min-w-0">
@@ -4115,7 +4132,13 @@ export function PokemonGame() {
           tab === 'pvp' && pvpMatch?.status === 'active' ? pvpMatch.you.party : trainer.party;
         return (
           <aside aria-label="Embedded Pokedex" className="hidden md:block md:w-1/3 min-w-[280px] min-h-0">
-            <Pokedex compact liveTarget={liveTarget} party={advisorParty} />
+            <Pokedex
+              compact
+              liveTarget={liveTarget}
+              party={advisorParty}
+              inspectDexId={inspectedDex?.dexId ?? null}
+              inspectNonce={inspectedDex?.nonce ?? 0}
+            />
           </aside>
         );
       })()}

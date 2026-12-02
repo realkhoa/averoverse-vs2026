@@ -131,6 +131,9 @@ function shortTypeCode(type: PokemonType): string {
  * @param props Optional `{ compact }` flag when embedded in the 1/3 split pane of `pokemon.ts`.
  * @return Pokedex JSX element.
  */
+/**
+ * @brief Live battlefield target passed from PvE/PvP into embedded Pokédex.
+ */
 export interface PokedexLiveTarget {
   dexId: number;
   name: string;
@@ -141,14 +144,24 @@ export interface PokedexLiveTarget {
   mode: 'pvp' | 'pve';
 }
 
+/**
+ * @brief Stealth Visual Studio 2026 ASCII Pokédex workspace component.
+ * @param props Optional configuration: `compact` embeds 1/3 layout, `liveTarget` pins battle advisor,
+ *              `party` feeds counter recommendations, `inspectDexId` and `inspectNonce` jump to selected Pokédex species.
+ * @return Pokedex JSX element.
+ */
 export function Pokedex({
   compact = false,
   liveTarget = null,
   party = [],
+  inspectDexId = null,
+  inspectNonce = 0,
 }: {
   compact?: boolean;
   liveTarget?: PokedexLiveTarget | null;
   party?: PokemonOwnedInstance[];
+  inspectDexId?: number | null;
+  inspectNonce?: number;
 } = {}) {
   const [livePinned, setLivePinned] = useState(true);
   const [directory, setDirectory] = useState<PokemonSummary[]>(STARTER_POKEDEX_LIST);
@@ -288,6 +301,14 @@ export function Pokedex({
     setViewMode('inspector');
     setSelectedSkill(null);
   }, [liveDexId]);
+
+  useEffect(() => {
+    if (!inspectDexId || inspectDexId <= 0) return;
+    setLivePinned(false);
+    setSelectedId(inspectDexId);
+    setViewMode('inspector');
+    setSelectedSkill(null);
+  }, [inspectDexId, inspectNonce]);
 
   useEffect(() => {
     if (selectedId === null) return;
