@@ -110,6 +110,7 @@ interface WildZoneSpec {
   maxLv: number;
   maxDexId: number;
   allowedRarities: ReadonlySet<PokemonRarity>;
+  rareBonusMult?: number;
 }
 
 const WILD_ZONES: WildZoneSpec[] = [
@@ -152,6 +153,7 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxLv: 98,
     maxDexId: 1025,
     allowedRarities: new Set(['uncommon', 'rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.05,
   },
   {
     id: 'kalos-citadel',
@@ -160,6 +162,7 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxLv: 122,
     maxDexId: 1025,
     allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.1,
   },
   {
     id: 'ultra-space',
@@ -168,6 +171,7 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxLv: 148,
     maxDexId: 1025,
     allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.15,
   },
   {
     id: 'hall-of-origin',
@@ -176,6 +180,43 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxLv: 180,
     maxDexId: 1025,
     allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.2,
+  },
+  {
+    id: 'paldea-crater',
+    label: 'Area Zero Crater (Lv.181-205)',
+    minLv: 181,
+    maxLv: 205,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.25,
+  },
+  {
+    id: 'galar-summit',
+    label: 'Crown Tundra Summit (Lv.206-230)',
+    minLv: 206,
+    maxLv: 230,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.35,
+  },
+  {
+    id: 'distortion-abyss',
+    label: 'Distortion Abyss (Lv.231-258)',
+    minLv: 231,
+    maxLv: 258,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.45,
+  },
+  {
+    id: 'astral-nexus',
+    label: 'Astral Nexus Apex (Lv.259-292)',
+    minLv: 259,
+    maxLv: 292,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.6,
   },
 ];
 
@@ -689,7 +730,13 @@ export function PokemonGame() {
           id: p.id,
           rarity: classifyPokemonRarity(p.id, p.bst),
         }));
-      const pickedIds = pickWeightedWildIds(pool, count, selectedZone.allowedRarities);
+      const pickedIds = pickWeightedWildIds(
+        pool,
+        count,
+        selectedZone.allowedRarities,
+        Math.random,
+        selectedZone.rareBonusMult ?? 1,
+      );
       const candidates: PokemonWildEncounter[] = [];
 
       for (let i = 0; i < pickedIds.length; i += 1) {
@@ -1095,11 +1142,21 @@ export function PokemonGame() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span>{z.label}</span>
-                            {!unlocked && (
-                              <span className="border border-error/50 bg-error/10 px-1 text-[9px] font-bold text-error uppercase">
-                                LOCKED
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {(z.rareBonusMult ?? 1) > 1 && (
+                                <span
+                                  title={`Tỉ lệ gặp Pokémon hiếm (Rare+) tăng +${Math.round(((z.rareBonusMult ?? 1) - 1) * 100)}% tại khu vực này`}
+                                  className="border border-purple-400/50 bg-purple-500/15 px-1 text-[9px] font-semibold text-purple-300"
+                                >
+                                  +{Math.round(((z.rareBonusMult ?? 1) - 1) * 100)}% Rare
+                                </span>
+                              )}
+                              {!unlocked && (
+                                <span className="border border-error/50 bg-error/10 px-1 text-[9px] font-bold text-error uppercase">
+                                  LOCKED
+                                </span>
+                              )}
+                            </div>
                           </div>
                           {boss && (
                             <div className="mt-0.5 text-[10px] font-normal flex items-center justify-between gap-2">

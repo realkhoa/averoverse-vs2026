@@ -33,10 +33,12 @@ import {
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
+  RARITY_CONFIG,
   recommendPartyCounters,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
   WORLD_BOSSES,
+  ZONE_REWARD_CONFIG,
 } from '../pokemonEngine';
 
 describe('pokemonEngine', () => {
@@ -1522,7 +1524,7 @@ describe('pokemonEngine', () => {
   });
 
   it('supports Worlds 5-8 progression up to Lv.200 and 3-Pokemon World Boss sequences', () => {
-    expect(MAX_POKEMON_LEVEL).toBe(200);
+    expect(MAX_POKEMON_LEVEL).toBe(300);
 
     // Level scaling beyond Lv.100 up to Lv.200
     const dragonBase = { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 };
@@ -1538,7 +1540,7 @@ describe('pokemonEngine', () => {
       starterId: 'charmander',
     }).state;
     const leveledHigh = grantExpAndLevelUp(state.party[0]!, 50_000_000, MAX_POKEMON_LEVEL).mon;
-    expect(leveledHigh.level).toBe(200);
+    expect(leveledHigh.level).toBe(300);
 
     // Check sequential unlock ladder and 3-Pokemon rosters on Worlds 5-8
     const newWorldIds = ['sinnoh-peak', 'kalos-citadel', 'ultra-space', 'hall-of-origin'];
@@ -1549,7 +1551,7 @@ describe('pokemonEngine', () => {
       expect(boss!.unlocksCap).toBe(expectedCaps[i]);
       expect(boss!.team?.length).toBe(3);
     }
-    expect(WORLD_BOSSES.length).toBe(8);
+    expect(WORLD_BOSSES.length).toBe(12);
     expect(getTrainerLevelCap({ defeatedBossZones: newWorldIds })).toBe(200);
 
     // Defeating World 1-4 unlocks World 5 (sinnoh-peak) while keeping World 6 locked
@@ -1680,5 +1682,116 @@ describe('pokemonEngine', () => {
     ).actionLog;
     expect(expW4).toContain('+275 EXP/team');
     expect(expW8).toContain('+3900 EXP/team');
+  });
+
+  it('supports Worlds 9-12 progression up to Lv.300, 4-5 Pokemon World Bosses, and boosted rare spawn weights', () => {
+    expect(MAX_POKEMON_LEVEL).toBe(300);
+    expect(WORLD_BOSSES.length).toBe(12);
+
+    const w9to12 = [
+      { id: 'paldea-crater', cap: 225, teamLen: 4, req: 'hall-of-origin' },
+      { id: 'galar-summit', cap: 250, teamLen: 4, req: 'paldea-crater' },
+      { id: 'distortion-abyss', cap: 275, teamLen: 4, req: 'galar-summit' },
+      { id: 'astral-nexus', cap: 300, teamLen: 5, req: 'distortion-abyss' },
+    ] as const;
+
+    let prevAceLevel = getWorldBoss('hall-of-origin')!.level;
+    let prevExploreBase = ZONE_REWARD_CONFIG['hall-of-origin']!.exploreBaseExp;
+    for (const spec of w9to12) {
+      const boss = getWorldBoss(spec.id);
+      expect(boss).toBeDefined();
+      expect(boss!.unlocksCap).toBe(spec.cap);
+      expect(boss!.requiresZoneId).toBe(spec.req);
+      expect(boss!.team?.length).toBe(spec.teamLen);
+      expect(boss!.level).toBeGreaterThan(prevAceLevel);
+      prevAceLevel = boss!.level;
+
+      const reward = ZONE_REWARD_CONFIG[spec.id];
+      expect(reward).toBeDefined();
+      expect(reward!.exploreBaseExp).toBeGreaterThan(prevExploreBase);
+      prevExploreBase = reward!.exploreBaseExp;
+    }
+
+    // World 9 locked until World 8 is defeated; World 12 unlocks cap Lv.300
+    const clearedW8 = {
+      defeatedBossZones: [
+        'route-1',
+        'cerulean',
+        'mt-silver',
+        'victory-road',
+        'sinnoh-peak',
+        'kalos-citadel',
+        'ultra-space',
+        'hall-of-origin',
+      ],
+    };
+    expect(isZoneUnlocked(clearedW8, 'paldea-crater')).toBe(true);
+    expect(isZoneUnlocked(clearedW8, 'galar-summit')).toBe(false);
+    expect(getTrainerLevelCap({ defeatedBossZones: ['astral-nexus'] })).toBe(300);
+
+    // Challenge World 12 Boss (Eternal Zenith): 5-Pokemon Pantheon queue
+    const heroBase = { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 };
+    const challenger = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const readyW12 = {
+      ...challenger,
+      defeatedBossZones: [...clearedW8.defeatedBossZones, 'paldea-crater', 'galar-summit', 'distortion-abyss'],
+      party: [
+        {
+          ...challenger.party[0]!,
+          level: 275,
+          baseStats: heroBase,
+        },
+      ],
+    };
+    const w12Challenge = applyPokemonActionPure(readyW12, {
+      type: 'challenge_boss',
+      zoneId: 'astral-nexus',
+    });
+    expect(w12Challenge.ok).toBe(true);
+    expect(w12Challenge.state.activeEncounter?.bossPartyIndex).toBe(1);
+    expect(w12Challenge.state.activeEncounter?.bossPartyTotal).toBe(5);
+    expect(w12Challenge.state.activeEncounter?.bossQueue?.length).toBe(4);
+    expect(w12Challenge.state.activeEncounter?.level).toBe(276);
+
+    // Compute scaled stats up to Lv.300 strictly exceeds Lv.200
+    const lv200Stats = computeScaledStats(heroBase, 200);
+    const lv300Stats = computeScaledStats(heroBase, 300);
+    expect(lv300Stats.maxHp).toBeGreaterThan(lv200Stats.maxHp);
+    expect(lv300Stats.atk).toBeGreaterThan(lv200Stats.atk);
+
+    // Boosted rare spawn weights & rareBonusMult increase rare+ picks on higher Worlds
+    expect(RARITY_CONFIG.rare.spawnWeight).toBeGreaterThanOrEqual(15);
+    expect(RARITY_CONFIG.epic.spawnWeight).toBeGreaterThanOrEqual(5.5);
+    expect(RARITY_CONFIG.legendary.spawnWeight).toBeGreaterThanOrEqual(1.2);
+    expect(RARITY_CONFIG.mythical.spawnWeight).toBeGreaterThanOrEqual(0.45);
+
+    const mixedPool = [
+      { id: 10, rarity: 'common' as const },
+      { id: 25, rarity: 'uncommon' as const },
+      { id: 131, rarity: 'rare' as const },
+      { id: 149, rarity: 'epic' as const },
+      { id: 150, rarity: 'legendary' as const },
+      { id: 151, rarity: 'mythical' as const },
+    ];
+    const allAllowed = new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical'] as const);
+    const countRarePicks = (mult: number) => {
+      let seed = 1337;
+      const rng = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      let hits = 0;
+      for (let i = 0; i < 600; i += 1) {
+        const [id] = pickWeightedWildIds(mixedPool, 1, allAllowed, rng, mult);
+        if (id === 131 || id === 149 || id === 150 || id === 151) hits += 1;
+      }
+      return hits;
+    };
+    const baseRareHits = countRarePicks(1.0);
+    const boostedRareHits = countRarePicks(1.6);
+    expect(boostedRareHits).toBeGreaterThan(baseRareHits);
   });
 });

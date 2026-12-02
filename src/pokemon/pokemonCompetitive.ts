@@ -1165,7 +1165,14 @@ export function computeTrainerAchievements(state: PokemonTrainerState): TrainerA
       title: 'Hall of Origin Godslayer',
       detail: 'Hạ Creator Arceus mở khóa trần Lv.200',
       unlocked: bosses.has('hall-of-origin'),
-      progress: `${bosses.size}/8`,
+      progress: `${Math.min(8, bosses.size)}/8`,
+    },
+    {
+      id: 'astral-apex-12',
+      title: 'Astral Apex Conqueror',
+      detail: 'Chinh phục toàn bộ Worlds 1–12 & mở khóa trần Lv.300',
+      unlocked: bosses.has('astral-nexus'),
+      progress: `${bosses.size}/12`,
     },
     {
       id: 'dex-50',
