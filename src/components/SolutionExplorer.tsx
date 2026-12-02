@@ -105,6 +105,7 @@ export function SolutionExplorer({
         'folder-pokemon',
         'folder-bistro',
         'folder-garden',
+        'folder-bida',
         'folder-stock',
         'folder-shell',
       ]),

@@ -454,6 +454,8 @@ export default function App() {
           chat: { name: 'Chat.tsx', path: 'src/pages/Chat.tsx' },
           pokedex: { name: 'Pokedex.tsx', path: 'src/pokemon/Pokedex.tsx' },
           pokemon: { name: 'pokemon.ts', path: 'src/pokemon/pokemon.ts' },
+          'bida-pool': { name: 'BidaPool.tsx', path: 'src/bida/BidaPool.tsx' },
+          'bida-libre': { name: 'BidaLibre.tsx', path: 'src/bida/BidaLibre.tsx' },
         };
         const target = pageMap[pageId];
         if (!target) return;
@@ -718,6 +720,7 @@ export default function App() {
             {(
               [
                 { id: 'mutant', name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx', label: 'Garden', emoji: '🧬', ascii: '[DNA]' },
+                { id: 'bida-pool', name: 'BidaPool.tsx', path: 'src/bida/BidaPool.tsx', label: 'Bida', emoji: '🎱', ascii: '[BDA]' },
                 { id: 'dropbox', name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx', label: 'Dropbox', emoji: '📦', ascii: '[BOX]' },
                 { id: 'converter', name: 'Converter.tsx', path: 'src/pages/Converter.tsx', label: 'Convert', emoji: '🎞️', ascii: '[CNV]' },
                 { id: 'chat', name: 'Chat.tsx', path: 'src/pages/Chat.tsx', label: 'Chat', emoji: '💬', ascii: '[MSG]' },

@@ -1638,6 +1638,32 @@ export async function postPokemonAction(
 }
 
 /**
+ * @brief Builds the WebSocket URL for connecting to an authoritative BidaRoomDO session (/api/bida/ws).
+ * @param roomId Shared room identifier slug (e.g. `A1B2C3`).
+ * @param guestId Persistent guest ID fallback when unauthenticated.
+ * @param mode Initial rule variant (`pool` | `libre`) used when instantiating a fresh room.
+ * @param collab Initial collab mode (`coop` | `pvp`) used when instantiating a fresh room.
+ * @return `ws://` or `wss://` WebSocket URL.
+ */
+export function buildBidaWebSocketUrl(
+  roomId: string,
+  guestId: string,
+  mode: import('../../shared/bidaTypes').BidaGameMode = 'pool',
+  collab: import('../../shared/bidaTypes').BidaCollabMode = 'coop',
+): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams({
+    room: roomId.trim().toUpperCase() || 'LOBBY',
+    mode,
+    collab,
+  });
+  const token = getStoredAuthToken();
+  if (token) params.set('token', token);
+  if (guestId) params.set('guestId', guestId);
+  return `${protocol}//${window.location.host}/api/bida/ws?${params.toString()}`;
+}
+
+/**
  * @brief Builds the WebSocket URL for the real-time Pokémon PvP Arena (/api/pokemon/ws).
  * @param guestId Persistent guest ID when not signed in.
  * @return `ws://` or `wss://` WebSocket URL.

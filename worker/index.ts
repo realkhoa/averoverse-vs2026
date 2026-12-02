@@ -117,6 +117,7 @@ import {
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
+export { BidaRoomDO } from './bidaRoom';
 
 /**
  * @file worker/index.ts
@@ -139,6 +140,8 @@ export interface Env {
   GAME_SESSIONS?: DurableObjectNamespace;
   /** Durable Object namespace for real-time Pokémon PvP Lobby & Duel Arena. */
   POKEMON_ARENA?: DurableObjectNamespace;
+  /** Durable Object namespace for collaborative ASCII Billiards rooms (8-Ball Pool & Carom Libre). */
+  BIDA_ROOMS?: DurableObjectNamespace;
   /** HMAC signing secret for session cookies. */
   SESSION_SECRET?: string;
   /** Deployment environment label. */
@@ -434,6 +437,59 @@ export function createDefaultSolutionTree(): SolutionNode {
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Server Leaderboard, Daily Quests & P2P Mutant Seed Market\nexport function Leaderboard() {\n  return <div className="p-4">Server Leaderboard & Mutant Seed Exchange</div>;\n}`,
+              },
+            ],
+          },
+          {
+            id: 'folder-bida',
+            name: 'Bida',
+            kind: 'folder',
+            path: 'src/bida',
+            properties: {
+              'Folder Name': 'Bida',
+            },
+            children: [
+              {
+                id: 'file-page-bida-pool',
+                name: 'BidaPool.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/bida/BidaPool.tsx',
+                properties: {
+                  'File Name': 'BidaPool.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Bida',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web.Bida - ASCII 8-Ball Pool (P1 near ball -> P2 -> cast P2->P1 -> hold power 1-100)\nexport function BidaPool() {\n  return <pre className="p-4 font-mono">[ BIDA POOL // 8-BALL ASCII ]</pre>;\n}`,
+              },
+              {
+                id: 'file-page-bida-libre',
+                name: 'BidaLibre.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/bida/BidaLibre.tsx',
+                properties: {
+                  'File Name': 'BidaLibre.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Bida',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web.Bida - ASCII Carom Libre / Phang (3 balls W/Y/R + Collab)\nexport function BidaLibre() {\n  return <pre className="p-4 font-mono">[ BIDA LIBRE // CAROM ASCII ]</pre>;\n}`,
+              },
+              {
+                id: 'file-bida-physics',
+                name: 'bidaPhysics.ts',
+                kind: 'file',
+                language: 'typescript',
+                path: 'src/bida/bidaPhysics.ts',
+                properties: {
+                  'File Name': 'bidaPhysics.ts',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Bida',
+                  Encoding: 'UTF-8',
+                },
+                content: `// Deterministic fixed-timestep 2D billiards physics kernel\nexport const BIDA_RATIO = '2:1 (200x100)';\nexport const BIDA_CAST_RULE = 'normalize(P1 - P2) with P1 anchored near active cue ball';`,
               },
             ],
           },
@@ -2425,6 +2481,39 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       });
     }
     return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/bida/ws') {
+    if (!env.BIDA_ROOMS) {
+      return jsonResponse({ error: 'BidaRoomDO binding is unavailable.' }, 503, request);
+    }
+    const roomId = (url.searchParams.get('room') ?? 'LOBBY').trim().toUpperCase().slice(0, 24) || 'LOBBY';
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const forwardHeaders = new Headers(request.headers);
+    forwardHeaders.set('X-Bida-OwnerId', player.ownerId);
+    forwardHeaders.set('X-Bida-Username', player.username);
+    forwardHeaders.set('X-Bida-DisplayName', player.displayName);
+    forwardHeaders.set('X-Bida-Auth', player.isAuthenticated ? '1' : '0');
+
+    await recordServerLog(env.DB, {
+      actor: player.actor,
+      category: 'game',
+      action: 'BIDA_JOIN_ROOM',
+      detail: `Joined ASCII Bida room #${roomId}`,
+      colo,
+    });
+
+    const stub = env.BIDA_ROOMS.get(env.BIDA_ROOMS.idFromName(roomId));
+    return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
+  }
+
+  if (url.pathname === '/api/bida/room' && request.method === 'GET') {
+    if (!env.BIDA_ROOMS) {
+      return jsonResponse({ error: 'BidaRoomDO binding is unavailable.' }, 503, request);
+    }
+    const roomId = (url.searchParams.get('room') ?? 'LOBBY').trim().toUpperCase().slice(0, 24) || 'LOBBY';
+    const stub = env.BIDA_ROOMS.get(env.BIDA_ROOMS.idFromName(roomId));
+    return stub.fetch(new Request(`${url.origin}/snapshot?${url.searchParams.toString()}`));
   }
 
   if (url.pathname.startsWith('/api/')) {

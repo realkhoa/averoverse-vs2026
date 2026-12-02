@@ -33,6 +33,8 @@ const Market = lazy(() => import('../pages/Market').then((m) => ({ default: m.Ma
 const Wiki = lazy(() => import('../pages/Wiki').then((m) => ({ default: m.Wiki })));
 const StockWorkspace = lazy(() => import('../stock/StockWorkspace').then((m) => ({ default: m.StockWorkspace })));
 const QuickAccess = lazy(() => import('../stock/QuickAccess').then((m) => ({ default: m.QuickAccess })));
+const BidaPool = lazy(() => import('../bida/BidaPool').then((m) => ({ default: m.BidaPool })));
+const BidaLibre = lazy(() => import('../bida/BidaLibre').then((m) => ({ default: m.BidaLibre })));
 
 const DESIGNABLE_TAB_IDS = new Set([
   'file-page-chat',
@@ -70,6 +72,10 @@ const DESIGNABLE_TAB_IDS = new Set([
   'file-stock-feed',
   'file-stock-treemap',
   'file-stock-quickaccess',
+  'file-page-bida-pool',
+  'nav-bida-pool',
+  'file-page-bida-libre',
+  'nav-bida-libre',
 ]);
 
 /**
@@ -452,6 +458,12 @@ export function EditorWell({
                 {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
                 {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
                 {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}
+                {(activeTab.id === 'file-page-bida-pool' || activeTab.id === 'nav-bida-pool') && (
+                  <BidaPool currentUser={currentUser} onNotify={onNotify} />
+                )}
+                {(activeTab.id === 'file-page-bida-libre' || activeTab.id === 'nav-bida-libre') && (
+                  <BidaLibre currentUser={currentUser} onNotify={onNotify} />
+                )}
                 {(activeTab.id === 'file-stock-workspace' || activeTab.id === 'file-stock-board' || activeTab.id === 'nav-stock') && (
                   <StockWorkspace
                     initialView="overview"

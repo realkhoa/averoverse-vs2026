@@ -45,6 +45,10 @@
       {
         "name": "POKEMON_ARENA",
         "class_name": "PokemonArenaDO"
+      },
+      {
+        "name": "BIDA_ROOMS",
+        "class_name": "BidaRoomDO"
       }
     ]
   },
@@ -60,6 +64,10 @@
     {
       "tag": "v3",
       "new_sqlite_classes": ["PokemonArenaDO"]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": ["BidaRoomDO"]
     }
   ],
   "vars": {

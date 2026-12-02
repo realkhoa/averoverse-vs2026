@@ -45,6 +45,8 @@ const WORKSPACE_PAGES = [
   'chat',
   'pokedex',
   'pokemon',
+  'bida-pool',
+  'bida-libre',
 ] as const;
 
 /**

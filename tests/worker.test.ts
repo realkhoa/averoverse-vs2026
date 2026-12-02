@@ -24,10 +24,12 @@ import {
   handleConsoleCommand,
   handleRequest,
   handleScheduled,
+  BidaRoomDO,
   ChatRoomDO,
   GameSessionDO,
   type Env,
 } from '../worker/index';
+import type { BidaRoomSnapshot, BidaServerEvent } from '../shared/bidaTypes';
 import {
   DROPBOX_TTL_MS,
   purgeExpiredDropboxFiles,
@@ -6003,5 +6005,153 @@ describe('Stock Watchlist Collections API', () => {
     expect(aliceWonderJson.receivedPokemon?.dexId).toBe(133);
     expect(aliceWonderJson.receivedPokemon?.breedCooldownUntilMs).toBe(bobEeveeCooldownMs);
     expect(aliceWonderJson.trainer.box.some((m) => m.uid === 'bob-box-eevee')).toBe(true);
+  });
+});
+
+describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
+  it('exposes the Bida folder with BidaPool.tsx and BidaLibre.tsx in GET /api/solution and routes /api/bida/room', async () => {
+    const store = new Map<string, unknown>();
+    const doState = {
+      storage: {
+        async get<T>(key: string) {
+          return store.get(key) as T | undefined;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+        },
+      },
+      getWebSockets: () => [] as WebSocket[],
+      acceptWebSocket: () => {},
+    } as unknown as DurableObjectState;
+    const roomDo = new BidaRoomDO(doState);
+
+    const baseEnv = createMockEnv();
+    const env: Env = {
+      ...baseEnv,
+      BIDA_ROOMS: {
+        idFromName: (name: string) => name as unknown as DurableObjectId,
+        get: () => ({ fetch: (req: Request) => roomDo.fetch(req) }) as unknown as DurableObjectStub,
+      } as unknown as DurableObjectNamespace,
+    };
+
+    const solRes = await handleRequest(new Request('https://example.workers.dev/api/solution'), env);
+    expect(solRes.status).toBe(200);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    const bidaFolder = findNode(solJson.root, (n) => n.id === 'folder-bida' && n.kind === 'folder');
+    expect(bidaFolder).not.toBeNull();
+    expect(bidaFolder?.name).toBe('Bida');
+    expect(bidaFolder?.children?.map((c) => c.id)).toContain('file-page-bida-pool');
+    expect(bidaFolder?.children?.map((c) => c.id)).toContain('file-page-bida-libre');
+
+    const roomRes = await handleRequest(
+      new Request('https://example.workers.dev/api/bida/room?room=TEAM01&mode=libre&collab=coop'),
+      env,
+    );
+    expect(roomRes.status).toBe(200);
+    const roomData = (await roomRes.json()) as { room: BidaRoomSnapshot };
+    expect(roomData.room.roomId).toBe('TEAM01');
+    expect(roomData.room.match.mode).toBe('libre');
+    expect(roomData.room.match.collabMode).toBe('coop');
+    expect(roomData.room.match.balls).toHaveLength(3);
+  });
+
+  it('synchronizes Co-op aim previews, clamps remote P1 server-side, and enforces PvP seat turns', async () => {
+    const createMockSocket = (attachment: unknown) => {
+      const sent: BidaServerEvent[] = [];
+      let att = attachment;
+      return {
+        sent,
+        send(raw: string) {
+          sent.push(JSON.parse(raw) as BidaServerEvent);
+        },
+        serializeAttachment(next: unknown) {
+          att = next;
+        },
+        deserializeAttachment() {
+          return att;
+        },
+      };
+    };
+
+    const aliceWs = createMockSocket({
+      clientId: 'c-alice',
+      ownerId: 'u-alice',
+      username: 'alice',
+      displayName: 'Alice',
+      isAuthenticated: true,
+      role: 'coop',
+    });
+    const bobWs = createMockSocket({
+      clientId: 'c-bob',
+      ownerId: 'u-bob',
+      username: 'bob',
+      displayName: 'Bob',
+      isAuthenticated: true,
+      role: 'coop',
+    });
+    const store = new Map<string, unknown>();
+    const doState = {
+      storage: {
+        async get<T>(key: string) {
+          return store.get(key) as T | undefined;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+        },
+      },
+      getWebSockets: () => [aliceWs, bobWs] as unknown as WebSocket[],
+      acceptWebSocket: () => {},
+    } as unknown as DurableObjectState;
+    const roomDo = new BidaRoomDO(doState);
+
+    await roomDo.fetch(new Request('https://example.workers.dev/snapshot?room=COOP99&mode=pool&collab=coop'));
+
+    await roomDo.webSocketMessage(
+      aliceWs as unknown as WebSocket,
+      JSON.stringify({
+        type: 'bida_aim_preview',
+        aim: { p1: { x: 54, y: 50 }, p2: { x: 30, y: 50 }, power: 60, charging: true },
+      }),
+    );
+    expect(aliceWs.sent).toHaveLength(0);
+    expect(bobWs.sent.at(-1)?.type).toBe('bida_aim_broadcast');
+
+    await roomDo.webSocketMessage(
+      bobWs as unknown as WebSocket,
+      JSON.stringify({
+        type: 'bida_shoot',
+        shot: { cueBallId: 0, p1: { x: 180, y: 50 }, p2: { x: 30, y: 50 }, power: 85 },
+      }),
+    );
+    const bobResult = bobWs.sent.at(-1);
+    expect(bobResult?.type).toBe('bida_shot_result');
+    if (bobResult?.type === 'bida_shot_result') {
+      expect(bobResult.shot.p1.x).toBeLessThanOrEqual(66.5);
+      expect(bobResult.frames.length).toBeGreaterThan(2);
+      expect(bobResult.room.match.shotCount).toBe(1);
+    }
+
+    await roomDo.webSocketMessage(
+      aliceWs as unknown as WebSocket,
+      JSON.stringify({ type: 'bida_reset', mode: 'libre', collabMode: 'pvp', libreTargetScore: 15 }),
+    );
+    await roomDo.webSocketMessage(
+      aliceWs as unknown as WebSocket,
+      JSON.stringify({ type: 'bida_join_seat', seat: 1 }),
+    );
+    await roomDo.webSocketMessage(
+      bobWs as unknown as WebSocket,
+      JSON.stringify({ type: 'bida_join_seat', seat: 2 }),
+    );
+
+    bobWs.sent.length = 0;
+    await roomDo.webSocketMessage(
+      bobWs as unknown as WebSocket,
+      JSON.stringify({
+        type: 'bida_shoot',
+        shot: { cueBallId: 0, p1: { x: 54, y: 50 }, p2: { x: 30, y: 50 }, power: 50 },
+      }),
+    );
+    expect(bobWs.sent.at(-1)).toEqual({ type: 'bida_error', error: 'Not your turn to strike.' });
   });
 });
