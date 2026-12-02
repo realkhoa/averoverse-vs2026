@@ -1312,6 +1312,28 @@ export async function fetchPokemonTowerLeaderboard(
 }
 
 /**
+ * @brief Fetches a public Pokémon Trainer Profile Card by username or owner ID from `GET /api/pokemon/profile/:username`.
+ * @param username Target trainer handle or owner ID.
+ * @return Hydrated `PokemonPublicProfile`.
+ */
+export async function fetchPokemonPublicProfile(
+  username: string,
+): Promise<import('../../shared/types').PokemonPublicProfile> {
+  const response = await fetch(`/api/pokemon/profile/${encodeURIComponent(username.trim())}`, {
+    headers: buildApiHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await response.json()) as {
+    profile?: import('../../shared/types').PokemonPublicProfile;
+    error?: string;
+  };
+  if (!response.ok || !data.profile) {
+    throw new Error(data.error ?? `Failed to load trainer profile (${response.status})`);
+  }
+  return data.profile;
+}
+
+/**
  * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
  * @param guestId Persistent guest ID when not signed in.
  * @param action Discriminated PokemonActionPayload.

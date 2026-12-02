@@ -94,7 +94,12 @@ import {
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
 } from '../src/restaurant/restaurantEngine';
-import { executePokemonAction, getPokemonTowerLeaderboard, loadOrCreatePokemonTrainer } from './pokemon';
+import {
+  executePokemonAction,
+  getPokemonTowerLeaderboard,
+  getPublicTrainerProfile,
+  loadOrCreatePokemonTrainer,
+} from './pokemon';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -2149,6 +2154,19 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const player = await resolvePlayerIdentity(request, sessionSecret);
     const snapshot = await getPokemonTowerLeaderboard(env.DB, player.ownerId);
     return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname.startsWith('/api/pokemon/profile/') && request.method === 'GET') {
+    const rawUser = url.pathname.slice('/api/pokemon/profile/'.length);
+    const username = decodeURIComponent(rawUser).trim();
+    if (!username) {
+      return jsonResponse({ error: 'Missing trainer username.' }, 400, request);
+    }
+    const profile = await getPublicTrainerProfile(env.DB, username);
+    if (!profile) {
+      return jsonResponse({ error: `Trainer profile not found: ${username}` }, 404, request);
+    }
+    return jsonResponse({ profile }, 200, request);
   }
 
   if (url.pathname === '/api/pokemon/action' && request.method === 'POST') {

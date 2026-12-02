@@ -5157,5 +5157,32 @@ describe('Stock Watchlist Collections API', () => {
       [1, 'red_champ', 48],
       [2, 'ash_k', 12],
     ]);
+
+    // Public Trainer Profile endpoint safely returns career stats, party preview & MVP Ace
+    const profileRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/profile/red_champ'),
+      env,
+    );
+    expect(profileRes.status).toBe(200);
+    const profileJson = (await profileRes.json()) as {
+      profile: {
+        username: string;
+        pvpElo: number;
+        battleTowerBest: number;
+        partyPreview: Array<{ name: string }>;
+        mvpPokemon: { name: string } | null;
+      };
+    };
+    expect(profileJson.profile.username).toBe('red_champ');
+    expect(profileJson.profile.pvpElo).toBe(1840);
+    expect(profileJson.profile.battleTowerBest).toBe(48);
+    expect(profileJson.profile.partyPreview[0]?.name).toBe('charizard');
+    expect(profileJson.profile.mvpPokemon?.name).toBe('charizard');
+
+    const missingProfileRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/profile/nobody_xyz'),
+      env,
+    );
+    expect(missingProfileRes.status).toBe(404);
   });
 });

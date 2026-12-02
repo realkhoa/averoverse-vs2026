@@ -5,6 +5,7 @@
 
 import type {
   PokemonActionPayload,
+  PokemonPublicProfile,
   PokemonTowerGlobalDropEntry,
   PokemonTowerLeaderboardEntry,
   PokemonTowerLeaderboardSnapshot,
@@ -13,10 +14,14 @@ import type {
   PokemonTrainerState,
 } from '../shared/types';
 import {
+  applyCareerDelta,
   applyPokemonActionPure,
+  applyQuestIncrement,
   computePvpEloDelta,
+  computeTrainerAchievements,
   createInitialTrainerState,
   normalizeTrainerState,
+  resolveMvpAndTopTypes,
 } from '../src/pokemon/pokemonEngine';
 
 interface PokemonTrainerRow {
@@ -185,6 +190,14 @@ export async function recordPokemonPvpOutcome(
     winState.pvpWins = (winState.pvpWins ?? 0) + 1;
     winState.pvpElo = eloRes.winnerNext;
     winState.yen = (winState.yen ?? 0) + 1_000;
+    const leadWin = winState.party?.[winState.activePartyIndex ?? 0] ?? winState.party?.[0];
+    winState.careerStats = applyCareerDelta(winState.careerStats, {
+      pvpOnlineWins: 1,
+      leadUid: leadWin?.uid,
+      leadTypes: leadWin?.types,
+      leadWinsDelta: 1,
+    });
+    winState.questBoard = applyQuestIncrement(winState.questBoard, { pvp_or_mirror: 3 });
     winState.logs = [
       `Thắng trận PvP! (+1,000 ¥, +${eloRes.delta} ELO -> ${eloRes.winnerNext})`,
       ...(winState.logs ?? []),
@@ -195,6 +208,9 @@ export async function recordPokemonPvpOutcome(
   if (loseRow && loseState) {
     loseState.pvpLosses = (loseState.pvpLosses ?? 0) + 1;
     loseState.pvpElo = eloRes.loserNext;
+    loseState.careerStats = applyCareerDelta(loseState.careerStats, {
+      pvpOnlineLosses: 1,
+    });
     loseState.logs = [`Thua trận PvP (-${eloRes.delta} ELO -> ${eloRes.loserNext}).`, ...(loseState.logs ?? [])].slice(
       0,
       30,
@@ -323,5 +339,91 @@ export async function getPokemonTowerLeaderboard(
     yourBestFloor: callerBestFloor,
     globalRecentDrops: globalDropsPool.slice(0, 15),
     generatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * @brief Fetches a safe, public Trainer Profile Card by username or owner ID without exposing private inventories.
+ * @param db Cloudflare D1 database binding.
+ * @param identifier Target trainer username or `owner_id`.
+ * @return Hydrated `PokemonPublicProfile` or null when no matching trainer exists.
+ */
+export async function getPublicTrainerProfile(
+  db: D1Database,
+  identifier: string,
+): Promise<PokemonPublicProfile | null> {
+  const clean = identifier.trim();
+  if (!clean) return null;
+  await ensurePokemonTable(db);
+  let row = await db
+    .prepare(
+      'SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers WHERE owner_id = ?1 LIMIT 1',
+    )
+    .bind(clean)
+    .first<PokemonTrainerRow>();
+
+  if (!row || (row.owner_id !== clean && row.username.toLowerCase() !== clean.toLowerCase())) {
+    const allRes = await db
+      .prepare('SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers LIMIT 250')
+      .all<PokemonTrainerRow>();
+    row =
+      (allRes.results ?? []).find(
+        (r) => r.owner_id === clean || r.username.toLowerCase() === clean.toLowerCase(),
+      ) ?? null;
+  }
+  if (!row) return null;
+
+  let parsed: PokemonTrainerState;
+  try {
+    parsed = normalizeTrainerState(JSON.parse(row.state_json) as PokemonTrainerState);
+  } catch {
+    return null;
+  }
+
+  const { mvpMon, mvpWins } = resolveMvpAndTopTypes(parsed);
+  const achievements = computeTrainerAchievements(parsed).map((a) => ({
+    id: a.id,
+    title: a.title,
+    unlocked: a.unlocked,
+    progress: a.progress,
+  }));
+
+  return {
+    ownerId: row.owner_id,
+    username: row.username,
+    displayName: row.display_name || row.username,
+    pvpElo: parsed.pvpElo ?? 1000,
+    pvpWins: parsed.pvpWins ?? 0,
+    pvpLosses: parsed.pvpLosses ?? 0,
+    pveWins: parsed.pveWins ?? 0,
+    battleTowerBest: parsed.battleTowerBest ?? 0,
+    battleTowerStreak: parsed.battleTowerStreak ?? 0,
+    caughtDexCount: parsed.caughtDexIds?.length ?? 0,
+    defeatedBossZones: [...(parsed.defeatedBossZones ?? [])],
+    careerStats: parsed.careerStats ?? {},
+    mvpPokemon: mvpMon
+      ? {
+          uid: mvpMon.uid,
+          dexId: mvpMon.dexId,
+          name: mvpMon.name,
+          nickname: mvpMon.nickname,
+          level: mvpMon.level,
+          isShiny: mvpMon.isShiny,
+          teraType: mvpMon.teraType,
+          wins: mvpWins,
+        }
+      : null,
+    partyPreview: parsed.party.slice(0, 6).map((mon) => ({
+      uid: mon.uid,
+      dexId: mon.dexId,
+      name: mon.name,
+      nickname: mon.nickname,
+      level: mon.level,
+      types: Array.isArray(mon.types) ? [...mon.types] : ['normal'],
+      teraType: mon.teraType,
+      rarity: mon.rarity,
+      isShiny: mon.isShiny,
+    })),
+    achievements,
   };
 }

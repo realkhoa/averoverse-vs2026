@@ -1158,8 +1158,8 @@ export interface TrainerAchievementEntry {
  */
 export function computeTrainerAchievements(state: PokemonTrainerState): TrainerAchievementEntry[] {
   const bosses = new Set(state.defeatedBossZones ?? []);
-  const caught = state.caughtDexIds.length;
-  const shinyCount = [...state.party, ...state.box].filter((m) => Boolean(m.isShiny)).length;
+  const caught = (state.caughtDexIds ?? []).length;
+  const shinyCount = [...(state.party ?? []), ...(state.box ?? [])].filter((m) => Boolean(m.isShiny)).length;
   const towerBest = state.battleTowerBest ?? 0;
   const pvpWins = state.pvpWins ?? 0;
 

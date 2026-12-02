@@ -1152,6 +1152,121 @@ export interface PokemonQolSettings {
 }
 
 /**
+ * @brief Reset cadence period for Pokémon trainer quests (`daily` UTC+7 date, `weekly` ISO week).
+ */
+export type PokemonQuestPeriod = 'daily' | 'weekly';
+
+/**
+ * @brief Activity counter category tracked by daily and weekly trainer quests.
+ */
+export type PokemonQuestKind =
+  | 'pve_win'
+  | 'catch_mon'
+  | 'tower_clear'
+  | 'farm_or_hatch'
+  | 'boss_or_raid'
+  | 'pvp_or_mirror';
+
+/**
+ * @brief Reward bundle granted upon claiming a completed quest or Pokédex milestone.
+ */
+export interface PokemonQuestReward {
+  yen?: number;
+  bp?: number;
+  itemKey?: string;
+  itemQty?: number;
+  itemName?: string;
+  badgeTitle?: string;
+}
+
+/**
+ * @brief Single daily or weekly quest objective stored on `PokemonTrainerState.questBoard`.
+ */
+export interface PokemonQuestProgress {
+  id: string;
+  title: string;
+  period: PokemonQuestPeriod;
+  kind: PokemonQuestKind;
+  target: number;
+  progress: number;
+  claimed: boolean;
+  reward: PokemonQuestReward;
+}
+
+/**
+ * @brief Synchronized Daily and Weekly quest board state with UTC+7 reset period keys.
+ */
+export interface PokemonQuestBoardState {
+  dailyKey: string;
+  weeklyKey: string;
+  items: PokemonQuestProgress[];
+}
+
+/**
+ * @brief Cumulative lifetime career telemetry tracked for a trainer's profile card.
+ */
+export interface PokemonCareerStats {
+  totalPveWins?: number;
+  totalCaught?: number;
+  totalShinyCaught?: number;
+  totalEggsHatched?: number;
+  totalTowerClears?: number;
+  totalBossDefeats?: number;
+  totalRaidDamage?: number;
+  totalRaidsJoined?: number;
+  totalMirrorWins?: number;
+  pvpOnlineWins?: number;
+  pvpOnlineLosses?: number;
+  winsByType?: Record<string, number>;
+  partnerBattles?: Record<string, number>;
+}
+
+/**
+ * @brief Safe public trainer profile returned by `GET /api/pokemon/profile/:username`.
+ */
+export interface PokemonPublicProfile {
+  ownerId: string;
+  username: string;
+  displayName: string;
+  pvpElo: number;
+  pvpWins: number;
+  pvpLosses: number;
+  pveWins: number;
+  battleTowerBest: number;
+  battleTowerStreak: number;
+  caughtDexCount: number;
+  defeatedBossZones: string[];
+  careerStats: PokemonCareerStats;
+  mvpPokemon: {
+    uid: string;
+    dexId: number;
+    name: string;
+    nickname?: string;
+    level: number;
+    isShiny?: boolean;
+    teraType?: string;
+    wins: number;
+  } | null;
+  partyPreview: Array<{
+    uid: string;
+    dexId: number;
+    name: string;
+    nickname?: string;
+    level: number;
+    types: string[];
+    teraType?: string;
+    rarity?: PokemonRarity;
+    isShiny?: boolean;
+  }>;
+  achievements: Array<{
+    id: string;
+    title: string;
+    unlocked: boolean;
+    progress: string;
+  }>;
+}
+
+/**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
 export interface PokemonTrainerState {
@@ -1190,6 +1305,9 @@ export interface PokemonTrainerState {
   shinyChainCount?: number;
   activeRadar?: PokemonRadarState | null;
   qolSettings?: PokemonQolSettings;
+  questBoard?: PokemonQuestBoardState;
+  claimedDexMilestones?: number[];
+  careerStats?: PokemonCareerStats;
   pvpElo?: number;
   logs: string[];
 }
@@ -1246,7 +1364,9 @@ export type PokemonActionPayload =
   | { type: 'start_battle_tower' }
   | { type: 'buy_bp_item'; itemKey: string; qty?: number }
   | { type: 'hyper_train'; partyIndex: number; stat: keyof PokemonStatSpread | 'all' }
-  | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number };
+  | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number }
+  | { type: 'claim_quest_reward'; questId: string }
+  | { type: 'claim_dex_milestone'; threshold: number };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.

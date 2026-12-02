@@ -13,6 +13,7 @@ import type {
   PokemonArenaServerEvent,
   PokemonBattleMove,
   PokemonOnlineTrainer,
+  PokemonPublicProfile,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
   PokemonRarity,
@@ -24,12 +25,18 @@ import type {
 import {
   AUTH_CHANGED_EVENT,
   buildPokemonArenaWebSocketUrl,
+  fetchPokemonPublicProfile,
   fetchPokemonTowerLeaderboard,
   fetchPokemonTrainerState,
   postPokemonAction,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import {
+  PokemonPublicProfileModal,
+  PokemonQuestsPanel,
+  PokemonTrainerProfileCard,
+} from './PokemonQuestsAndProfile';
 import {
   buildPokemonEffectBadges,
   buildTeamEffectBadges,
@@ -39,7 +46,6 @@ import {
 } from './PokemonEffectBadges';
 import {
   BP_SHOP_CATALOG,
-  computeTrainerAchievements,
   getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
@@ -68,6 +74,7 @@ import {
   computeDispatchSuccessRate,
   computeScaledStats,
   createInitialTrainerState,
+  DEX_MILESTONES,
   DISPATCH_MISSIONS,
   EGG_HATCH_COST_YEN,
   EV_REDUCING_BERRIES,
@@ -101,15 +108,15 @@ import {
   rollRandomNature,
   STARTER_PRESETS,
   summarizePokemonCombatMetrics,
+  syncQuestBoard,
   TERA_TYPES,
   TM_HM_CATALOG,
   TM_HM_KEYS,
-  WORLD_BOSSES,
 } from './pokemonEngine';
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'tower' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
+type GameTab = 'pve' | 'tower' | 'quests' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -421,6 +428,27 @@ export function PokemonGame() {
   const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
   const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
   const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
+  const [inspectedProfile, setInspectedProfile] = useState<PokemonPublicProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  /**
+   * @brief Loads another trainer's safe public profile card via `GET /api/pokemon/profile/:username`.
+   * @param identifier Target trainer username or owner ID.
+   */
+  const openPublicProfile = useCallback(async (identifier: string) => {
+    setProfileLoading(true);
+    setProfileError(null);
+    setInspectedProfile(null);
+    try {
+      const profile = await fetchPokemonPublicProfile(identifier);
+      setInspectedProfile(profile);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Không tải được hồ sơ người chơi.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
 
   /**
    * @brief Opens the Pokédex inspector for the clicked Party or PC Box species.
@@ -981,6 +1009,16 @@ export function PokemonGame() {
   }, [pvpMatch?.matchId, pvpMatch?.status, pvpMatch?.turn, pvpMatch?.turnDeadlineMs, sendWs]);
 
   const starterList = useMemo(() => Object.values(STARTER_PRESETS), []);
+  const claimableCount = useMemo(() => {
+    if (!trainer.starterChosen) return 0;
+    const syncedQuests = syncQuestBoard(trainer.questBoard, nowMs).items;
+    const questReady = syncedQuests.filter((q) => !q.claimed && q.progress >= q.target).length;
+    const claimedDex = new Set(trainer.claimedDexMilestones ?? []);
+    const dexReady = DEX_MILESTONES.filter(
+      (ms) => trainer.caughtDexIds.length >= ms.threshold && !claimedDex.has(ms.threshold),
+    ).length;
+    return questReady + dexReady;
+  }, [trainer.starterChosen, trainer.questBoard, trainer.claimedDexMilestones, trainer.caughtDexIds.length, nowMs]);
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-base-100 font-mono text-[11px] text-base-content select-text">
@@ -1010,6 +1048,7 @@ export function PokemonGame() {
                   [
                     { id: 'pve', label: 'PvE Wild' },
                     { id: 'tower', label: `🗼 Tower (F${trainer.battleTowerBest ?? 0})` },
+                    { id: 'quests', label: claimableCount > 0 ? `📋 Quests (${claimableCount})` : '📋 Quests' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
@@ -2346,6 +2385,13 @@ export function PokemonGame() {
                                         <span className={`border px-1 py-0 text-[8px] font-bold ${tier.badgeClass}`}>
                                           {tier.tier} {entry.pvpElo}
                                         </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void openPublicProfile(entry.username || entry.ownerId)}
+                                          className="border border-info/50 bg-info/10 px-1 py-0 text-[8px] text-info hover:bg-info/20"
+                                        >
+                                          [🪪 Hồ sơ]
+                                        </button>
                                       </div>
                                       <div className="text-[9px] text-base-content/60">
                                         Lead: {formatPokemonName(entry.leadName)} Lv.{entry.leadLevel} | Chuỗi:{' '}
@@ -2503,6 +2549,13 @@ export function PokemonGame() {
                 );
               })()}
             </div>
+          ) : tab === 'quests' ? (
+            <PokemonQuestsPanel
+              trainer={trainer}
+              busy={busy}
+              onClaimQuest={(questId) => void runAction({ type: 'claim_quest_reward', questId })}
+              onClaimDexMilestone={(threshold) => void runAction({ type: 'claim_dex_milestone', threshold })}
+            />
           ) : tab === 'pvp' ? (
             /* PvP Lobby & Real-time Arena */
             <div className="space-y-3 max-w-4xl">
@@ -2856,17 +2909,26 @@ export function PokemonGame() {
                                 Lead: {formatPokemonName(t.leadName)} Lv.{t.leadLevel} | Party: {t.partyCount} | W/L: {t.pvpWins}/{t.pvpLosses}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              disabled={!wsConnected || t.inMatch || t.partyCount <= 0}
-                              onClick={() => {
-                                sendWs({ type: 'challenge_player', targetOwnerId: t.ownerId });
-                                setFeedback({ ok: true, text: `Đã gửi lời mời gạ PvP tới ${t.displayName}...` });
-                              }}
-                              className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] hover:bg-info/20 disabled:opacity-35"
-                            >
-                              {t.inMatch ? '[IN MATCH]' : '[Gạ PvP]'}
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void openPublicProfile(t.username || t.ownerId)}
+                                className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] hover:border-info/60"
+                              >
+                                [🪪 Hồ sơ]
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!wsConnected || t.inMatch || t.partyCount <= 0}
+                                onClick={() => {
+                                  sendWs({ type: 'challenge_player', targetOwnerId: t.ownerId });
+                                  setFeedback({ ok: true, text: `Đã gửi lời mời gạ PvP tới ${t.displayName}...` });
+                                }}
+                                className="border border-info/60 bg-info/10 px-2 py-0.5 text-[10px] hover:bg-info/20 disabled:opacity-35"
+                              >
+                                {t.inMatch ? '[IN MATCH]' : '[Gạ PvP]'}
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -2991,67 +3053,11 @@ export function PokemonGame() {
                   </div>
                 </div>
 
-                {(() => {
-                  const selfElo = trainer.pvpElo ?? 1000;
-                  const selfTier = getPvpRankTier(selfElo);
-                  const achievements = computeTrainerAchievements(trainer);
-                  return (
-                    <div className="border border-base-300 bg-base-100 p-2.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300/70 pb-1 text-[10px]">
-                        <span className="font-semibold">// Trainer Profile &amp; Badges</span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`border px-1.5 py-0 text-[9px] font-bold ${selfTier.badgeClass}`}>
-                            {selfTier.tier} ({selfElo} ELO)
-                          </span>
-                          <span className="border border-purple-400/60 bg-purple-500/15 px-1.5 py-0 text-[9px] text-purple-300 font-semibold">
-                            BP: {trainer.battlePoints ?? 0}
-                          </span>
-                          <span className="border border-info/50 bg-info/10 px-1.5 py-0 text-[9px] text-info">
-                            🗼 Tower Best: {trainer.battleTowerBest ?? 0} (Streak: {trainer.battleTowerStreak ?? 0})
-                          </span>
-                          <span className="border border-base-300 px-1.5 py-0 text-[9px] text-base-content/75">
-                            📖 Dex: {trainer.caughtDexIds.length}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1 text-[9px]">
-                        <span className="text-base-content/60 mr-1">World Badges:</span>
-                        {WORLD_BOSSES.map((b, bIdx) => {
-                          const earned = defeatedBossSet.has(b.zoneId);
-                          return (
-                            <span
-                              key={b.zoneId}
-                              title={`World ${bIdx + 1}: ${b.bossName} (${b.zoneName}) — Cap Lv.${b.unlocksCap}`}
-                              className={`border px-1.5 py-0.5 ${
-                                earned
-                                  ? 'border-warning/70 bg-warning/15 text-warning font-semibold'
-                                  : 'border-base-300 bg-base-200/40 text-base-content/45'
-                              }`}
-                            >
-                              {earned ? '🏅' : '○'} W{bIdx + 1}: {b.bossName.split(' ')[0]}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1 text-[9px]">
-                        <span className="text-base-content/60 mr-1">Achievements:</span>
-                        {achievements.map((ach) => (
-                          <span
-                            key={ach.id}
-                            title={`${ach.detail} (${ach.progress})`}
-                            className={`border px-1.5 py-0.5 ${
-                              ach.unlocked
-                                ? 'border-success/70 bg-success/15 text-success font-semibold'
-                                : 'border-base-300 bg-base-200/40 text-base-content/50'
-                            }`}
-                          >
-                            {ach.unlocked ? '✓' : '·'} {ach.title} ({ach.progress})
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
+                <PokemonTrainerProfileCard
+                  trainer={trainer}
+                  defeatedBossSet={defeatedBossSet}
+                  onInspectPokemon={inspectPokemonInDex}
+                />
 
                 <TeamEffectBadgeBar
                   label="Hiệu ứng toàn đội"
@@ -4928,10 +4934,26 @@ export function PokemonGame() {
               party={advisorParty}
               inspectDexId={inspectedDex?.dexId ?? null}
               inspectNonce={inspectedDex?.nonce ?? 0}
+              caughtDexIds={trainer.caughtDexIds}
+              claimedDexMilestones={trainer.claimedDexMilestones}
+              busy={busy}
+              onClaimDexMilestone={(threshold) =>
+                void runAction({ type: 'claim_dex_milestone', threshold })
+              }
             />
           </aside>
         );
       })()}
+      <PokemonPublicProfileModal
+        profile={inspectedProfile}
+        loading={profileLoading}
+        error={profileError}
+        onClose={() => {
+          setInspectedProfile(null);
+          setProfileError(null);
+          setProfileLoading(false);
+        }}
+      />
     </div>
   );
 }

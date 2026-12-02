@@ -66,6 +66,16 @@ import {
   summarizePokemonCombatMetrics,
   TERA_TYPES,
 } from './pokemonCombatMechanics';
+import {
+  applyCareerDelta,
+  applyQuestIncrement,
+  applyRewardItemToBag,
+  DEX_MILESTONES,
+  getVnDateKey,
+  getVnIsoWeekKey,
+  resolveMvpAndTopTypes,
+  syncQuestBoard,
+} from './pokemonQuests';
 import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
 import itemsCatalogRaw from './itemsCatalogStatic.json';
@@ -75,9 +85,12 @@ import battleMechanicsRaw from './battleMechanicsStatic.json';
 
 export {
   applyAutoHeldBerry,
+  applyCareerDelta,
   applyCompetitiveMoveEffect,
   applyDamageWithSubstitute,
   applyEntryHazards,
+  applyQuestIncrement,
+  applyRewardItemToBag,
   applyVolatileEndOfTurn,
   BP_SHOP_CATALOG,
   computeContextualCatchMultiplier,
@@ -85,16 +98,21 @@ export {
   computeTrainerAchievements,
   createEmptySideEffects,
   createEmptyVolatileState,
+  DEX_MILESTONES,
   EV_REDUCING_BERRIES,
   getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
+  getVnDateKey,
+  getVnIsoWeekKey,
   MAX_AUTO_CLIMB_FLOORS,
+  resolveMvpAndTopTypes,
   resolveTerastalModifiers,
   resolveVolatilePreMove,
   rollInitialTeraType,
   sanitizePokemonNickname,
   summarizePokemonCombatMetrics,
+  syncQuestBoard,
   TERA_TYPES,
   tickSideScreens,
   TOWER_FLOOR_BASE_YEN,
@@ -1841,7 +1859,10 @@ const EXPLORE_LOOT_POOL: Array<{ key: string; bucket: 'berry' | 'loot' | 'redBal
  * @param state Raw PokemonTrainerState from D1 or local cache.
  * @return Normalized PokemonTrainerState.
  */
-export function normalizeTrainerState(state: PokemonTrainerState): PokemonTrainerState {
+export function normalizeTrainerState(
+  state: PokemonTrainerState,
+  nowMs: number = Date.now(),
+): PokemonTrainerState {
   const defeatedBossZones = Array.isArray(state.defeatedBossZones) ? [...state.defeatedBossZones] : [];
   const cap = getTrainerLevelCap({ defeatedBossZones });
   const rawParty = Array.isArray(state.party) ? state.party : [];
@@ -1866,12 +1887,24 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     activePartyIndex = 0;
   }
 
-  const backfillMoves = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
+  const backfillMoves = (rawM: PokemonOwnedInstance): PokemonOwnedInstance => {
+    const safeTypes = Array.isArray(rawM.types) && rawM.types.length > 0 ? rawM.types : ['normal'];
+    const safeMoves = Array.isArray(rawM.moves) ? rawM.moves : [];
+    const safeBase = rawM.baseStats ?? { hp: 60, atk: 60, def: 60, spa: 60, spd: 60, spe: 60 };
+    const m: PokemonOwnedInstance = {
+      ...rawM,
+      uid: rawM.uid || `legacy-${rawM.dexId}`,
+      types: safeTypes,
+      moves: safeMoves,
+      baseStats: safeBase,
+      hp: typeof rawM.hp === 'number' ? rawM.hp : 100,
+      maxHp: typeof rawM.maxHp === 'number' ? rawM.maxHp : 100,
+    };
     if (Array.isArray(m.unlockedMoves)) return m;
-    const known = new Set(m.moves.map((mv) => mv.name));
+    const known = new Set(safeMoves.map((mv) => mv.name));
     const unlocked: PokemonBattleMove[] = [];
     for (let lv = 2; lv <= m.level; lv += 1) {
-      unlocked.push(...resolveLevelUpUnlocks(m.dexId, m.types, lv, known));
+      unlocked.push(...resolveLevelUpUnlocks(m.dexId, safeTypes, lv, known));
     }
     return { ...m, unlockedMoves: unlocked };
   };
@@ -1913,6 +1946,11 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     party: party.map(syncOwnedRarityPower),
     box: box.map(syncOwnedRarityPower),
     activePartyIndex,
+    pveWins: state.pveWins ?? 0,
+    pvpWins: state.pvpWins ?? 0,
+    pvpLosses: state.pvpLosses ?? 0,
+    caughtDexIds: Array.isArray(state.caughtDexIds) ? state.caughtDexIds : [],
+    logs: Array.isArray(state.logs) ? state.logs : [],
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
     dispatches: Array.isArray(state.dispatches) ? state.dispatches : [],
@@ -1928,6 +1966,9 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     activeRadar:
       state.activeRadar && (state.activeRadar.remainingUses ?? 0) > 0 ? state.activeRadar : null,
     qolSettings: { ...(state.qolSettings ?? {}) },
+    questBoard: syncQuestBoard(state.questBoard, nowMs),
+    claimedDexMilestones: Array.isArray(state.claimedDexMilestones) ? state.claimedDexMilestones : [],
+    careerStats: applyCareerDelta(state.careerStats, {}),
     pvpElo: state.pvpElo ?? 1000,
     berryPlots: Array.from({ length: MAX_BERRY_PLOTS }, (_, slot) => {
       const existing = state.berryPlots?.find((p) => p.slot === slot);
@@ -3988,7 +4029,7 @@ export function applyPokemonActionPure(
   rng: () => number = Math.random,
   nowMs: number = Date.now(),
 ): { ok: boolean; state: PokemonTrainerState; actionLog: string } {
-  const prev = normalizeTrainerState(rawPrev);
+  const prev = normalizeTrainerState(rawPrev, nowMs);
   const pushLogs = (state: PokemonTrainerState, msg: string): PokemonTrainerState => ({
     ...state,
     logs: [msg, ...state.logs].slice(0, 30),
@@ -5148,12 +5189,31 @@ export function applyPokemonActionPure(
             : 1;
 
         const revertedParty = party.map(revertMegaEvolution);
+        const leadWinMon = revertedParty[prev.activePartyIndex];
         const autoHealNote = tryAutoHealLeadAfterVictory(
-          revertedParty[prev.activePartyIndex],
+          leadWinMon,
           nextBag,
           prev.qolSettings?.autoHealAfterPve,
         );
         if (autoHealNote) logs.push(autoHealNote);
+        const nextQuestBoard = applyQuestIncrement(
+          prev.questBoard,
+          {
+            pve_win: 1,
+            tower_clear: nextEnc.isTower ? 1 : 0,
+            pvp_or_mirror: nextEnc.isTower ? 1 : 0,
+            boss_or_raid: nextEnc.isBoss ? 1 : 0,
+          },
+          nowMs,
+        );
+        const nextCareerStats = applyCareerDelta(prev.careerStats, {
+          totalPveWins: 1,
+          totalTowerClears: nextEnc.isTower ? 1 : 0,
+          totalBossDefeats: nextEnc.isBoss ? 1 : 0,
+          leadUid: leadWinMon?.uid,
+          leadTypes: leadWinMon?.types,
+          leadWinsDelta: 1,
+        });
         const next: PokemonTrainerState = {
           ...prev,
           yen: prev.yen + rewardYen,
@@ -5164,6 +5224,8 @@ export function applyPokemonActionPure(
           defeatedBossZones,
           shinyChainDexId: nextChainDex,
           shinyChainCount: nextChainCount,
+          questBoard: nextQuestBoard,
+          careerStats: nextCareerStats,
           pveWins: prev.pveWins + 1,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         };
@@ -5284,6 +5346,11 @@ export function applyPokemonActionPure(
           caughtDexIds: Array.from(new Set([...prev.caughtDexIds, caughtMon.dexId])),
           shinyChainDexId: caughtMon.dexId,
           shinyChainCount: nextChainCount,
+          questBoard: applyQuestIncrement(prev.questBoard, { catch_mon: 1 }, nowMs),
+          careerStats: applyCareerDelta(prev.careerStats, {
+            totalCaught: 1,
+            totalShinyCaught: caughtMon.isShiny ? 1 : 0,
+          }),
         };
         return { ok: true, state: pushLogs(next, log), actionLog: log };
       }
@@ -6294,7 +6361,15 @@ export function applyPokemonActionPure(
       const log = `Thu hoạch ô #${action.slot + 1}: +${yieldQty}x ${growthSpec?.name ?? plot.berryKey}${bonusText}`;
       return {
         ok: true,
-        state: pushLogs({ ...prev, bag: nextBag, berryPlots: plots }, log),
+        state: pushLogs(
+          {
+            ...prev,
+            bag: nextBag,
+            berryPlots: plots,
+            questBoard: applyQuestIncrement(prev.questBoard, { farm_or_hatch: 1 }, nowMs),
+          },
+          log,
+        ),
         actionLog: log,
       };
     }
@@ -6996,6 +7071,7 @@ export function applyPokemonActionPure(
         dexId: egg.speciesDexId,
         name: egg.speciesName,
         types: [...egg.types],
+        teraType: rollInitialTeraType(egg.types, rng),
         rarity: eggRarity,
         nature: egg.nature,
         ability: egg.ability,
@@ -7043,6 +7119,11 @@ export function applyPokemonActionPure(
             dailyEggHatchDate: dayKey,
             dailyEggHatchCount: hatchCount + 1,
             dailyEggHatchedDexIds: Array.from(new Set([...hatchedDexIds, egg.speciesDexId])),
+            questBoard: applyQuestIncrement(prev.questBoard, { farm_or_hatch: 2 }, nowMs),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalEggsHatched: 1,
+              totalShinyCaught: hatched.isShiny ? 1 : 0,
+            }),
           },
           log,
         ),
@@ -7657,6 +7738,7 @@ export function applyPokemonActionPure(
       const ticketTag = ticketSpent ? ' (-1x Tower Ticket)' : '';
       const stopTag = stoppedByLoss ? ' — Dừng do gục đội (chuỗi về F0)!' : '';
       const log = `⚡ AUTO-CLIMB THÁP: Vượt ${clearedCount} tầng (F${curStreak + 1}→F${curStreak + clearedCount})${ticketTag}: +${totalBp} BP, +${totalYen.toLocaleString('en-US')} ¥, +${totalExp.toLocaleString('en-US')} EXP${stopTag}`;
+      const leadWin = workingParty[firstValidIdx];
       return {
         ok: true,
         state: pushLogs(
@@ -7668,6 +7750,109 @@ export function applyPokemonActionPure(
             battlePoints: (prev.battlePoints ?? 0) + totalBp,
             battleTowerStreak: nextStreak,
             towerLootLogs: nextLootLogs,
+            questBoard:
+              clearedCount > 0
+                ? applyQuestIncrement(
+                    prev.questBoard,
+                    { tower_clear: clearedCount, pvp_or_mirror: clearedCount },
+                    nowMs,
+                  )
+                : prev.questBoard,
+            careerStats:
+              clearedCount > 0
+                ? applyCareerDelta(prev.careerStats, {
+                    totalTowerClears: clearedCount,
+                    leadUid: leadWin?.uid,
+                    leadTypes: leadWin?.types,
+                    leadWinsDelta: clearedCount,
+                  })
+                : prev.careerStats,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_quest_reward': {
+      const board = syncQuestBoard(prev.questBoard, nowMs);
+      const qIdx = board.items.findIndex((q) => q.id === action.questId);
+      if (qIdx === -1) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy nhiệm vụ này.' };
+      }
+      const quest = board.items[qIdx]!;
+      if (quest.claimed) {
+        return { ok: false, state: prev, actionLog: 'Bạn đã nhận thưởng nhiệm vụ này rồi.' };
+      }
+      if (quest.progress < quest.target) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Chưa hoàn thành nhiệm vụ (${quest.progress}/${quest.target}).`,
+        };
+      }
+      const nextItems = board.items.map((it, i) => (i === qIdx ? { ...it, claimed: true } : it));
+      const nextBag = applyRewardItemToBag(prev.bag, quest.reward);
+      const gainYen = quest.reward.yen ?? 0;
+      const gainBp = quest.reward.bp ?? 0;
+      const rewardParts: string[] = [];
+      if (gainYen > 0) rewardParts.push(`+${gainYen.toLocaleString('en-US')} ¥`);
+      if (gainBp > 0) rewardParts.push(`+${gainBp} BP`);
+      if (quest.reward.itemKey && quest.reward.itemQty) {
+        rewardParts.push(`+${quest.reward.itemQty}x ${quest.reward.itemName ?? quest.reward.itemKey}`);
+      }
+      const log = `📋 Nhận thưởng Quest "${quest.title}": ${rewardParts.join(', ')}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + gainYen,
+            battlePoints: (prev.battlePoints ?? 0) + gainBp,
+            bag: nextBag,
+            questBoard: { ...board, items: nextItems },
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_dex_milestone': {
+      const spec = DEX_MILESTONES.find((m) => m.threshold === action.threshold);
+      if (!spec) {
+        return { ok: false, state: prev, actionLog: 'Mốc Pokédex không hợp lệ.' };
+      }
+      const claimedList = prev.claimedDexMilestones ?? [];
+      if (claimedList.includes(spec.threshold)) {
+        return { ok: false, state: prev, actionLog: `Bạn đã nhận mốc Pokédex ${spec.threshold} loài rồi.` };
+      }
+      if (prev.caughtDexIds.length < spec.threshold) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần bắt ít nhất ${spec.threshold} loài (hiện có ${prev.caughtDexIds.length}).`,
+        };
+      }
+      const nextBag = applyRewardItemToBag(prev.bag, spec.reward);
+      const gainYen = spec.reward.yen ?? 0;
+      const gainBp = spec.reward.bp ?? 0;
+      const rewardParts: string[] = [];
+      if (gainYen > 0) rewardParts.push(`+${gainYen.toLocaleString('en-US')} ¥`);
+      if (gainBp > 0) rewardParts.push(`+${gainBp} BP`);
+      if (spec.reward.itemKey && spec.reward.itemQty) {
+        rewardParts.push(`+${spec.reward.itemQty}x ${spec.reward.itemName ?? spec.reward.itemKey}`);
+      }
+      const log = `📖 Nhận mốc Pokédex ${spec.threshold} loài (${spec.title}): ${rewardParts.join(', ')}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + gainYen,
+            battlePoints: (prev.battlePoints ?? 0) + gainBp,
+            bag: nextBag,
+            claimedDexMilestones: [...claimedList, spec.threshold].sort((a, b) => a - b),
           },
           log,
         ),
