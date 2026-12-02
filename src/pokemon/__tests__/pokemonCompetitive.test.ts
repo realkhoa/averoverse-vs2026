@@ -36,10 +36,15 @@ import {
 } from '../pokemonCompetitive';
 import {
   applyPokemonActionPure,
+  applyWildRarityBoost,
   computeBattleDamage,
+  computeScaledStats,
   createInitialTrainerState,
   getBattleTypeMultiplier,
   getEffectiveSpeed,
+  normalizeTrainerState,
+  RARITY_CONFIG,
+  rollIvsForRarity,
 } from '../pokemonEngine';
 
 /**
@@ -1147,5 +1152,300 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(fled.state.battleTowerStreak).toBe(0);
     const blockedRetry = applyPokemonActionPure(fled.state, { type: 'start_battle_tower' }, () => 0.5);
     expect(blockedRetry.ok).toBe(false);
+  });
+});
+
+describe('Rare Pokémon Power & Wild Epic+ Aura', () => {
+  it('enforces minimum IV floors per rarity tier in rollIvsForRarity', () => {
+    const tiers: Array<'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical'> = [
+      'common',
+      'uncommon',
+      'rare',
+      'epic',
+      'legendary',
+      'mythical',
+    ];
+    for (const tier of tiers) {
+      const floor = RARITY_CONFIG[tier].ivFloor;
+      const minRoll = rollIvsForRarity(tier, () => 0);
+      const maxRoll = rollIvsForRarity(tier, () => 0.999999);
+      for (const stat of ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const) {
+        expect(minRoll[stat]).toBe(floor);
+        expect(maxRoll[stat]).toBe(31);
+      }
+    }
+    expect(RARITY_CONFIG.rare.ivFloor).toBeGreaterThanOrEqual(12);
+    expect(RARITY_CONFIG.epic.ivFloor).toBeGreaterThanOrEqual(18);
+    expect(RARITY_CONFIG.legendary.ivFloor).toBeGreaterThanOrEqual(24);
+    expect(RARITY_CONFIG.mythical.ivFloor).toBeGreaterThanOrEqual(27);
+  });
+
+  it('scales owned stats strictly higher across rarity tiers while keeping no-rarity backwards compatible', () => {
+    const base = { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 };
+    const ivs = { hp: 20, atk: 20, def: 20, spa: 20, spd: 20, spe: 20 };
+    const evs = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+
+    const plain = computeScaledStats(base, 50, 'hardy', ivs, evs);
+    const common = computeScaledStats(base, 50, 'hardy', ivs, evs, 'common');
+    const uncommon = computeScaledStats(base, 50, 'hardy', ivs, evs, 'uncommon');
+    const rare = computeScaledStats(base, 50, 'hardy', ivs, evs, 'rare');
+    const epic = computeScaledStats(base, 50, 'hardy', ivs, evs, 'epic');
+    const legendary = computeScaledStats(base, 50, 'hardy', ivs, evs, 'legendary');
+    const mythical = computeScaledStats(base, 50, 'hardy', ivs, evs, 'mythical');
+
+    expect(common).toEqual(plain);
+    for (const stat of ['maxHp', 'atk', 'def', 'spa', 'spd', 'spe'] as const) {
+      expect(common[stat]).toBeLessThan(uncommon[stat]);
+      expect(uncommon[stat]).toBeLessThan(rare[stat]);
+      expect(rare[stat]).toBeLessThan(epic[stat]);
+      expect(epic[stat]).toBeLessThan(legendary[stat]);
+      expect(legendary[stat]).toBeLessThan(mythical[stat]);
+    }
+  });
+
+  it('empowers wild Epic+ encounters with idempotent aura boost and skips common..rare, bosses, and tower foes', () => {
+    const base = { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 };
+    const flatIvs = { hp: 5, atk: 5, def: 5, spa: 5, spd: 5, spe: 5 };
+
+    const makeWildByRarity = (
+      rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical',
+      extra: Partial<PokemonWildEncounter> = {},
+    ): PokemonWildEncounter => {
+      const scaled = computeScaledStats(base, 50, 'hardy', flatIvs);
+      return makeEncounter({
+        dexId: rarity === 'mythical' ? 151 : rarity === 'legendary' ? 150 : 149,
+        name: `mon-${rarity}`,
+        rarity,
+        ivs: { ...flatIvs },
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+        baseStats: { ...base },
+        ...extra,
+      });
+    };
+
+    const rareWild = applyWildRarityBoost(makeWildByRarity('rare'));
+    expect(rareWild.wildBoosted).toBeFalsy();
+    expect(rareWild.maxHp).toBe(computeScaledStats(base, 50, 'hardy', flatIvs).maxHp);
+
+    const epicWild = applyWildRarityBoost(makeWildByRarity('epic'));
+    const legendaryWild = applyWildRarityBoost(makeWildByRarity('legendary'));
+    const mythicalWild = applyWildRarityBoost(makeWildByRarity('mythical'));
+
+    expect(epicWild.wildBoosted).toBe(true);
+    expect(legendaryWild.wildBoosted).toBe(true);
+    expect(mythicalWild.wildBoosted).toBe(true);
+
+    const ownedLegendary = computeScaledStats(
+      base,
+      50,
+      'hardy',
+      legendaryWild.ivs,
+      undefined,
+      'legendary',
+    );
+    expect(legendaryWild.maxHp).toBeGreaterThan(ownedLegendary.maxHp);
+    expect(legendaryWild.atk).toBeGreaterThan(ownedLegendary.atk);
+    expect(legendaryWild.spe).toBeGreaterThan(ownedLegendary.spe);
+    expect(epicWild.maxHp).toBeLessThan(legendaryWild.maxHp);
+    expect(legendaryWild.maxHp).toBeLessThan(mythicalWild.maxHp);
+    expect(epicWild.atk).toBeLessThan(legendaryWild.atk);
+    expect(legendaryWild.atk).toBeLessThan(mythicalWild.atk);
+
+    // Idempotent: second call and start_pve must not double-multiply stats
+    const twice = applyWildRarityBoost(legendaryWild);
+    expect(twice).toEqual(legendaryWild);
+
+    const trainer = makeTrainer('charmander', {
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver', 'victory-road', 'johto-indigo'],
+    });
+    const started = applyPokemonActionPure(trainer, { type: 'start_pve', encounter: legendaryWild });
+    expect(started.ok).toBe(true);
+    expect(started.state.activeEncounter?.maxHp).toBe(legendaryWild.maxHp);
+    expect(started.state.activeEncounter?.atk).toBe(legendaryWild.atk);
+
+    // Boss and Battle Tower foes remain untouched by wild rarity aura
+    const bossUntouched = applyWildRarityBoost(makeWildByRarity('mythical', { isBoss: true }));
+    const towerUntouched = applyWildRarityBoost(makeWildByRarity('legendary', { isTower: true }));
+    expect(bossUntouched.wildBoosted).toBeFalsy();
+    expect(towerUntouched.wildBoosted).toBeFalsy();
+  });
+
+  it('converts caught Epic+ wild Pokémon cleanly to owned rarity power without leaking wild boss HP bloat', () => {
+    const base = { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 };
+    const lowStats = computeScaledStats(base, 50, 'hardy');
+    const rawWild: PokemonWildEncounter = makeEncounter({
+      dexId: 150,
+      name: 'mewtwo',
+      types: ['psychic'],
+      rarity: 'legendary',
+      nature: 'hardy',
+      level: 50,
+      hp: lowStats.maxHp,
+      maxHp: lowStats.maxHp,
+      atk: lowStats.atk,
+      def: lowStats.def,
+      spa: lowStats.spa,
+      spd: lowStats.spd,
+      spe: lowStats.spe,
+      baseStats: base,
+      zoneId: 'route-1',
+    });
+
+    const boostedWild = applyWildRarityBoost(rawWild, () => 0.5);
+    const start = makeTrainer('charmander', {
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver'],
+    });
+    const started = applyPokemonActionPure(start, { type: 'start_pve', encounter: boostedWild });
+    expect(started.ok).toBe(true);
+    expect(started.state.activeEncounter?.wildBoosted).toBe(true);
+
+    const caught = applyPokemonActionPure(started.state, {
+      type: 'pve_throw_ball',
+      ballType: 'masterBall',
+    });
+    expect(caught.ok).toBe(true);
+    const ownedMewtwo = caught.state.party[1]!;
+    expect(ownedMewtwo).toBeDefined();
+    expect(ownedMewtwo.rarity).toBe('legendary');
+
+    const expectedOwned = computeScaledStats(
+      base,
+      50,
+      'hardy',
+      ownedMewtwo.ivs,
+      ownedMewtwo.evs,
+      'legendary',
+    );
+    expect(ownedMewtwo.maxHp).toBe(expectedOwned.maxHp);
+    expect(ownedMewtwo.maxHp).toBeLessThan(boostedWild.maxHp);
+    expect(ownedMewtwo.spa).toBe(expectedOwned.spa);
+    expect(ownedMewtwo.ivs?.hp).toBeGreaterThanOrEqual(RARITY_CONFIG.legendary.ivFloor);
+    expect(ownedMewtwo.ivs?.spa).toBeGreaterThanOrEqual(RARITY_CONFIG.legendary.ivFloor);
+  });
+
+  it('upgrades existing saved rare party & box Pokémon via normalizeTrainerState without reviving fainted ones', () => {
+    const base = { hp: 100, atk: 120, def: 100, spa: 120, spd: 100, spe: 100 };
+    const ivs = { hp: 20, atk: 20, def: 20, spa: 20, spd: 20, spe: 20 };
+    const evs = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    const legacyScaled = computeScaledStats(base, 50, 'hardy', ivs, evs);
+
+    const savedEpic: PokemonOwnedInstance = {
+      uid: 'saved-epic-1',
+      dexId: 149,
+      name: 'dragonite',
+      types: ['dragon', 'flying'],
+      rarity: 'epic',
+      nature: 'hardy',
+      ivs,
+      evs,
+      level: 50,
+      exp: 0,
+      nextLevelExp: 1000,
+      hp: legacyScaled.maxHp,
+      maxHp: legacyScaled.maxHp,
+      atk: legacyScaled.atk,
+      def: legacyScaled.def,
+      spa: legacyScaled.spa,
+      spd: legacyScaled.spd,
+      spe: legacyScaled.spe,
+      baseStats: base,
+      moves: [],
+    };
+    const faintedLegendInBox: PokemonOwnedInstance = {
+      ...savedEpic,
+      uid: 'saved-legend-box',
+      dexId: 150,
+      name: 'mewtwo',
+      types: ['psychic'],
+      rarity: 'legendary',
+      hp: 0,
+    };
+
+    const trainer = makeTrainer('charmander');
+    const normalized = normalizeTrainerState({
+      ...trainer,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver'],
+      party: [trainer.party[0]!, savedEpic],
+      box: [faintedLegendInBox],
+    });
+
+    const upgradedEpic = normalized.party[1]!;
+    const expectedEpic = computeScaledStats(base, 50, 'hardy', ivs, evs, 'epic');
+    expect(upgradedEpic.maxHp).toBe(expectedEpic.maxHp);
+    expect(upgradedEpic.hp).toBe(expectedEpic.maxHp);
+    expect(upgradedEpic.atk).toBe(expectedEpic.atk);
+
+    const upgradedFaintedBox = normalized.box[0]!;
+    const expectedLegend = computeScaledStats(base, 50, 'hardy', ivs, evs, 'legendary');
+    expect(upgradedFaintedBox.maxHp).toBe(expectedLegend.maxHp);
+    expect(upgradedFaintedBox.hp).toBe(0);
+  });
+
+  it('uses smart best-expected-damage move selection AI for wild Epic+ encounters', () => {
+    const bulba = makeTrainer('bulbasaur');
+    const leadBulba = {
+      ...bulba.party[0]!,
+      hp: 999,
+      maxHp: 999,
+      def: 80,
+      spd: 80,
+      spe: 20,
+    };
+    const epicWild = applyWildRarityBoost(
+      makeEncounter({
+        dexId: 149,
+        name: 'dragonite',
+        types: ['dragon', 'flying'],
+        rarity: 'epic',
+        level: 30,
+        hp: 300,
+        maxHp: 300,
+        atk: 120,
+        def: 100,
+        spa: 120,
+        spd: 100,
+        spe: 120,
+        baseStats: { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 },
+        moves: [
+          // Index 0: resisted electric move (rng() === 0 would pick this if AI were dumb random!)
+          {
+            name: 'thunder-shock',
+            type: 'electric',
+            category: 'special',
+            power: 40,
+            accuracy: 100,
+            pp: 30,
+            maxPp: 30,
+          },
+          // Index 1: super-effective fire move against Grass Bulbasaur
+          {
+            name: 'flamethrower',
+            type: 'fire',
+            category: 'special',
+            power: 90,
+            accuracy: 100,
+            pp: 15,
+            maxPp: 15,
+          },
+        ],
+      }),
+    );
+
+    const state: PokemonTrainerState = {
+      ...bulba,
+      party: [leadBulba],
+      activeEncounter: epicWild,
+    };
+    const turn = applyPokemonActionPure(state, { type: 'pve_fight', moveIndex: 0 }, () => 0);
+    expect(turn.ok).toBe(true);
+    const allLogs = turn.state.logs.join(' ').toLowerCase();
+    expect(allLogs).toContain('flamethrower');
+    expect(allLogs).not.toContain('thunder-shock');
   });
 });

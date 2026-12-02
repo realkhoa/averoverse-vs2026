@@ -97,17 +97,99 @@ export const LEGENDARY_DEX_IDS = new Set([
   1016, 1017, 1024,
 ]);
 
+/**
+ * @brief Rarity tier configuration governing spawn weights, capture rates, IV floors, owned stat scaling, and wild Epic+ aura multipliers.
+ */
 export const RARITY_CONFIG: Record<
   PokemonRarity,
-  { label: string; spawnWeight: number; catchRate: number; rewardMultiplier: number }
+  {
+    label: string;
+    spawnWeight: number;
+    catchRate: number;
+    rewardMultiplier: number;
+    ivFloor: number;
+    ownedStatMult: number;
+    wildHpMult: number;
+    wildStatMult: number;
+    wildSpeMult: number;
+  }
 > = {
-  common: { label: 'COMMON', spawnWeight: 55, catchRate: 210, rewardMultiplier: 1.0 },
-  uncommon: { label: 'UNCOMMON', spawnWeight: 28, catchRate: 145, rewardMultiplier: 1.15 },
-  rare: { label: 'RARE', spawnWeight: 12, catchRate: 90, rewardMultiplier: 1.35 },
-  epic: { label: 'EPIC', spawnWeight: 4, catchRate: 50, rewardMultiplier: 1.6 },
-  legendary: { label: 'LEGENDARY', spawnWeight: 0.7, catchRate: 20, rewardMultiplier: 2.3 },
-  mythical: { label: 'MYTHICAL', spawnWeight: 0.25, catchRate: 12, rewardMultiplier: 3.0 },
+  common: {
+    label: 'COMMON',
+    spawnWeight: 55,
+    catchRate: 210,
+    rewardMultiplier: 1.0,
+    ivFloor: 0,
+    ownedStatMult: 1.0,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+  },
+  uncommon: {
+    label: 'UNCOMMON',
+    spawnWeight: 28,
+    catchRate: 145,
+    rewardMultiplier: 1.15,
+    ivFloor: 4,
+    ownedStatMult: 1.03,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+  },
+  rare: {
+    label: 'RARE',
+    spawnWeight: 12,
+    catchRate: 90,
+    rewardMultiplier: 1.35,
+    ivFloor: 12,
+    ownedStatMult: 1.1,
+    wildHpMult: 1.0,
+    wildStatMult: 1.0,
+    wildSpeMult: 1.0,
+  },
+  epic: {
+    label: 'EPIC',
+    spawnWeight: 4,
+    catchRate: 50,
+    rewardMultiplier: 1.6,
+    ivFloor: 18,
+    ownedStatMult: 1.18,
+    wildHpMult: 1.45,
+    wildStatMult: 1.22,
+    wildSpeMult: 1.1,
+  },
+  legendary: {
+    label: 'LEGENDARY',
+    spawnWeight: 0.7,
+    catchRate: 20,
+    rewardMultiplier: 2.3,
+    ivFloor: 24,
+    ownedStatMult: 1.28,
+    wildHpMult: 1.85,
+    wildStatMult: 1.38,
+    wildSpeMult: 1.18,
+  },
+  mythical: {
+    label: 'MYTHICAL',
+    spawnWeight: 0.25,
+    catchRate: 12,
+    rewardMultiplier: 3.0,
+    ivFloor: 27,
+    ownedStatMult: 1.38,
+    wildHpMult: 2.25,
+    wildStatMult: 1.52,
+    wildSpeMult: 1.25,
+  },
 };
+
+/**
+ * @brief Returns true when a rarity tier triggers Wild Epic+ combat aura scaling in wild encounters.
+ * @param rarity Optional Pokémon rarity tier.
+ * @return True for `epic`, `legendary`, or `mythical` tiers.
+ */
+export function isWildRarityBoosted(rarity?: PokemonRarity): boolean {
+  return rarity === 'epic' || rarity === 'legendary' || rarity === 'mythical';
+}
 
 export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
   common: 'border-base-content/30 bg-base-300/60 text-base-content/80',
@@ -669,6 +751,25 @@ export function classifyPokemonRarity(dexId: number, baseStatTotal?: number): Po
   if (bst >= 440) return 'rare';
   if (bst >= 350) return 'uncommon';
   return 'common';
+}
+
+/**
+ * @brief Resolves a Pokémon's effective rarity tier from an explicit tag or its Dex ID / Base Stat Total.
+ * @param dexId National Pokédex ID.
+ * @param baseStats Optional base stat spread used to calculate Base Stat Total if no explicit rarity is stored.
+ * @param explicitRarity Optional stored rarity tier.
+ * @return Resolved PokemonRarity tier.
+ */
+export function resolvePokemonRarity(
+  dexId: number,
+  baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+  explicitRarity?: PokemonRarity,
+): PokemonRarity {
+  if (explicitRarity) return explicitRarity;
+  const bst = baseStats
+    ? baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe
+    : undefined;
+  return classifyPokemonRarity(dexId, bst);
 }
 
 /**
@@ -1329,10 +1430,40 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     return { ...m, unlockedMoves: unlocked };
   };
 
+  const syncOwnedRarityPower = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
+    const withMoves = backfillMoves(m);
+    const rarity = resolvePokemonRarity(withMoves.dexId, withMoves.baseStats, withMoves.rarity);
+    if (withMoves.isMega || RARITY_CONFIG[rarity].ownedStatMult <= 1) {
+      return withMoves.rarity ? withMoves : { ...withMoves, rarity };
+    }
+    const scaled = computeScaledStats(
+      withMoves.baseStats,
+      withMoves.level,
+      withMoves.nature,
+      withMoves.ivs,
+      withMoves.evs,
+      rarity,
+    );
+    const nextMaxHp = Math.max(withMoves.maxHp, scaled.maxHp);
+    const hpGain = Math.max(0, nextMaxHp - withMoves.maxHp);
+    const nextHp = withMoves.hp <= 0 ? 0 : Math.min(nextMaxHp, withMoves.hp + hpGain);
+    return {
+      ...withMoves,
+      rarity,
+      maxHp: nextMaxHp,
+      hp: nextHp,
+      atk: Math.max(withMoves.atk, scaled.atk),
+      def: Math.max(withMoves.def, scaled.def),
+      spa: Math.max(withMoves.spa, scaled.spa),
+      spd: Math.max(withMoves.spd, scaled.spd),
+      spe: Math.max(withMoves.spe, scaled.spe),
+    };
+  };
+
   return {
     ...state,
-    party: party.map(backfillMoves),
-    box: box.map(backfillMoves),
+    party: party.map(syncOwnedRarityPower),
+    box: box.map(syncOwnedRarityPower),
     activePartyIndex,
     defeatedBossZones,
     spottedWild: Array.isArray(state.spottedWild) ? state.spottedWild : [],
@@ -1702,6 +1833,22 @@ export function rollRandomIvs(rng: () => number = Math.random): PokemonStatSprea
 }
 
 /**
+ * @brief Rolls Individual Values (`0..31`) respecting guaranteed minimum IV floors for higher rarity tiers.
+ * @param rarity Target Pokémon rarity tier (defaults to `'common'`).
+ * @param rng Optional deterministic RNG in `[0, 1)`.
+ * @return Rolled IV spread with each stat bounded within `[RARITY_CONFIG[rarity].ivFloor, 31]`.
+ */
+export function rollIvsForRarity(
+  rarity: PokemonRarity = 'common',
+  rng: () => number = Math.random,
+): PokemonStatSpread {
+  const floor = Math.max(0, Math.min(31, RARITY_CONFIG[rarity]?.ivFloor ?? 0));
+  const span = 32 - floor;
+  const roll = () => Math.min(31, floor + Math.floor(rng() * span));
+  return { hp: roll(), atk: roll(), def: roll(), spa: roll(), spd: roll(), spe: roll() };
+}
+
+/**
  * @brief Rolls whether a spawned or bred Pokémon is Shiny.
  * @param rng Optional deterministic RNG in `[0, 1)`.
  * @param rate Shiny probability (defaults to `1 / 512`).
@@ -1914,7 +2061,8 @@ export function applyMegaEvolution(mon: PokemonOwnedInstance): {
   };
   const nextTypes = stone.typesOverride ? [...stone.typesOverride] : [...mon.types];
   const nextAbility = stone.abilityOverride ?? mon.ability;
-  const scaled = computeScaledStats(boostedBase, mon.level, mon.nature, mon.ivs, mon.evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, mon.baseStats, mon.rarity);
+  const scaled = computeScaledStats(boostedBase, mon.level, mon.nature, mon.ivs, mon.evs, monRarity);
   const transformed: PokemonOwnedInstance = {
     ...mon,
     name: stone.megaName.toLowerCase(),
@@ -1951,7 +2099,8 @@ export function applyMegaEvolution(mon: PokemonOwnedInstance): {
 export function revertMegaEvolution(mon: PokemonOwnedInstance): PokemonOwnedInstance {
   if (!mon.isMega || !mon.megaBaseBackup) return mon;
   const backup = mon.megaBaseBackup;
-  const scaled = computeScaledStats(backup.baseStats, mon.level, mon.nature, mon.ivs, mon.evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, backup.baseStats, mon.rarity);
+  const scaled = computeScaledStats(backup.baseStats, mon.level, mon.nature, mon.ivs, mon.evs, monRarity);
   return {
     ...mon,
     name: backup.name,
@@ -1989,7 +2138,8 @@ export function awardEvPoints(
   const delta = Math.min(amount, remainingTotal, remainingStat);
   if (delta <= 0) return mon;
   evs[statTarget] += delta;
-  const scaled = computeScaledStats(mon.baseStats, mon.level, mon.nature, mon.ivs, evs);
+  const monRarity = resolvePokemonRarity(mon.dexId, mon.baseStats, mon.rarity);
+  const scaled = computeScaledStats(mon.baseStats, mon.level, mon.nature, mon.ivs, evs, monRarity);
   const hpDiff = Math.max(0, scaled.maxHp - mon.maxHp);
   return {
     ...mon,
@@ -2116,12 +2266,13 @@ export function recommendPartyCounters(
 }
 
 /**
- * @brief Computes scaled HP and combat stats for a Pokémon at a given level with Nature, IVs, and EVs.
+ * @brief Computes scaled HP and combat stats for a Pokémon at a given level with Nature, IVs, EVs, and optional rarity scaling.
  * @param base Base stats from Pokédex.
  * @param level Target level (1..MAX_POKEMON_LEVEL).
  * @param nature Optional Pokémon Nature applying +10% / -10% stat modifiers.
  * @param ivs Optional IV spread (defaults to 15 per stat when omitted).
  * @param evs Optional EV spread (0..252 per stat).
+ * @param rarity Optional rarity tier applying `ownedStatMult` power scaling (`1.0x` when omitted).
  * @return Scaled HP and combat stats.
  */
 export function computeScaledStats(
@@ -2130,15 +2281,19 @@ export function computeScaledStats(
   nature?: string,
   ivs?: PokemonStatSpread,
   evs?: PokemonStatSpread,
+  rarity?: PokemonRarity,
 ): { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number } {
   const lv = Math.max(1, Math.min(MAX_POKEMON_LEVEL, Math.floor(level)));
+  const rarityMult = rarity ? (RARITY_CONFIG[rarity]?.ownedStatMult ?? 1) : 1;
   const iv = (stat: keyof PokemonStatSpread) => ivs?.[stat] ?? 15;
   const evBonus = (stat: keyof PokemonStatSpread) => Math.floor((evs?.[stat] ?? 0) / 4);
   const scale = (b: number, stat: NatureStatKey) => {
     const raw = Math.max(5, Math.floor(((2 * b + iv(stat) + evBonus(stat)) * lv) / 100) + 5);
-    return Math.max(5, Math.floor(raw * getNatureMultiplier(nature, stat)));
+    const natured = Math.max(5, Math.floor(raw * getNatureMultiplier(nature, stat)));
+    return rarityMult > 1 ? Math.max(5, Math.round(natured * rarityMult)) : natured;
   };
-  const maxHp = Math.max(12, Math.floor(((2 * base.hp + iv('hp') + evBonus('hp')) * lv) / 100) + lv + 10);
+  const rawMaxHp = Math.max(12, Math.floor(((2 * base.hp + iv('hp') + evBonus('hp')) * lv) / 100) + lv + 10);
+  const maxHp = rarityMult > 1 ? Math.max(12, Math.round(rawMaxHp * rarityMult)) : rawMaxHp;
   return {
     maxHp,
     atk: scale(base.atk, 'atk'),
@@ -2146,6 +2301,65 @@ export function computeScaledStats(
     spa: scale(base.spa, 'spa'),
     spd: scale(base.spd, 'spd'),
     spe: scale(base.spe, 'spe'),
+  };
+}
+
+/**
+ * @brief Applies an idempotent Wild Epic+ Rarity Aura boost to wild `epic`, `legendary`, and `mythical` encounters.
+ * @details Enforces tier IV floors, computes rarity-scaled baseline stats, and multiplies wild HP, combat stats,
+ *          and speed by `RARITY_CONFIG[rarity].wild*Mult`. Skips World Bosses, Battle Tower enemies, already-boosted
+ *          encounters (`wildBoosted: true`), and `common`/`uncommon`/`rare` wild encounters.
+ * @param encounter Wild encounter candidate to inspect and optionally empower.
+ * @param rng Optional deterministic RNG in `[0, 1)` used when backfilling missing IVs.
+ * @return Boosted encounter with `wildBoosted: true` (for Epic+) or original encounter unchanged.
+ */
+export function applyWildRarityBoost(
+  encounter: PokemonWildEncounter,
+  rng: () => number = Math.random,
+): PokemonWildEncounter {
+  if (encounter.isBoss || encounter.isTower || encounter.wildBoosted) {
+    return encounter;
+  }
+  const rarity = resolvePokemonRarity(encounter.dexId, encounter.baseStats, encounter.rarity);
+  const cfg = RARITY_CONFIG[rarity];
+  if (!isWildRarityBoosted(rarity)) {
+    return encounter.rarity === rarity ? encounter : { ...encounter, rarity };
+  }
+
+  const fallbackIvs = rollIvsForRarity(rarity, rng);
+  const boostedIvs: PokemonStatSpread = {
+    hp: Math.max(cfg.ivFloor, encounter.ivs?.hp ?? fallbackIvs.hp),
+    atk: Math.max(cfg.ivFloor, encounter.ivs?.atk ?? fallbackIvs.atk),
+    def: Math.max(cfg.ivFloor, encounter.ivs?.def ?? fallbackIvs.def),
+    spa: Math.max(cfg.ivFloor, encounter.ivs?.spa ?? fallbackIvs.spa),
+    spd: Math.max(cfg.ivFloor, encounter.ivs?.spd ?? fallbackIvs.spd),
+    spe: Math.max(cfg.ivFloor, encounter.ivs?.spe ?? fallbackIvs.spe),
+  };
+
+  const baseScaled = computeScaledStats(
+    encounter.baseStats,
+    encounter.level,
+    encounter.nature,
+    boostedIvs,
+    undefined,
+    rarity,
+  );
+  const maxHp = Math.max(12, Math.round(Math.max(encounter.maxHp, baseScaled.maxHp) * cfg.wildHpMult));
+  const hpRatio = encounter.maxHp > 0 ? encounter.hp / encounter.maxHp : 1;
+  const hp = encounter.hp <= 0 ? 0 : Math.max(1, Math.min(maxHp, Math.round(maxHp * hpRatio)));
+
+  return {
+    ...encounter,
+    rarity,
+    ivs: boostedIvs,
+    hp,
+    maxHp,
+    atk: Math.max(5, Math.round(Math.max(encounter.atk, baseScaled.atk) * cfg.wildStatMult)),
+    def: Math.max(5, Math.round(Math.max(encounter.def, baseScaled.def) * cfg.wildStatMult)),
+    spa: Math.max(5, Math.round(Math.max(encounter.spa, baseScaled.spa) * cfg.wildStatMult)),
+    spd: Math.max(5, Math.round(Math.max(encounter.spd, baseScaled.spd) * cfg.wildStatMult)),
+    spe: Math.max(5, Math.round(Math.max(encounter.spe, baseScaled.spe) * cfg.wildSpeMult)),
+    wildBoosted: true,
   };
 }
 
@@ -3073,8 +3287,10 @@ export function grantExpAndLevelUp(
       readyEvoName = next.nextEvolution.name;
     }
 
-    const scaled = computeScaledStats(next.baseStats, next.level, next.nature, next.ivs, next.evs);
+    const nextRarity = resolvePokemonRarity(next.dexId, next.baseStats, next.rarity);
+    const scaled = computeScaledStats(next.baseStats, next.level, next.nature, next.ivs, next.evs, nextRarity);
     const hpDiff = Math.max(0, scaled.maxHp - next.maxHp);
+    next.rarity = nextRarity;
     next.maxHp = scaled.maxHp;
     next.hp = Math.min(next.maxHp, next.hp + hpDiff);
     next.atk = scaled.atk;
@@ -3121,34 +3337,59 @@ export function grantExpAndLevelUp(
 }
 
 /**
- * @brief Converts a caught wild encounter into an owned Pokémon instance.
+ * @brief Converts a caught wild encounter into an owned Pokémon instance with clean rarity-scaled stats.
  * @param encounter Caught wild Pokémon encounter.
- * @return Owned Pokémon instance.
+ * @return Owned Pokémon instance with guaranteed rarity IV floor and owned rarity stat scaling (no wild aura HP bloat).
  */
 function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance {
+  const rarity = resolvePokemonRarity(encounter.dexId, encounter.baseStats, encounter.rarity);
+  const floor = RARITY_CONFIG[rarity].ivFloor;
+  const fallbackIvs = rollIvsForRarity(rarity);
+  const ivs: PokemonStatSpread = encounter.ivs
+    ? {
+        hp: Math.max(floor, encounter.ivs.hp),
+        atk: Math.max(floor, encounter.ivs.atk),
+        def: Math.max(floor, encounter.ivs.def),
+        spa: Math.max(floor, encounter.ivs.spa),
+        spd: Math.max(floor, encounter.ivs.spd),
+        spe: Math.max(floor, encounter.ivs.spe),
+      }
+    : fallbackIvs;
+  const evs = createEmptyEvs();
+  const scaled = computeScaledStats(
+    encounter.baseStats,
+    encounter.level,
+    encounter.nature,
+    ivs,
+    evs,
+    rarity,
+  );
+  const hpRatio = encounter.maxHp > 0 ? Math.max(1, encounter.hp) / encounter.maxHp : 1;
+  const ownedHp = Math.max(1, Math.min(scaled.maxHp, Math.round(scaled.maxHp * hpRatio)));
+
   return {
     uid: encounter.uid,
     dexId: encounter.dexId,
     name: encounter.name,
     types: [...encounter.types],
-    rarity: encounter.rarity,
+    rarity,
     nature: encounter.nature,
     ability: encounter.ability ?? rollAbilityForDex(encounter.dexId),
-    ivs: encounter.ivs ? { ...encounter.ivs } : rollRandomIvs(),
-    evs: createEmptyEvs(),
+    ivs,
+    evs,
     isShiny: encounter.isShiny ?? false,
     status: encounter.status ?? null,
     statusTurns: encounter.statusTurns ?? 0,
     level: encounter.level,
     exp: 0,
     nextLevelExp: expForNextLevel(encounter.level),
-    hp: Math.max(1, encounter.hp),
-    maxHp: encounter.maxHp,
-    atk: encounter.atk,
-    def: encounter.def,
-    spa: encounter.spa,
-    spd: encounter.spd,
-    spe: encounter.spe,
+    hp: ownedHp,
+    maxHp: scaled.maxHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
     baseStats: { ...encounter.baseStats },
     moves: encounter.moves.map((m) => ({ ...m })),
     nextEvolution: encounter.nextEvolution ? { ...encounter.nextEvolution } : undefined,
@@ -3343,7 +3584,7 @@ export function applyPokemonActionPure(
       if (prev.activeEncounter) {
         return { ok: false, state: prev, actionLog: 'Bạn đang trong trận PvE, hãy xử lý xong trước khi Explore tiếp.' };
       }
-      const candidates = action.candidates.slice(0, 4);
+      const candidates = action.candidates.slice(0, 4).map((c) => applyWildRarityBoost(c, rng));
       if (candidates.length === 0) {
         return { ok: false, state: prev, actionLog: 'Không tìm thấy dấu vết Pokémon ở khu vực này.' };
       }
@@ -3360,7 +3601,10 @@ export function applyPokemonActionPure(
             : prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
         if (leadIdx >= 0) {
           const ambusher = candidates[0]!;
-          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!`;
+          const auraNote = ambusher.wildBoosted
+            ? ` ⚡ Khí chất ${ambusher.rarity?.toUpperCase()} cường hóa!`
+            : '';
+          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!${auraNote}`;
           return {
             ok: true,
             state: pushLogs(
@@ -3440,21 +3684,25 @@ export function applyPokemonActionPure(
           actionLog: 'Khu vực của Pokémon này chưa mở khóa! Hãy hạ Boss map trước đó.',
         };
       }
+      const boostedTarget = applyWildRarityBoost(target, rng);
       const curLead = prev.party[prev.activePartyIndex];
       const leadIdx =
         curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const leadMon = prev.party[leadIdx]!;
-      const initField = createBattleFieldForMatch(leadMon, target);
-      const log = `Khiêu chiến ${target.name.toUpperCase()} (Lv.${target.level})!${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
+      const initField = createBattleFieldForMatch(leadMon, boostedTarget);
+      const auraNote = boostedTarget.wildBoosted
+        ? ` ⚡ Khí chất ${boostedTarget.rarity?.toUpperCase()} hoang dã cường hóa!`
+        : '';
+      const log = `Khiêu chiến ${boostedTarget.name.toUpperCase()} (Lv.${boostedTarget.level})!${auraNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(
           {
             ...prev,
             activePartyIndex: leadIdx,
-            activeEncounter: target,
+            activeEncounter: boostedTarget,
             battleField: initField.field,
             spottedWild: list.filter((c) => c.uid !== action.uid),
           },
@@ -3489,21 +3737,26 @@ export function applyPokemonActionPure(
           actionLog: `Không có Pokémon rảnh rỗi hợp lệ (<= Lv.${levelCap}, không đi Dispatch) để chiến đấu!`,
         };
       }
+      const boostedEncounter = applyWildRarityBoost(action.encounter, rng);
       const curLead = prev.party[prev.activePartyIndex];
       const leadIdx =
         curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const leadMon = prev.party[leadIdx]!;
-      const initField = createBattleFieldForMatch(leadMon, action.encounter);
+      const initField = createBattleFieldForMatch(leadMon, boostedEncounter);
       const next: PokemonTrainerState = {
         ...prev,
         activePartyIndex: leadIdx,
-        activeEncounter: action.encounter,
+        activeEncounter: boostedEncounter,
         battleField: initField.field,
       };
-      const shinyTag = action.encounter.isShiny ? ' ★ SHINY!' : '';
-      const log = `Gặp ${action.encounter.name.toUpperCase()}${shinyTag} hoang dã (Lv.${action.encounter.level})!${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
+      const shinyTag = boostedEncounter.isShiny ? ' ★ SHINY!' : '';
+      const auraNote =
+        boostedEncounter.wildBoosted && !boostedEncounter.isBoss && !boostedEncounter.isTower
+          ? ` ⚡ Khí chất ${boostedEncounter.rarity?.toUpperCase()} hoang dã cường hóa!`
+          : '';
+      const log = `Gặp ${boostedEncounter.name.toUpperCase()}${shinyTag} hoang dã (Lv.${boostedEncounter.level})!${auraNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return { ok: true, state: pushLogs(next, log), actionLog: log };
     }
 
@@ -3612,7 +3865,13 @@ export function applyPokemonActionPure(
       );
       const aiPool = aiCandidates.length > 0 ? aiCandidates : nextEnc.moves;
       let enemyMove = aiPool[Math.floor(rng() * aiPool.length)] ?? aiPool[0];
-      if ((nextEnc.isBoss || nextEnc.isTower) && aiPool.length > 1) {
+      if (
+        (nextEnc.isBoss ||
+          nextEnc.isTower ||
+          nextEnc.wildBoosted ||
+          isWildRarityBoosted(nextEnc.rarity)) &&
+        aiPool.length > 1
+      ) {
         let bestScore = -1;
         for (const candidate of aiPool) {
           const sim = computeBattleDamage(
@@ -4907,13 +5166,22 @@ export function applyPokemonActionPure(
               spd: Math.round(target.baseStats.spd * 1.25),
               spe: Math.round(target.baseStats.spe * 1.25),
             };
-        const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
+        const nextRarity = resolvePokemonRarity(matchedBranch.dexId, nextBaseStats);
+        const scaled = computeScaledStats(
+          nextBaseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          target.evs,
+          nextRarity,
+        );
         const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
         party[action.partyIndex] = {
           ...target,
           dexId: matchedBranch.dexId,
           name: matchedBranch.name,
           types: [...matchedBranch.types],
+          rarity: nextRarity,
           baseStats: nextBaseStats,
           maxHp: scaled.maxHp,
           hp: Math.min(scaled.maxHp, target.hp + hpDiff),
@@ -5013,7 +5281,16 @@ export function applyPokemonActionPure(
           target.baseStats = { ...target.baseStats, [statKey]: target.baseStats[statKey] + 5 };
           const evUpdated = awardEvPoints(target, statKey, 10);
           target.evs = evUpdated.evs;
-          const scaled = computeScaledStats(target.baseStats, target.level, target.nature, target.ivs, target.evs);
+          const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+          target.rarity = targetRarity;
+          const scaled = computeScaledStats(
+            target.baseStats,
+            target.level,
+            target.nature,
+            target.ivs,
+            target.evs,
+            targetRarity,
+          );
           const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
           target.maxHp = scaled.maxHp;
           target.hp = Math.min(scaled.maxHp, target.hp + hpDiff);
@@ -5026,7 +5303,19 @@ export function applyPokemonActionPure(
         }
       } else if (spec.mintNature) {
         target.nature = spec.mintNature;
-        const scaled = computeScaledStats(target.baseStats, target.level, target.nature);
+        const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+        target.rarity = targetRarity;
+        const scaled = computeScaledStats(
+          target.baseStats,
+          target.level,
+          target.nature,
+          target.ivs,
+          target.evs,
+          targetRarity,
+        );
+        const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
+        target.maxHp = scaled.maxHp;
+        target.hp = target.hp > 0 ? Math.min(scaled.maxHp, target.hp + hpDiff) : 0;
         target.atk = scaled.atk;
         target.def = scaled.def;
         target.spa = scaled.spa;
@@ -5595,13 +5884,22 @@ export function applyPokemonActionPure(
             spd: Math.round(target.baseStats.spd * 1.2),
             spe: Math.round(target.baseStats.spe * 1.2),
           };
-      const scaled = computeScaledStats(nextBaseStats, target.level, target.nature);
+      const nextRarity = resolvePokemonRarity(choice.dexId, nextBaseStats);
+      const scaled = computeScaledStats(
+        nextBaseStats,
+        target.level,
+        target.nature,
+        target.ivs,
+        target.evs,
+        nextRarity,
+      );
       const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
       party[action.partyIndex] = {
         ...target,
         dexId: choice.dexId,
         name: choice.name,
         types: [...choice.types],
+        rarity: nextRarity,
         baseStats: nextBaseStats,
         maxHp: scaled.maxHp,
         hp: Math.min(scaled.maxHp, target.hp + hpDiff),
@@ -5858,16 +6156,28 @@ export function applyPokemonActionPure(
         return { ok: false, state: prev, actionLog: 'Pokémon đang đi Dispatch không thể tham gia lai tạo.' };
       }
 
+      // Preserve Parent A base species (if starter preset exists use its base form, otherwise Parent A's stats)
+      const basePreset = Object.values(STARTER_PRESETS).find(
+        (p) => p.dexId === parentA.dexId || p.nextEvolution?.dexId === parentA.dexId,
+      );
+      const speciesDexId = basePreset ? basePreset.dexId : parentA.dexId;
+      const speciesName = basePreset ? basePreset.name : parentA.name;
+      const types = basePreset ? [...basePreset.types] : [...parentA.types];
+      const baseStats = basePreset ? { ...basePreset.baseStats } : { ...parentA.baseStats };
+      const speciesRarity = resolvePokemonRarity(speciesDexId, baseStats);
+      const ivFloor = RARITY_CONFIG[speciesRarity].ivFloor;
+
       const statKeys: Array<keyof PokemonStatSpread> = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
       const inheritCount =
         parentA.heldItem === 'destiny-knot' || parentB.heldItem === 'destiny-knot' ? 5 : 3;
-      const ivs = rollRandomIvs(rng);
+      const ivs = rollIvsForRarity(speciesRarity, rng);
       const aIvs = parentA.ivs ?? rollRandomIvs(rng);
       const bIvs = parentB.ivs ?? rollRandomIvs(rng);
       const shuffled = [...statKeys].sort(() => rng() - 0.5);
       for (let i = 0; i < inheritCount; i += 1) {
         const k = shuffled[i]!;
-        ivs[k] = rng() < 0.5 ? aIvs[k] : bIvs[k];
+        const inherited = rng() < 0.5 ? aIvs[k] : bIvs[k];
+        ivs[k] = Math.max(ivFloor, inherited);
       }
 
       const nature =
@@ -5883,15 +6193,6 @@ export function applyPokemonActionPure(
         rng,
         getEffectiveShinyRate(prev, undefined, parentA.isShiny || parentB.isShiny ? 1 / 64 : 1 / 128),
       );
-
-      // Preserve Parent A base species (if starter preset exists use its base form, otherwise Parent A's stats)
-      const basePreset = Object.values(STARTER_PRESETS).find(
-        (p) => p.dexId === parentA.dexId || p.nextEvolution?.dexId === parentA.dexId,
-      );
-      const speciesDexId = basePreset ? basePreset.dexId : parentA.dexId;
-      const speciesName = basePreset ? basePreset.name : parentA.name;
-      const types = basePreset ? [...basePreset.types] : [...parentA.types];
-      const baseStats = basePreset ? { ...basePreset.baseStats } : { ...parentA.baseStats };
 
       const baseMoves = basePreset
         ? basePreset.moves.slice(0, 2).map((m) => ({ ...m, pp: m.maxPp }))
@@ -5955,13 +6256,15 @@ export function applyPokemonActionPure(
 
       const level = 5;
       const evs = createEmptyEvs();
-      const scaled = computeScaledStats(egg.baseStats, level, egg.nature, egg.ivs, evs);
+      const eggRarity = resolvePokemonRarity(egg.speciesDexId, egg.baseStats);
+      const scaled = computeScaledStats(egg.baseStats, level, egg.nature, egg.ivs, evs, eggRarity);
       const preset = Object.values(STARTER_PRESETS).find((p) => p.dexId === egg.speciesDexId);
       const hatched: PokemonOwnedInstance = {
         uid: `hatch-${egg.speciesDexId}-${Date.now().toString(36)}`,
         dexId: egg.speciesDexId,
         name: egg.speciesName,
         types: [...egg.types],
+        rarity: eggRarity,
         nature: egg.nature,
         ability: egg.ability,
         ivs: { ...egg.ivs },
@@ -6184,11 +6487,20 @@ export function applyPokemonActionPure(
       const nextIvs: PokemonStatSpread = isGold
         ? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }
         : { ...curIvs, [action.stat]: 31 };
-      const scaled = computeScaledStats(target.baseStats, target.level, target.nature, nextIvs, target.evs);
+      const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+      const scaled = computeScaledStats(
+        target.baseStats,
+        target.level,
+        target.nature,
+        nextIvs,
+        target.evs,
+        targetRarity,
+      );
       const hpDiff = Math.max(0, scaled.maxHp - target.maxHp);
       const party = [...prev.party];
       party[action.partyIndex] = {
         ...target,
+        rarity: targetRarity,
         ivs: nextIvs,
         maxHp: scaled.maxHp,
         hp: Math.min(scaled.maxHp, target.hp + hpDiff),

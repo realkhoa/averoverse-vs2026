@@ -1026,6 +1026,8 @@ export interface PokemonWildEncounter {
   catchRate: number;
   zoneId: string;
   rarity?: PokemonRarity;
+  /** Whether a wild Epic/Legendary/Mythical rarity aura boost has already been applied (prevents double-scaling). */
+  wildBoosted?: boolean;
   nature?: string;
   ability?: string;
   heldItem?: string;

@@ -60,6 +60,7 @@ import {
 import {
   ABILITY_CATALOG,
   ALL_SHOP_ITEM_KEYS,
+  applyWildRarityBoost,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
@@ -77,6 +78,7 @@ import {
   getMatchingMegaStone,
   getTrainerLevelCap,
   getWorldBoss,
+  isWildRarityBoosted,
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
   MAX_DAILY_DISPATCHES,
@@ -89,7 +91,7 @@ import {
   RARITY_CONFIG,
   rollAbilityForDex,
   rollIsShiny,
-  rollRandomIvs,
+  rollIvsForRarity,
   rollRandomNature,
   STARTER_PRESETS,
   TM_HM_CATALOG,
@@ -707,11 +709,14 @@ export function PokemonGame() {
           spd: statMap.SPD ?? 50,
           spe: statMap.SPE ?? 55,
         };
+        const bst =
+          baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
+        const rarity = classifyPokemonRarity(detail.id, bst);
         const nature = rollRandomNature();
         const ability = rollAbilityForDex(detail.id);
-        const ivs = rollRandomIvs();
+        const ivs = rollIvsForRarity(rarity);
         const isShiny = rollIsShiny(Math.random, getEffectiveShinyRate(trainer, detail.id));
-        const scaled = computeScaledStats(baseStats, lv, nature, ivs);
+        const scaled = computeScaledStats(baseStats, lv, nature, ivs, undefined, rarity);
 
         const damagingMoves = detail.moves.filter((m) => (m.power ?? 0) > 0);
         const levelUpMoves = damagingMoves
@@ -805,34 +810,33 @@ export function PokemonGame() {
           }
         }
 
-        const bst =
-          baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
-        const rarity = classifyPokemonRarity(detail.id, bst);
-        candidates.push({
-          uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
-          dexId: detail.id,
-          name: detail.name,
-          types: [...detail.types],
-          rarity,
-          nature,
-          ability,
-          ivs,
-          isShiny,
-          level: lv,
-          hp: scaled.maxHp,
-          maxHp: scaled.maxHp,
-          atk: scaled.atk,
-          def: scaled.def,
-          spa: scaled.spa,
-          spd: scaled.spd,
-          spe: scaled.spe,
-          baseStats,
-          moves: chosenMoves,
-          catchRate: RARITY_CONFIG[rarity].catchRate,
-          zoneId: selectedZone.id,
-          nextEvolution,
-          evolutionBranches,
-        });
+        candidates.push(
+          applyWildRarityBoost({
+            uid: `wild-${detail.id}-${Date.now().toString(36)}-${i}`,
+            dexId: detail.id,
+            name: detail.name,
+            types: [...detail.types],
+            rarity,
+            nature,
+            ability,
+            ivs,
+            isShiny,
+            level: lv,
+            hp: scaled.maxHp,
+            maxHp: scaled.maxHp,
+            atk: scaled.atk,
+            def: scaled.def,
+            spa: scaled.spa,
+            spd: scaled.spd,
+            spe: scaled.spe,
+            baseStats,
+            moves: chosenMoves,
+            catchRate: RARITY_CONFIG[rarity].catchRate,
+            zoneId: selectedZone.id,
+            nextEvolution,
+            evolutionBranches,
+          }),
+        );
       }
       return candidates;
     },
@@ -1278,6 +1282,14 @@ export function PokemonGame() {
                                   {sp.rarity}
                                 </span>
                               )}
+                              {sp.rarity && (sp.wildBoosted || isWildRarityBoosted(sp.rarity)) && (
+                                <span
+                                  title={`Wild ${sp.rarity.toUpperCase()} Aura: HP ×${RARITY_CONFIG[sp.rarity].wildHpMult} · STAT ×${RARITY_CONFIG[sp.rarity].wildStatMult}`}
+                                  className="ml-1 inline-flex items-center rounded-sm border border-error/60 bg-error/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                                >
+                                  ⚡ AURA
+                                </span>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -1474,6 +1486,19 @@ export function PokemonGame() {
                               {trainer.activeEncounter.rarity}
                             </span>
                           )}
+                          {!trainer.activeEncounter.isBoss &&
+                            !trainer.activeEncounter.isTower &&
+                            trainer.activeEncounter.rarity &&
+                            (trainer.activeEncounter.wildBoosted ||
+                              isWildRarityBoosted(trainer.activeEncounter.rarity)) && (
+                              <span
+                                title={`Khí chất hoang dã ${trainer.activeEncounter.rarity.toUpperCase()} — AI thông minh & tăng chỉ số chiến đấu`}
+                                className="inline-flex items-center rounded-sm border border-error/70 bg-error/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                              >
+                                ⚡ WILD ×{RARITY_CONFIG[trainer.activeEncounter.rarity].wildHpMult} HP / ×
+                                {RARITY_CONFIG[trainer.activeEncounter.rarity].wildStatMult} STAT
+                              </span>
+                            )}
                           <span className="text-[10px] text-base-content/60">
                             [{trainer.activeEncounter.types.join('/')}]
                           </span>

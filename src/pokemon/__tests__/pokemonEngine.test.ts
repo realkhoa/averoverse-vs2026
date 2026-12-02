@@ -1030,6 +1030,9 @@ describe('pokemonEngine', () => {
       appliedMint.state.party[0]!.baseStats,
       appliedMint.state.party[0]!.level,
       'modest',
+      appliedMint.state.party[0]!.ivs,
+      appliedMint.state.party[0]!.evs,
+      appliedMint.state.party[0]!.rarity,
     );
     expect(appliedMint.state.party[0]!.spa).toBe(expectedModest.spa);
     expect(appliedMint.state.party[0]!.atk).toBe(expectedModest.atk);
