@@ -40,9 +40,11 @@ import {
   getEffectiveSpeed,
   resolvePreMoveStatus,
   resolveVolatilePreMove,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
   tickSideScreens,
 } from '../src/pokemon/pokemonEngine';
-import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome } from './pokemon';
+import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome, savePokemonTrainer } from './pokemon';
 
 const PVP_TURN_TIMEOUT_MS = 30_000;
 
@@ -992,6 +994,30 @@ export class PokemonArenaDO {
           this.emit({ type: 'pvp_error', error: 'Mỗi trận PvP chỉ được kích hoạt Terastal 1 lần!' }, att.ownerId);
           return;
         }
+        const trainerState = await loadOrCreatePokemonTrainer(
+          this.env.DB,
+          att.ownerId,
+          att.username,
+          att.displayName,
+        );
+        const orbCount = trainerState.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+        if (orbCount <= 0) {
+          this.emit(
+            {
+              type: 'pvp_error',
+              error: `Cần 1x Tera Orb trong Bag (mua tại PokéMart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ / BP Shop) để kích hoạt Terastal!`,
+            },
+            att.ownerId,
+          );
+          return;
+        }
+        await savePokemonTrainer(this.env.DB, att.ownerId, att.username, att.displayName, {
+          ...trainerState,
+          bag: {
+            ...trainerState.bag,
+            items: { ...(trainerState.bag.items ?? {}), [TERA_ORB_ITEM_KEY]: orbCount - 1 },
+          },
+        });
         const teraType = activeMon.teraType ?? activeMon.types[0] ?? 'normal';
         if (actorIsP1) {
           match.p1TeraUid = activeMon.uid;
@@ -1001,7 +1027,7 @@ export class PokemonArenaDO {
           match.p2TeraType = teraType;
         }
         match.logs = [
-          `💎 TERASTAL! ${actor.displayName}'s ${activeMon.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()}!`,
+          `💎 TERASTAL (-1x Tera Orb)! ${actor.displayName}'s ${activeMon.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()}!`,
           ...match.logs,
         ].slice(0, 30);
         await this.persistAndScheduleAlarm();

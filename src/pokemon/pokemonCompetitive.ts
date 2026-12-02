@@ -292,6 +292,12 @@ export const BP_SHOP_CATALOG: BpShopItemSpec[] = [
     description: 'Phản 1/6 Max HP khi dính đòn Vật lý.',
   },
   {
+    key: 'tera-orb',
+    name: 'Tera Orb',
+    bpCost: 3,
+    description: 'Tiêu hao 1x khi kích hoạt 💎 Terastal trong trận PvE hoặc PvP (STAB ×2.0).',
+  },
+  {
     key: 'tera-prism',
     name: 'Tera Prism',
     bpCost: 20,

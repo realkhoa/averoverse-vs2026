@@ -68,6 +68,8 @@ import {
   rollInitialTeraType,
   sanitizePokemonNickname,
   summarizePokemonCombatMetrics,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
   TERA_TYPES,
 } from './pokemonCombatMechanics';
 import {
@@ -121,6 +123,8 @@ export {
   sanitizePokemonNickname,
   summarizePokemonCombatMetrics,
   syncQuestBoard,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
   TERA_TYPES,
   tickSideScreens,
   TOWER_FLOOR_BASE_YEN,
@@ -157,6 +161,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: number;
     wildStatMult: number;
     wildSpeMult: number;
+    wildHpWorldStep: number;
+    wildStatWorldStep: number;
+    wildSpeWorldStep: number;
   }
 > = {
   common: {
@@ -169,6 +176,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 1.0,
     wildStatMult: 1.0,
     wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
   },
   uncommon: {
     label: 'UNCOMMON',
@@ -180,6 +190,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 1.0,
     wildStatMult: 1.0,
     wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
   },
   rare: {
     label: 'RARE',
@@ -191,6 +204,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 1.0,
     wildStatMult: 1.0,
     wildSpeMult: 1.0,
+    wildHpWorldStep: 0,
+    wildStatWorldStep: 0,
+    wildSpeWorldStep: 0,
   },
   epic: {
     label: 'EPIC',
@@ -202,6 +218,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 1.45,
     wildStatMult: 1.22,
     wildSpeMult: 1.1,
+    wildHpWorldStep: 0.07,
+    wildStatWorldStep: 0.025,
+    wildSpeWorldStep: 0.015,
   },
   legendary: {
     label: 'LEGENDARY',
@@ -213,6 +232,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 1.85,
     wildStatMult: 1.38,
     wildSpeMult: 1.18,
+    wildHpWorldStep: 0.12,
+    wildStatWorldStep: 0.035,
+    wildSpeWorldStep: 0.02,
   },
   mythical: {
     label: 'MYTHICAL',
@@ -224,6 +246,9 @@ export const RARITY_CONFIG: Record<
     wildHpMult: 2.25,
     wildStatMult: 1.52,
     wildSpeMult: 1.25,
+    wildHpWorldStep: 0.18,
+    wildStatWorldStep: 0.045,
+    wildSpeWorldStep: 0.025,
   },
 };
 
@@ -2915,10 +2940,69 @@ export function computeScaledStats(
 }
 
 /**
- * @brief Applies an idempotent Wild Epic+ Rarity Aura boost to wild `epic`, `legendary`, and `mythical` encounters.
+ * @brief Resolves the 1-based World tier index (`1..12`) for a wild zone identifier.
+ * @param zoneId Zone identifier such as `route-1`, `sinnoh-peak`, or `astral-nexus`.
+ * @return 1-based World number (`1` when omitted or unknown).
+ */
+export function getWorldTierIndex(zoneId?: string): number {
+  if (!zoneId) return 1;
+  const idx = WORLD_BOSSES.findIndex((b) => b.zoneId === zoneId);
+  return idx >= 0 ? idx + 1 : 1;
+}
+
+/**
+ * @brief Computes world-progressive wild combat aura multipliers for a given rarity and World zone.
+ * @details World 1 uses the base `RARITY_CONFIG` wild aura multipliers; each subsequent World (`2..12`)
+ *          linearly amplifies HP, attack/defense, and speed multipliers for `epic`, `legendary`, and `mythical`
+ *          wild encounters while keeping `common`..`rare` at `1.0x`.
+ * @param rarity Pokémon rarity tier.
+ * @param zoneId Optional zone identifier determining the World tier (`1..12`).
+ * @return Object containing `worldTier`, `hpMult`, `statMult`, and `speMult` rounded to 2 decimal places.
+ */
+export function getWildRarityWorldMultipliers(
+  rarity: PokemonRarity,
+  zoneId?: string,
+): { worldTier: number; hpMult: number; statMult: number; speMult: number } {
+  const worldTier = getWorldTierIndex(zoneId);
+  const cfg = RARITY_CONFIG[rarity];
+  if (!isWildRarityBoosted(rarity)) {
+    return {
+      worldTier,
+      hpMult: cfg.wildHpMult,
+      statMult: cfg.wildStatMult,
+      speMult: cfg.wildSpeMult,
+    };
+  }
+  const extraWorlds = Math.max(0, worldTier - 1);
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    worldTier,
+    hpMult: round2(cfg.wildHpMult + extraWorlds * cfg.wildHpWorldStep),
+    statMult: round2(cfg.wildStatMult + extraWorlds * cfg.wildStatWorldStep),
+    speMult: round2(cfg.wildSpeMult + extraWorlds * cfg.wildSpeWorldStep),
+  };
+}
+
+/**
+ * @brief Formats the localized Wild Epic+ World Aura log suffix for ambush, engage, and quick-battle logs.
+ * @param encounter Encounter metadata containing rarity, zoneId, and boost flags.
+ * @return Formatted Aura badge string or empty string for unboosted/Boss/Tower/Mirror foes.
+ */
+function formatWildAuraNote(
+  encounter: Pick<PokemonWildEncounter, 'wildBoosted' | 'isBoss' | 'isTower' | 'isMirrorPvp' | 'rarity' | 'zoneId'>,
+): string {
+  if (!encounter.wildBoosted || encounter.isBoss || encounter.isTower || encounter.isMirrorPvp || !encounter.rarity) {
+    return '';
+  }
+  const aura = getWildRarityWorldMultipliers(encounter.rarity, encounter.zoneId);
+  return ` ⚡ Khí chất W${aura.worldTier} ${encounter.rarity.toUpperCase()} (×${aura.hpMult} HP / ×${aura.statMult} STAT)!`;
+}
+
+/**
+ * @brief Applies an idempotent World-scaled Wild Epic+ Rarity Aura boost to wild `epic`, `legendary`, and `mythical` encounters.
  * @details Enforces tier IV floors, computes rarity-scaled baseline stats, and multiplies wild HP, combat stats,
- *          and speed by `RARITY_CONFIG[rarity].wild*Mult`. Skips World Bosses, Battle Tower enemies, already-boosted
- *          encounters (`wildBoosted: true`), and `common`/`uncommon`/`rare` wild encounters.
+ *          and speed by `getWildRarityWorldMultipliers(rarity, encounter.zoneId)`. Skips World Bosses, Battle Tower
+ *          enemies, already-boosted encounters (`wildBoosted: true`), and `common`/`uncommon`/`rare` wild encounters.
  * @param encounter Wild encounter candidate to inspect and optionally empower.
  * @param rng Optional deterministic RNG in `[0, 1)` used when backfilling missing IVs.
  * @return Boosted encounter with `wildBoosted: true` (for Epic+) or original encounter unchanged.
@@ -2936,6 +3020,7 @@ export function applyWildRarityBoost(
     return encounter.rarity === rarity ? encounter : { ...encounter, rarity };
   }
 
+  const worldMult = getWildRarityWorldMultipliers(rarity, encounter.zoneId);
   const fallbackIvs = rollIvsForRarity(rarity, rng);
   const boostedIvs: PokemonStatSpread = {
     hp: Math.max(cfg.ivFloor, encounter.ivs?.hp ?? fallbackIvs.hp),
@@ -2954,7 +3039,7 @@ export function applyWildRarityBoost(
     undefined,
     rarity,
   );
-  const maxHp = Math.max(12, Math.round(Math.max(encounter.maxHp, baseScaled.maxHp) * cfg.wildHpMult));
+  const maxHp = Math.max(12, Math.round(Math.max(encounter.maxHp, baseScaled.maxHp) * worldMult.hpMult));
   const hpRatio = encounter.maxHp > 0 ? encounter.hp / encounter.maxHp : 1;
   const hp = encounter.hp <= 0 ? 0 : Math.max(1, Math.min(maxHp, Math.round(maxHp * hpRatio)));
 
@@ -2964,11 +3049,11 @@ export function applyWildRarityBoost(
     ivs: boostedIvs,
     hp,
     maxHp,
-    atk: Math.max(5, Math.round(Math.max(encounter.atk, baseScaled.atk) * cfg.wildStatMult)),
-    def: Math.max(5, Math.round(Math.max(encounter.def, baseScaled.def) * cfg.wildStatMult)),
-    spa: Math.max(5, Math.round(Math.max(encounter.spa, baseScaled.spa) * cfg.wildStatMult)),
-    spd: Math.max(5, Math.round(Math.max(encounter.spd, baseScaled.spd) * cfg.wildStatMult)),
-    spe: Math.max(5, Math.round(Math.max(encounter.spe, baseScaled.spe) * cfg.wildSpeMult)),
+    atk: Math.max(5, Math.round(Math.max(encounter.atk, baseScaled.atk) * worldMult.statMult)),
+    def: Math.max(5, Math.round(Math.max(encounter.def, baseScaled.def) * worldMult.statMult)),
+    spa: Math.max(5, Math.round(Math.max(encounter.spa, baseScaled.spa) * worldMult.statMult)),
+    spd: Math.max(5, Math.round(Math.max(encounter.spd, baseScaled.spd) * worldMult.statMult)),
+    spe: Math.max(5, Math.round(Math.max(encounter.spe, baseScaled.spe) * worldMult.speMult)),
     wildBoosted: true,
   };
 }
@@ -4296,9 +4381,7 @@ export function applyPokemonActionPure(
             : prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
         if (leadIdx >= 0) {
           const ambusher = candidates[0]!;
-          const auraNote = ambusher.wildBoosted
-            ? ` ⚡ Khí chất ${ambusher.rarity?.toUpperCase()} cường hóa!`
-            : '';
+          const auraNote = formatWildAuraNote(ambusher);
           const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!${auraNote}`;
           return {
             ok: true,
@@ -4391,9 +4474,7 @@ export function applyPokemonActionPure(
           : compliantAliveIdx;
       const leadMon = prev.party[leadIdx]!;
       const initField = createBattleFieldForMatch(leadMon, boostedTarget);
-      const auraNote = boostedTarget.wildBoosted
-        ? ` ⚡ Khí chất ${boostedTarget.rarity?.toUpperCase()} hoang dã cường hóa!`
-        : '';
+      const auraNote = formatWildAuraNote(boostedTarget);
       const log = `Khiêu chiến ${boostedTarget.name.toUpperCase()} (Lv.${boostedTarget.level})!${auraNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
@@ -4453,10 +4534,7 @@ export function applyPokemonActionPure(
         activeRadar: nextRadar,
       };
       const shinyTag = boostedEncounter.isShiny ? ' ★ SHINY!' : '';
-      const auraNote =
-        boostedEncounter.wildBoosted && !boostedEncounter.isBoss && !boostedEncounter.isTower
-          ? ` ⚡ Khí chất ${boostedEncounter.rarity?.toUpperCase()} hoang dã cường hóa!`
-          : '';
+      const auraNote = formatWildAuraNote(boostedEncounter);
       const log = `Gặp ${boostedEncounter.name.toUpperCase()}${shinyTag} hoang dã (Lv.${boostedEncounter.level})!${auraNote}${radarNote}${initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : ''}`;
       return { ok: true, state: pushLogs(next, log), actionLog: log };
     }
@@ -7550,16 +7628,28 @@ export function applyPokemonActionPure(
       if (rawField.playerTerastallized) {
         return { ok: false, state: prev, actionLog: 'Mỗi trận đấu chỉ được kích hoạt Terastal 1 lần!' };
       }
+      const orbCount = prev.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+      if (orbCount <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần 1x Tera Orb trong Bag (mua tại PokéMart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ / BP Shop) để kích hoạt Terastal!`,
+        };
+      }
       const teraType = lead.teraType ?? lead.types[0] ?? 'normal';
       const nextField: PokemonBattleFieldState = {
         ...rawField,
         playerTerastallized: true,
         playerTeraType: teraType,
       };
-      const log = `💎 TERASTAL! ${lead.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()} (STAB trùng hệ gốc ×2.0)!`;
+      const nextBag = {
+        ...prev.bag,
+        items: { ...(prev.bag.items ?? {}), [TERA_ORB_ITEM_KEY]: orbCount - 1 },
+      };
+      const log = `💎 TERASTAL (-1x Tera Orb)! ${lead.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()} (STAB trùng hệ gốc ×2.0)!`;
       return {
         ok: true,
-        state: pushLogs({ ...prev, battleField: nextField }, log),
+        state: pushLogs({ ...prev, bag: nextBag, battleField: nextField }, log),
         actionLog: log,
       };
     }

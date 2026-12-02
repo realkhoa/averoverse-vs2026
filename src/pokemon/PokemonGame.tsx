@@ -109,7 +109,9 @@ import {
   getDispatchDailyStatus,
   getMatchingMegaStone,
   getTrainerLevelCap,
+  getWildRarityWorldMultipliers,
   getWorldBoss,
+  getWorldTierIndex,
   isWildRarityBoosted,
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
@@ -131,6 +133,8 @@ import {
   STARTER_PRESETS,
   summarizePokemonCombatMetrics,
   syncQuestBoard,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
   TERA_TYPES,
   TM_HM_CATALOG,
   TM_HM_KEYS,
@@ -845,11 +849,16 @@ export function PokemonGame() {
               });
             } else if (msg.type === 'pvp_match_state') {
               pvpClockOffsetRef.current = (msg.match.serverNowMs ?? Date.now()) - Date.now();
-              setPvpMatch(msg.match);
+              setPvpMatch((prevMatch) => {
+                const justTerastallized =
+                  msg.match.youTerastallized &&
+                  !(prevMatch?.matchId === msg.match.matchId && prevMatch?.youTerastallized);
+                if (msg.match.status === 'finished' || justTerastallized) {
+                  void loadTrainer();
+                }
+                return msg.match;
+              });
               setTab('pvp');
-              if (msg.match.status === 'finished') {
-                void loadTrainer();
-              }
             } else if (msg.type === 'pvp_error') {
               setFeedback({ ok: false, text: msg.error });
             }
@@ -1429,6 +1438,16 @@ export function PokemonGame() {
                       const bossDefeated = defeatedBossSet.has(z.id);
                       const unlocked = isZoneUnlocked(trainer, z.id);
                       const reqBoss = boss?.requiresZoneId ? getWorldBoss(boss.requiresZoneId) : undefined;
+                      const worldTier = getWorldTierIndex(z.id);
+                      const worldAuraTiers = (['epic', 'legendary', 'mythical'] as const).filter((r) =>
+                        z.allowedRarities.has(r),
+                      );
+                      const worldAuraSummary = worldAuraTiers
+                        .map((r) => {
+                          const m = getWildRarityWorldMultipliers(r, z.id);
+                          return `${r.toUpperCase()} ×${m.hpMult} HP / ×${m.statMult} STAT / ×${m.speMult} SPE`;
+                        })
+                        .join(' | ');
                       return (
                         <button
                           key={z.id}
@@ -1451,6 +1470,14 @@ export function PokemonGame() {
                           <div className="flex items-center justify-between gap-2">
                             <span>{z.label}</span>
                             <div className="flex items-center gap-1">
+                              {worldTier >= 2 && worldAuraTiers.length > 0 && (
+                                <span
+                                  title={`World ${worldTier} Buff chỉ số hoang dã: ${worldAuraSummary}`}
+                                  className="border border-error/50 bg-error/10 px-1 text-[9px] font-semibold text-error"
+                                >
+                                  ⚡ W{worldTier} Aura
+                                </span>
+                              )}
                               {(z.rareBonusMult ?? 1) > 1 && (
                                 <span
                                   title={`Tỉ lệ gặp Pokémon hiếm (Rare+) tăng +${Math.round(((z.rareBonusMult ?? 1) - 1) * 100)}% tại khu vực này`}
@@ -1730,14 +1757,17 @@ export function PokemonGame() {
                                   {sp.rarity}
                                 </span>
                               )}
-                              {sp.rarity && (sp.wildBoosted || isWildRarityBoosted(sp.rarity)) && (
-                                <span
-                                  title={`Wild ${sp.rarity.toUpperCase()} Aura: HP ×${RARITY_CONFIG[sp.rarity].wildHpMult} · STAT ×${RARITY_CONFIG[sp.rarity].wildStatMult}`}
-                                  className="ml-1 inline-flex items-center rounded-sm border border-error/60 bg-error/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
-                                >
-                                  ⚡ AURA
-                                </span>
-                              )}
+                              {sp.rarity && (sp.wildBoosted || isWildRarityBoosted(sp.rarity)) && (() => {
+                                const aura = getWildRarityWorldMultipliers(sp.rarity, sp.zoneId);
+                                return (
+                                  <span
+                                    title={`Wild W${aura.worldTier} ${sp.rarity.toUpperCase()} Aura: HP ×${aura.hpMult} · STAT ×${aura.statMult} · SPE ×${aura.speMult}`}
+                                    className="ml-1 inline-flex items-center rounded-sm border border-error/60 bg-error/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                                  >
+                                    ⚡ W{aura.worldTier} ×{aura.hpMult}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <button
                               type="button"
@@ -1970,15 +2000,20 @@ export function PokemonGame() {
                             !trainer.activeEncounter.isMirrorPvp &&
                             trainer.activeEncounter.rarity &&
                             (trainer.activeEncounter.wildBoosted ||
-                              isWildRarityBoosted(trainer.activeEncounter.rarity)) && (
-                              <span
-                                title={`Khí chất hoang dã ${trainer.activeEncounter.rarity.toUpperCase()} — AI thông minh & tăng chỉ số chiến đấu`}
-                                className="inline-flex items-center rounded-sm border border-error/70 bg-error/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
-                              >
-                                ⚡ WILD ×{RARITY_CONFIG[trainer.activeEncounter.rarity].wildHpMult} HP / ×
-                                {RARITY_CONFIG[trainer.activeEncounter.rarity].wildStatMult} STAT
-                              </span>
-                            )}
+                              isWildRarityBoosted(trainer.activeEncounter.rarity)) && (() => {
+                              const aura = getWildRarityWorldMultipliers(
+                                trainer.activeEncounter.rarity,
+                                trainer.activeEncounter.zoneId,
+                              );
+                              return (
+                                <span
+                                  title={`Khí chất hoang dã W${aura.worldTier} ${trainer.activeEncounter.rarity.toUpperCase()} — SPE ×${aura.speMult}, AI thông minh & tăng chỉ số theo World`}
+                                  className="inline-flex items-center rounded-sm border border-error/70 bg-error/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
+                                >
+                                  ⚡ W{aura.worldTier} ×{aura.hpMult} HP / ×{aura.statMult} STAT
+                                </span>
+                              );
+                            })()}
                           <span className="text-[10px] text-base-content/60">
                             [
                             {trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType
@@ -2117,17 +2152,25 @@ export function PokemonGame() {
 
                         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
                           <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
-                          {!trainer.battleField?.playerTerastallized && (
-                            <button
-                              type="button"
-                              disabled={busy || activeLead.hp <= 0}
-                              onClick={() => void runAction({ type: 'pve_terastallize' })}
-                              title={`Kích hoạt Terastal → hệ ${(activeLead.teraType ?? activeLead.types[0] ?? 'normal').toUpperCase()} (x2.0 STAB nếu trùng hệ gốc, x1.5 hệ Tera, đổi hệ phòng thủ 1 lần/trận)`}
-                              className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
-                            >
-                              💎 TERASTAL ({(activeLead.teraType ?? activeLead.types[0] ?? 'normal').toUpperCase()})
-                            </button>
-                          )}
+                          {!trainer.battleField?.playerTerastallized && (() => {
+                            const teraOrbCount = trainer.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+                            const teraLabel = (activeLead.teraType ?? activeLead.types[0] ?? 'normal').toUpperCase();
+                            return (
+                              <button
+                                type="button"
+                                disabled={busy || activeLead.hp <= 0 || teraOrbCount <= 0}
+                                onClick={() => void runAction({ type: 'pve_terastallize' })}
+                                title={
+                                  teraOrbCount <= 0
+                                    ? `Cần 1x Tera Orb (mua tại Mart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ hoặc BP Shop 3 BP) để kích hoạt Terastal!`
+                                    : `Tiêu hao 1x Tera Orb → hệ ${teraLabel} (x2.0 STAB nếu trùng hệ gốc, x1.5 hệ Tera, đổi hệ phòng thủ 1 lần/trận)`
+                                }
+                                className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
+                              >
+                                💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                              </button>
+                            );
+                          })()}
                           {(() => {
                             const megaSpec = getMatchingMegaStone(activeLead);
                             if (!megaSpec) return null;
@@ -3103,16 +3146,25 @@ export function PokemonGame() {
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-info font-semibold">
                               <span>// Tới lượt bạn! Chọn chiêu hoặc đổi Pokémon ({remainingSec}s):</span>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {!pvpMatch.youTerastallized && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSubmitPvpTurn({ type: 'terastallize' })}
-                                    title={`Kích hoạt Terastal → hệ ${(yourMon.teraType ?? yourMon.types?.[0] ?? 'normal').toUpperCase()}`}
-                                    className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30"
-                                  >
-                                    💎 TERASTAL ({(yourMon.teraType ?? yourMon.types?.[0] ?? 'normal').toUpperCase()})
-                                  </button>
-                                )}
+                                {!pvpMatch.youTerastallized && (() => {
+                                  const teraOrbCount = trainer.bag.items?.[TERA_ORB_ITEM_KEY] ?? 0;
+                                  const teraLabel = (yourMon.teraType ?? yourMon.types?.[0] ?? 'normal').toUpperCase();
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={teraOrbCount <= 0}
+                                      onClick={() => handleSubmitPvpTurn({ type: 'terastallize' })}
+                                      title={
+                                        teraOrbCount <= 0
+                                          ? `Cần 1x Tera Orb (mua tại Mart ${TERA_ORB_PRICE_YEN.toLocaleString('en-US')} ¥ hoặc BP Shop 3 BP) để kích hoạt Terastal!`
+                                          : `Tiêu hao 1x Tera Orb → hệ ${teraLabel}`
+                                      }
+                                      className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
+                                    >
+                                      💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                                    </button>
+                                  );
+                                })()}
                                 {(() => {
                                   const megaSpec = getMatchingMegaStone(yourMon);
                                   if (!megaSpec) return null;

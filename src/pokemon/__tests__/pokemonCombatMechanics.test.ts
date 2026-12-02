@@ -18,6 +18,8 @@ import {
   rollInitialTeraType,
   sanitizePokemonNickname,
   summarizePokemonCombatMetrics,
+  TERA_ORB_ITEM_KEY,
+  TERA_ORB_PRICE_YEN,
   TERA_TYPES,
 } from '../pokemonEngine';
 import { TOWER_TICKET_ITEM_KEY } from '../pokemonCompetitive';
@@ -241,14 +243,46 @@ describe('pokemonCombatMechanics & Phase 1 engine', () => {
       ],
     });
     const battle = applyPokemonActionPure(changed.state, { type: 'start_pve', encounter: wildPoison }).state;
-    const teraOn = applyPokemonActionPure(battle, { type: 'pve_terastallize' });
+
+    // Terastal must be blocked when player has no Tera Orb (cannot be triggered for free)
+    const freeTeraAttempt = applyPokemonActionPure(battle, { type: 'pve_terastallize' });
+    expect(freeTeraAttempt.ok).toBe(false);
+    expect(freeTeraAttempt.state.battleField?.playerTerastallized).toBeFalsy();
+
+    // Buying 1x Tera Orb via PokéMart (10,000 ¥) or BP Shop (3 BP) unlocks Terastal activation and consumes 1 orb
+    const richBattle = {
+      ...battle,
+      yen: TERA_ORB_PRICE_YEN,
+      battlePoints: 3,
+    };
+    const boughtOrb = applyPokemonActionPure(richBattle, {
+      type: 'buy_item',
+      itemId: TERA_ORB_ITEM_KEY,
+      qty: 1,
+    });
+    expect(boughtOrb.ok).toBe(true);
+    expect(boughtOrb.state.yen).toBe(0);
+    expect(boughtOrb.state.bag.items?.[TERA_ORB_ITEM_KEY]).toBe(1);
+
+    const boughtBpOrb = applyPokemonActionPure(boughtOrb.state, {
+      type: 'buy_bp_item',
+      itemKey: TERA_ORB_ITEM_KEY,
+      qty: 1,
+    });
+    expect(boughtBpOrb.ok).toBe(true);
+    expect(boughtBpOrb.state.battlePoints).toBe(0);
+    expect(boughtBpOrb.state.bag.items?.[TERA_ORB_ITEM_KEY]).toBe(2);
+
+    const teraOn = applyPokemonActionPure(boughtBpOrb.state, { type: 'pve_terastallize' });
     expect(teraOn.ok).toBe(true);
     expect(teraOn.state.battleField?.playerTerastallized).toBe(true);
     expect(teraOn.state.battleField?.playerTeraType).toBe('steel');
+    expect(teraOn.state.bag.items?.[TERA_ORB_ITEM_KEY]).toBe(1);
 
-    // Second Terastal in same battle must fail
+    // Second Terastal in same battle must fail and must NOT consume an extra Tera Orb
     const teraTwice = applyPokemonActionPure(teraOn.state, { type: 'pve_terastallize' });
     expect(teraTwice.ok).toBe(false);
+    expect(teraTwice.state.bag.items?.[TERA_ORB_ITEM_KEY]).toBe(1);
 
     // Poison attack vs Terastallized Steel player deals 0 damage
     const immuneDmg = computeBattleDamage(

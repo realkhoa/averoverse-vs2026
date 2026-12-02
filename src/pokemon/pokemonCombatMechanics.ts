@@ -65,6 +65,16 @@ export const ULTRA_BEAST_DEX_IDS = new Set([
 export const MAX_AUTO_CLIMB_FLOORS = 10;
 
 /**
+ * @brief Bag item key for consumable Tera Orb charges required to activate Terastal in battle.
+ */
+export const TERA_ORB_ITEM_KEY = 'tera-orb';
+
+/**
+ * @brief PokéMart price (in PokéYen) for a single consumable Tera Orb charge.
+ */
+export const TERA_ORB_PRICE_YEN = 10_000;
+
+/**
  * @brief Additional Phase 1 utility items registered into Mart, Bag, and BP Shop catalogs.
  */
 export interface Phase1UtilityItemSpec {
@@ -79,6 +89,15 @@ export interface Phase1UtilityItemSpec {
 }
 
 export const PHASE1_UTILITY_ITEMS: Phase1UtilityItemSpec[] = [
+  {
+    key: TERA_ORB_ITEM_KEY,
+    name: 'Tera Orb',
+    kind: 'loot',
+    description: 'Tiêu hao 1x khi kích hoạt 💎 Terastal trong trận PvE hoặc PvP (STAB ×2.0 & đổi hệ phòng thủ).',
+    buyYen: TERA_ORB_PRICE_YEN,
+    sellYen: 2_500,
+    bpCost: 3,
+  },
   {
     key: 'poke-radar',
     name: 'Poké Radar',

@@ -42,9 +42,12 @@ import {
   createInitialTrainerState,
   getBattleTypeMultiplier,
   getEffectiveSpeed,
+  getWildRarityWorldMultipliers,
+  getWorldTierIndex,
   normalizeTrainerState,
   RARITY_CONFIG,
   rollIvsForRarity,
+  WORLD_BOSSES,
 } from '../pokemonEngine';
 
 /**
@@ -1447,5 +1450,101 @@ describe('Rare Pokémon Power & Wild Epic+ Aura', () => {
     const allLogs = turn.state.logs.join(' ').toLowerCase();
     expect(allLogs).toContain('flamethrower');
     expect(allLogs).not.toContain('thunder-shock');
+  });
+
+  it('scales wild Epic, Legendary, and Mythical buff multipliers progressively across Worlds 1-12', () => {
+    expect(getWorldTierIndex('route-1')).toBe(1);
+    expect(getWorldTierIndex('cerulean')).toBe(2);
+    expect(getWorldTierIndex('hall-of-origin')).toBe(8);
+    expect(getWorldTierIndex('astral-nexus')).toBe(12);
+    expect(getWorldTierIndex('unknown-zone')).toBe(1);
+
+    // Common/Uncommon/Rare remain unboosted (1.0x) regardless of World tier
+    for (const flatTier of ['common', 'uncommon', 'rare'] as const) {
+      expect(getWildRarityWorldMultipliers(flatTier, 'astral-nexus')).toEqual({
+        worldTier: 12,
+        hpMult: 1,
+        statMult: 1,
+        speMult: 1,
+      });
+    }
+
+    // Epic, Legendary, Mythical multipliers strictly increase with each World and maintain tier ordering
+    for (const tier of ['epic', 'legendary', 'mythical'] as const) {
+      let prev = getWildRarityWorldMultipliers(tier, WORLD_BOSSES[0]!.zoneId);
+      for (let i = 1; i < WORLD_BOSSES.length; i += 1) {
+        const cur = getWildRarityWorldMultipliers(tier, WORLD_BOSSES[i]!.zoneId);
+        expect(cur.worldTier).toBe(i + 1);
+        expect(cur.hpMult).toBeGreaterThan(prev.hpMult);
+        expect(cur.statMult).toBeGreaterThan(prev.statMult);
+        expect(cur.speMult).toBeGreaterThan(prev.speMult);
+        prev = cur;
+      }
+    }
+
+    for (const boss of WORLD_BOSSES) {
+      const epicM = getWildRarityWorldMultipliers('epic', boss.zoneId);
+      const legM = getWildRarityWorldMultipliers('legendary', boss.zoneId);
+      const mythM = getWildRarityWorldMultipliers('mythical', boss.zoneId);
+      expect(epicM.hpMult).toBeLessThan(legM.hpMult);
+      expect(legM.hpMult).toBeLessThan(mythM.hpMult);
+      expect(epicM.statMult).toBeLessThan(legM.statMult);
+      expect(legM.statMult).toBeLessThan(mythM.statMult);
+      expect(epicM.speMult).toBeLessThan(legM.speMult);
+      expect(legM.speMult).toBeLessThan(mythM.speMult);
+    }
+
+    // Actual encounter stats increase across Worlds for identical level & base stats
+    const base = { hp: 100, atk: 110, def: 100, spa: 110, spd: 100, spe: 100 };
+    const flatIvs = { hp: 28, atk: 28, def: 28, spa: 28, spd: 28, spe: 28 };
+    const spawnInWorld = (rarity: 'epic' | 'legendary' | 'mythical', zoneId: string) => {
+      const scaled = computeScaledStats(base, 100, 'hardy', flatIvs, undefined, rarity);
+      return applyWildRarityBoost(
+        makeEncounter({
+          dexId: rarity === 'mythical' ? 151 : rarity === 'legendary' ? 150 : 149,
+          name: `mon-${rarity}-${zoneId}`,
+          rarity,
+          zoneId,
+          level: 100,
+          ivs: { ...flatIvs },
+          hp: scaled.maxHp,
+          maxHp: scaled.maxHp,
+          atk: scaled.atk,
+          def: scaled.def,
+          spa: scaled.spa,
+          spd: scaled.spd,
+          spe: scaled.spe,
+          baseStats: { ...base },
+        }),
+      );
+    };
+
+    for (const rarity of ['epic', 'legendary', 'mythical'] as const) {
+      const w1 = spawnInWorld(rarity, 'route-1');
+      const w4 = spawnInWorld(rarity, 'victory-road');
+      const w8 = spawnInWorld(rarity, 'hall-of-origin');
+      const w12 = spawnInWorld(rarity, 'astral-nexus');
+
+      expect(w4.maxHp).toBeGreaterThan(w1.maxHp);
+      expect(w8.maxHp).toBeGreaterThan(w4.maxHp);
+      expect(w12.maxHp).toBeGreaterThan(w8.maxHp);
+
+      expect(w12.atk).toBeGreaterThan(w8.atk);
+      expect(w8.atk).toBeGreaterThan(w4.atk);
+      expect(w4.atk).toBeGreaterThan(w1.atk);
+
+      expect(w12.spe).toBeGreaterThan(w8.spe);
+      expect(w8.spe).toBeGreaterThan(w4.spe);
+      expect(w4.spe).toBeGreaterThan(w1.spe);
+    }
+
+    // Start PvE log includes the World-scaled Aura info for unlocked World 12
+    const allUnlocked = makeTrainer('charmander', {
+      defeatedBossZones: WORLD_BOSSES.slice(0, 11).map((b) => b.zoneId),
+    });
+    const w12Mythic = spawnInWorld('mythical', 'astral-nexus');
+    const started = applyPokemonActionPure(allUnlocked, { type: 'start_pve', encounter: w12Mythic });
+    expect(started.ok).toBe(true);
+    expect(started.actionLog).toContain('W12 MYTHICAL');
   });
 });
