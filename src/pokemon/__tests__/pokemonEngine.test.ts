@@ -13,6 +13,7 @@ import {
   attemptCatchWildPokemon,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
+  BREED_PARENT_COOLDOWN_MS,
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
@@ -21,6 +22,7 @@ import {
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   EGG_HATCH_COST_YEN,
+  getDailyEggHatchStatus,
   getEffectiveSpeed,
   getMovePriority,
   getNatureMultiplier,
@@ -28,6 +30,7 @@ import {
   getWorldBoss,
   grantExpAndLevelUp,
   isZoneUnlocked,
+  MAX_DAILY_EGG_HATCHES,
   MAX_POKEMON_LEVEL,
   MEGA_STONE_KEYS,
   NATURE_KEYS,
@@ -1404,7 +1407,10 @@ describe('pokemonEngine', () => {
     expect(afterRun.state.party[0]!.name).toBe('charizard');
     expect(afterRun.state.party[0]!.types).toEqual(['fire', 'flying']);
 
-    // Breeding & Hatching Egg
+    // Breeding & Hatching Egg (3/day total limit, 1/species/day limit, and 3-day parent cooldown)
+    expect(MAX_DAILY_EGG_HATCHES).toBe(3);
+    expect(BREED_PARENT_COOLDOWN_MS).toBe(3 * 24 * 60 * 60 * 1000);
+
     const now = 1_000_000;
     const bred = applyPokemonActionPure(
       afterRun.state,
@@ -1415,8 +1421,20 @@ describe('pokemonEngine', () => {
     expect(bred.ok).toBe(true);
     expect(bred.state.eggs?.length).toBe(1);
     expect(bred.state.eggs![0]!.nature).toBe('timid');
+    expect(bred.state.party[0]!.breedCooldownUntilMs).toBe(now + BREED_PARENT_COOLDOWN_MS);
+    expect(bred.state.party[1]!.breedCooldownUntilMs).toBe(now + BREED_PARENT_COOLDOWN_MS);
 
     expect(EGG_HATCH_COST_YEN).toBe(100_000);
+
+    // Parents on 3-day cooldown cannot breed again immediately
+    const cooldownBlocked = applyPokemonActionPure(
+      bred.state,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      now + 10_000,
+    );
+    expect(cooldownBlocked.ok).toBe(false);
+    expect(cooldownBlocked.actionLog.toLowerCase()).toContain('cooldown');
 
     const tooEarly = applyPokemonActionPure(bred.state, { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id }, () => 0.1, now + 10_000);
     expect(tooEarly.ok).toBe(false);
@@ -1431,20 +1449,36 @@ describe('pokemonEngine', () => {
     expect(poorHatch.state.eggs?.length).toBe(1);
     expect(poorHatch.state.yen).toBe(50_000);
 
-    const hatched = applyPokemonActionPure(
-      { ...bred.state, yen: 150_000 },
+    // Hatch #1 (Charizard dexId 6)
+    const hatched1 = applyPokemonActionPure(
+      { ...bred.state, yen: 600_000 },
       { type: 'hatch_egg', eggId: bred.state.eggs![0]!.id },
       () => 0.1,
       now + 100_000,
     );
-    expect(hatched.ok).toBe(true);
-    expect(hatched.state.eggs?.length).toBe(0);
-    expect(hatched.state.party.length).toBe(3);
-    expect(hatched.state.yen).toBe(50_000);
+    expect(hatched1.ok).toBe(true);
+    expect(hatched1.state.eggs?.length).toBe(0);
+    expect(hatched1.state.party.length).toBe(3);
+    expect(hatched1.state.yen).toBe(500_000);
+    expect(getDailyEggHatchStatus(hatched1.state, now + 100_000).hatchCount).toBe(1);
+    expect(getDailyEggHatchStatus(hatched1.state, now + 100_000).remainingHatches).toBe(2);
 
-    // Same-day second hatch of same species (Charizard dexId 6) must be blocked
+    // Prepare additional fresh Lv.12+ parents in party to breed multiple different species on Day 1
+    const baseBulba = { ...hatched1.state.party[2]!, uid: 'p-bulba', dexId: 1, name: 'bulbasaur', level: 12, breedCooldownUntilMs: undefined };
+    const baseSquirtle = { ...hatched1.state.party[2]!, uid: 'p-squirtle', dexId: 7, name: 'squirtle', level: 12, breedCooldownUntilMs: undefined };
+    const baseEevee = { ...hatched1.state.party[2]!, uid: 'p-eevee', dexId: 133, name: 'eevee', level: 12, breedCooldownUntilMs: undefined };
+    const baseSnorlax = { ...hatched1.state.party[2]!, uid: 'p-snorlax', dexId: 143, name: 'snorlax', level: 12, breedCooldownUntilMs: undefined };
+    const baseGyarados = { ...hatched1.state.party[2]!, uid: 'p-gyarados', dexId: 130, name: 'gyarados', level: 12, breedCooldownUntilMs: undefined };
+    const freshHatchClone = { ...hatched1.state.party[2]!, uid: 'p-char-fresh', dexId: 6, name: 'charizard', level: 12, breedCooldownUntilMs: undefined };
+
+    const withFreshParents = {
+      ...hatched1.state,
+      party: [freshHatchClone, baseBulba, baseSquirtle, baseEevee, baseSnorlax, baseGyarados],
+    };
+
+    // Same-day second hatch of same species (Charizard dexId 6) must still be blocked
     const bredSameSpecies = applyPokemonActionPure(
-      { ...hatched.state, yen: 500_000 },
+      withFreshParents,
       { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
       () => 0.1,
       now + 100_001,
@@ -1452,75 +1486,144 @@ describe('pokemonEngine', () => {
     expect(bredSameSpecies.ok).toBe(true);
     const sameSpeciesEggId = bredSameSpecies.state.eggs![0]!.id;
 
-    const sameDayBlocked = applyPokemonActionPure(
+    const sameDaySpeciesBlocked = applyPokemonActionPure(
       bredSameSpecies.state,
       { type: 'hatch_egg', eggId: sameSpeciesEggId },
       () => 0.1,
       now + 200_001,
     );
-    expect(sameDayBlocked.ok).toBe(false);
-    expect(sameDayBlocked.state.eggs?.length).toBe(1);
-    expect(sameDayBlocked.state.yen).toBe(500_000);
+    expect(sameDaySpeciesBlocked.ok).toBe(false);
+    expect(sameDaySpeciesBlocked.state.eggs?.length).toBe(1);
+    expect(sameDaySpeciesBlocked.state.yen).toBe(500_000);
 
-    // Same-day hatch of a different species (Pikachu dexId 25) is allowed
-    const bredOtherSpecies = applyPokemonActionPure(
-      sameDayBlocked.state,
-      { type: 'breed_pokemon', parentAIndex: 1, parentBIndex: 0 },
+    // Swap fresh parents ready to breed Squirtle (#7) & Eevee (#133) -> Hatch #2 & Hatch #3 succeed today
+    const bredSquirtle = applyPokemonActionPure(
+      sameDaySpeciesBlocked.state,
+      { type: 'breed_pokemon', parentAIndex: 2, parentBIndex: 3 },
       () => 0.1,
       now + 200_002,
     );
-    expect(bredOtherSpecies.ok).toBe(true);
-    const otherEggId = bredOtherSpecies.state.eggs![1]!.id;
-
-    const otherHatched = applyPokemonActionPure(
-      bredOtherSpecies.state,
-      { type: 'hatch_egg', eggId: otherEggId },
+    expect(bredSquirtle.ok).toBe(true);
+    const squirtleEggId = bredSquirtle.state.eggs![1]!.id;
+    const hatched2 = applyPokemonActionPure(
+      bredSquirtle.state,
+      { type: 'hatch_egg', eggId: squirtleEggId },
       () => 0.1,
       now + 300_002,
     );
-    expect(otherHatched.ok).toBe(true);
-    expect(otherHatched.state.yen).toBe(400_000);
-    expect(otherHatched.state.eggs?.length).toBe(1);
+    expect(hatched2.ok).toBe(true);
+    expect(getDailyEggHatchStatus(hatched2.state, now + 300_002).hatchCount).toBe(2);
 
-    // Next-day hatch of previously hatched species succeeds after daily reset
+    // Put another fresh Eevee + Pikachu partner via party replace for Hatch #3
+    const withEeveePartner = {
+      ...hatched2.state,
+      party: [
+        hatched2.state.party[0]!,
+        hatched2.state.party[1]!,
+        { ...baseEevee, uid: 'p-eevee-2', breedCooldownUntilMs: undefined },
+        hatched2.state.party[4]!,
+        hatched2.state.party[5]!,
+        { ...baseBulba, uid: 'p-helper-2', dexId: 25, name: 'pikachu', breedCooldownUntilMs: undefined },
+      ],
+    };
+    const bredEevee = applyPokemonActionPure(
+      withEeveePartner,
+      { type: 'breed_pokemon', parentAIndex: 2, parentBIndex: 5 },
+      () => 0.1,
+      now + 300_003,
+    );
+    expect(bredEevee.ok).toBe(true);
+    const eeveeEggId = bredEevee.state.eggs![1]!.id;
+    const hatched3 = applyPokemonActionPure(
+      bredEevee.state,
+      { type: 'hatch_egg', eggId: eeveeEggId },
+      () => 0.1,
+      now + 400_003,
+    );
+    expect(hatched3.ok).toBe(true);
+    expect(hatched3.state.yen).toBe(300_000);
+    expect(getDailyEggHatchStatus(hatched3.state, now + 400_003).hatchCount).toBe(3);
+    expect(getDailyEggHatchStatus(hatched3.state, now + 400_003).remainingHatches).toBe(0);
+
+    // Hatch #4 on the same day (different species Snorlax #143) MUST be blocked by 3/day cap!
+    const bredSnorlax = applyPokemonActionPure(
+      { ...hatched3.state, yen: 500_000 },
+      { type: 'breed_pokemon', parentAIndex: 3, parentBIndex: 4 },
+      () => 0.1,
+      now + 400_004,
+    );
+    expect(bredSnorlax.ok).toBe(true);
+    const snorlaxEggId = bredSnorlax.state.eggs![1]!.id;
+    const fourthSameDayBlocked = applyPokemonActionPure(
+      bredSnorlax.state,
+      { type: 'hatch_egg', eggId: snorlaxEggId },
+      () => 0.1,
+      now + 500_004,
+    );
+    expect(fourthSameDayBlocked.ok).toBe(false);
+    expect(fourthSameDayBlocked.actionLog).toContain('3/3');
+    expect(fourthSameDayBlocked.state.yen).toBe(500_000);
+
+    // Next-day hatch resets BOTH 3/day cap and 1/species/day lock
     const nextDayNow = now + 86_400_000 + 250_000;
+    expect(getDailyEggHatchStatus(fourthSameDayBlocked.state, nextDayNow).hatchCount).toBe(0);
     const nextDayHatched = applyPokemonActionPure(
-      otherHatched.state,
+      fourthSameDayBlocked.state,
       { type: 'hatch_egg', eggId: sameSpeciesEggId },
       () => 0.1,
       nextDayNow,
     );
     expect(nextDayHatched.ok).toBe(true);
-    expect(nextDayHatched.state.yen).toBe(300_000);
-    expect(nextDayHatched.state.eggs?.length).toBe(0);
+    expect(nextDayHatched.state.yen).toBe(400_000);
 
-    // Discard egg removes egg without costing Yen and rejects unknown IDs
-    const bredToDiscard = applyPokemonActionPure(
-      nextDayHatched.state,
+    // After 1 day, parent on 3-day cooldown (idx 0 / idx 1 from bred) is STILL blocked until full 3 days elapse
+    const restoredOriginals = {
+      ...nextDayHatched.state,
+      party: [
+        bred.state.party[0]!,
+        bred.state.party[1]!,
+        ...nextDayHatched.state.party.slice(2, 6),
+      ],
+    };
+    const stillOnCooldown = applyPokemonActionPure(
+      restoredOriginals,
       { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
       () => 0.1,
       nextDayNow + 1000,
     );
-    expect(bredToDiscard.ok).toBe(true);
-    expect(bredToDiscard.state.eggs?.length).toBe(1);
+    expect(stillOnCooldown.ok).toBe(false);
 
+    // Once full 3 days (BREED_PARENT_COOLDOWN_MS) elapse, original parents can breed again!
+    const afterThreeDays = now + BREED_PARENT_COOLDOWN_MS + 1000;
+    const breedAfterCooldown = applyPokemonActionPure(
+      restoredOriginals,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      afterThreeDays,
+    );
+    expect(breedAfterCooldown.ok).toBe(true);
+
+    // Discard egg removes egg without costing Yen and rejects unknown IDs
     const discardInvalid = applyPokemonActionPure(
-      bredToDiscard.state,
+      breedAfterCooldown.state,
       { type: 'discard_egg', eggId: 'missing-egg-id' },
       () => 0.1,
-      nextDayNow + 2000,
+      afterThreeDays + 2000,
     );
     expect(discardInvalid.ok).toBe(false);
 
+    const lastEggId = breedAfterCooldown.state.eggs![breedAfterCooldown.state.eggs!.length - 1]!.id;
+    const yenBeforeDiscard = breedAfterCooldown.state.yen;
+    const countBeforeDiscard = breedAfterCooldown.state.eggs!.length;
     const discarded = applyPokemonActionPure(
-      bredToDiscard.state,
-      { type: 'discard_egg', eggId: bredToDiscard.state.eggs![0]!.id },
+      breedAfterCooldown.state,
+      { type: 'discard_egg', eggId: lastEggId },
       () => 0.1,
-      nextDayNow + 3000,
+      afterThreeDays + 3000,
     );
     expect(discarded.ok).toBe(true);
-    expect(discarded.state.eggs?.length).toBe(0);
-    expect(discarded.state.yen).toBe(300_000);
+    expect(discarded.state.eggs?.length).toBe(countBeforeDiscard - 1);
+    expect(discarded.state.yen).toBe(yenBeforeDiscard);
   });
 
   it('supports Worlds 5-8 progression up to Lv.200 and 3-Pokemon World Boss sequences', () => {

@@ -986,6 +986,8 @@ export interface PokemonOwnedInstance {
   statusTurns?: number;
   isShiny?: boolean;
   isFavorite?: boolean;
+  /** Epoch timestamp (ms) until which this Pokémon must rest before breeding again (3-day cooldown). */
+  breedCooldownUntilMs?: number;
   ivs?: PokemonStatSpread;
   evs?: PokemonStatSpread;
   isMega?: boolean;
@@ -1150,6 +1152,7 @@ export interface PokemonTrainerState {
   dailyLegendaryDispatchDate?: string;
   dailyLegendaryDispatchCount?: number;
   dailyEggHatchDate?: string;
+  dailyEggHatchCount?: number;
   dailyEggHatchedDexIds?: number[];
   battlePoints?: number;
   battleTowerStreak?: number;

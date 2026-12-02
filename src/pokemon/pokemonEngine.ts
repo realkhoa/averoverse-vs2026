@@ -1359,21 +1359,77 @@ export function getDispatchDailyStatus(
 }
 
 /**
+ * @brief Maximum total Pokémon eggs a trainer may hatch per calendar day (UTC+7).
+ */
+export const MAX_DAILY_EGG_HATCHES = 3;
+
+/**
+ * @brief Cooldown applied to each parent Pokémon after participating in Daycare breeding (3 days = 72 hours).
+ */
+export const BREED_PARENT_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * @brief Formats a remaining breeding cooldown duration into a concise human-readable label.
+ * @param remainingMs Remaining cooldown duration in milliseconds.
+ * @return Concise Vietnamese duration string (e.g., `2 ngày 14g`, `3g 15p`, or `45s`).
+ */
+export function formatBreedCooldownRemaining(remainingMs: number): string {
+  const clamped = Math.max(0, Math.ceil(remainingMs / 1000));
+  const days = Math.floor(clamped / 86_400);
+  const hours = Math.floor((clamped % 86_400) / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (days > 0) return hours > 0 ? `${days} ngày ${hours}g` : `${days} ngày`;
+  if (hours > 0) return mins > 0 ? `${hours}g ${mins}p` : `${hours}g`;
+  if (mins > 0) return `${mins}p ${secs}s`;
+  return `${Math.max(1, secs)}s`;
+}
+
+/**
+ * @brief Computes today's Daycare hatch quota usage and per-species history (resets at 00:00 UTC+7).
+ * @param state Trainer state holding `dailyEggHatchDate`, `dailyEggHatchCount`, and `dailyEggHatchedDexIds`.
+ * @param nowMs Current epoch timestamp in milliseconds.
+ * @return Daily hatch status containing `dayKey`, `hatchedDexIds`, `hatchCount`, `remainingHatches`, and `maxPerDay`.
+ */
+export function getDailyEggHatchStatus(
+  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchCount' | 'dailyEggHatchedDexIds'>,
+  nowMs: number = Date.now(),
+): {
+  dayKey: string;
+  hatchedDexIds: number[];
+  hatchCount: number;
+  remainingHatches: number;
+  maxPerDay: number;
+} {
+  const dayKey = getDispatchDayKey(nowMs);
+  const sameDay = state.dailyEggHatchDate === dayKey;
+  const hatchedDexIds =
+    sameDay && Array.isArray(state.dailyEggHatchedDexIds)
+      ? Array.from(new Set(state.dailyEggHatchedDexIds))
+      : [];
+  const rawCount = sameDay ? Math.max(0, Math.floor(state.dailyEggHatchCount ?? 0)) : 0;
+  const hatchCount = Math.max(rawCount, hatchedDexIds.length);
+  return {
+    dayKey,
+    hatchedDexIds,
+    hatchCount,
+    remainingHatches: Math.max(0, MAX_DAILY_EGG_HATCHES - hatchCount),
+    maxPerDay: MAX_DAILY_EGG_HATCHES,
+  };
+}
+
+/**
  * @brief Computes today's hatched Pokémon species Dex IDs (resets at 00:00 UTC+7).
- * @param state Trainer state holding `dailyEggHatchDate` and `dailyEggHatchedDexIds`.
+ * @param state Trainer state holding `dailyEggHatchDate`, `dailyEggHatchCount`, and `dailyEggHatchedDexIds`.
  * @param nowMs Current epoch timestamp in milliseconds.
  * @return `{ dayKey, hatchedDexIds }` for the current UTC+7 calendar day.
  */
 export function getDailyHatchedDexIds(
-  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchedDexIds'>,
+  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchCount' | 'dailyEggHatchedDexIds'>,
   nowMs: number = Date.now(),
 ): { dayKey: string; hatchedDexIds: number[] } {
-  const dayKey = getDispatchDayKey(nowMs);
-  const hatchedDexIds =
-    state.dailyEggHatchDate === dayKey && Array.isArray(state.dailyEggHatchedDexIds)
-      ? Array.from(new Set(state.dailyEggHatchedDexIds))
-      : [];
-  return { dayKey, hatchedDexIds };
+  const status = getDailyEggHatchStatus(state, nowMs);
+  return { dayKey: status.dayKey, hatchedDexIds: status.hatchedDexIds };
 }
 
 export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
@@ -6517,6 +6573,24 @@ export function applyPokemonActionPure(
       if (dispatched.has(parentA.uid) || dispatched.has(parentB.uid)) {
         return { ok: false, state: prev, actionLog: 'Pokémon đang đi Dispatch không thể tham gia lai tạo.' };
       }
+      const cooldownParts: string[] = [];
+      if ((parentA.breedCooldownUntilMs ?? 0) > nowMs) {
+        cooldownParts.push(
+          `${parentA.name.toUpperCase()} (còn ${formatBreedCooldownRemaining(parentA.breedCooldownUntilMs! - nowMs)})`,
+        );
+      }
+      if ((parentB.breedCooldownUntilMs ?? 0) > nowMs) {
+        cooldownParts.push(
+          `${parentB.name.toUpperCase()} (còn ${formatBreedCooldownRemaining(parentB.breedCooldownUntilMs! - nowMs)})`,
+        );
+      }
+      if (cooldownParts.length > 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Pokémon đang hồi cooldown lai tạo (3 ngày): ${cooldownParts.join(', ')}!`,
+        };
+      }
 
       // Preserve Parent A base species (if starter preset exists use its base form, otherwise Parent A's stats)
       const basePreset = Object.values(STARTER_PRESETS).find(
@@ -6584,8 +6658,14 @@ export function applyPokemonActionPure(
         hatchAtMs: nowMs + hatchDurationMs,
       };
       eggs.push(egg);
-      const log = `🥚 Đã tạo Trứng ${speciesName.toUpperCase()} (${parentA.name.toUpperCase()} x ${parentB.name.toUpperCase()})! Nở sau ${Math.round(hatchDurationMs / 1000)}s.`;
-      return { ok: true, state: pushLogs({ ...prev, eggs }, log), actionLog: log };
+      const nextCooldownUntil = nowMs + BREED_PARENT_COOLDOWN_MS;
+      const party = prev.party.map((m, i) =>
+        i === action.parentAIndex || i === action.parentBIndex
+          ? { ...m, breedCooldownUntilMs: nextCooldownUntil }
+          : m,
+      );
+      const log = `🥚 Đã tạo Trứng ${speciesName.toUpperCase()} (${parentA.name.toUpperCase()} x ${parentB.name.toUpperCase()})! Nở sau ${Math.round(hatchDurationMs / 1000)}s (Bố/mẹ nghỉ lai 3 ngày).`;
+      return { ok: true, state: pushLogs({ ...prev, party, eggs }, log), actionLog: log };
     }
 
     case 'hatch_egg': {
@@ -6599,12 +6679,19 @@ export function applyPokemonActionPure(
         const rem = Math.ceil((egg.hatchAtMs - nowMs) / 1000);
         return { ok: false, state: prev, actionLog: `Trứng chưa sẵn sàng nở (còn ${rem}s)!` };
       }
-      const { dayKey, hatchedDexIds } = getDailyHatchedDexIds(prev, nowMs);
+      const { dayKey, hatchedDexIds, hatchCount, maxPerDay } = getDailyEggHatchStatus(prev, nowMs);
+      if (hatchCount >= maxPerDay) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Hôm nay bạn đã ấp nở đủ tối đa ${maxPerDay}/${maxPerDay} Pokémon! Hãy quay lại sau 00:00 (UTC+7).`,
+        };
+      }
       if (hatchedDexIds.includes(egg.speciesDexId)) {
         return {
           ok: false,
           state: prev,
-          actionLog: `${egg.speciesName.toUpperCase()} đã được ấp nở hôm nay rồi! Mỗi Pokémon chỉ được ấp nở 1 lần/ngày (reset 00:00).`,
+          actionLog: `${egg.speciesName.toUpperCase()} đã được ấp nở hôm nay rồi! Mỗi loài Pokémon chỉ được ấp nở 1 lần/ngày (reset 00:00).`,
         };
       }
       if (prev.yen < EGG_HATCH_COST_YEN) {
@@ -6671,6 +6758,7 @@ export function applyPokemonActionPure(
             box,
             caughtDexIds: Array.from(new Set([...prev.caughtDexIds, hatched.dexId])),
             dailyEggHatchDate: dayKey,
+            dailyEggHatchCount: hatchCount + 1,
             dailyEggHatchedDexIds: Array.from(new Set([...hatchedDexIds, egg.speciesDexId])),
           },
           log,

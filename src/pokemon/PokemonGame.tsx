@@ -70,9 +70,10 @@ import {
   DISPATCH_MISSIONS,
   EGG_HATCH_COST_YEN,
   formatAbilityName,
+  formatBreedCooldownRemaining,
   formatNatureTag,
   getBattleTypeMultiplier,
-  getDailyHatchedDexIds,
+  getDailyEggHatchStatus,
   getDispatchedUidSet,
   getDispatchDailyStatus,
   getMatchingMegaStone,
@@ -82,6 +83,7 @@ import {
   isZoneUnlocked,
   MAX_ACTIVE_DISPATCHES,
   MAX_DAILY_DISPATCHES,
+  MAX_DAILY_EGG_HATCHES,
   MAX_DAILY_LEGENDARY_DISPATCHES,
   MAX_TEAM_PRESETS,
   normalizeTrainerState,
@@ -484,11 +486,13 @@ export function PokemonGame() {
     const hasActiveDispatch = tab === 'dispatch' && (trainer.dispatches?.length ?? 0) > 0;
     const hasGrowingBerry = tab === 'farm' && (trainer.berryPlots?.some((p) => Boolean(p.berryKey)) ?? false);
     const hasIncubatingEgg = tab === 'daycare' && (trainer.eggs?.length ?? 0) > 0;
-    if (!hasActiveDispatch && !hasGrowingBerry && !hasIncubatingEgg) return;
+    const hasBreedCooldown =
+      tab === 'daycare' && trainer.party.some((m) => (m.breedCooldownUntilMs ?? 0) > Date.now());
+    if (!hasActiveDispatch && !hasGrowingBerry && !hasIncubatingEgg && !hasBreedCooldown) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [tab, trainer.dispatches?.length, trainer.berryPlots, trainer.eggs?.length]);
+  }, [tab, trainer.dispatches?.length, trainer.berryPlots, trainer.eggs?.length, trainer.party]);
 
   useEffect(() => {
     if (tab !== 'party' || !editingSkill) {
@@ -3743,13 +3747,21 @@ export function PokemonGame() {
             </div>
           ) : tab === 'daycare' ? (
             /* Daycare Breeding & Egg Incubator */
+            (() => {
+              const hatchStatus = getDailyEggHatchStatus(trainer, nowMs);
+              const todayHatchedDexSet = new Set(hatchStatus.hatchedDexIds);
+              const dailyLimitReached = hatchStatus.hatchCount >= MAX_DAILY_EGG_HATCHES;
+              return (
             <div className="space-y-3 max-w-4xl">
               <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
-                  <span className="font-semibold">// Pokémon Daycare & Breeding Incubator</span>
-                  <span className="text-[10px] text-base-content/60">
-                    Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian | Shiny: 1/64–1/128 | Phí ấp nở: ¥{EGG_HATCH_COST_YEN.toLocaleString('en-US')} | Giới hạn: 1 lần nở/Pokémon/ngày
+                  <span className="font-semibold">// Pokémon Daycare &amp; Breeding Incubator</span>
+                  <span className="text-[10px] font-semibold text-info">
+                    Nở hôm nay: {hatchStatus.hatchCount}/{MAX_DAILY_EGG_HATCHES} (Còn {hatchStatus.remainingHatches}) · 1 lần/loài/ngày · Cooldown lai: 3 ngày · Phí: ¥{EGG_HATCH_COST_YEN.toLocaleString('en-US')}
                   </span>
+                </div>
+                <div className="text-[10px] text-base-content/60">
+                  Everstone: giữ Nature | Destiny Knot: 5 IV | Flame Body: giảm 50% thời gian ấp | Shiny: 1/64–1/128
                 </div>
 
                 {trainer.party.length < 2 ? (
@@ -3762,6 +3774,9 @@ export function PokemonGame() {
                   const monA = trainer.party[safeParentA];
                   const monB = trainer.party[safeParentB];
                   const levelTooLow = !monA || !monB || monA.level < 10 || monB.level < 10;
+                  const monARemMs = Math.max(0, (monA?.breedCooldownUntilMs ?? 0) - nowMs);
+                  const monBRemMs = Math.max(0, (monB?.breedCooldownUntilMs ?? 0) - nowMs);
+                  const parentOnCooldown = monARemMs > 0 || monBRemMs > 0;
                   return (
                     <div className="space-y-1.5 text-[10px]">
                       <div className="flex flex-wrap items-center gap-2">
@@ -3772,11 +3787,15 @@ export function PokemonGame() {
                             onChange={(e) => setBreedParentA(Number(e.target.value))}
                             className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
                           >
-                            {trainer.party.map((m, idx) => (
-                              <option key={m.uid} value={idx}>
-                                #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
-                              </option>
-                            ))}
+                            {trainer.party.map((m, idx) => {
+                              const rem = Math.max(0, (m.breedCooldownUntilMs ?? 0) - nowMs);
+                              return (
+                                <option key={m.uid} value={idx}>
+                                  #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
+                                  {rem > 0 ? ` (Cooldown: ${formatBreedCooldownRemaining(rem)})` : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         </label>
                         <label className="flex items-center gap-1">
@@ -3786,11 +3805,15 @@ export function PokemonGame() {
                             onChange={(e) => setBreedParentB(Number(e.target.value))}
                             className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
                           >
-                            {trainer.party.map((m, idx) => (
-                              <option key={m.uid} value={idx}>
-                                #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
-                              </option>
-                            ))}
+                            {trainer.party.map((m, idx) => {
+                              const rem = Math.max(0, (m.breedCooldownUntilMs ?? 0) - nowMs);
+                              return (
+                                <option key={m.uid} value={idx}>
+                                  #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
+                                  {rem > 0 ? ` (Cooldown: ${formatBreedCooldownRemaining(rem)})` : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         </label>
                         <button
@@ -3799,6 +3822,7 @@ export function PokemonGame() {
                             busy ||
                             safeParentA === safeParentB ||
                             levelTooLow ||
+                            parentOnCooldown ||
                             (trainer.eggs?.length ?? 0) >= 6
                           }
                           onClick={() =>
@@ -3819,6 +3843,21 @@ export function PokemonGame() {
                         <div className="text-[10px] text-warning/80">
                           Cần cả 2 Pokémon đạt tối thiểu Lv.10 để lai tạo.
                         </div>
+                      ) : parentOnCooldown ? (
+                        <div className="text-[10px] text-error/85">
+                          Đang hồi cooldown lai tạo (3 ngày):{' '}
+                          {[
+                            monARemMs > 0
+                              ? `${formatPokemonName(monA?.name ?? '')} (còn ${formatBreedCooldownRemaining(monARemMs)})`
+                              : '',
+                            monBRemMs > 0
+                              ? `${formatPokemonName(monB?.name ?? '')} (còn ${formatBreedCooldownRemaining(monBRemMs)})`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                          .
+                        </div>
                       ) : null}
                     </div>
                   );
@@ -3832,84 +3871,86 @@ export function PokemonGame() {
                     <div className="text-[10px] text-base-content/55">
                       Chưa có Trứng nào đang ấp. Hãy chọn cặp Pokémon Lv.10+ ở trên để tạo Trứng!
                     </div>
-                  ) : (() => {
-                    const todayHatchedDexSet = new Set(
-                      getDailyHatchedDexIds(trainer, nowMs).hatchedDexIds,
-                    );
-                    return (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {(trainer.eggs ?? []).map((egg) => {
-                          const remMs = Math.max(0, egg.hatchAtMs - nowMs);
-                          const ready = remMs === 0;
-                          const alreadyHatchedToday = todayHatchedDexSet.has(egg.speciesDexId);
-                          const ivTotal =
-                            egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
-                          return (
-                            <div
-                              key={egg.id}
-                              className="border border-base-300 bg-base-100 p-2.5 flex items-center justify-between gap-2 text-[10px]"
-                            >
-                              <div>
-                                <div className="font-semibold">
-                                  🥚 Trứng {formatPokemonName(egg.speciesName)}
-                                  {egg.isShiny && (
-                                    <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                      ★ SHINY
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[9px] text-base-content/65">
-                                  {formatNatureTag(egg.nature)} | {formatAbilityName(egg.ability)} | IV {ivTotal}/186
-                                </div>
-                                <div className="text-[9px] text-info/80">
-                                  Moves: {egg.eggMoves.map((m) => formatPokemonName(m.name)).join(', ')}
-                                </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {(trainer.eggs ?? []).map((egg) => {
+                        const remMs = Math.max(0, egg.hatchAtMs - nowMs);
+                        const ready = remMs === 0;
+                        const alreadyHatchedToday = todayHatchedDexSet.has(egg.speciesDexId);
+                        const ivTotal =
+                          egg.ivs.hp + egg.ivs.atk + egg.ivs.def + egg.ivs.spa + egg.ivs.spd + egg.ivs.spe;
+                        return (
+                          <div
+                            key={egg.id}
+                            className="border border-base-300 bg-base-100 p-2.5 flex items-center justify-between gap-2 text-[10px]"
+                          >
+                            <div>
+                              <div className="font-semibold">
+                                🥚 Trứng {formatPokemonName(egg.speciesName)}
+                                {egg.isShiny && (
+                                  <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
+                                    ★ SHINY
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {ready ? (
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      busy ||
-                                      trainer.yen < EGG_HATCH_COST_YEN ||
-                                      alreadyHatchedToday
-                                    }
-                                    title={
-                                      alreadyHatchedToday
-                                        ? 'Đã ấp nở loài này hôm nay (tối đa 1 lần/ngày)'
+                              <div className="text-[9px] text-base-content/65">
+                                {formatNatureTag(egg.nature)} | {formatAbilityName(egg.ability)} | IV {ivTotal}/186
+                              </div>
+                              <div className="text-[9px] text-info/80">
+                                Moves: {egg.eggMoves.map((m) => formatPokemonName(m.name)).join(', ')}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {ready ? (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    busy ||
+                                    trainer.yen < EGG_HATCH_COST_YEN ||
+                                    alreadyHatchedToday ||
+                                    dailyLimitReached
+                                  }
+                                  title={
+                                    dailyLimitReached
+                                      ? `Hôm nay đã nở đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} Pokémon (reset 00:00 UTC+7)`
+                                      : alreadyHatchedToday
+                                        ? 'Đã ấp nở loài này hôm nay (tối đa 1 lần/loài/ngày)'
                                         : trainer.yen < EGG_HATCH_COST_YEN
                                           ? `Cần ¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')} để ấp nở`
                                           : undefined
-                                    }
-                                    onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
-                                    className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
-                                  >
-                                    {alreadyHatchedToday
-                                      ? 'Đã nở (1/ngày)'
-                                      : `🐣 Ấp nở! (¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})`}
-                                  </button>
-                                ) : (
-                                  <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  title="Bỏ trứng này"
-                                  onClick={() => void runAction({ type: 'discard_egg', eggId: egg.id })}
-                                  className="border border-error/50 bg-error/10 px-2 py-1 text-error hover:bg-error/20 disabled:opacity-35"
+                                  }
+                                  onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
+                                  className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
                                 >
-                                  🗑️ Bỏ
+                                  {dailyLimitReached
+                                    ? `Đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} hôm nay`
+                                    : alreadyHatchedToday
+                                      ? 'Đã nở (1/loài/ngày)'
+                                      : `🐣 Ấp nở! (¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})`}
                                 </button>
-                              </div>
+                              ) : (
+                                <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                title="Bỏ trứng này"
+                                onClick={() => void runAction({ type: 'discard_egg', eggId: egg.id })}
+                                className="border border-error/50 bg-error/10 px-2 py-1 text-error hover:bg-error/20 disabled:opacity-35"
+                              >
+                                🗑️ Bỏ
+                              </button>
                             </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
+              );
+            })()
           ) : tab === 'bag' ? (
             /* Inventory Bag (PokéBalls, Medicine, Berries, Loot) */
             <div className="space-y-3 max-w-4xl">
