@@ -167,6 +167,42 @@ export const HYPER_TRAIN_ITEMS: HyperTrainItemSpec[] = [
   },
 ];
 
+/** Item key required to begin a Battle Tower climb from Floor 1. */
+export const TOWER_TICKET_ITEM_KEY = 'tower-ticket';
+
+/** Floor at which cumulative first-clear PokéYen equals the Tower Ticket cost. */
+export const TOWER_TICKET_BREAK_EVEN_FLOOR = 20;
+
+/** Base PokéYen scaling factor awarded per Battle Tower floor (`floor * TOWER_FLOOR_BASE_YEN`). */
+export const TOWER_FLOOR_BASE_YEN = 2_500;
+
+/**
+ * Exact PokéYen price of a Tower Ticket so clearing Floors 1..20 breaks even purely in PokéYen:
+ * sum_{k=1..20} (2,500 * k) = 2,500 * 20 * 21 / 2 = ¥525,000.
+ */
+export const TOWER_TICKET_PRICE_YEN =
+  (TOWER_FLOOR_BASE_YEN * TOWER_TICKET_BREAK_EVEN_FLOOR * (TOWER_TICKET_BREAK_EVEN_FLOOR + 1)) / 2;
+
+/**
+ * @brief Store specification for the Battle Tower Entry Ticket (`tower-ticket`).
+ */
+export const TOWER_TICKET_SPEC: {
+  key: string;
+  name: string;
+  kind: 'loot';
+  description: string;
+  buyYen: number;
+  sellYen: number;
+} = {
+  key: TOWER_TICKET_ITEM_KEY,
+  name: 'Tower Ticket',
+  kind: 'loot',
+  description:
+    'Vé vào Tháp Vô Hạn (tốn 1 vé khi mở lượt leo từ F1; qua tầng F20 huề vốn tiền PokéYen chưa tính item/BP).',
+  buyYen: TOWER_TICKET_PRICE_YEN,
+  sellYen: Math.floor(TOWER_TICKET_PRICE_YEN * 0.5),
+};
+
 /**
  * @brief Battle Points (BP) exchange item metadata.
  */

@@ -29,6 +29,10 @@ import {
   getScreenDamageMultiplier,
   resolveVolatilePreMove,
   tickSideScreens,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
 } from '../pokemonCompetitive';
 import {
   applyPokemonActionPure,
@@ -371,7 +375,7 @@ describe('pokemonCompetitive helpers & engine', () => {
   });
 
   it('supports Battle Tower progression, BP rewards/reset, PokéBall restriction, and BP Shop purchases', () => {
-    const t = makeTrainer('charmander', {
+    const baseTowerTrainer = makeTrainer('charmander', {
       battlePoints: 200,
       defeatedBossZones: [
         'route-1',
@@ -384,6 +388,13 @@ describe('pokemonCompetitive helpers & engine', () => {
         'victory-road',
       ],
     });
+    const t: PokemonTrainerState = {
+      ...baseTowerTrainer,
+      bag: {
+        ...baseTowerTrainer.bag,
+        items: { ...(baseTowerTrainer.bag.items ?? {}), [TOWER_TICKET_ITEM_KEY]: 1 },
+      },
+    };
     t.party[0] = {
       ...t.party[0]!,
       name: 'charizard',
@@ -1047,5 +1058,94 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(firstClear.state.bag.items?.['rare-candy']).toBe(1);
     expect(firstClear.state.towerLootLogs?.[0]?.isFirstClear).toBe(true);
     expect(firstClear.state.towerLootLogs?.[0]?.bp).toBe(f16Profile.rewardBp);
+  });
+
+  it('requires a ¥525,000 Tower Ticket on Floor 1, keeps F2+ free in the same run, and breaks even in Yen at Floor 20', () => {
+    // Exact PokéYen break-even check across Floors 1..20 (excluding item drops & BP)
+    expect(TOWER_TICKET_BREAK_EVEN_FLOOR).toBe(20);
+    expect(TOWER_TICKET_PRICE_YEN).toBe(525_000);
+    const sumYen = (n: number) =>
+      Array.from({ length: n }, (_, idx) => (idx + 1) * TOWER_FLOOR_BASE_YEN).reduce((a, b) => a + b, 0);
+    expect(sumYen(19)).toBeLessThan(TOWER_TICKET_PRICE_YEN);
+    expect(sumYen(20)).toBe(TOWER_TICKET_PRICE_YEN);
+    expect(sumYen(21)).toBeGreaterThan(TOWER_TICKET_PRICE_YEN);
+
+    const climber = makeTrainer('charmander', {
+      yen: 600_000,
+      defeatedBossZones: [
+        'route-1',
+        'viridian-forest',
+        'mt-moon',
+        'cerulean-cape',
+        'rock-tunnel',
+        'safari-zone',
+        'power-plant',
+        'victory-road',
+      ],
+    });
+    climber.party[0] = {
+      ...climber.party[0]!,
+      name: 'charizard',
+      dexId: 6,
+      types: ['fire', 'flying'],
+      level: 100,
+      hp: 500,
+      maxHp: 500,
+      atk: 300,
+      spa: 350,
+      spe: 320,
+      moves: [
+        {
+          name: 'flamethrower',
+          type: 'fire',
+          category: 'special',
+          power: 95,
+          accuracy: 100,
+          pp: 15,
+          maxPp: 15,
+        },
+      ],
+    };
+
+    // Blocked on Floor 1 without a Tower Ticket
+    const blockedNoTicket = applyPokemonActionPure(climber, { type: 'start_battle_tower' }, () => 0.5);
+    expect(blockedNoTicket.ok).toBe(false);
+
+    // Purchase 1x Tower Ticket via PokéMart (`buy_item`)
+    const bought = applyPokemonActionPure(climber, {
+      type: 'buy_item',
+      itemId: TOWER_TICKET_ITEM_KEY,
+      qty: 1,
+    });
+    expect(bought.ok).toBe(true);
+    expect(bought.state.yen).toBe(600_000 - TOWER_TICKET_PRICE_YEN);
+    expect(bought.state.bag.items?.[TOWER_TICKET_ITEM_KEY]).toBe(1);
+
+    // Starting Floor 1 consumes the 1 ticket
+    const f1Start = applyPokemonActionPure(bought.state, { type: 'start_battle_tower' }, () => 0.5);
+    expect(f1Start.ok).toBe(true);
+    expect(f1Start.state.bag.items?.[TOWER_TICKET_ITEM_KEY]).toBe(0);
+    expect(f1Start.state.activeEncounter?.towerFloor).toBe(1);
+
+    // Win Floor 1 -> streak becomes 1 -> entering Floor 2 requires NO extra ticket
+    const f1OneHp: PokemonTrainerState = {
+      ...f1Start.state,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 200, isTower: true, towerFloor: 1, level: 52 }),
+    };
+    const f1Win = applyPokemonActionPure(f1OneHp, { type: 'pve_fight', moveIndex: 0 }, () => 0.99);
+    expect(f1Win.ok).toBe(true);
+    expect(f1Win.state.battleTowerStreak).toBe(1);
+
+    const f2Start = applyPokemonActionPure(f1Win.state, { type: 'start_battle_tower' }, () => 0.5);
+    expect(f2Start.ok).toBe(true);
+    expect(f2Start.state.activeEncounter?.towerFloor).toBe(2);
+    expect(f2Start.state.bag.items?.[TOWER_TICKET_ITEM_KEY]).toBe(0);
+
+    // Fleeing resets streak to 0 -> starting Floor 1 again requires a fresh ticket
+    const fled = applyPokemonActionPure(f2Start.state, { type: 'pve_run' });
+    expect(fled.ok).toBe(true);
+    expect(fled.state.battleTowerStreak).toBe(0);
+    const blockedRetry = applyPokemonActionPure(fled.state, { type: 'start_battle_tower' }, () => 0.5);
+    expect(blockedRetry.ok).toBe(false);
   });
 });

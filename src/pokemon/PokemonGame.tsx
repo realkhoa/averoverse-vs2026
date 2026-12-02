@@ -43,6 +43,10 @@ import {
   getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
 } from './pokemonCompetitive';
 import {
   fetchAllMovesCatalog,
@@ -1160,16 +1164,39 @@ export function PokemonGame() {
                       const towerPreview = getBattleTowerFloorProfile(nextFloor);
                       const isNextFirstClear = nextFloor > (trainer.battleTowerBest ?? 0);
                       const expectedBp = isNextFirstClear ? towerPreview.rewardBp : 1;
+                      const ticketCount = trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+                      const needsTicket = nextFloor === 1;
+                      const missingTicket = needsTicket && ticketCount <= 0;
                       return (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void runAction({ type: 'start_battle_tower' })}
-                          title={`Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${expectedBp} BP (${isNextFirstClear ? 'Vượt lần đầu' : 'Leo lại: 1 BP'})`}
-                          className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
-                        >
-                          [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · +{expectedBp} BP · Best: F{trainer.battleTowerBest ?? 0})
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy || missingTicket}
+                            onClick={() => void runAction({ type: 'start_battle_tower' })}
+                            title={
+                              missingTicket
+                                ? `Cần 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) để bắt đầu lượt leo Tháp từ Tầng 1`
+                                : `Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${expectedBp} BP (${isNextFirstClear ? 'Vượt lần đầu' : 'Leo lại: 1 BP'})`
+                            }
+                            className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
+                          >
+                            [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · +{expectedBp} BP
+                            {needsTicket ? ` · Vé:${ticketCount}` : ' · Tiếp'})
+                          </button>
+                          {missingTicket && (
+                            <button
+                              type="button"
+                              disabled={busy || trainer.yen < TOWER_TICKET_PRICE_YEN}
+                              onClick={() =>
+                                void runAction({ type: 'buy_item', itemId: TOWER_TICKET_ITEM_KEY, qty: 1 })
+                              }
+                              title={`Mua 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) — huề vốn tiền ở Tầng ${TOWER_TICKET_BREAK_EVEN_FLOOR}`}
+                              className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
+                            >
+                              [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                            </button>
+                          )}
+                        </>
                       );
                     })()}
                     <button
@@ -1735,10 +1762,13 @@ export function PokemonGame() {
                 const nextFloor = currentStreak + 1;
                 const nextProfile = getBattleTowerFloorProfile(nextFloor);
                 const isNextFirstClear = nextFloor > personalBest;
+                const ticketCount = trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+                const needsTicket = nextFloor === 1;
+                const missingTicket = needsTicket && ticketCount <= 0;
                 const expectedBp = isNextFirstClear ? nextProfile.rewardBp : 1;
                 const expectedYen = isNextFirstClear
-                  ? nextFloor * 2_500
-                  : Math.max(300, Math.round(nextFloor * 2_500 * 0.3));
+                  ? nextFloor * TOWER_FLOOR_BASE_YEN
+                  : Math.max(300, Math.round(nextFloor * TOWER_FLOOR_BASE_YEN * 0.3));
                 const expectedExp = isNextFirstClear
                   ? nextFloor * 1_500
                   : Math.max(300, Math.round(nextFloor * 1_500 * 0.35));
@@ -1750,10 +1780,15 @@ export function PokemonGame() {
                         <span className="font-semibold text-purple-300">
                           // Tháp Vô Hạn (Endless Infinite Battle Tower) — Càng lên cao càng mạnh, không giới hạn cấp
                         </span>
-                        <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
-                          BP: {trainer.battlePoints ?? 0} | Hạng:{' '}
-                          {towerLeaderboard?.yourRank ? `#${towerLeaderboard.yourRank}/${towerLeaderboard.totalClimbers}` : 'Chưa xếp hạng'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="border border-warning/60 bg-warning/15 px-2 py-0 text-[10px] font-semibold text-warning">
+                            🎫 Vé Tháp: {ticketCount}
+                          </span>
+                          <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
+                            BP: {trainer.battlePoints ?? 0} | Hạng:{' '}
+                            {towerLeaderboard?.yourRank ? `#${towerLeaderboard.yourRank}/${towerLeaderboard.totalClimbers}` : 'Chưa xếp hạng'}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
@@ -1810,10 +1845,21 @@ export function PokemonGame() {
                               </span>
                             ))}
                           <div className="text-[9px] text-base-content/55 mt-0.5">
-                            *Thua hoặc bỏ chạy sẽ reset chuỗi về F0; khi leo lại các tầng ≤ F{personalBest} chỉ nhận 1 BP &amp; quà cơ bản. Tự hồi full HP/PP sau mỗi tầng thắng!
+                            *Vé vào Tháp: ¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}/lượt (trừ 1 vé khi mở từ F1; qua F{TOWER_TICKET_BREAK_EVEN_FLOOR} huề vốn ¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')} tiền thu chưa tính item &amp; BP). Thua hoặc bỏ chạy sẽ reset chuỗi về F0.
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy || trainer.yen < TOWER_TICKET_PRICE_YEN}
+                            onClick={() =>
+                              void runAction({ type: 'buy_item', itemId: TOWER_TICKET_ITEM_KEY, qty: 1 })
+                            }
+                            title={`Mua 1x Tower Ticket bằng PokéYen (Số dư: ¥${trainer.yen.toLocaleString('en-US')})`}
+                            className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
+                          >
+                            [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                          </button>
                           {trainer.activeEncounter ? (
                             <button
                               type="button"
@@ -1825,11 +1871,19 @@ export function PokemonGame() {
                           ) : (
                             <button
                               type="button"
-                              disabled={busy}
+                              disabled={busy || missingTicket}
                               onClick={() => void runAction({ type: 'start_battle_tower' })}
+                              title={
+                                missingTicket
+                                  ? `Cần 1x Tower Ticket để bắt đầu lượt leo mới từ Tầng 1`
+                                  : needsTicket
+                                    ? `Dùng 1x Tower Ticket để mở lượt leo từ F1`
+                                    : `Tiếp tục leo F${nextFloor} (miễn vé trong cùng chuỗi)`
+                              }
                               className="border border-purple-400 bg-purple-500/20 px-3 py-1.5 font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
                             >
-                              [⚔ Leo Tầng F{nextFloor}]
+                              [⚔ Leo Tầng F{nextFloor}
+                              {needsTicket ? ` (1 Vé)` : ''}]
                             </button>
                           )}
                           <button

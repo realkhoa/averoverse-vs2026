@@ -49,6 +49,11 @@ import {
   isChoiceItem,
   resolveVolatilePreMove,
   tickSideScreens,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
+  TOWER_TICKET_SPEC,
 } from './pokemonCompetitive';
 import tmHmStaticRaw from './tmHmStatic.json';
 import levelUpMovesStaticRaw from './levelUpMovesStatic.json';
@@ -73,6 +78,10 @@ export {
   getPvpRankTier,
   resolveVolatilePreMove,
   tickSideScreens,
+  TOWER_FLOOR_BASE_YEN,
+  TOWER_TICKET_BREAK_EVEN_FLOOR,
+  TOWER_TICKET_ITEM_KEY,
+  TOWER_TICKET_PRICE_YEN,
 };
 
 export const MYTHICAL_DEX_IDS = new Set([
@@ -1637,6 +1646,12 @@ for (const item of COMPETITIVE_HELD_ITEMS) {
 
 for (const item of HYPER_TRAIN_ITEMS) {
   BAG_ITEM_CATALOG[item.key] = { ...item };
+}
+
+BAG_ITEM_CATALOG[TOWER_TICKET_ITEM_KEY] = { ...TOWER_TICKET_SPEC };
+POKEMON_SHOP_PRICES[TOWER_TICKET_ITEM_KEY] = TOWER_TICKET_PRICE_YEN;
+if (!ALL_SHOP_ITEM_KEYS.includes(TOWER_TICKET_ITEM_KEY)) {
+  ALL_SHOP_ITEM_KEYS.unshift(TOWER_TICKET_ITEM_KEY);
 }
 
 const STATUS_CURE_MAP: Record<string, PokemonStatusCondition | 'all'> = {
@@ -4013,7 +4028,8 @@ export function applyPokemonActionPure(
           const nextBest = Math.max(prevBest, nextStreak);
           // Only first-time clears award full BP/Yen/EXP & rare milestones; re-clears grant 1 BP & basic supply
           const bpGain = isFirstClear ? profile.rewardBp : 1;
-          const rewardYen = isFirstClear ? floor * 2_500 : Math.max(300, Math.round(floor * 2_500 * 0.3));
+          const fullFloorYen = floor * TOWER_FLOOR_BASE_YEN;
+          const rewardYen = isFirstClear ? fullFloorYen : Math.max(300, Math.round(fullFloorYen * 0.3));
           const gainedExp = isFirstClear ? floor * 1_500 : Math.max(300, Math.round(floor * 1_500 * 0.35));
           const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
@@ -6034,6 +6050,21 @@ export function applyPokemonActionPure(
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const floor = (prev.battleTowerStreak ?? 0) + 1;
+      const needsTicket = floor === 1;
+      const ticketCount = prev.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0;
+      if (needsTicket && ticketCount <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) để mở lượt leo Tháp mới từ Tầng 1! Hãy mua vé trong Tab Tháp hoặc PokéMart.`,
+        };
+      }
+      const nextBag = needsTicket
+        ? {
+            ...prev.bag,
+            items: { ...(prev.bag.items ?? {}), [TOWER_TICKET_ITEM_KEY]: ticketCount - 1 },
+          }
+        : prev.bag;
       const profile = getBattleTowerFloorProfile(floor);
       const encounter = buildBattleTowerEncounter(floor, rng, computeScaledStats);
       const towerField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
@@ -6043,11 +6074,18 @@ export function applyPokemonActionPure(
         : profile.isMilestoneBoss
           ? ' [BOSS]'
           : '';
-      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
+      const ticketNote = needsTicket ? ' | 🎫 -1x Tower Ticket' : '';
+      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${ticketNote}${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(
-          { ...prev, activePartyIndex: leadIdx, activeEncounter: encounter, battleField: towerField.field },
+          {
+            ...prev,
+            bag: nextBag,
+            activePartyIndex: leadIdx,
+            activeEncounter: encounter,
+            battleField: towerField.field,
+          },
           log,
         ),
         actionLog: log,
