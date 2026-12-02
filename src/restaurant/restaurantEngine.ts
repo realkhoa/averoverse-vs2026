@@ -1,8 +1,34 @@
 /**
  * @file src/restaurant/restaurantEngine.ts
- * @brief Pure 3-column Restaurant simulation engine ported from Bistro3D (without 3D/pathfinding),
+ * @brief Pure 3-column Restaurant simulation engine ported from Bistro3D (with shared A* spatial pathfinding & ambience),
  *        sharing wallet (balanceVnd) and server cycle with Garden, and integrated with Market.
  */
+
+import {
+  AmbienceBreakdown,
+  BUILD_ASSET_BY_ID,
+  BistroLayoutState,
+  DECOR_BY_ID,
+  DEFAULT_OWNED_SURFACES,
+  DEFAULT_TABLE_COORDS,
+  DiningFloorSurfaceId,
+  DerivedFacilityCapacities,
+  KitchenTileSurfaceId,
+  RESALE_REFUND_RATIO,
+  RestaurantReadinessReport,
+  SURFACE_BY_ID,
+  SpatialRoutingMetrics,
+  SurfaceSlot,
+  WallStyleSurfaceId,
+  computeBistroAmbience,
+  computeOrderCookTravelSec,
+  computeOrderServeDurationSec,
+  createDefaultBistroLayout,
+  deriveDefaultOwnedAssetsFromLayout,
+  evaluateRestaurantReadiness,
+  normalizeBistroLayout,
+  validateBistroLayout,
+} from './bistroSpatialEngine';
 
 export const MAX_ACTIVE_MENU = 10;
 export const MAX_STAFF_PER_ROLE = 4;
@@ -14,10 +40,20 @@ export const GACHA_TEN_COST_VND = 3_150_000;
 export const GACHA_PITY_LIMIT = 30;
 export const TARGET_STOCK_PER_ACTIVE_INGREDIENT = 10;
 export const RUSH_HOUR_WINDOW_MS = 3 * 60 * 1000;
+export const MAX_TIP_RATE = 0.45;
 
 export type StaffRole = 'chef' | 'waiter';
 export type StaffRarity = 'N' | 'R' | 'SR' | 'SSR';
 export type OrderStatus = 'queued' | 'cooking' | 'ready' | 'serving' | 'eating';
+export type CustomerArchetype = 'regular' | 'critic' | 'tourist';
+
+export function resolveCustomerType(name: string | null | undefined): CustomerArchetype {
+  if (!name) return 'regular';
+  const lower = name.toLowerCase();
+  if (lower.includes('critic')) return 'critic';
+  if (lower.includes('tây')) return 'tourist';
+  return 'regular';
+}
 
 export interface RestaurantDishSpec {
   id: string;
@@ -62,6 +98,7 @@ export interface RestaurantTableSlot {
   index: number;
   status: 'empty' | 'waiting_order' | 'eating';
   customerName: string | null;
+  customerType?: CustomerArchetype;
   patiencePct: number;
   eatRemainingSec: number;
   activeOrderId: string | null;
@@ -78,8 +115,11 @@ export interface RestaurantOrder {
   cookProgressSec: number;
   cookDurationSec: number;
   serveProgressSec: number;
+  serveDurationSec?: number;
   chefId: string | null;
   waiterId: string | null;
+  priority?: boolean;
+  assistedByOwner?: boolean;
 }
 
 export interface RestaurantQuest {
@@ -145,6 +185,28 @@ export interface RestaurantState {
   flowerDecorCyclesLeft?: number;
   /** Display name of the flower currently decorating Bistro tables. */
   flowerDecorName?: string | null;
+  /** Consecutive 4-5 star services without any impatient walkout. */
+  serviceStreak?: number;
+  /** Highest consecutive 4-5 star service streak reached. */
+  bestServiceStreak?: number;
+  /** Active menu dish highlighted as Today's Daily Special (+demand, +8% tip, +20% XP). */
+  dailySpecialDishId?: string | null;
+  /** Operating phase of Bistro: OPEN serves customers; CLOSED (Prep/Build phase) pauses service & upkeep. */
+  operatingStatus?: 'OPEN' | 'CLOSED';
+  /** Unified v2 flag ensuring server derives capacities from placed layout.items[]. */
+  unifiedBuildV2?: boolean;
+  /** Persisted 14x11 Bistro floorplan, all placed equipment, tables, partitions & decor. */
+  layout?: BistroLayoutState;
+  /** Unified server-persisted inventory of all owned buildable assets (keyed by BuildAssetSpec.id). */
+  ownedAssets?: Record<string, number>;
+  /** Legacy decor counts mirror (kept in sync with ownedAssets for older consumers). */
+  ownedDecor?: Record<string, number>;
+  /** Owned floor/wall surface IDs. */
+  ownedSurfaces?: string[];
+  /** Cumulative Ambience maintenance sink paid across settled cycles. */
+  totalAmbienceUpkeepVnd?: number;
+  /** Cached Ambience score (0..100). */
+  ambienceScore?: number;
   lastSimMs?: number;
   logs: string[];
 }
@@ -164,6 +226,7 @@ export interface RestaurantCycleMetricPoint {
   revenueVnd: number;
   ingredientSpendVnd: number;
   payrollVnd: number;
+  upkeepVnd?: number;
   netProfitVnd: number;
   roiPct: number;
   servedCount: number;
@@ -720,13 +783,45 @@ export function createInitialRestaurantState(): RestaurantState {
     cycleHistory: [],
     reviews: [],
     autoRestockFromMarket: false,
+    serviceStreak: 0,
+    bestServiceStreak: 0,
+    dailySpecialDishId: null,
+    operatingStatus: 'OPEN',
+    unifiedBuildV2: true,
+    layout: createDefaultBistroLayout(4),
+    ownedAssets: deriveDefaultOwnedAssetsFromLayout(createDefaultBistroLayout(4)),
+    ownedDecor: {},
+    ownedSurfaces: [...DEFAULT_OWNED_SURFACES],
+    totalAmbienceUpkeepVnd: 0,
+    ambienceScore: 26,
     lastSimMs: Date.now(),
     logs: ['Khai trương AveroVerse Bistro! Dùng chung ví VNĐ & Cycle với Vườn.'],
   };
 }
 
+function menuKindsPresent(activeMenu: string[]): { hasFood: boolean; hasDrink: boolean } {
+  let hasFood = false;
+  let hasDrink = false;
+  for (const dishId of activeMenu) {
+    const spec = RESTAURANT_DISHES[dishId];
+    if (!spec) continue;
+    if (spec.itemKind === 'drink') hasDrink = true;
+    else hasFood = true;
+  }
+  return { hasFood, hasDrink };
+}
+
+function syncTableSlotsToCount(existing: RestaurantTableSlot[], count: number): RestaurantTableSlot[] {
+  const map = new Map(existing.map((t) => [t.index, t]));
+  const result: RestaurantTableSlot[] = [];
+  for (let i = 1; i <= count; i++) {
+    result.push(map.get(i) ?? createEmptyTable(i));
+  }
+  return result;
+}
+
 /**
- * @brief Safely normalizes an optional RestaurantState (backward compatible with older Garden saves).
+ * @brief Safely normalizes an optional RestaurantState (auto-migrating legacy saves to unifiedBuildV2).
  * @param raw Optional RestaurantState.
  * @return Normalized RestaurantState.
  */
@@ -741,9 +836,54 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
   ) {
     roster = base.staffRoster;
   }
+
+  const normalizedLayout = normalizeBistroLayout(raw.layout, {
+    tableCount: raw.tableCount ?? base.tableCount,
+    stoveTier: raw.stoveTier ?? base.stoveTier,
+    drinkBarTier: raw.drinkBarTier ?? base.drinkBarTier,
+    fridgeCapacity: raw.fridgeCapacity ?? base.fridgeCapacity,
+  });
+
+  const ownedSurfaces = Array.from(
+    new Set([...DEFAULT_OWNED_SURFACES, ...(raw.ownedSurfaces ?? [])])
+  );
+
+  // Merge ownedAssets (auto-deriving from layout + legacy ownedDecor if save predates unifiedBuildV2)
+  const ownedAssets = raw.unifiedBuildV2 && raw.ownedAssets
+    ? { ...raw.ownedAssets }
+    : deriveDefaultOwnedAssetsFromLayout(normalizedLayout, raw.ownedDecor);
+  // Safety: ensure every placed item count is backed by ownedAssets on migration
+  if (!raw.unifiedBuildV2) {
+    for (const it of normalizedLayout.items) {
+      const placedQty = normalizedLayout.items.filter((x) => x.assetId === it.assetId).length;
+      ownedAssets[it.assetId] = Math.max(ownedAssets[it.assetId] ?? 0, placedQty);
+    }
+  }
+
+  const menuInfo = menuKindsPresent(raw.activeMenu ?? base.activeMenu);
+  const readiness = evaluateRestaurantReadiness(normalizedLayout, {
+    activeMenuHasFood: menuInfo.hasFood,
+    activeMenuHasDrink: menuInfo.hasDrink,
+  });
+  const cap = readiness.capacities;
+  const ambience = computeBistroAmbience(normalizedLayout, undefined, readiness.validation.metrics);
+
+  const operatingStatus: 'OPEN' | 'CLOSED' =
+    raw.operatingStatus === 'CLOSED' || !readiness.canOpen ? 'CLOSED' : 'OPEN';
+
   return {
     ...base,
     ...raw,
+    unifiedBuildV2: true,
+    operatingStatus,
+    tableCount: raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
+    stoveTier: raw.unifiedBuildV2 && typeof raw.stoveTier === 'number' ? raw.stoveTier : cap.stoveTier,
+    drinkBarTier: raw.unifiedBuildV2 && typeof raw.drinkBarTier === 'number' ? raw.drinkBarTier : cap.drinkBarTier,
+    fridgeCapacity: raw.unifiedBuildV2 && typeof raw.fridgeCapacity === 'number' ? raw.fridgeCapacity : cap.fridgeCapacityKg,
+    tables: syncTableSlotsToCount(
+      raw.tables ?? base.tables,
+      raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
+    ),
     staffRoster: roster,
     currentCycleShortages: raw.currentCycleShortages ?? {},
     lastCycleShortages: raw.lastCycleShortages ?? {},
@@ -751,12 +891,24 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     totalIngredientSpendVnd: raw.totalIngredientSpendVnd ?? 0,
     totalPayrollPaidVnd: raw.totalPayrollPaidVnd ?? 0,
     totalUpgradeSpendVnd: raw.totalUpgradeSpendVnd ?? 0,
+    totalAmbienceUpkeepVnd: raw.totalAmbienceUpkeepVnd ?? 0,
     cycleDishSales: raw.cycleDishSales ?? {},
     totalDishSales: raw.totalDishSales ?? {},
     settledCyclesCount: Math.max(raw.settledCyclesCount ?? 0, raw.cycleHistory?.length ?? 0),
     cycleHistory: raw.cycleHistory ?? [],
     reviews: raw.reviews ?? [],
     autoRestockFromMarket: raw.autoRestockFromMarket ?? false,
+    serviceStreak: Math.max(0, raw.serviceStreak ?? 0),
+    bestServiceStreak: Math.max(raw.bestServiceStreak ?? 0, raw.serviceStreak ?? 0),
+    dailySpecialDishId:
+      raw.dailySpecialDishId && (raw.activeMenu ?? base.activeMenu).includes(raw.dailySpecialDishId)
+        ? raw.dailySpecialDishId
+        : null,
+    layout: normalizedLayout,
+    ownedAssets,
+    ownedDecor: raw.ownedDecor ?? {},
+    ownedSurfaces,
+    ambienceScore: ambience.score,
     lastSimMs: raw.lastSimMs ?? Date.now(),
   };
 }
@@ -964,8 +1116,14 @@ export function toggleMenuDish(state: RestaurantState, dishId: string): Restaura
   const exists = state.activeMenu.includes(dishId);
   if (exists) {
     if (state.activeMenu.length <= 1) return state;
-    return { ...state, activeMenu: state.activeMenu.filter((id) => id !== dishId) };
+    return {
+      ...state,
+      activeMenu: state.activeMenu.filter((id) => id !== dishId),
+      dailySpecialDishId:
+        state.dailySpecialDishId === dishId ? null : (state.dailySpecialDishId ?? null),
+    };
   }
+  if (state.activeMenu.length >= MAX_ACTIVE_MENU) return state;
   return { ...state, activeMenu: [...state.activeMenu, dishId] };
 }
 
@@ -1035,20 +1193,31 @@ export function buyIngredientIntoFridge(
   };
 }
 
+export interface StaffGachaPullEntry {
+  templateId: string;
+  name: string;
+  role: StaffRole;
+  rarity: StaffRarity;
+  avatar: string;
+  isDuplicate: boolean;
+  newStars: number;
+  newLevel: number;
+}
+
 /**
  * @brief Performs a Gacha recruitment pull (1x or 10x) using tickets or shared balanceVnd.
  * @param state Current RestaurantState.
  * @param balanceVnd Shared player balance in VND.
  * @param count 1 or 10 pulls.
  * @param rng Random provider (0..1).
- * @return Updated RestaurantState and nextBalanceVnd.
+ * @return Updated RestaurantState, nextBalanceVnd, and structured pulledResults.
  */
 export function pullStaffGacha(
   state: RestaurantState,
   balanceVnd: number,
   count: 1 | 10,
   rng: () => number = Math.random,
-): { state: RestaurantState; nextBalanceVnd: number } {
+): { state: RestaurantState; nextBalanceVnd: number; pulledResults: StaffGachaPullEntry[] } {
   const cost = count === 10 ? GACHA_TEN_COST_VND : GACHA_SINGLE_COST_VND;
   const useTicket = count === 1 && state.gachaTickets > 0;
   if (!useTicket && balanceVnd < cost) {
@@ -1058,12 +1227,14 @@ export function pullStaffGacha(
         logs: [`Không đủ tiền quay Gacha (cần ${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
       },
       nextBalanceVnd: balanceVnd,
+      pulledResults: [],
     };
   }
 
   let pity = state.pityCounter;
   const roster = state.staffRoster.map((s) => ({ ...s }));
   const pulledNames: string[] = [];
+  const pulledResults: StaffGachaPullEntry[] = [];
 
   for (let i = 0; i < count; i += 1) {
     pity += 1;
@@ -1090,6 +1261,16 @@ export function pullStaffGacha(
     if (existing) {
       existing.stars = Math.min(MAX_STAFF_STARS, existing.stars + 1);
       existing.level = Math.min(MAX_STAFF_LEVEL, existing.level + 1);
+      pulledResults.push({
+        templateId: tpl.templateId,
+        name: tpl.name,
+        role: tpl.role,
+        rarity: tpl.rarity,
+        avatar: tpl.avatar,
+        isDuplicate: true,
+        newStars: existing.stars,
+        newLevel: existing.level,
+      });
     } else {
       const sameRoleActive = roster.filter((m) => m.role === tpl.role && m.assigned).length;
       roster.push({
@@ -1104,6 +1285,16 @@ export function pullStaffGacha(
         assigned: sameRoleActive < MAX_STAFF_PER_ROLE,
         unpaid: false,
         busyOrderId: null,
+      });
+      pulledResults.push({
+        templateId: tpl.templateId,
+        name: tpl.name,
+        role: tpl.role,
+        rarity: tpl.rarity,
+        avatar: tpl.avatar,
+        isDuplicate: false,
+        newStars: 1,
+        newLevel: 1,
       });
     }
   }
@@ -1124,6 +1315,7 @@ export function pullStaffGacha(
       logs: [`Gacha (${count}x): ${pulledNames.slice(0, 3).join(', ')}${count > 3 ? '...' : ''}`, ...state.logs].slice(0, 25),
     },
     nextBalanceVnd: balanceVnd - actualSpent,
+    pulledResults,
   };
 }
 
@@ -1160,16 +1352,58 @@ export function upgradeRestaurantFacility(
   balanceVnd: number,
   kind: 'table' | 'stove' | 'drinkBar' | 'fridge',
 ): { state: RestaurantState; nextBalanceVnd: number } {
+  const curLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const ownedAssets = {
+    ...(state.ownedAssets ?? deriveDefaultOwnedAssetsFromLayout(curLayout, state.ownedDecor)),
+  };
+
   if (kind === 'table') {
     if (state.tableCount >= MAX_TABLES) return { state, nextBalanceVnd: balanceVnd };
-    const cost = 900_000 + (state.tableCount - 4) * 600_000;
+    const cost = 900_000 + Math.max(0, state.tableCount - 4) * 600_000;
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
     const nextCount = state.tableCount + 1;
+    const grid = validateBistroLayout(curLayout).grid;
+    const preferred = DEFAULT_TABLE_COORDS[nextCount - 1] ?? { gx: 7, gz: 2 };
+    let gx = preferred.gx;
+    let gz = preferred.gz;
+    if (grid.cells[gz]?.[gx] === 'SOLID') {
+      outer: for (let tz = 1; tz <= 9; tz++) {
+        for (let tx = 6; tx <= 12; tx++) {
+          if (grid.cells[tz][tx] !== 'SOLID') {
+            gx = tx;
+            gz = tz;
+            break outer;
+          }
+        }
+      }
+    }
+    const nextLayout = normalizeBistroLayout({
+      ...curLayout,
+      items: [
+        ...curLayout.items,
+        {
+          uid: `table_${nextCount}_${Date.now().toString(36)}`,
+          assetId: 'table_bistro_wood',
+          gx,
+          gz,
+          rotation: 0,
+          tableNumber: nextCount,
+        },
+      ],
+    });
+    ownedAssets.table_bistro_wood = (ownedAssets.table_bistro_wood ?? 0) + 1;
     return {
       state: {
         ...state,
         tableCount: nextCount,
         tables: [...state.tables, createEmptyTable(nextCount)],
+        layout: nextLayout,
+        ownedAssets,
         totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + cost,
         logs: [`Đã mở thêm Bàn #${nextCount} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
       },
@@ -1180,12 +1414,28 @@ export function upgradeRestaurantFacility(
     if (state.stoveTier >= 3) return { state, nextBalanceVnd: balanceVnd };
     const cost = state.stoveTier === 1 ? 2_200_000 : 5_500_000;
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
+    const nextTier = state.stoveTier + 1;
+    const nextAssetId = nextTier === 2 ? 'stove_t2' : 'stove_t3';
+    let replaced = false;
+    const nextItems = curLayout.items.map((it) => {
+      if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'stove') {
+        replaced = true;
+        return { ...it, assetId: nextAssetId };
+      }
+      return it;
+    });
+    if (!replaced) {
+      nextItems.push({ uid: `upg_stove_${Date.now()}`, assetId: nextAssetId, gx: 0, gz: 0, rotation: 0 });
+    }
+    ownedAssets[nextAssetId] = (ownedAssets[nextAssetId] ?? 0) + 1;
     return {
       state: {
         ...state,
-        stoveTier: state.stoveTier + 1,
+        stoveTier: nextTier,
+        layout: normalizeBistroLayout({ ...curLayout, items: nextItems }),
+        ownedAssets,
         totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + cost,
-        logs: [`Đã nâng cấp Bếp lên Tier ${state.stoveTier + 1} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
+        logs: [`Đã nâng cấp Bếp lên Tier ${nextTier} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
       },
       nextBalanceVnd: balanceVnd - cost,
     };
@@ -1194,24 +1444,42 @@ export function upgradeRestaurantFacility(
     if (state.drinkBarTier >= 3) return { state, nextBalanceVnd: balanceVnd };
     const cost = state.drinkBarTier === 1 ? 1_600_000 : 4_200_000;
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
+    const nextTier = state.drinkBarTier + 1;
+    const nextAssetId = nextTier === 2 ? 'drink_bar_t2' : 'drink_bar_t3';
+    let replaced = false;
+    const nextItems = curLayout.items.map((it) => {
+      if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'drinkBar') {
+        replaced = true;
+        return { ...it, assetId: nextAssetId };
+      }
+      return it;
+    });
+    if (!replaced) {
+      nextItems.push({ uid: `upg_bar_${Date.now()}`, assetId: nextAssetId, gx: 3, gz: 0, rotation: 0 });
+    }
+    ownedAssets[nextAssetId] = (ownedAssets[nextAssetId] ?? 0) + 1;
     return {
       state: {
         ...state,
-        drinkBarTier: state.drinkBarTier + 1,
+        drinkBarTier: nextTier,
+        layout: normalizeBistroLayout({ ...curLayout, items: nextItems }),
+        ownedAssets,
         totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + cost,
-        logs: [`Đã nâng cấp Quầy Nước lên Tier ${state.drinkBarTier + 1} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
+        logs: [`Đã nâng cấp Quầy Nước lên Tier ${nextTier} (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
       },
       nextBalanceVnd: balanceVnd - cost,
     };
   }
-  const cost = 800_000 + Math.floor((state.fridgeCapacity - 60) / 40) * 500_000;
+  const cost = 800_000 + Math.floor(Math.max(0, state.fridgeCapacity - 60) / 40) * 500_000;
   if (state.fridgeCapacity >= 260 || balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
+  ownedAssets.fridge_t1 = (ownedAssets.fridge_t1 ?? 0) + 1;
   return {
     state: {
       ...state,
-      fridgeCapacity: state.fridgeCapacity + 40,
+      fridgeCapacity: state.fridgeCapacity + 60,
+      ownedAssets,
       totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + cost,
-      logs: [`Đã mở rộng Tủ lạnh lên ${state.fridgeCapacity + 40} kg (-${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
+      logs: [`Đã mở rộng Tủ lạnh (+60 kg, -${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
     },
     nextBalanceVnd: balanceVnd - cost,
   };
@@ -1243,6 +1511,127 @@ export function claimRestaurantQuest(
 }
 
 /**
+ * @brief Sets or clears Today's Daily Special dish from the active menu (+demand, +8% tip, +20% XP).
+ */
+export function setRestaurantDailySpecial(
+  state: RestaurantState,
+  dishId: string | null,
+): { state: RestaurantState; ok: boolean; error?: string } {
+  if (dishId === null || dishId === state.dailySpecialDishId) {
+    return {
+      state: {
+        ...state,
+        dailySpecialDishId: null,
+        logs: ['Đã gỡ Món Đặc Biệt hôm nay.', ...state.logs].slice(0, 25),
+      },
+      ok: true,
+    };
+  }
+  const spec = RESTAURANT_DISHES[dishId];
+  if (!spec || !state.activeMenu.includes(dishId)) {
+    return { state, ok: false, error: 'Món này cần nằm trong Thực đơn đang bán.' };
+  }
+  return {
+    state: {
+      ...state,
+      dailySpecialDishId: dishId,
+      logs: [`⭐ Đặt Món Đặc Biệt Hôm Nay: ${spec.name} (+nhu cầu, +8% tip, +20% XP).`, ...state.logs].slice(0, 25),
+    },
+    ok: true,
+  };
+}
+
+/**
+ * @brief Toggles rush priority on a waiting table's active order (+15% prep/serve speed & queue jump).
+ */
+export function prioritizeRestaurantOrder(
+  state: RestaurantState,
+  tableIndex: number,
+): { state: RestaurantState; ok: boolean; error?: string } {
+  const tbl = state.tables.find((t) => t.index === tableIndex);
+  if (!tbl || tbl.status !== 'waiting_order' || !tbl.activeOrderId) {
+    return { state, ok: false, error: `Bàn #${tableIndex} hiện không có đơn đang chờ.` };
+  }
+  const ord = state.orders.find((o) => o.id === tbl.activeOrderId);
+  if (!ord || ord.status === 'eating') {
+    return { state, ok: false, error: 'Đơn này đã phục vụ xong.' };
+  }
+  const nextPriority = !ord.priority;
+  return {
+    state: {
+      ...state,
+      orders: state.orders.map((o) => (o.id === ord.id ? { ...o, priority: nextPriority } : o)),
+      logs: [
+        nextPriority
+          ? `⚡ Đã đánh dấu Ưu tiên đơn Bàn #${tableIndex} (${ord.dishName}).`
+          : `Bỏ ưu tiên đơn Bàn #${tableIndex}.`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
+    ok: true,
+  };
+}
+
+/**
+ * @brief Owner hands-on table care: greets waiting guests (+18% patience) or expedites ready/serving dishes (1x per order).
+ */
+export function assistRestaurantTable(
+  state: RestaurantState,
+  tableIndex: number,
+): { state: RestaurantState; ok: boolean; error?: string; mode?: 'greet' | 'expedite' } {
+  const tbl = state.tables.find((t) => t.index === tableIndex);
+  if (!tbl || tbl.status !== 'waiting_order' || !tbl.activeOrderId) {
+    return { state, ok: false, error: `Bàn #${tableIndex} không cần hỗ trợ lúc này.` };
+  }
+  const ord = state.orders.find((o) => o.id === tbl.activeOrderId);
+  if (!ord || ord.status === 'eating') {
+    return { state, ok: false, error: 'Đơn này đã được phục vụ xong.' };
+  }
+  if (ord.assistedByOwner) {
+    return { state, ok: false, error: 'Đơn này đã được chủ quán chăm sóc rồi.' };
+  }
+
+  if (ord.status === 'queued' || ord.status === 'cooking') {
+    const nextPatience = Math.min(100, Math.round((tbl.patiencePct + 18) * 10) / 10);
+    return {
+      state: {
+        ...state,
+        tables: state.tables.map((t) =>
+          t.index === tableIndex ? { ...t, patiencePct: nextPatience } : t,
+        ),
+        orders: state.orders.map((o) =>
+          o.id === ord.id ? { ...o, assistedByOwner: true } : o,
+        ),
+        logs: [`🍵 Chủ quán chăm sóc Bàn #${tableIndex}: +18% kiên nhẫn cho khách!`, ...state.logs].slice(0, 25),
+      },
+      ok: true,
+      mode: 'greet',
+    };
+  }
+
+  const targetDur = ord.serveDurationSec ?? 2.8;
+  const boostSec = Math.max(1.0, targetDur * 0.4);
+  const nextPatience = Math.min(100, Math.round((tbl.patiencePct + 10) * 10) / 10);
+  const nextServeProg = Math.min(Math.max(0, targetDur - 0.15), ord.serveProgressSec + boostSec);
+  return {
+    state: {
+      ...state,
+      tables: state.tables.map((t) =>
+        t.index === tableIndex ? { ...t, patiencePct: nextPatience } : t,
+      ),
+      orders: state.orders.map((o) =>
+        o.id === ord.id
+          ? { ...o, assistedByOwner: true, serveProgressSec: nextServeProg }
+          : o,
+      ),
+      logs: [`🏃 Phụ đẩy món Bàn #${tableIndex}: +tốc bưng bàn & +10% kiên nhẫn!`, ...state.logs].slice(0, 25),
+    },
+    ok: true,
+    mode: 'expedite',
+  };
+}
+
+/**
  * @brief Advances the 3-column Restaurant simulation by dt seconds using shared balanceVnd.
  * @param prev Current RestaurantState.
  * @param dt Elapsed simulation seconds.
@@ -1251,6 +1640,20 @@ export function claimRestaurantQuest(
  * @param rng Deterministic random provider (0..1).
  * @return Next RestaurantState and updated balanceVnd.
  */
+function computeChefDishSpeedBonus(
+  chef: RestaurantStaffMember | undefined,
+  dish: RestaurantDishSpec | undefined,
+): number {
+  if (!chef || chef.unpaid || !dish) return 1;
+  if (chef.templateId === 'chef_r_hung' && dish.itemKind === 'food' && dish.requiredTier <= 2) {
+    return 1.2;
+  }
+  if (chef.templateId === 'chef_sr_kai' && dish.requiredTier >= 2) {
+    return 1.25;
+  }
+  return 1;
+}
+
 export function stepRestaurantSimulation(
   prev: RestaurantState,
   dt: number,
@@ -1266,6 +1669,12 @@ export function stepRestaurantSimulation(
   let rating = prev.rating;
   let xp = prev.xp;
   let level = prev.level;
+  let serviceStreak = Math.max(0, prev.serviceStreak ?? 0);
+  let bestServiceStreak = Math.max(prev.bestServiceStreak ?? 0, serviceStreak);
+  const activeSpecialDishId =
+    prev.dailySpecialDishId && prev.activeMenu.includes(prev.dailySpecialDishId)
+      ? prev.dailySpecialDishId
+      : null;
   const fridge = { ...prev.fridge };
   const currentShortages = { ...prev.currentCycleShortages };
   const cycleDishSales = { ...(prev.cycleDishSales ?? {}) };
@@ -1275,6 +1684,35 @@ export function stepRestaurantSimulation(
   const roster = prev.staffRoster.map((s) => ({ ...s }));
   const tables = prev.tables.map((t) => ({ ...t }));
   const orders = prev.orders.map((o) => ({ ...o }));
+
+  const layout = normalizeBistroLayout(prev.layout, {
+    tableCount: tables.length,
+    stoveTier: prev.stoveTier,
+    drinkBarTier: prev.drinkBarTier,
+    fridgeCapacity: prev.fridgeCapacity,
+  });
+  const menuInfo = menuKindsPresent(prev.activeMenu);
+  const readiness = evaluateRestaurantReadiness(layout, {
+    activeMenuHasFood: menuInfo.hasFood,
+    activeMenuHasDrink: menuInfo.hasDrink,
+  });
+  const layoutValidation = readiness.validation;
+  const capacities = readiness.capacities;
+  const ambience = computeBistroAmbience(layout, undefined, layoutValidation.metrics);
+
+  // Prep / Build / Missing-Equipment Phase (CLOSED): pause service cleanly without draining patience
+  if (prev.operatingStatus === 'CLOSED' || !readiness.canOpen) {
+    return {
+      state: {
+        ...prev,
+        operatingStatus: 'CLOSED',
+        ambienceScore: ambience.score,
+        dailySpecialDishId: activeSpecialDishId,
+        lastSimMs: Date.now(),
+      },
+      nextBalanceVnd: balanceVnd,
+    };
+  }
 
   // 1. Spawn customers at empty tables & record ingredient shortages
   // Final 3 minutes of each cycle = Rush Hour (faster arrivals, up to 2 groups per wave)
@@ -1301,40 +1739,63 @@ export function stepRestaurantSimulation(
 
       for (let g = 0; g < Math.min(maxGroupsThisWave, emptyTables.length); g += 1) {
         const emptyTable = emptyTables[g];
-        const availableDishes = menuDishes.filter((d) =>
-          Object.entries(d.ingredients).every(([k, req]) => (fridge[k] ?? 0) >= req),
+        const availableDishes = menuDishes.filter(
+          (d) =>
+            (d.itemKind === 'drink' ? capacities.drinkBarCount > 0 : capacities.stoveCount > 0) &&
+            Object.entries(d.ingredients).every(([k, req]) => (fridge[k] ?? 0) >= req),
         );
         if (availableDishes.length === 0) {
           checkedEmpty = true;
           break;
         }
         spawnedAny = true;
-        // Spread orders evenly across available dishes & alternate food/drink instead of repeating one dish
-        const lastOrder = orders[orders.length - 1];
-        const activeCountByDish: Record<string, number> = {};
-        for (const o of orders) {
-          activeCountByDish[o.dishId] = (activeCountByDish[o.dishId] ?? 0) + 1;
-        }
-        const scored = availableDishes.map((d) => ({
-          dish: d,
-          count: (cycleDishSales[d.id] ?? 0) + (activeCountByDish[d.id] ?? 0),
-        }));
-        const minCount = Math.min(...scored.map((s) => s.count));
-        let pool = scored.filter((s) => s.count <= minCount).map((s) => s.dish);
-        if (lastOrder && pool.length > 1) {
-          const lastSpec = RESTAURANT_DISHES[lastOrder.dishId];
-          const oppositeKindPool = pool.filter((d) => d.itemKind !== lastSpec?.itemKind);
-          if (oppositeKindPool.length > 0) {
-            pool = oppositeKindPool;
+
+        const customerName = CUSTOMER_NAMES[Math.floor(rng() * CUSTOMER_NAMES.length)];
+        const customerType = resolveCustomerType(customerName);
+
+        let dish: RestaurantDishSpec | undefined;
+        const specialDish = activeSpecialDishId
+          ? availableDishes.find((d) => d.id === activeSpecialDishId)
+          : undefined;
+        if (specialDish && rng() < 0.45) {
+          dish = specialDish;
+        } else if (customerType === 'tourist') {
+          const tier2Plus = availableDishes.filter((d) => d.requiredTier >= 2);
+          if (tier2Plus.length > 0 && rng() < 0.7) {
+            dish = tier2Plus[Math.floor(rng() * tier2Plus.length)];
           }
         }
-        const dish = pool[Math.floor(rng() * pool.length)];
+
+        if (!dish) {
+          // Spread orders evenly across available dishes & alternate food/drink instead of repeating one dish
+          const lastOrder = orders[orders.length - 1];
+          const activeCountByDish: Record<string, number> = {};
+          for (const o of orders) {
+            activeCountByDish[o.dishId] = (activeCountByDish[o.dishId] ?? 0) + 1;
+          }
+          const scored = availableDishes.map((d) => ({
+            dish: d,
+            count: (cycleDishSales[d.id] ?? 0) + (activeCountByDish[d.id] ?? 0),
+          }));
+          const minCount = Math.min(...scored.map((s) => s.count));
+          let pool = scored.filter((s) => s.count <= minCount).map((s) => s.dish);
+          if (lastOrder && pool.length > 1) {
+            const lastSpec = RESTAURANT_DISHES[lastOrder.dishId];
+            const oppositeKindPool = pool.filter((d) => d.itemKind !== lastSpec?.itemKind);
+            if (oppositeKindPool.length > 0) {
+              pool = oppositeKindPool;
+            }
+          }
+          dish = pool[Math.floor(rng() * pool.length)];
+        }
+
         for (const [k, req] of Object.entries(dish.ingredients)) {
           fridge[k] = roundStockQty((fridge[k] ?? 0) - req);
         }
         const orderId = `ord-${Date.now()}-${g}-${Math.floor(rng() * 10000)}`;
         emptyTable.status = 'waiting_order';
-        emptyTable.customerName = CUSTOMER_NAMES[Math.floor(rng() * CUSTOMER_NAMES.length)];
+        emptyTable.customerName = customerName;
+        emptyTable.customerType = customerType;
         emptyTable.patiencePct = 100;
         emptyTable.activeOrderId = orderId;
         orders.push({
@@ -1365,19 +1826,74 @@ export function stepRestaurantSimulation(
       : Math.max(4.5, 9.5 - tables.length * 0.45);
   }
 
-  // 2. Assign idle chefs to queued orders & advance cooking
+  const tableById = new Map(tables.map((t) => [t.id, t]));
+
+  // 2. Assign idle chefs (sorted by priority & urgency + specialty match) & advance cooking
   const activeChefs = roster.filter((s) => s.role === 'chef' && s.assigned);
-  for (const ord of orders) {
-    if (ord.status === 'queued') {
-      const idleChef = activeChefs.find((c) => !c.busyOrderId);
-      if (idleChef) {
-        idleChef.busyOrderId = ord.id;
-        ord.chefId = idleChef.id;
-        ord.status = 'cooking';
+  let cookingStoveCount = orders.filter(
+    (o) => o.status === 'cooking' && RESTAURANT_DISHES[o.dishId]?.itemKind !== 'drink',
+  ).length;
+  let cookingBarCount = orders.filter(
+    (o) => o.status === 'cooking' && RESTAURANT_DISHES[o.dishId]?.itemKind === 'drink',
+  ).length;
+
+  const startedCookingThisTick = new Set<string>();
+  const queuedOrders = orders
+    .filter((o) => o.status === 'queued')
+    .sort((a, b) => {
+      const priDiff = (a.priority ? 0 : 1) - (b.priority ? 0 : 1);
+      if (priDiff !== 0) return priDiff;
+      return (tableById.get(a.tableId)?.patiencePct ?? 100) - (tableById.get(b.tableId)?.patiencePct ?? 100);
+    });
+
+  for (const ord of queuedOrders) {
+    const dish = RESTAURANT_DISHES[ord.dishId];
+    const station = dish?.itemKind === 'drink' ? 'drinkBar' : 'stove';
+    const hasOpenSlot =
+      station === 'drinkBar'
+        ? cookingBarCount < Math.max(1, capacities.drinkBarSlots)
+        : cookingStoveCount < Math.max(1, capacities.stoveSlots);
+    if (!hasOpenSlot) continue;
+
+    const freeChefs = activeChefs.filter((c) => !c.busyOrderId);
+    if (freeChefs.length === 0) break;
+
+    let bestChef = freeChefs[0];
+    let bestScore = computeStaffWorkSpeed(bestChef) * computeChefDishSpeedBonus(bestChef, dish);
+    for (let i = 1; i < freeChefs.length; i += 1) {
+      const cand = freeChefs[i];
+      const sc = computeStaffWorkSpeed(cand) * computeChefDishSpeedBonus(cand, dish);
+      if (sc > bestScore) {
+        bestChef = cand;
+        bestScore = sc;
       }
-    } else if (ord.status === 'cooking') {
+    }
+
+    bestChef.busyOrderId = ord.id;
+    ord.chefId = bestChef.id;
+    ord.status = 'cooking';
+    startedCookingThisTick.add(ord.id);
+    if (station === 'drinkBar') cookingBarCount++;
+    else cookingStoveCount++;
+    if (ord.cookProgressSec === 0) {
+      const travelSec = computeOrderCookTravelSec(
+        layoutValidation.metrics,
+        station,
+        computeStaffWorkSpeed(bestChef),
+      );
+      ord.cookDurationSec = Math.round(((dish?.cookSeconds ?? ord.cookDurationSec) + travelSec) * 10) / 10;
+    }
+  }
+
+  for (const ord of orders) {
+    if (ord.status === 'cooking' && !startedCookingThisTick.has(ord.id)) {
+      const dish = RESTAURANT_DISHES[ord.dishId];
+      const station = dish?.itemKind === 'drink' ? 'drinkBar' : 'stove';
       const chef = roster.find((c) => c.id === ord.chefId);
-      const speed = chef ? computeStaffWorkSpeed(chef) : 1;
+      const equipBonus = station === 'drinkBar' ? capacities.drinkBarSpeedBonus : capacities.stoveSpeedBonus;
+      const specialtyMult = computeChefDishSpeedBonus(chef, dish);
+      const priorityMult = ord.priority ? 1.15 : 1;
+      const speed = (chef ? computeStaffWorkSpeed(chef) : 1) * equipBonus * specialtyMult * priorityMult;
       ord.cookProgressSec += safeDt * speed;
       if (ord.cookProgressSec >= ord.cookDurationSec) {
         ord.cookProgressSec = ord.cookDurationSec;
@@ -1387,21 +1903,38 @@ export function stepRestaurantSimulation(
     }
   }
 
-  // 3. Assign idle waiters to ready orders & advance serving
+  // 3. Assign idle waiters (sorted by priority & urgency) to ready orders & advance serving
   const activeWaiters = roster.filter((s) => s.role === 'waiter' && s.assigned);
+  const startedServingThisTick = new Set<string>();
+  const readyOrders = orders
+    .filter((o) => o.status === 'ready')
+    .sort((a, b) => {
+      const priDiff = (a.priority ? 0 : 1) - (b.priority ? 0 : 1);
+      if (priDiff !== 0) return priDiff;
+      return (tableById.get(a.tableId)?.patiencePct ?? 100) - (tableById.get(b.tableId)?.patiencePct ?? 100);
+    });
+
+  for (const ord of readyOrders) {
+    const idleWaiter = activeWaiters.find((w) => !w.busyOrderId);
+    if (!idleWaiter) break;
+    idleWaiter.busyOrderId = ord.id;
+    ord.waiterId = idleWaiter.id;
+    ord.status = 'serving';
+    startedServingThisTick.add(ord.id);
+    ord.serveDurationSec = computeOrderServeDurationSec(
+      layoutValidation.metrics,
+      ord.tableIndex,
+      computeStaffWorkSpeed(idleWaiter),
+    );
+  }
+
   for (const ord of orders) {
-    if (ord.status === 'ready') {
-      const idleWaiter = activeWaiters.find((w) => !w.busyOrderId);
-      if (idleWaiter) {
-        idleWaiter.busyOrderId = ord.id;
-        ord.waiterId = idleWaiter.id;
-        ord.status = 'serving';
-      }
-    } else if (ord.status === 'serving') {
+    if (ord.status === 'serving' && !startedServingThisTick.has(ord.id)) {
       const waiter = roster.find((w) => w.id === ord.waiterId);
-      const speed = waiter ? computeStaffWorkSpeed(waiter) : 1;
+      const speed = (waiter ? computeStaffWorkSpeed(waiter) : 1) * (ord.priority ? 1.15 : 1);
+      const targetServeSec = ord.serveDurationSec ?? 2.8;
       ord.serveProgressSec += safeDt * speed;
-      if (ord.serveProgressSec >= 2.8) {
+      if (ord.serveProgressSec >= targetServeSec) {
         ord.status = 'eating';
         if (waiter) waiter.busyOrderId = null;
         const tbl = tables.find((t) => t.id === ord.tableId);
@@ -1413,16 +1946,32 @@ export function stepRestaurantSimulation(
     }
   }
 
-  // 4. Advance table patience & eating completion
+  // 4. Advance table patience & eating completion (with Staff traits, Archetypes, Streak & MAX_TIP_RATE cap)
   const remainingOrders: RestaurantOrder[] = [];
   const completedOrderIds = new Set<string>();
 
   const hasFlowerDecor = (prev.flowerDecorCyclesLeft ?? 0) > 0;
-  const patienceDecayScale = hasFlowerDecor ? 0.75 : 1;
+  const basePatienceDecayScale = Math.max(0.65, (hasFlowerDecor ? 0.75 : 1) * ambience.patienceDecayScale);
+  const hasElodieOnDuty = roster.some(
+    (s) => s.assigned && !s.unpaid && s.templateId === 'waiter_sr_elodie',
+  );
+  const hasCharlesOnDuty = roster.some(
+    (s) => s.assigned && !s.unpaid && s.templateId === 'waiter_ssr_charles',
+  );
+  const hasLumiereOnDuty = roster.some(
+    (s) => s.assigned && !s.unpaid && s.templateId === 'chef_ssr_lumiere',
+  );
 
   for (const tbl of tables) {
     if (tbl.status === 'waiting_order') {
-      tbl.patiencePct = Math.max(0, tbl.patiencePct - safeDt * 0.85 * patienceDecayScale);
+      const customerType = tbl.customerType ?? resolveCustomerType(tbl.customerName);
+      const archetypeDecayMult =
+        customerType === 'critic' ? 1.25 : customerType === 'tourist' ? 0.9 : 1.0;
+      const effectivePatienceScale = Math.max(
+        0.55,
+        basePatienceDecayScale * (hasElodieOnDuty ? 0.85 : 1) * archetypeDecayMult,
+      );
+      tbl.patiencePct = Math.max(0, tbl.patiencePct - safeDt * 0.85 * effectivePatienceScale);
       if (tbl.patiencePct <= 0 && tbl.activeOrderId) {
         completedOrderIds.add(tbl.activeOrderId);
         const lostOrd = orders.find((o) => o.id === tbl.activeOrderId);
@@ -1434,28 +1983,68 @@ export function stepRestaurantSimulation(
           const w = roster.find((s) => s.id === lostOrd.waiterId);
           if (w) w.busyOrderId = null;
         }
-        rating = Math.max(1, Math.round((rating - 0.1) * 10) / 10);
+        serviceStreak = 0;
+        const ratingPenalty = customerType === 'critic' ? 0.2 : 0.1;
+        rating = Math.max(1, Math.round((rating - ratingPenalty) * 10) / 10);
         reviews.unshift({
           id: `rev-${Date.now()}-${Math.floor(rng() * 10000)}`,
           customerName: tbl.customerName ?? `Khách Bàn #${tbl.index}`,
           dishName: lostOrd?.dishName ?? 'Món ăn',
           stars: 1,
-          comment: `Đợi ${lostOrd?.dishName ?? 'món'} quá lâu, đành rời quán (-0.1 ⭐).`,
+          comment:
+            customerType === 'critic'
+              ? `Critic đợi ${lostOrd?.dishName ?? 'món'} quá lâu, đánh giá 1★ (-0.2 ⭐)!`
+              : `Đợi ${lostOrd?.dishName ?? 'món'} quá lâu, đành rời quán (-0.1 ⭐).`,
           tipVnd: 0,
           createdAtMs: Date.now(),
         });
         tbl.status = 'empty';
         tbl.customerName = null;
+        tbl.customerType = undefined;
         tbl.activeOrderId = null;
-        logs.unshift(`Bàn #${tbl.index} mất kiên nhẫn rời quán (-0.1 ⭐).`);
+        logs.unshift(
+          customerType === 'critic'
+            ? `Food Critic Bàn #${tbl.index} mất kiên nhẫn rời quán (-0.2 ⭐)!`
+            : `Bàn #${tbl.index} mất kiên nhẫn rời quán (-0.1 ⭐).`,
+        );
       }
     } else if (tbl.status === 'eating') {
       tbl.eatRemainingSec -= safeDt;
       if (tbl.eatRemainingSec <= 0 && tbl.activeOrderId) {
         const doneOrd = orders.find((o) => o.id === tbl.activeOrderId);
+        const customerType = tbl.customerType ?? resolveCustomerType(tbl.customerName);
         if (doneOrd) {
+          let stars: 3 | 4 | 5 = tbl.patiencePct >= 75 ? 5 : tbl.patiencePct >= 45 ? 4 : 3;
+          if (hasLumiereOnDuty && tbl.patiencePct >= 35) {
+            stars = Math.max(4, stars) as 3 | 4 | 5;
+          }
+          if (stars >= 4) {
+            serviceStreak += 1;
+            bestServiceStreak = Math.max(bestServiceStreak, serviceStreak);
+          }
+
           const baseTipRate = rating >= 4.5 ? 0.12 : 0.05;
-          const tipRate = hasFlowerDecor ? baseTipRate + 0.15 : baseTipRate;
+          const ambienceTipBoost = ambience.tipBonusPct / 100;
+          const flowerBoost = hasFlowerDecor ? 0.15 : 0;
+          const charlesBoost = hasCharlesOnDuty ? 0.15 : 0;
+          const specialBoost = activeSpecialDishId === doneOrd.dishId ? 0.08 : 0;
+          const streakTipBoost = Math.min(0.08, Math.floor(serviceStreak / 5) * 0.02);
+          const archetypeTipBoost =
+            customerType === 'critic' && tbl.patiencePct >= 60
+              ? 0.15
+              : customerType === 'tourist'
+                ? 0.1
+                : 0;
+          const tipRate = Math.min(
+            MAX_TIP_RATE,
+            baseTipRate +
+              ambienceTipBoost +
+              flowerBoost +
+              charlesBoost +
+              specialBoost +
+              streakTipBoost +
+              archetypeTipBoost,
+          );
           const tip = Math.round(doneOrd.priceVnd * tipRate);
           const earned = doneOrd.priceVnd + tip;
           nextBalance += earned;
@@ -1464,16 +2053,25 @@ export function stepRestaurantSimulation(
           totalServed += 1;
           cycleDishSales[doneOrd.dishId] = (cycleDishSales[doneOrd.dishId] ?? 0) + 1;
           totalDishSales[doneOrd.dishId] = (totalDishSales[doneOrd.dishId] ?? 0) + 1;
-          xp += 15;
-          if (xp >= level * 120) {
+
+          const baseXp = customerType === 'critic' && stars >= 4 ? 25 : 15;
+          const streakXpMult = 1 + Math.min(0.25, Math.floor(serviceStreak / 5) * 0.05);
+          const specialXpMult = activeSpecialDishId === doneOrd.dishId ? 1.2 : 1;
+          xp += Math.round(baseXp * streakXpMult * specialXpMult);
+          while (xp >= level * 120) {
             xp -= level * 120;
             level += 1;
           }
-          rating = Math.min(5, Math.round((rating + 0.02) * 100) / 100);
-          const stars: 3 | 4 | 5 = tbl.patiencePct >= 75 ? 5 : tbl.patiencePct >= 45 ? 4 : 3;
+
+          const baseRatingGain = customerType === 'critic' && stars >= 4 ? 0.05 : 0.02;
+          const lumiereRatingGain = hasLumiereOnDuty ? 0.01 : 0;
+          rating = Math.min(5, Math.round((rating + baseRatingGain + lumiereRatingGain) * 100) / 100);
+
           const comment =
             stars === 5
-              ? `${doneOrd.dishName} xuất sắc, phục vụ cực nhanh!`
+              ? customerType === 'critic'
+                ? `Critic khen ngợi ${doneOrd.dishName}: đẳng cấp Michelin!`
+                : `${doneOrd.dishName} xuất sắc, phục vụ cực nhanh!`
               : stars === 4
                 ? `${doneOrd.dishName} ngon, không gian ấm cúng.`
                 : `${doneOrd.dishName} tạm ổn, lần sau ra món nhanh hơn nhé.`;
@@ -1490,6 +2088,7 @@ export function stepRestaurantSimulation(
         }
         tbl.status = 'empty';
         tbl.customerName = null;
+        tbl.customerType = undefined;
         tbl.activeOrderId = null;
         tbl.patiencePct = 100;
       }
@@ -1511,11 +2110,15 @@ export function stepRestaurantSimulation(
       rating,
       level,
       xp,
+      serviceStreak,
+      bestServiceStreak,
+      dailySpecialDishId: activeSpecialDishId,
       fridge,
       currentCycleShortages: currentShortages,
       cycleDishSales,
       totalDishSales,
       reviews: reviews.slice(0, 30),
+      ambienceScore: ambience.score,
       lastSimMs: Date.now(),
       staffRoster: roster,
       tables,
@@ -1629,11 +2232,17 @@ export function settleRestaurantCycle(
 ): { state: RestaurantState; nextBalanceVnd: number; summaryLog: string | null } {
   let nextBalance = balanceVnd;
   let payroll = 0;
-  const hasActivity =
-    prev.totalServed > 0 ||
+  const servedCount = Object.values(prev.cycleDishSales ?? {}).reduce((s, n) => s + n, 0);
+  const hadCycleService =
     prev.cycleRevenueVnd > 0 ||
+    servedCount > 0 ||
     prev.orders.length > 0 ||
     prev.tables.some((t) => t.status !== 'empty');
+  const hasActivity =
+    prev.operatingStatus === 'CLOSED'
+      ? hadCycleService
+      : prev.totalServed > 0 || hadCycleService;
+
   const roster = prev.staffRoster.map((member) => {
     if (!member.assigned || !hasActivity) return member;
     const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
@@ -1659,8 +2268,17 @@ export function settleRestaurantCycle(
     }
   }
 
+  const normalizedLayout = normalizeBistroLayout(prev.layout, prev.tableCount);
+  const validation = validateBistroLayout(normalizedLayout);
+  const ambienceBreakdown = computeBistroAmbience(normalizedLayout, undefined, validation.metrics);
+  let upkeepPaid = 0;
+  if (hasActivity && ambienceBreakdown.upkeepPerCycleVnd > 0) {
+    upkeepPaid = Math.min(nextBalance, ambienceBreakdown.upkeepPerCycleVnd);
+    nextBalance -= upkeepPaid;
+  }
+
   const ingredientSpendVnd = prev.cycleIngredientSpendVnd ?? 0;
-  const cycleCost = ingredientSpendVnd + payroll;
+  const cycleCost = ingredientSpendVnd + payroll + upkeepPaid;
   const netProfitVnd = prev.cycleRevenueVnd - cycleCost;
   const roiPct =
     cycleCost > 0
@@ -1668,7 +2286,6 @@ export function settleRestaurantCycle(
       : prev.cycleRevenueVnd > 0
         ? 100
         : 0;
-  const servedCount = Object.values(prev.cycleDishSales ?? {}).reduce((s, n) => s + n, 0);
   const existingHistory = prev.cycleHistory ?? [];
   const nextSettledCyclesCount = hasActivity
     ? (prev.settledCyclesCount ?? existingHistory.length) + 1
@@ -1681,6 +2298,7 @@ export function settleRestaurantCycle(
           revenueVnd: prev.cycleRevenueVnd,
           ingredientSpendVnd,
           payrollVnd: payroll,
+          upkeepVnd: upkeepPaid,
           netProfitVnd,
           roiPct,
           servedCount,
@@ -1689,8 +2307,8 @@ export function settleRestaurantCycle(
     : existingHistory;
 
   const summaryLog =
-    prev.cycleRevenueVnd > 0 || payroll > 0
-      ? `Bistro chốt cycle: Doanh thu ${prev.cycleRevenueVnd.toLocaleString('en-US')} đ · Lương ${payroll.toLocaleString('en-US')} đ · Lãi ròng ${netProfitVnd >= 0 ? '+' : ''}${netProfitVnd.toLocaleString('en-US')} đ (ROI ${roiPct >= 0 ? '+' : ''}${roiPct}%).`
+    prev.cycleRevenueVnd > 0 || payroll > 0 || upkeepPaid > 0
+      ? `Bistro chốt cycle: Doanh thu ${prev.cycleRevenueVnd.toLocaleString('en-US')} đ · Lương ${payroll.toLocaleString('en-US')} đ${upkeepPaid > 0 ? ` · Bảo trì ${upkeepPaid.toLocaleString('en-US')} đ` : ''} · Lãi ròng ${netProfitVnd >= 0 ? '+' : ''}${netProfitVnd.toLocaleString('en-US')} đ (ROI ${roiPct >= 0 ? '+' : ''}${roiPct}%).`
       : null;
 
   return {
@@ -1702,6 +2320,8 @@ export function settleRestaurantCycle(
       settledCyclesCount: nextSettledCyclesCount,
       cycleHistory: nextHistory,
       totalPayrollPaidVnd: (prev.totalPayrollPaidVnd ?? 0) + payroll,
+      totalAmbienceUpkeepVnd: (prev.totalAmbienceUpkeepVnd ?? 0) + upkeepPaid,
+      ambienceScore: ambienceBreakdown.score,
       lastCycleShortages: nextShortages,
       currentCycleShortages: {},
       staffRoster: roster,
@@ -1760,6 +2380,84 @@ const FALLBACK_INGREDIENT_BUY_PRICE_VND: Record<string, number> = {
   mozzarella_cheese: 95_000,
   cheddar_cheese: 195_000,
   aged_cheese: 360_000,
+};
+
+export interface RestaurantConfigSpec {
+  maxActiveMenu: number;
+  maxStaffPerRole: number;
+  maxStaffLevel: number;
+  maxStaffStars: number;
+  maxTables: number;
+  gachaSingleCostVnd: number;
+  gachaTenCostVnd: number;
+  gachaPityLimit: number;
+  targetStockPerActiveIngredient: number;
+  rushHourWindowMs: number;
+  serveDurationSec: number;
+  eatDurationSec: number;
+  facilities: {
+    table: {
+      baseCount: number;
+      maxCount: number;
+      baseCostVnd: number;
+      stepCostVnd: number;
+    };
+    stove: {
+      maxTier: number;
+      tierCostsVnd: Record<number, number>;
+    };
+    drinkBar: {
+      maxTier: number;
+      tierCostsVnd: Record<number, number>;
+    };
+    fridge: {
+      baseCapacityKg: number;
+      maxCapacityKg: number;
+      stepCapacityKg: number;
+      baseCostVnd: number;
+      stepCostVnd: number;
+    };
+  };
+  fallbackIngredientBuyPriceVnd: Record<string, number>;
+}
+
+export const RESTAURANT_CONFIG: RestaurantConfigSpec = {
+  maxActiveMenu: MAX_ACTIVE_MENU,
+  maxStaffPerRole: MAX_STAFF_PER_ROLE,
+  maxStaffLevel: MAX_STAFF_LEVEL,
+  maxStaffStars: MAX_STAFF_STARS,
+  maxTables: MAX_TABLES,
+  gachaSingleCostVnd: GACHA_SINGLE_COST_VND,
+  gachaTenCostVnd: GACHA_TEN_COST_VND,
+  gachaPityLimit: GACHA_PITY_LIMIT,
+  targetStockPerActiveIngredient: TARGET_STOCK_PER_ACTIVE_INGREDIENT,
+  rushHourWindowMs: RUSH_HOUR_WINDOW_MS,
+  serveDurationSec: 2.8,
+  eatDurationSec: 11.5,
+  facilities: {
+    table: {
+      baseCount: 4,
+      maxCount: MAX_TABLES,
+      baseCostVnd: 900_000,
+      stepCostVnd: 600_000,
+    },
+    stove: {
+      maxTier: 3,
+      tierCostsVnd: { 2: 2_200_000, 3: 5_500_000 },
+    },
+    drinkBar: {
+      maxTier: 3,
+      tierCostsVnd: { 2: 1_600_000, 3: 4_200_000 },
+    },
+    fridge: {
+      baseCapacityKg: 60,
+      maxCapacityKg: 260,
+      stepCapacityKg: 40,
+      baseCostVnd: 800_000,
+      stepCostVnd: 500_000,
+    },
+  },
+  fallbackIngredientBuyPriceVnd: { ...FALLBACK_INGREDIENT_BUY_PRICE_VND },
 };
 
 /**
@@ -1870,5 +2568,384 @@ export function computeRestaurantRoiDashboard(
       totalRoiPct,
       breakEvenDishesPerCycle,
     },
+  };
+}
+
+/**
+ * Returns full normalized v2 layout, BFS/A* routing validation, readiness checklist, and Ambience breakdown.
+ */
+export function getRestaurantAmbienceOverview(state: RestaurantState): {
+  layout: BistroLayoutState;
+  validation: ReturnType<typeof validateBistroLayout>;
+  ambience: AmbienceBreakdown;
+  metrics: SpatialRoutingMetrics;
+  readiness: RestaurantReadinessReport;
+  capacities: DerivedFacilityCapacities;
+} {
+  const layout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const menuInfo = menuKindsPresent(state.activeMenu);
+  const chefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const waiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
+  const readiness = evaluateRestaurantReadiness(layout, {
+    activeMenuHasFood: menuInfo.hasFood,
+    activeMenuHasDrink: menuInfo.hasDrink,
+    assignedChefs: chefs,
+    assignedWaiters: waiters,
+  });
+  const ambience = computeBistroAmbience(layout, undefined, readiness.validation.metrics);
+  return {
+    layout,
+    validation: readiness.validation,
+    ambience,
+    metrics: readiness.validation.metrics,
+    readiness,
+    capacities: readiness.capacities,
+  };
+}
+
+/**
+ * Transitions the Restaurant between OPEN and CLOSED (Prep Phase).
+ * Enforces mandatory readiness checklist before allowing OPEN.
+ */
+export function setRestaurantOperatingStatus(
+  state: RestaurantState,
+  status: 'OPEN' | 'CLOSED',
+): { state: RestaurantState; ok: boolean; error?: string; readiness: RestaurantReadinessReport } {
+  const overview = getRestaurantAmbienceOverview(state);
+  if (status === 'OPEN' && !overview.readiness.canOpen) {
+    const missing = overview.readiness.checks
+      .filter((c) => c.required && !c.passed)
+      .map((c) => c.label)
+      .join(', ');
+    return {
+      state: { ...state, operatingStatus: 'CLOSED' },
+      ok: false,
+      error: `Chưa thể mở cửa! Thiếu/lỗi: ${missing}.`,
+      readiness: overview.readiness,
+    };
+  }
+  return {
+    state: {
+      ...state,
+      operatingStatus: status,
+      ambienceScore: overview.ambience.score,
+      logs: [
+        status === 'OPEN'
+          ? '🟢 Nhà hàng đã MỞ CỬA đón khách!'
+          : '🔴 Nhà hàng tạm ĐÓNG CỬA để sửa sang bố cục.',
+        ...state.logs,
+      ].slice(0, 25),
+    },
+    ok: true,
+    readiness: overview.readiness,
+  };
+}
+
+/**
+ * Purchases any unified buildable asset (stove, fridge, table, counter, partition, decor)
+ * into server-persisted `ownedAssets` using shared VND wallet.
+ */
+export function buyRestaurantAsset(
+  state: RestaurantState,
+  balanceVnd: number,
+  assetId: string,
+): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
+  const item = BUILD_ASSET_BY_ID[assetId];
+  if (!item) {
+    return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm xây dựng không tồn tại.' };
+  }
+  if (balanceVnd < item.priceVnd) {
+    return { state, nextBalanceVnd: balanceVnd, error: 'Số dư VNĐ không đủ.' };
+  }
+  const curLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const ownedAssets = {
+    ...(state.ownedAssets ?? deriveDefaultOwnedAssetsFromLayout(curLayout, state.ownedDecor)),
+  };
+  ownedAssets[assetId] = (ownedAssets[assetId] ?? 0) + 1;
+
+  const ownedDecor = { ...(state.ownedDecor ?? {}) };
+  if (DECOR_BY_ID[assetId]) {
+    ownedDecor[assetId] = ownedAssets[assetId];
+  }
+
+  return {
+    state: {
+      ...state,
+      unifiedBuildV2: true,
+      ownedAssets,
+      ownedDecor,
+      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + item.priceVnd,
+      logs: [`Đã mua ${item.name} (-${item.priceVnd.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
+    },
+    nextBalanceVnd: balanceVnd - item.priceVnd,
+  };
+}
+
+/**
+ * Sells an unplaced asset currently stored in `ownedAssets` back for 65% of its purchase price.
+ * Refuses to sell items that are currently placed on the floorplan.
+ */
+export function sellRestaurantAsset(
+  state: RestaurantState,
+  balanceVnd: number,
+  assetId: string,
+): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
+  const item = BUILD_ASSET_BY_ID[assetId];
+  if (!item) {
+    return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm không tồn tại.' };
+  }
+  const curLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const ownedAssets = {
+    ...(state.ownedAssets ?? deriveDefaultOwnedAssetsFromLayout(curLayout, state.ownedDecor)),
+  };
+  const ownedCount = ownedAssets[assetId] ?? 0;
+  const placedCount = curLayout.items.filter((it) => it.assetId === assetId).length;
+  if (ownedCount - placedCount <= 0) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      error: `Hãy cất ${item.name} từ sàn vào kho trước khi bán lại.`,
+    };
+  }
+  const refund = Math.round(item.priceVnd * RESALE_REFUND_RATIO);
+  ownedAssets[assetId] = ownedCount - 1;
+  const ownedDecor = { ...(state.ownedDecor ?? {}) };
+  if (DECOR_BY_ID[assetId]) {
+    ownedDecor[assetId] = ownedAssets[assetId];
+  }
+
+  return {
+    state: {
+      ...state,
+      unifiedBuildV2: true,
+      ownedAssets,
+      ownedDecor,
+      logs: [`Đã bán ${item.name} (+${refund.toLocaleString('en-US')} đ · hoàn 65%).`, ...state.logs].slice(0, 25),
+    },
+    nextBalanceVnd: balanceVnd + refund,
+  };
+}
+
+/**
+ * Legacy decor purchase wrapper delegating into unified `buyRestaurantAsset`.
+ */
+export function buyRestaurantDecor(
+  state: RestaurantState,
+  balanceVnd: number,
+  decorId: string,
+): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
+  return buyRestaurantAsset(state, balanceVnd, decorId);
+}
+
+/**
+ * Purchases a wall/floor surface skin and activates it immediately.
+ */
+export function buyRestaurantSurface(
+  state: RestaurantState,
+  balanceVnd: number,
+  surfaceId: string,
+): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
+  const item = SURFACE_BY_ID[surfaceId];
+  if (!item) {
+    return { state, nextBalanceVnd: balanceVnd, error: 'Loại sàn/tường không tồn tại.' };
+  }
+  const owned = new Set([...DEFAULT_OWNED_SURFACES, ...(state.ownedSurfaces ?? [])]);
+  if (owned.has(surfaceId)) {
+    return { ...applyRestaurantSurface(state, surfaceId), nextBalanceVnd: balanceVnd };
+  }
+  if (balanceVnd < item.priceVnd) {
+    return { state, nextBalanceVnd: balanceVnd, error: 'Số dư VNĐ không đủ.' };
+  }
+  owned.add(surfaceId);
+  const currentLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const nextLayout = applySurfaceSlot(currentLayout, item.slot, item.id);
+  const overview = getRestaurantAmbienceOverview({ ...state, layout: nextLayout });
+  return {
+    state: {
+      ...state,
+      ownedSurfaces: Array.from(owned),
+      layout: nextLayout,
+      ambienceScore: overview.ambience.score,
+      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + item.priceVnd,
+      logs: [`Đã mở khóa & áp dụng ${item.name} (-${item.priceVnd.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
+    },
+    nextBalanceVnd: balanceVnd - item.priceVnd,
+  };
+}
+
+function applySurfaceSlot(
+  layout: BistroLayoutState,
+  slot: SurfaceSlot,
+  id: string,
+): BistroLayoutState {
+  if (slot === 'diningFloor') {
+    return { ...layout, surfaces: { ...layout.surfaces, diningFloor: id as DiningFloorSurfaceId } };
+  }
+  if (slot === 'kitchenTile') {
+    return { ...layout, surfaces: { ...layout.surfaces, kitchenTile: id as KitchenTileSurfaceId } };
+  }
+  return { ...layout, surfaces: { ...layout.surfaces, wallStyle: id as WallStyleSurfaceId } };
+}
+
+/**
+ * Applies an already-owned wall/floor skin onto the Bistro layout.
+ */
+export function applyRestaurantSurface(
+  state: RestaurantState,
+  surfaceId: string,
+): { state: RestaurantState; error?: string } {
+  const item = SURFACE_BY_ID[surfaceId];
+  if (!item) return { state, error: 'Loại sàn/tường không tồn tại.' };
+  const owned = new Set([...DEFAULT_OWNED_SURFACES, ...(state.ownedSurfaces ?? [])]);
+  if (!owned.has(surfaceId)) {
+    return { state, error: 'Bạn chưa sở hữu vật liệu sàn/tường này.' };
+  }
+  const currentLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const nextLayout = applySurfaceSlot(currentLayout, item.slot, item.id);
+  const ambience = computeBistroAmbience(nextLayout);
+  return {
+    state: {
+      ...state,
+      layout: nextLayout,
+      ambienceScore: ambience.score,
+      logs: [`Đã đổi sang ${item.name}.`, ...state.logs].slice(0, 25),
+    },
+  };
+}
+
+/**
+ * Validates and persists a customized 14x11 Unified Bistro layout on the server.
+ * Checks asset ownership counts (`ownedAssets`), surface ownership, zero collisions & BFS reachability.
+ * Updates derived capacities (`tableCount`, `stoveTier`, `drinkBarTier`, `fridgeCapacity`) and forces CLOSED if readiness fails.
+ */
+export function saveRestaurantLayout(
+  state: RestaurantState,
+  rawLayout: BistroLayoutState,
+): {
+  state: RestaurantState;
+  valid: boolean;
+  errors: string[];
+  ambience?: AmbienceBreakdown;
+  metrics?: SpatialRoutingMetrics;
+  readiness?: RestaurantReadinessReport;
+} {
+  const normalized = normalizeBistroLayout(rawLayout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const errors: string[] = [];
+
+  // Check surface ownership
+  const ownedSurfaces = new Set([...DEFAULT_OWNED_SURFACES, ...(state.ownedSurfaces ?? [])]);
+  if (!ownedSurfaces.has(normalized.surfaces.diningFloor)) {
+    errors.push('Sàn khu ăn uống chưa được mở khóa.');
+  }
+  if (!ownedSurfaces.has(normalized.surfaces.kitchenTile)) {
+    errors.push('Gạch bếp chưa được mở khóa.');
+  }
+  if (!ownedSurfaces.has(normalized.surfaces.wallStyle)) {
+    errors.push('Kiểu tường chưa được mở khóa.');
+  }
+
+  // Check asset ownership counts across ALL placed items
+  const prevLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const ownedAssets =
+    state.unifiedBuildV2 && state.ownedAssets
+      ? state.ownedAssets
+      : deriveDefaultOwnedAssetsFromLayout(prevLayout, state.ownedDecor);
+
+  const usedCounts: Record<string, number> = {};
+  for (const placed of normalized.items) {
+    usedCounts[placed.assetId] = (usedCounts[placed.assetId] ?? 0) + 1;
+  }
+  for (const [assetId, count] of Object.entries(usedCounts)) {
+    const owned = ownedAssets[assetId] ?? state.ownedDecor?.[assetId] ?? 0;
+    if (count > owned) {
+      const label = BUILD_ASSET_BY_ID[assetId]?.name ?? assetId;
+      errors.push(`Bạn chỉ sở hữu ${owned} ${label} (đang đặt ${count}).`);
+    }
+  }
+
+  const menuInfo = menuKindsPresent(state.activeMenu);
+  const readiness = evaluateRestaurantReadiness(normalized, {
+    activeMenuHasFood: menuInfo.hasFood,
+    activeMenuHasDrink: menuInfo.hasDrink,
+  });
+  const allErrors = [...errors, ...readiness.validation.errors];
+  if (allErrors.length > 0) {
+    return { state, valid: false, errors: allErrors, readiness };
+  }
+
+  const cap = readiness.capacities;
+  if (cap.tableCount > MAX_TABLES) {
+    return {
+      state,
+      valid: false,
+      errors: [`Tối đa ${MAX_TABLES} bàn ăn trên sàn.`],
+      readiness,
+    };
+  }
+
+  const ambience = computeBistroAmbience(normalized, undefined, readiness.validation.metrics);
+  const nextOperatingStatus: 'OPEN' | 'CLOSED' = !readiness.canOpen
+    ? 'CLOSED'
+    : state.operatingStatus ?? 'OPEN';
+
+  return {
+    state: {
+      ...state,
+      unifiedBuildV2: true,
+      layout: normalized,
+      tableCount: cap.tableCount,
+      stoveTier: cap.stoveTier,
+      drinkBarTier: cap.drinkBarTier,
+      fridgeCapacity: cap.fridgeCapacityKg,
+      tables: syncTableSlotsToCount(state.tables, cap.tableCount),
+      operatingStatus: nextOperatingStatus,
+      ambienceScore: ambience.score,
+      logs: [
+        nextOperatingStatus === 'CLOSED' && !readiness.canOpen
+          ? `Đã lưu sơ đồ tạm đóng (còn thiếu ${readiness.hardMissingCount} mục để mở cửa).`
+          : `Đã lưu sơ đồ Bistro (${ambience.score}/100 Ambience · ${cap.tableCount} bàn · ${cap.fridgeCapacityKg}kg kho).`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
+    valid: true,
+    errors: [],
+    ambience,
+    metrics: readiness.validation.metrics,
+    readiness,
   };
 }

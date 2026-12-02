@@ -40,15 +40,19 @@ import {
   GACHA_SINGLE_COST_VND,
   GACHA_TEN_COST_VND,
   getFridgeUsedCount,
+  getRestaurantAmbienceOverview,
   getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
   getRestaurantState,
+  MAX_ACTIVE_MENU,
   MAX_TABLES,
+  resolveCustomerType,
   RESTAURANT_DISHES,
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
   stepRestaurantSimulation,
 } from '../restaurant/restaurantEngine';
+import { BistroFloorplan2D } from '../restaurant/BistroFloorplan2D';
 import {
   AUTH_CHANGED_EVENT,
   buildGameWebSocketUrl,
@@ -109,6 +113,7 @@ export function Restaurant() {
   });
 
   const [tab, setTab] = useState<RestaurantTab>('ops');
+  const [opsViewMode, setOpsViewMode] = useState<'columns' | 'floorplan' | 'split'>('split');
   const [running, setRunning] = useState(true);
   const [guestId] = useState<string>(() => getOrCreateGuestId());
   const [hydrated, setHydrated] = useState(false);
@@ -366,6 +371,8 @@ export function Restaurant() {
     return [...settled.filter((p) => p.cycle !== activeState.cycle), livePoint].slice(-14);
   }, [restaurant.cycleHistory, restaurant.cycleDishSales, activeState.cycle, roiDashboard]);
   const fridgeUsed = useMemo(() => getFridgeUsedCount(restaurant.fridge), [restaurant.fridge]);
+  const ambienceOverview = useMemo(() => getRestaurantAmbienceOverview(restaurant), [restaurant]);
+  const isOpen = restaurant.operatingStatus !== 'CLOSED' && ambienceOverview.readiness.canOpen;
   const cookableBinItems = useMemo(
     () => activeState.shippingBin.filter((it) => ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId)),
     [activeState.shippingBin],
@@ -442,9 +449,39 @@ export function Restaurant() {
               🌸 {restaurant.flowerDecorName ?? 'Hoa tươi'} ({restaurant.flowerDecorCyclesLeft}c)
             </span>
           )}
+          {(restaurant.serviceStreak ?? 0) >= 2 && (
+            <span
+              className="badge badge-sm badge-warning gap-1 font-mono font-bold"
+              title={`Chuỗi phục vụ 4-5★ liên tiếp (Kỷ lục: ${restaurant.bestServiceStreak ?? restaurant.serviceStreak})`}
+            >
+              🔥 Streak {restaurant.serviceStreak}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {!isReadOnly && (
+            <button
+              type="button"
+              disabled={actionBusy || (!isOpen && !ambienceOverview.readiness.canOpen)}
+              onClick={() =>
+                void runBackendAction({
+                  type: 'set_operating_status',
+                  status: isOpen ? 'CLOSED' : 'OPEN',
+                })
+              }
+              title={
+                isOpen
+                  ? 'Tạm Đóng cửa (Prep Phase)'
+                  : ambienceOverview.readiness.canOpen
+                    ? 'Mở cửa đón khách'
+                    : 'Cần đủ thiết bị bắt buộc ở Bistro 3D trước khi mở'
+              }
+              className={`btn btn-xs h-6 min-h-0 font-mono ${isOpen ? 'btn-success' : 'btn-error'}`}
+            >
+              {isOpen ? '🟢 OPEN' : '🔴 CLOSED'}
+            </button>
+          )}
           {!isReadOnly && (
             <button
               type="button"
@@ -452,7 +489,7 @@ export function Restaurant() {
               className={`btn btn-xs h-6 min-h-0 gap-1 ${running ? 'btn-success' : 'btn-warning'}`}
             >
               {running ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              <span>{running ? 'Đang mở (1x)' : 'Tạm dừng'}</span>
+              <span>{running ? 'Đang chạy (1x)' : 'Tạm dừng'}</span>
             </button>
           )}
 
@@ -511,7 +548,7 @@ export function Restaurant() {
         <div className="join flex-nowrap shrink-0">
           {(
             [
-              { id: 'ops', label: 'Vận hành (3 cột)' },
+              { id: 'ops', label: 'Vận hành & Mô phỏng' },
               {
                 id: 'dashboard',
                 label:
@@ -519,7 +556,7 @@ export function Restaurant() {
                     ? `ROI & Tài chính (⚠️ ${roiDashboard.lossMenuDishes.length} lỗ)`
                     : 'ROI & Tài chính',
               },
-              { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length} món)` },
+              { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length}/${MAX_ACTIVE_MENU})` },
               { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed}/${restaurant.fridgeCapacity} kg)` },
               { id: 'gacha', label: `Nhân sự & Gacha (${restaurant.gachaTickets} vé)` },
               { id: 'upgrades', label: 'Nhiệm vụ & Nâng cấp' },
@@ -574,7 +611,65 @@ export function Restaurant() {
                 </div>
               </div>
             )}
+            {/* Readiness Warning Banner if CLOSED */}
+            {!isOpen && (
+              <div className="rounded-sm border border-error/60 bg-error/10 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong className="text-error">🔴 Nhà hàng đang ĐÓNG CỬA:</strong>{' '}
+                  {ambienceOverview.readiness.canOpen
+                    ? 'Quán đang trong trạng thái Prep/Tạm đóng.'
+                    : `Thiếu ${ambienceOverview.readiness.hardMissingCount} mục bắt buộc (${ambienceOverview.readiness.checks
+                        .filter((c) => c.required && !c.passed)
+                        .map((c) => c.label)
+                        .join(', ')}). Hãy hoàn thiện bố cục trong Bistro 3D!`}
+                </div>
+                {!isReadOnly && ambienceOverview.readiness.canOpen && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void runBackendAction({ type: 'set_operating_status', status: 'OPEN' })}
+                    className="btn btn-xs btn-success h-6 min-h-0"
+                  >
+                    Mở Cửa Quán
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Ops View Mode Toggle (3 Cột | Sơ đồ 2D Live | Song song) */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="join">
+                {(
+                  [
+                    { id: 'split', label: 'Song song (2D + 3 Cột)' },
+                    { id: 'floorplan', label: 'Mini-Map 2D Live (A*)' },
+                    { id: 'columns', label: 'Chỉ 3 Cột (Text UI)' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setOpsViewMode(m.id)}
+                    className={`btn btn-xs h-6 min-h-0 join-item ${
+                      opsViewMode === m.id ? 'btn-primary' : 'btn-outline'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <span className="font-mono text-[10px] opacity-75">
+                Xây dựng, mua thiết bị & sắp xếp bàn ghế thực hiện trực tiếp tại Bistro 3D
+              </span>
+            </div>
+
+            {(opsViewMode === 'floorplan' || opsViewMode === 'split') && (
+              <BistroFloorplan2D restaurant={restaurant} />
+            )}
+
             {/* Mobile Column Filter */}
+            {opsViewMode !== 'floorplan' && (
+              <>
             <div className="flex lg:hidden items-center gap-1 overflow-x-auto pb-0.5">
               {(
                 [
@@ -642,17 +737,59 @@ export function Restaurant() {
                         </div>
                         {tbl.customerName ? (
                           <>
-                            <div className="text-[11px] font-medium">
-                              {tbl.customerName} · <span className="text-info">{ord?.dishName}</span>
+                            <div className="text-[11px] font-medium flex items-center justify-between gap-1">
+                              <span>
+                                {(tbl.customerType ?? resolveCustomerType(tbl.customerName)) === 'critic'
+                                  ? '🎩 '
+                                  : (tbl.customerType ?? resolveCustomerType(tbl.customerName)) === 'tourist'
+                                    ? '🧳 '
+                                    : ''}
+                                {tbl.customerName} · <span className="text-info">{ord?.dishName}</span>
+                              </span>
+                              {ord?.priority && (
+                                <span className="badge badge-xs badge-warning font-mono">⚡ Ưu tiên</span>
+                              )}
                             </div>
                             {tbl.status === 'waiting_order' && (
-                              <progress
-                                className={`progress w-full h-1.5 ${
-                                  tbl.patiencePct < 35 ? 'progress-error' : 'progress-warning'
-                                }`}
-                                value={tbl.patiencePct}
-                                max={100}
-                              />
+                              <>
+                                <progress
+                                  className={`progress w-full h-1.5 ${
+                                    tbl.patiencePct < 35 ? 'progress-error' : 'progress-warning'
+                                  }`}
+                                  value={tbl.patiencePct}
+                                  max={100}
+                                />
+                                {!isReadOnly && ord && (
+                                  <div className="flex items-center gap-1 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy}
+                                      onClick={() =>
+                                        void runBackendAction({ type: 'prioritize_order', tableIndex: tbl.index })
+                                      }
+                                      className={`btn btn-xs h-5 min-h-0 px-1.5 text-[10px] ${
+                                        ord.priority ? 'btn-warning' : 'btn-ghost border border-base-300'
+                                      }`}
+                                    >
+                                      ⚡ {ord.priority ? 'Bỏ ưu tiên' : 'Ưu tiên'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy || Boolean(ord.assistedByOwner)}
+                                      onClick={() =>
+                                        void runBackendAction({ type: 'assist_table', tableIndex: tbl.index })
+                                      }
+                                      className="btn btn-xs btn-success h-5 min-h-0 px-1.5 text-[10px]"
+                                    >
+                                      {ord.assistedByOwner
+                                        ? '✓ Đã hỗ trợ'
+                                        : ord.status === 'ready' || ord.status === 'serving'
+                                          ? '🏃 Phụ bưng'
+                                          : '🍵 Chăm sóc +18%'}
+                                    </button>
+                                  </div>
+                                )}
+                              </>
                             )}
                             {tbl.status === 'eating' && (
                               <div className="font-mono text-[10px] text-success">
@@ -812,6 +949,8 @@ export function Restaurant() {
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1272,16 +1411,44 @@ export function Restaurant() {
                     ))}
                   </div>
                   {unlocked ? (
-                    <button
-                      type="button"
-                      disabled={isReadOnly || actionBusy}
-                      onClick={() => void runBackendAction({ type: 'toggle_menu', dishId: dish.id })}
-                      className={`btn btn-xs w-full h-6 min-h-0 ${
-                        active ? 'btn-primary' : 'btn-outline'
-                      }`}
-                    >
-                      {active ? 'Đang bán trên Menu' : 'Đưa lên Menu'}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {active && (
+                        <button
+                          type="button"
+                          disabled={isReadOnly || actionBusy}
+                          onClick={() =>
+                            void runBackendAction({
+                              type: 'set_daily_special',
+                              dishId: restaurant.dailySpecialDishId === dish.id ? null : dish.id,
+                            })
+                          }
+                          className={`btn btn-xs h-6 min-h-0 ${
+                            restaurant.dailySpecialDishId === dish.id ? 'btn-success' : 'btn-outline'
+                          }`}
+                          title="Đặt Món Đặc Biệt (+nhu cầu, +8% tip, +20% XP)"
+                        >
+                          {restaurant.dailySpecialDishId === dish.id ? '⭐ Đặc biệt' : '☆ Đặc biệt'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          isReadOnly ||
+                          actionBusy ||
+                          (active ? restaurant.activeMenu.length <= 1 : restaurant.activeMenu.length >= MAX_ACTIVE_MENU)
+                        }
+                        onClick={() => void runBackendAction({ type: 'toggle_menu', dishId: dish.id })}
+                        className={`btn btn-xs flex-1 h-6 min-h-0 ${
+                          active ? 'btn-primary' : 'btn-outline'
+                        }`}
+                      >
+                        {active
+                          ? 'Đang bán trên Menu'
+                          : restaurant.activeMenu.length >= MAX_ACTIVE_MENU
+                            ? `Đầy ${MAX_ACTIVE_MENU}/${MAX_ACTIVE_MENU}`
+                            : 'Đưa lên Menu'}
+                      </button>
+                    </div>
                   ) : (
                     (() => {
                       const currentTier = dish.itemKind === 'food' ? restaurant.stoveTier : restaurant.drinkBarTier;
@@ -1613,54 +1780,51 @@ export function Restaurant() {
               </div>
             </div>
 
-            {/* Facility Upgrades */}
-            <div className="rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-warning">
-                <ShoppingBag className="h-4 w-4" />
-                <span>Nâng cấp Cơ sở vật chất</span>
+            {/* Physical Facility Summary + Readiness Checklist (Synced with 3D Build System) */}
+            <div className="rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold text-warning">
+                  <ShoppingBag className="h-4 w-4" />
+                  <span>Tài sản & Cơ sở đang đặt (Từ Xưởng 3D)</span>
+                </span>
+                <span className="badge badge-xs badge-ghost font-mono">
+                  Ambience {ambienceOverview.ambience.score}/100
+                </span>
               </div>
-              <div className="space-y-2">
-                {(
-                  [
-                    {
-                      kind: 'table',
-                      label: `Mở thêm Bàn ăn (${restaurant.tableCount}/${MAX_TABLES})`,
-                      cost: 900_000 + (restaurant.tableCount - 4) * 600_000,
-                      maxed: restaurant.tableCount >= MAX_TABLES,
-                    },
-                    {
-                      kind: 'stove',
-                      label: `Nâng cấp Bếp nấu (Tier ${restaurant.stoveTier}/3)`,
-                      cost: restaurant.stoveTier === 1 ? 2_200_000 : 5_500_000,
-                      maxed: restaurant.stoveTier >= 3,
-                    },
-                    {
-                      kind: 'drinkBar',
-                      label: `Nâng cấp Quầy nước (Tier ${restaurant.drinkBarTier}/3)`,
-                      cost: restaurant.drinkBarTier === 1 ? 1_600_000 : 4_200_000,
-                      maxed: restaurant.drinkBarTier >= 3,
-                    },
-                    {
-                      kind: 'fridge',
-                      label: `Mở rộng Tủ lạnh (${restaurant.fridgeCapacity}/260 kg)`,
-                      cost: 800_000 + Math.floor((restaurant.fridgeCapacity - 60) / 40) * 500_000,
-                      maxed: restaurant.fridgeCapacity >= 260,
-                    },
-                  ] as const
-                ).map((upg) => (
-                  <div
-                    key={upg.kind}
-                    className="flex items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 p-2"
-                  >
-                    <span className="font-medium">{upg.label}</span>
-                    <button
-                      type="button"
-                      disabled={isReadOnly || actionBusy || upg.maxed || activeState.balanceVnd < upg.cost}
-                      onClick={() => void runBackendAction({ type: 'upgrade_facility', kind: upg.kind })}
-                      className="btn btn-xs btn-primary h-6 min-h-0"
-                    >
-                      {upg.maxed ? 'Tối đa' : formatVnd(upg.cost)}
-                    </button>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="rounded-sm border border-base-300 bg-base-100 p-2">
+                  <div className="opacity-70 text-[10px]">Bếp Nấu</div>
+                  <div className="font-mono font-semibold">
+                    {ambienceOverview.capacities.stoveCount} bếp · T{ambienceOverview.capacities.stoveTier} ({ambienceOverview.capacities.stoveSlots} slot)
+                  </div>
+                </div>
+                <div className="rounded-sm border border-base-300 bg-base-100 p-2">
+                  <div className="opacity-70 text-[10px]">Quầy Nước</div>
+                  <div className="font-mono font-semibold">
+                    {ambienceOverview.capacities.drinkBarCount} quầy · T{ambienceOverview.capacities.drinkBarTier} ({ambienceOverview.capacities.drinkBarSlots} slot)
+                  </div>
+                </div>
+                <div className="rounded-sm border border-base-300 bg-base-100 p-2">
+                  <div className="opacity-70 text-[10px]">Kho Lạnh</div>
+                  <div className="font-mono font-semibold">
+                    {ambienceOverview.capacities.fridgeCount} tủ · {ambienceOverview.capacities.fridgeCapacityKg}/320 kg
+                  </div>
+                </div>
+                <div className="rounded-sm border border-base-300 bg-base-100 p-2">
+                  <div className="opacity-70 text-[10px]">Bàn Ăn</div>
+                  <div className="font-mono font-semibold">
+                    {ambienceOverview.capacities.tableCount}/{MAX_TABLES} bàn
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1 border-t border-base-300 pt-2">
+                <div className="text-[10px] font-semibold opacity-75">Checklist điều kiện Mở Cửa:</div>
+                {ambienceOverview.readiness.checks.map((chk) => (
+                  <div key={chk.id} className="flex items-center justify-between text-[10px]">
+                    <span>
+                      {chk.passed ? '✅' : chk.required ? '❌' : '⚠️'} {chk.label}
+                    </span>
+                    <span className="font-mono opacity-75">{chk.detail}</span>
                   </div>
                 ))}
               </div>

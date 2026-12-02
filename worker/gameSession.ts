@@ -398,6 +398,7 @@ export class GameSessionDO {
             ok: res.ok,
             actionType: parsed.action.type,
             actionLog: res.actionLog,
+            ...(res.actionMeta ? { actionMeta: res.actionMeta } : {}),
           } satisfies GameSocketServerEvent),
         );
         this.broadcast({

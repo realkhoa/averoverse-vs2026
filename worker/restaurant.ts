@@ -4,9 +4,20 @@ import {
   type GardenState,
 } from '../src/garden/gardenEngine';
 import {
+  applyRestaurantSurface,
+  assistRestaurantTable,
+  buyRestaurantAsset,
+  buyRestaurantDecor,
+  buyRestaurantSurface,
   claimRestaurantQuest,
+  getRestaurantAmbienceOverview,
   getRestaurantState,
+  prioritizeRestaurantOrder,
   pullStaffGacha,
+  saveRestaurantLayout,
+  sellRestaurantAsset,
+  setRestaurantDailySpecial,
+  setRestaurantOperatingStatus,
   toggleMenuDish,
   toggleStaffShift,
   unlockRestaurantDish,
@@ -35,6 +46,7 @@ export interface RestaurantActionResult {
   state: GardenState;
   market?: MarketOverviewResponse;
   actionLog: string;
+  actionMeta?: Record<string, unknown>;
 }
 
 /**
@@ -53,10 +65,11 @@ export async function executeRestaurantAction(
   displayName: string,
   action: RestaurantActionPayload,
 ): Promise<RestaurantActionResult> {
-  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName);
+  const loaded = await loadOrCreatePlayerGarden(db, ownerId, username, displayName, false);
   let nextState: GardenState = loaded.state;
   const currentRest = getRestaurantState(nextState.restaurant);
   let actionLog = `Restaurant ${action.type}`;
+  let actionMeta: Record<string, unknown> | undefined;
   let ok = true;
 
   switch (action.type) {
@@ -96,6 +109,12 @@ export async function executeRestaurantAction(
       };
     }
     case 'transfer_from_garden': {
+      const overview = getRestaurantAmbienceOverview(currentRest);
+      if (overview.capacities.shippingBinCount === 0) {
+        ok = false;
+        actionLog = 'Cần đặt Thùng Giao Vườn (Shipping Bin) trong quán để nhận nông sản từ Vườn.';
+        break;
+      }
       nextState = transferShippingBinToFridge(nextState, action.targetCropId);
       ok =
         nextState !== loaded.state &&
@@ -113,6 +132,9 @@ export async function executeRestaurantAction(
         res.state.gachaPullsCount > currentRest.gachaPullsCount;
       nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
       actionLog = ok ? `Pulled staff gacha (${count}x)` : res.state.logs[0] ?? 'Insufficient funds for Gacha';
+      if (ok) {
+        actionMeta = { pulledResults: res.pulledResults };
+      }
       break;
     }
     case 'toggle_shift': {
@@ -156,6 +178,85 @@ export async function executeRestaurantAction(
       actionLog = `Toggled autoRestockFromMarket=${nextFlag}`;
       break;
     }
+    case 'buy_decor': {
+      const res = buyRestaurantDecor(currentRest, nextState.balanceVnd, action.decorId);
+      ok = !res.error;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Bought decor ${action.decorId}` : res.error ?? 'Cannot buy decor';
+      break;
+    }
+    case 'buy_asset': {
+      const res = buyRestaurantAsset(currentRest, nextState.balanceVnd, action.assetId);
+      ok = !res.error;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Bought asset ${action.assetId}` : res.error ?? 'Cannot buy asset';
+      break;
+    }
+    case 'sell_asset': {
+      const res = sellRestaurantAsset(currentRest, nextState.balanceVnd, action.assetId);
+      ok = !res.error;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Sold asset ${action.assetId}` : res.error ?? 'Cannot sell asset';
+      break;
+    }
+    case 'set_operating_status': {
+      const res = setRestaurantOperatingStatus(currentRest, action.status);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Status ${action.status}` : res.error ?? 'Cannot change operating status';
+      actionMeta = { readiness: res.readiness };
+      break;
+    }
+    case 'buy_surface': {
+      const res = buyRestaurantSurface(currentRest, nextState.balanceVnd, action.surfaceId);
+      ok = !res.error;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Bought surface ${action.surfaceId}` : res.error ?? 'Cannot buy surface';
+      break;
+    }
+    case 'apply_surface': {
+      const res = applyRestaurantSurface(currentRest, action.surfaceId);
+      ok = !res.error;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Applied surface ${action.surfaceId}` : res.error ?? 'Cannot apply surface';
+      break;
+    }
+    case 'save_layout': {
+      const res = saveRestaurantLayout(currentRest, action.layout);
+      ok = res.valid;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = res.valid
+        ? res.state.logs[0] ?? 'Saved custom Bistro layout'
+        : res.errors[0] ?? 'Invalid layout';
+      actionMeta = res.valid
+        ? { ambience: res.ambience, metrics: res.metrics, readiness: res.readiness }
+        : { errors: res.errors, readiness: res.readiness };
+      break;
+    }
+    case 'set_daily_special': {
+      const res = setRestaurantDailySpecial(currentRest, action.dishId);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? 'Updated daily special' : res.error ?? 'Cannot set daily special';
+      break;
+    }
+    case 'prioritize_order': {
+      const tableIndex = Math.max(1, Math.round(Number(action.tableIndex) || 0));
+      const res = prioritizeRestaurantOrder(currentRest, tableIndex);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Prioritized table #${tableIndex}` : res.error ?? 'Cannot prioritize order';
+      break;
+    }
+    case 'assist_table': {
+      const tableIndex = Math.max(1, Math.round(Number(action.tableIndex) || 0));
+      const res = assistRestaurantTable(currentRest, tableIndex);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = ok ? res.state.logs[0] ?? `Assisted table #${tableIndex}` : res.error ?? 'Cannot assist table';
+      if (res.mode) actionMeta = { mode: res.mode };
+      break;
+    }
     case 'tick': {
       // Server-authoritative wall-clock progression already ran in loadOrCreatePlayerGarden;
       // ensure restaurant object is always materialized on nextState before saving.
@@ -195,5 +296,6 @@ export async function executeRestaurantAction(
     state: restockRes.state,
     market: restockRes.overview,
     actionLog,
+    ...(actionMeta ? { actionMeta } : {}),
   };
 }
