@@ -1,0 +1,603 @@
+/**
+ * @file pokemonCompetitive.test.ts
+ * @brief Unit tests for competitive battle mechanics, endgame Battle Tower, Hyper Training,
+ *        Shiny Charm/Chain, Ranked PvP ELO, Favorite Lock, Trainer Achievements, and effect badges.
+ */
+
+import { describe, expect, it } from 'vitest';
+import type { PokemonBattleMove, PokemonOwnedInstance, PokemonTrainerState, PokemonWildEncounter } from '../../../shared/types';
+import {
+  buildPokemonEffectBadges,
+  buildTeamEffectBadges,
+} from '../PokemonEffectBadges';
+import {
+  applyAutoHeldBerry,
+  applyCompetitiveMoveEffect,
+  applyDamageWithSubstitute,
+  applyEntryHazards,
+  applyVolatileEndOfTurn,
+  buildBattleTowerEncounter,
+  computePvpEloDelta,
+  computeTrainerAchievements,
+  createEmptySideEffects,
+  createEmptyVolatileState,
+  getEffectiveShinyRate,
+  getHeldItemSpDefMultiplier,
+  getHeldItemSpeedMultiplier,
+  getPvpRankTier,
+  getScreenDamageMultiplier,
+  resolveVolatilePreMove,
+  tickSideScreens,
+} from '../pokemonCompetitive';
+import {
+  applyPokemonActionPure,
+  computeBattleDamage,
+  createInitialTrainerState,
+  getBattleTypeMultiplier,
+  getEffectiveSpeed,
+} from '../pokemonEngine';
+
+/**
+ * @brief Builds a clean test Trainer state with a chosen starter and optional partial overrides.
+ * @param starterId Starter Pokémon ID to initialize party.
+ * @param overrides Partial trainer state overrides for test setup.
+ * @return Initialized `PokemonTrainerState`.
+ */
+function makeTrainer(
+  starterId: 'bulbasaur' | 'charmander' | 'squirtle' | 'pikachu' | 'eevee' = 'charmander',
+  overrides: Partial<PokemonTrainerState> = {},
+): PokemonTrainerState {
+  const base = applyPokemonActionPure(createInitialTrainerState(), {
+    type: 'choose_starter',
+    starterId,
+  }).state;
+  return { ...base, ...overrides };
+}
+
+/**
+ * @brief Builds a deterministic high-level wild encounter fixture for combat tests.
+ * @param overrides Partial encounter fields.
+ * @return Complete `PokemonWildEncounter`.
+ */
+function makeEncounter(overrides: Partial<PokemonWildEncounter> = {}): PokemonWildEncounter {
+  return {
+    uid: 'enc-test-1',
+    dexId: 25,
+    name: 'pikachu',
+    types: ['electric'],
+    level: 50,
+    hp: 200,
+    maxHp: 200,
+    atk: 100,
+    def: 80,
+    spa: 100,
+    spd: 90,
+    spe: 110,
+    baseStats: { hp: 35, atk: 55, def: 40, spa: 50, spd: 50, spe: 90 },
+    moves: [
+      {
+        name: 'thunderbolt',
+        type: 'electric',
+        category: 'special',
+        power: 90,
+        accuracy: 100,
+        pp: 15,
+        maxPp: 15,
+      },
+    ],
+    catchRate: 190,
+    zoneId: 'route-1',
+    ...overrides,
+  };
+}
+
+describe('pokemonCompetitive helpers & engine', () => {
+  it('applies Stealth Rock, Spikes, Toxic Spikes, and Sticky Web respecting immunities & grounding', () => {
+    const side = createEmptySideEffects();
+    side.stealthRock = true;
+    side.spikesLayers = 3;
+    side.toxicSpikesLayers = 2;
+    side.stickyWeb = true;
+
+    // Grounded Fire/Fighting suffers 1x Rock (1/8), 3-layer Spikes (1/4), Badly Poisoned, -1 SPE
+    const blaziken = {
+      name: 'blaziken',
+      types: ['fire', 'fighting'],
+      hp: 160,
+      maxHp: 160,
+      status: null as PokemonOwnedInstance['status'],
+      statusTurns: 0,
+    };
+    const blazikenStages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    const groundedLogs = applyEntryHazards(blaziken, side, blazikenStages, getBattleTypeMultiplier);
+    expect(blaziken.hp).toBe(160 - 20 - 40);
+    expect(blaziken.status).toBe('toxic');
+    expect(blazikenStages.spe).toBe(-1);
+    expect(groundedLogs.length).toBeGreaterThanOrEqual(4);
+
+    // Fire/Flying takes 4x Stealth Rock (50% HP) but ignores Spikes/Toxic Spikes/Sticky Web
+    const charizard = {
+      name: 'charizard',
+      types: ['fire', 'flying'],
+      hp: 200,
+      maxHp: 200,
+      status: null as PokemonOwnedInstance['status'],
+      statusTurns: 0,
+    };
+    const charStages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    applyEntryHazards(charizard, side, charStages, getBattleTypeMultiplier);
+    expect(charizard.hp).toBe(100);
+    expect(charizard.status).toBeNull();
+    expect(charStages.spe).toBe(0);
+
+    // Grounded Poison-type absorbs and removes Toxic Spikes without getting poisoned
+    const gengar = {
+      name: 'nidoking',
+      types: ['poison', 'ground'],
+      hp: 200,
+      maxHp: 200,
+      status: null as PokemonOwnedInstance['status'],
+      statusTurns: 0,
+    };
+    const nidoStages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    applyEntryHazards(gengar, side, nidoStages, getBattleTypeMultiplier);
+    expect(side.toxicSpikesLayers).toBe(0);
+    expect(gengar.status).toBeNull();
+  });
+
+  it('clears hazards with Rapid Spin / Defog and mitigates & shatters Screens', () => {
+    const attackerSide = createEmptySideEffects();
+    attackerSide.stealthRock = true;
+    attackerSide.spikesLayers = 2;
+
+    const defenderSide = createEmptySideEffects();
+    defenderSide.reflectTurns = 5;
+    defenderSide.lightScreenTurns = 5;
+    defenderSide.stickyWeb = true;
+
+    const attackerVol = createEmptyVolatileState();
+    attackerVol.leechSeeded = true;
+    const defenderVol = createEmptyVolatileState();
+    const defenderStages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+
+    // Rapid Spin clears user's own hazards & Leech Seed
+    const rapidSpinLogs = applyCompetitiveMoveEffect({
+      move: { name: 'rapid-spin', type: 'normal', category: 'physical', power: 50, accuracy: 100, pp: 40, maxPp: 40 },
+      attacker: { name: 'starmie', hp: 150, maxHp: 150 },
+      defender: { name: 'ferrothorn', hp: 150, maxHp: 150, types: ['grass', 'steel'] },
+      attackerSide,
+      defenderSide,
+      attackerVolatile: attackerVol,
+      defenderVolatile: defenderVol,
+      defenderStages,
+      weather: 'none',
+      damageDealt: 10,
+    });
+    expect(attackerSide.stealthRock).toBe(false);
+    expect(attackerSide.spikesLayers).toBe(0);
+    expect(attackerVol.leechSeeded).toBe(false);
+    expect(rapidSpinLogs.length).toBeGreaterThan(0);
+
+    // Brick Break shatters Reflect/Light Screen/Aurora Veil on defender side
+    expect(getScreenDamageMultiplier(defenderSide, 'physical', false)).toBe(0.5);
+    expect(getScreenDamageMultiplier(defenderSide, 'physical', true)).toBe(1);
+    applyCompetitiveMoveEffect({
+      move: { name: 'brick-break', type: 'fighting', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+      attacker: { name: 'machamp', hp: 200, maxHp: 200 },
+      defender: { name: 'alakazam', hp: 150, maxHp: 150, types: ['psychic'] },
+      attackerSide,
+      defenderSide,
+      attackerVolatile: attackerVol,
+      defenderVolatile: defenderVol,
+      defenderStages,
+      weather: 'none',
+      damageDealt: 30,
+    });
+    expect(defenderSide.reflectTurns).toBe(0);
+    expect(defenderSide.lightScreenTurns).toBe(0);
+    expect(getScreenDamageMultiplier(defenderSide, 'special', false)).toBe(1);
+
+    // Defog clears both sides' hazards and defender's screens
+    attackerSide.spikesLayers = 1;
+    defenderSide.auroraVeilTurns = 2;
+    applyCompetitiveMoveEffect({
+      move: { name: 'defog', type: 'flying', category: 'status', power: 0, accuracy: 100, pp: 15, maxPp: 15 },
+      attacker: { name: 'corviknight', hp: 200, maxHp: 200 },
+      defender: { name: 'ninetales-alola', hp: 150, maxHp: 150, types: ['ice', 'fairy'] },
+      attackerSide,
+      defenderSide,
+      attackerVolatile: attackerVol,
+      defenderVolatile: defenderVol,
+      defenderStages,
+      weather: 'snow',
+      damageDealt: 0,
+    });
+    expect(attackerSide.spikesLayers).toBe(0);
+    expect(defenderSide.stickyWeb).toBe(false);
+    expect(defenderSide.auroraVeilTurns).toBe(0);
+
+    const sideForTick = { ...createEmptySideEffects(), reflectTurns: 1, lightScreenTurns: 2 };
+    const tickLogs = tickSideScreens(sideForTick, 'Bạn');
+    expect(sideForTick.reflectTurns).toBe(0);
+    expect(sideForTick.lightScreenTurns).toBe(1);
+    expect(tickLogs.length).toBe(1);
+  });
+
+  it('enforces Volatile mechanics: Confusion self-hit, Taunt, Leech Seed, Substitute, and Choice lock', () => {
+    const mon = { name: 'gengar', level: 50, atk: 65, def: 60, hp: 150, heldItem: 'choice-specs' };
+    const vol = createEmptyVolatileState();
+    const atkMove: PokemonBattleMove = {
+      name: 'shadow-ball',
+      type: 'ghost',
+      category: 'special',
+      power: 80,
+      accuracy: 100,
+      pp: 15,
+      maxPp: 15,
+    };
+    const otherMove: PokemonBattleMove = {
+      name: 'sludge-bomb',
+      type: 'poison',
+      category: 'special',
+      power: 90,
+      accuracy: 100,
+      pp: 10,
+      maxPp: 10,
+    };
+    const statusMove: PokemonBattleMove = {
+      name: 'will-o-wisp',
+      type: 'fire',
+      category: 'status',
+      power: 0,
+      accuracy: 85,
+      pp: 15,
+      maxPp: 15,
+    };
+
+    // First move locks Choice item
+    expect(resolveVolatilePreMove(mon, vol, atkMove, () => 0.99).canAct).toBe(true);
+    expect(vol.choiceLockedMove).toBe('shadow-ball');
+    // Different move rejected while Choice-locked
+    expect(resolveVolatilePreMove(mon, vol, otherMove, () => 0.99).canAct).toBe(false);
+
+    // Taunt blocks status move
+    vol.choiceLockedMove = null;
+    vol.tauntTurns = 2;
+    expect(resolveVolatilePreMove({ ...mon, heldItem: undefined }, vol, statusMove, () => 0.99).canAct).toBe(false);
+
+    // Confusion hits self when rng < 0.33
+    vol.tauntTurns = 0;
+    vol.confusedTurns = 2;
+    const confusedMon = { ...mon, heldItem: undefined };
+    const confusedHit = resolveVolatilePreMove(confusedMon, vol, atkMove, () => 0.1);
+    expect(confusedHit.canAct).toBe(false);
+    expect(confusedMon.hp).toBeLessThan(150);
+
+    // Substitute absorbs damage unless bypassed by Infiltrator
+    const subTarget = { name: 'breloom', hp: 160 };
+    const subVol = { ...createEmptyVolatileState(), substituteHp: 40 };
+    const subRes = applyDamageWithSubstitute({
+      defender: subTarget,
+      defenderVolatile: subVol,
+      attackerAbility: 'technician',
+      damage: 55,
+    });
+    expect(subRes.absorbedBySubstitute).toBe(true);
+    expect(subRes.subBroken).toBe(true);
+    expect(subVol.substituteHp).toBe(0);
+    expect(subTarget.hp).toBe(160);
+
+    // Leech Seed drains 1/8 HP and heals opponent (or damages Liquid Ooze)
+    const seededMon = { name: 'snorlax', hp: 160, maxHp: 160, ability: 'thick-fat' };
+    const leechUser = { name: 'venusaur', hp: 100, maxHp: 160 };
+    const seededVol = { ...createEmptyVolatileState(), leechSeeded: true, tauntTurns: 1 };
+    const endLogs = applyVolatileEndOfTurn(seededMon, leechUser, seededVol);
+    expect(seededMon.hp).toBe(140);
+    expect(leechUser.hp).toBe(120);
+    expect(seededVol.tauntTurns).toBe(0);
+    expect(endLogs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('triggers held items (Choice Scarf speed, Assault Vest Sp.Def, Focus Sash, Life Orb, Rocky Helmet) and Auto-Berries', () => {
+    expect(getHeldItemSpeedMultiplier('choice-scarf')).toBe(1.5);
+    expect(getHeldItemSpDefMultiplier('assault-vest')).toBe(1.5);
+
+    const starter = makeTrainer('pikachu').party[0]!;
+    const fastMon: PokemonOwnedInstance = { ...starter, spe: 100, heldItem: 'choice-scarf' };
+    expect(getEffectiveSpeed(fastMon, { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, 'none', 'none')).toBe(150);
+
+    // Focus Sash lets full-HP defender survive lethal blow at 1 HP and Life Orb deals recoil
+    const attacker = { ...starter, level: 80, atk: 300, spa: 300, maxHp: 200, hp: 200, heldItem: 'life-orb' };
+    const defender = {
+      name: 'weavile',
+      types: ['dark', 'ice'],
+      level: 50,
+      hp: 120,
+      maxHp: 120,
+      atk: 120,
+      def: 65,
+      spa: 45,
+      spd: 85,
+      spe: 125,
+      heldItem: 'focus-sash',
+    };
+    const closeCombat: PokemonBattleMove = {
+      name: 'close-combat',
+      type: 'fighting',
+      category: 'physical',
+      power: 120,
+      accuracy: 100,
+      pp: 5,
+      maxPp: 5,
+    };
+    const dmgRes = computeBattleDamage(attacker, defender, closeCombat, () => 0.99, {});
+    expect(dmgRes.focusSashTriggered).toBe(true);
+    expect(dmgRes.damage).toBe(119);
+    expect(dmgRes.lifeOrbRecoil).toBeGreaterThanOrEqual(1);
+
+    // Rocky Helmet inflicts contact recoil on the attacker
+    const helmetRes = computeBattleDamage(
+      attacker,
+      { ...defender, heldItem: 'rocky-helmet', hp: 300, maxHp: 300 },
+      closeCombat,
+      () => 0.99,
+      {},
+    );
+    expect(helmetRes.contactRecoil).toBe(Math.floor(attacker.maxHp / 6));
+
+    // Auto-consumed Lum Berry & Sitrus Berry
+    const lumVol = createEmptyVolatileState();
+    lumVol.confusedTurns = 2;
+    const burntMon = {
+      name: 'dragonite',
+      hp: 150,
+      maxHp: 150,
+      heldItem: 'lum-berry',
+      status: 'burn' as PokemonOwnedInstance['status'],
+      statusTurns: 0,
+    };
+    const lumLogs = applyAutoHeldBerry(burntMon, lumVol);
+    expect(burntMon.status).toBeNull();
+    expect(lumVol.confusedTurns).toBe(0);
+    expect(lumVol.berryConsumed).toBe(true);
+    expect(lumLogs).toHaveLength(1);
+
+    const sitrusVol = createEmptyVolatileState();
+    const lowHpMon = { name: 'gyarados', hp: 80, maxHp: 200, heldItem: 'sitrus-berry', status: null };
+    applyAutoHeldBerry(lowHpMon, sitrusVol);
+    expect(lowHpMon.hp).toBe(130);
+    expect(sitrusVol.berryConsumed).toBe(true);
+  });
+
+  it('supports Battle Tower progression, BP rewards/reset, PokéBall restriction, and BP Shop purchases', () => {
+    const t = makeTrainer('charmander', {
+      battlePoints: 200,
+      defeatedBossZones: [
+        'route-1',
+        'viridian-forest',
+        'mt-moon',
+        'cerulean-cape',
+        'rock-tunnel',
+        'safari-zone',
+        'power-plant',
+        'victory-road',
+      ],
+    });
+    t.party[0] = {
+      ...t.party[0]!,
+      name: 'charizard',
+      dexId: 6,
+      types: ['fire', 'flying'],
+      level: 100,
+      hp: 400,
+      maxHp: 400,
+      atk: 260,
+      spa: 300,
+      spe: 280,
+      moves: [
+        {
+          name: 'flamethrower',
+          type: 'fire',
+          category: 'special',
+          power: 95,
+          accuracy: 100,
+          pp: 15,
+          maxPp: 15,
+        },
+      ],
+    };
+
+    const startTower = applyPokemonActionPure(t, { type: 'start_battle_tower' }, () => 0.5);
+    expect(startTower.ok).toBe(true);
+    expect(startTower.state.activeEncounter?.isTower).toBe(true);
+    expect(startTower.state.activeEncounter?.towerFloor).toBe(1);
+    expect(startTower.state.activeEncounter?.level).toBe(52);
+
+    // Cannot throw PokéBalls in Battle Tower
+    const ballAttempt = applyPokemonActionPure(startTower.state, { type: 'pve_throw_ball', ballType: 'masterBall' });
+    expect(ballAttempt.ok).toBe(false);
+
+    // Fleeing resets streak
+    const withStreak = { ...startTower.state, battleTowerStreak: 4, battleTowerBest: 4 };
+    const fled = applyPokemonActionPure(withStreak, { type: 'pve_run' });
+    expect(fled.ok).toBe(true);
+    expect(fled.state.battleTowerStreak).toBe(0);
+
+    // Defeating a 1 HP Tower opponent awards BP and advances streak/best
+    const oneHpTowerState: PokemonTrainerState = {
+      ...startTower.state,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 200, isTower: true, towerFloor: 1, level: 52 }),
+    };
+    const wonFloor = applyPokemonActionPure(oneHpTowerState, { type: 'pve_fight', moveIndex: 0 }, () => 0.99);
+    expect(wonFloor.ok).toBe(true);
+    expect(wonFloor.state.activeEncounter).toBeNull();
+    expect(wonFloor.state.battleTowerStreak).toBe(1);
+    expect(wonFloor.state.battleTowerBest).toBe(1);
+    expect(wonFloor.state.battlePoints).toBeGreaterThan(200);
+
+    // Build Battle Tower floor 10 directly
+    const floor10 = buildBattleTowerEncounter(10, () => 0, (_b, lv) => ({
+      maxHp: lv * 3,
+      atk: lv * 2,
+      def: lv * 2,
+      spa: lv * 2,
+      spd: lv * 2,
+      spe: lv * 2,
+    }));
+    expect(floor10.isTower).toBe(true);
+    expect(floor10.level).toBe(Math.min(200, 48 + 40));
+
+    // BP Shop purchases Shiny Charm (key unlock, cannot buy twice) & Bottle Cap
+    const boughtCharm = applyPokemonActionPure(t, { type: 'buy_bp_item', itemKey: 'shiny-charm', qty: 1 });
+    expect(boughtCharm.ok).toBe(true);
+    expect(boughtCharm.state.hasShinyCharm).toBe(true);
+    expect(boughtCharm.state.battlePoints).toBe(50);
+
+    const dupCharm = applyPokemonActionPure(boughtCharm.state, { type: 'buy_bp_item', itemKey: 'shiny-charm', qty: 1 });
+    expect(dupCharm.ok).toBe(false);
+
+    const boughtCap = applyPokemonActionPure(boughtCharm.state, { type: 'buy_bp_item', itemKey: 'bottle-cap', qty: 1 });
+    expect(boughtCap.ok).toBe(true);
+    expect(boughtCap.state.bag.items?.['bottle-cap']).toBe(1);
+  });
+
+  it('performs Hyper Training (Bottle Cap & Gold Bottle Cap) and enforces Favorite Lock on Release', () => {
+    const baseTrainer = makeTrainer('pikachu');
+    const trainer: PokemonTrainerState = {
+      ...baseTrainer,
+      bag: {
+        ...baseTrainer.bag,
+        items: {
+          ...(baseTrainer.bag.items ?? {}),
+          'bottle-cap': 1,
+          'gold-bottle-cap': 1,
+        },
+      },
+    };
+    trainer.party[0] = {
+      ...trainer.party[0]!,
+      ivs: { hp: 10, atk: 12, def: 8, spa: 15, spd: 11, spe: 20 },
+    };
+
+    const singleTrained = applyPokemonActionPure(trainer, {
+      type: 'hyper_train',
+      partyIndex: 0,
+      stat: 'spa',
+    });
+    expect(singleTrained.ok).toBe(true);
+    expect(singleTrained.state.party[0]?.ivs?.spa).toBe(31);
+    expect(singleTrained.state.party[0]?.ivs?.atk).toBe(12);
+    expect(singleTrained.state.bag.items?.['bottle-cap']).toBe(0);
+
+    const goldTrained = applyPokemonActionPure(singleTrained.state, {
+      type: 'hyper_train',
+      partyIndex: 0,
+      stat: 'all',
+    });
+    expect(goldTrained.ok).toBe(true);
+    expect(goldTrained.state.party[0]?.ivs).toEqual({
+      hp: 31,
+      atk: 31,
+      def: 31,
+      spa: 31,
+      spd: 31,
+      spe: 31,
+    });
+
+    // Put a Pokémon in box and toggle favorite lock -> release blocked until unlocked
+    const boxTrainer = makeTrainer('squirtle', {
+      box: [goldTrained.state.party[0]!],
+    });
+    const locked = applyPokemonActionPure(boxTrainer, { type: 'toggle_favorite', location: 'box', index: 0 });
+    expect(locked.ok).toBe(true);
+    expect(locked.state.box[0]?.isFavorite).toBe(true);
+
+    const blockedRelease = applyPokemonActionPure(locked.state, { type: 'transfer_pc', boxIndex: 0 });
+    expect(blockedRelease.ok).toBe(false);
+    expect(blockedRelease.state.box).toHaveLength(1);
+
+    const unlocked = applyPokemonActionPure(locked.state, { type: 'toggle_favorite', location: 'box', index: 0 });
+    expect(unlocked.state.box[0]?.isFavorite).toBe(false);
+    const released = applyPokemonActionPure(unlocked.state, { type: 'transfer_pc', boxIndex: 0 });
+    expect(released.ok).toBe(true);
+    expect(released.state.box).toHaveLength(0);
+  });
+
+  it('computes Shiny Charm/Chain rates, PvP ELO/Rank Tiers, Achievements, and Effect Badges', () => {
+    const chainState = makeTrainer('eevee', {
+      hasShinyCharm: true,
+      shinyChainDexId: 133,
+      shinyChainCount: 50,
+      defeatedBossZones: ['route-1', 'viridian-forest', 'mt-moon', 'cerulean-cape', 'rock-tunnel', 'safari-zone', 'power-plant', 'victory-road'],
+      caughtDexIds: Array.from({ length: 50 }, (_, i) => i + 1),
+      battleTowerBest: 12,
+      pvpWins: 10,
+    });
+    chainState.party[0] = { ...chainState.party[0]!, isShiny: true };
+
+    // Base 1/512 * 3 (Shiny Charm) * 4 (Chain >= 50) = 12/512
+    expect(getEffectiveShinyRate(chainState, 133)).toBeCloseTo((12 / 512), 6);
+    expect(getEffectiveShinyRate(chainState, 25)).toBeCloseTo((3 / 512), 6);
+
+    // PvP ELO & Rank Tier
+    const upset = computePvpEloDelta(1000, 1400);
+    const routine = computePvpEloDelta(1400, 1000);
+    expect(upset.delta).toBeGreaterThan(routine.delta);
+    expect(upset.winnerNext).toBe(1000 + upset.delta);
+    expect(getPvpRankTier(950).tier).toBe('Bronze');
+    expect(getPvpRankTier(1100).tier).toBe('Silver');
+    expect(getPvpRankTier(1250).tier).toBe('Gold');
+    expect(getPvpRankTier(1450).tier).toBe('Platinum');
+    expect(getPvpRankTier(1650).tier).toBe('Diamond');
+    expect(getPvpRankTier(1850).tier).toBe('Master');
+
+    // Trainer Achievements
+    const achievements = computeTrainerAchievements(chainState);
+    expect(achievements.length).toBeGreaterThanOrEqual(6);
+    expect(achievements.filter((a) => a.unlocked).length).toBeGreaterThanOrEqual(5);
+
+    // Effect badges for volatiles & side hazards/screens/Shiny Charm
+    const pBadges = buildPokemonEffectBadges({
+      dexId: 25,
+      name: 'pikachu',
+      volatile: {
+        confusedTurns: 2,
+        leechSeeded: true,
+        substituteHp: 45,
+        tauntTurns: 3,
+        choiceLockedMove: 'thunderbolt',
+        focusSashUsed: false,
+        berryConsumed: false,
+      },
+    });
+    const pIds = new Set(pBadges.map((b) => b.id));
+    expect(pIds.has('vol-confused')).toBe(true);
+    expect(pIds.has('vol-leech-seed')).toBe(true);
+    expect(pIds.has('vol-substitute')).toBe(true);
+    expect(pIds.has('vol-taunt')).toBe(true);
+    expect(pIds.has('vol-choice-lock')).toBe(true);
+
+    const tBadges = buildTeamEffectBadges({
+      party: [],
+      hasShinyCharm: true,
+      side: {
+        stealthRock: true,
+        spikesLayers: 2,
+        toxicSpikesLayers: 1,
+        stickyWeb: true,
+        reflectTurns: 4,
+        lightScreenTurns: 3,
+        auroraVeilTurns: 2,
+      },
+    });
+    const tIds = new Set(tBadges.map((b) => b.id));
+    expect(tIds.has('side-stealth-rock')).toBe(true);
+    expect(tIds.has('side-spikes')).toBe(true);
+    expect(tIds.has('side-toxic-spikes')).toBe(true);
+    expect(tIds.has('side-sticky-web')).toBe(true);
+    expect(tIds.has('side-reflect')).toBe(true);
+    expect(tIds.has('side-light-screen')).toBe(true);
+    expect(tIds.has('side-aurora-veil')).toBe(true);
+    expect(tIds.has('team-shiny-charm')).toBe(true);
+  });
+});

@@ -7,9 +7,11 @@
 
 import type {
   PokemonOwnedInstance,
+  PokemonSideEffects,
   PokemonStatStages,
   PokemonStatusCondition,
   PokemonTerrain,
+  PokemonVolatileState,
   PokemonWeather,
 } from '../../shared/types';
 import { formatPokemonName } from './pokedexData';
@@ -53,6 +55,7 @@ export interface PokemonEffectBadgeInput {
   status?: PokemonStatusCondition | null;
   statusTurns?: number;
   stages?: PokemonStatStages | null;
+  volatile?: PokemonVolatileState | null;
   isProtected?: boolean;
   isMega?: boolean;
   ability?: string;
@@ -73,6 +76,8 @@ export interface TeamEffectBadgeInput {
   weatherTurns?: number;
   terrain?: PokemonTerrain;
   terrainTurns?: number;
+  side?: PokemonSideEffects | null;
+  hasShinyCharm?: boolean;
   dispatchedUids?: ReadonlySet<string>;
   levelCap?: number;
 }
@@ -214,6 +219,51 @@ export function buildPokemonEffectBadges(input: PokemonEffectBadgeInput): Pokemo
       title: 'Protected against incoming attacks this turn',
       tone: 'info',
     });
+  }
+
+  if (input.volatile) {
+    const vol = input.volatile;
+    if ((vol.confusedTurns ?? 0) > 0) {
+      badges.push({
+        id: 'vol-confused',
+        label: `🌀 CONFUSED (${vol.confusedTurns}t)`,
+        title: `Confused for ${vol.confusedTurns} more turn(s): 33% chance to hit itself`,
+        tone: 'warning',
+      });
+    }
+    if (vol.leechSeeded) {
+      badges.push({
+        id: 'vol-leech-seed',
+        label: '🌱 SEEDED',
+        title: 'Leech Seed active: loses 1/8 max HP per turn to opponent',
+        tone: 'success',
+      });
+    }
+    if ((vol.substituteHp ?? 0) > 0) {
+      badges.push({
+        id: 'vol-substitute',
+        label: `🎎 SUB (${vol.substituteHp})`,
+        title: `Substitute decoy active with ${vol.substituteHp} HP remaining`,
+        tone: 'info',
+      });
+    }
+    if ((vol.tauntTurns ?? 0) > 0) {
+      badges.push({
+        id: 'vol-taunt',
+        label: `🤬 TAUNT (${vol.tauntTurns}t)`,
+        title: `Taunted for ${vol.tauntTurns} more turn(s): cannot use status moves`,
+        tone: 'danger',
+      });
+    }
+    if (vol.choiceLockedMove) {
+      const lockedLabel = formatPokemonName(vol.choiceLockedMove);
+      badges.push({
+        id: 'vol-choice-lock',
+        label: `🔒 ${lockedLabel}`,
+        title: `Choice-locked into ${lockedLabel} until switching out`,
+        tone: 'purple',
+      });
+    }
   }
 
   if (input.stages) {
@@ -363,6 +413,75 @@ export function buildTeamEffectBadges(input: TeamEffectBadgeInput): PokemonEffec
     };
     const meta = terrainMeta[input.terrain];
     badges.push({ id: `terrain-${input.terrain}`, ...meta });
+  }
+
+  if (input.side) {
+    const s = input.side;
+    if (s.stealthRock) {
+      badges.push({
+        id: 'side-stealth-rock',
+        label: '🪨 Stealth Rock',
+        title: 'Stealth Rock on your side: Rock-type damage on switch-in',
+        tone: 'danger',
+      });
+    }
+    if ((s.spikesLayers ?? 0) > 0) {
+      badges.push({
+        id: 'side-spikes',
+        label: `📌 Spikes x${s.spikesLayers}`,
+        title: `Spikes (${s.spikesLayers}/3 layers): grounded switch-ins take entry damage`,
+        tone: 'danger',
+      });
+    }
+    if ((s.toxicSpikesLayers ?? 0) > 0) {
+      badges.push({
+        id: 'side-toxic-spikes',
+        label: `☠ T-Spikes x${s.toxicSpikesLayers}`,
+        title: `Toxic Spikes (${s.toxicSpikesLayers}/2 layers): poisons grounded switch-ins`,
+        tone: 'purple',
+      });
+    }
+    if (s.stickyWeb) {
+      badges.push({
+        id: 'side-sticky-web',
+        label: '🕸 Sticky Web',
+        title: 'Sticky Web on your side: -1 Speed stage to grounded switch-ins',
+        tone: 'warning',
+      });
+    }
+    if ((s.reflectTurns ?? 0) > 0) {
+      badges.push({
+        id: 'side-reflect',
+        label: `🛡 Reflect (${s.reflectTurns}t)`,
+        title: `Reflect active for ${s.reflectTurns} more turn(s): halves physical damage`,
+        tone: 'info',
+      });
+    }
+    if ((s.lightScreenTurns ?? 0) > 0) {
+      badges.push({
+        id: 'side-light-screen',
+        label: `✨ L-Screen (${s.lightScreenTurns}t)`,
+        title: `Light Screen active for ${s.lightScreenTurns} more turn(s): halves special damage`,
+        tone: 'cyan',
+      });
+    }
+    if ((s.auroraVeilTurns ?? 0) > 0) {
+      badges.push({
+        id: 'side-aurora-veil',
+        label: `❄ Veil (${s.auroraVeilTurns}t)`,
+        title: `Aurora Veil active for ${s.auroraVeilTurns} more turn(s): halves physical & special damage`,
+        tone: 'cyan',
+      });
+    }
+  }
+
+  if (input.hasShinyCharm) {
+    badges.push({
+      id: 'team-shiny-charm',
+      label: '🔮 Shiny Charm',
+      title: 'Shiny Charm active: 3x Shiny encounter & hatch multiplier',
+      tone: 'purple',
+    });
   }
 
   const hasEggBoost = input.party.some(

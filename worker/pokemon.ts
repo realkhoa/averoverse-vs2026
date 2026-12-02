@@ -6,6 +6,7 @@
 import type { PokemonActionPayload, PokemonTrainerState } from '../shared/types';
 import {
   applyPokemonActionPure,
+  computePvpEloDelta,
   createInitialTrainerState,
   normalizeTrainerState,
 } from '../src/pokemon/pokemonEngine';
@@ -140,7 +141,7 @@ export async function recordPokemonPvpOutcome(
   db: D1Database,
   winnerOwnerId: string,
   loserOwnerId: string,
-): Promise<void> {
+): Promise<{ winnerElo: number; loserElo: number; delta: number }> {
   await ensurePokemonTable(db);
   const [winRow, loseRow] = await Promise.all([
     db
@@ -153,26 +154,45 @@ export async function recordPokemonPvpOutcome(
       .first<PokemonTrainerRow>(),
   ]);
 
+  let winState: PokemonTrainerState | null = null;
+  let loseState: PokemonTrainerState | null = null;
   if (winRow) {
     try {
-      const st = JSON.parse(winRow.state_json) as PokemonTrainerState;
-      st.pvpWins = (st.pvpWins ?? 0) + 1;
-      st.yen = (st.yen ?? 0) + 1_000;
-      st.logs = [`Thắng trận PvP! (+1,000 ¥)`, ...(st.logs ?? [])].slice(0, 30);
-      await savePokemonTrainer(db, winRow.owner_id, winRow.username, winRow.display_name, st);
+      winState = JSON.parse(winRow.state_json) as PokemonTrainerState;
+    } catch {
+      // Ignore corrupt JSON
+    }
+  }
+  if (loseRow) {
+    try {
+      loseState = JSON.parse(loseRow.state_json) as PokemonTrainerState;
     } catch {
       // Ignore corrupt JSON
     }
   }
 
-  if (loseRow) {
-    try {
-      const st = JSON.parse(loseRow.state_json) as PokemonTrainerState;
-      st.pvpLosses = (st.pvpLosses ?? 0) + 1;
-      st.logs = [`Thua trận PvP.`, ...(st.logs ?? [])].slice(0, 30);
-      await savePokemonTrainer(db, loseRow.owner_id, loseRow.username, loseRow.display_name, st);
-    } catch {
-      // Ignore corrupt JSON
-    }
+  const eloRes = computePvpEloDelta(winState?.pvpElo ?? 1000, loseState?.pvpElo ?? 1000);
+
+  if (winRow && winState) {
+    winState.pvpWins = (winState.pvpWins ?? 0) + 1;
+    winState.pvpElo = eloRes.winnerNext;
+    winState.yen = (winState.yen ?? 0) + 1_000;
+    winState.logs = [
+      `Thắng trận PvP! (+1,000 ¥, +${eloRes.delta} ELO -> ${eloRes.winnerNext})`,
+      ...(winState.logs ?? []),
+    ].slice(0, 30);
+    await savePokemonTrainer(db, winRow.owner_id, winRow.username, winRow.display_name, winState);
   }
+
+  if (loseRow && loseState) {
+    loseState.pvpLosses = (loseState.pvpLosses ?? 0) + 1;
+    loseState.pvpElo = eloRes.loserNext;
+    loseState.logs = [`Thua trận PvP (-${eloRes.delta} ELO -> ${eloRes.loserNext}).`, ...(loseState.logs ?? [])].slice(
+      0,
+      30,
+    );
+    await savePokemonTrainer(db, loseRow.owner_id, loseRow.username, loseRow.display_name, loseState);
+  }
+
+  return { winnerElo: eloRes.winnerNext, loserElo: eloRes.loserNext, delta: eloRes.delta };
 }

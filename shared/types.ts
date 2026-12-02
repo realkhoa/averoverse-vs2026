@@ -855,6 +855,32 @@ export interface PokemonStatStages {
 export type PokemonWeather = 'none' | 'sun' | 'rain' | 'sandstorm' | 'snow';
 export type PokemonTerrain = 'none' | 'electric' | 'grassy' | 'psychic' | 'misty';
 
+/**
+ * @brief Per-side battlefield entry hazards and damage-reducing screen turn counters.
+ */
+export interface PokemonSideEffects {
+  stealthRock: boolean;
+  spikesLayers: number;
+  toxicSpikesLayers: number;
+  stickyWeb: boolean;
+  reflectTurns: number;
+  lightScreenTurns: number;
+  auroraVeilTurns: number;
+}
+
+/**
+ * @brief Transient per-Pokémon combat states cleared upon switching out or ending battle.
+ */
+export interface PokemonVolatileState {
+  confusedTurns: number;
+  leechSeeded: boolean;
+  substituteHp: number;
+  tauntTurns: number;
+  choiceLockedMove?: string | null;
+  focusSashUsed?: boolean;
+  berryConsumed?: boolean;
+}
+
 export interface PokemonBattleFieldState {
   weather: PokemonWeather;
   weatherTurns: number;
@@ -864,6 +890,10 @@ export interface PokemonBattleFieldState {
   enemyStages: PokemonStatStages;
   playerProtected?: boolean;
   enemyProtected?: boolean;
+  playerSide?: PokemonSideEffects;
+  enemySide?: PokemonSideEffects;
+  playerVolatile?: PokemonVolatileState;
+  enemyVolatile?: PokemonVolatileState;
 }
 
 export interface PokemonEgg {
@@ -909,6 +939,7 @@ export interface PokemonOwnedInstance {
   status?: PokemonStatusCondition | null;
   statusTurns?: number;
   isShiny?: boolean;
+  isFavorite?: boolean;
   ivs?: PokemonStatSpread;
   evs?: PokemonStatSpread;
   isMega?: boolean;
@@ -951,6 +982,7 @@ export interface PokemonWildEncounter {
   rarity?: PokemonRarity;
   nature?: string;
   ability?: string;
+  heldItem?: string;
   status?: PokemonStatusCondition | null;
   statusTurns?: number;
   isShiny?: boolean;
@@ -963,6 +995,8 @@ export interface PokemonWildEncounter {
   bossPartyIndex?: number;
   /** Total Pokémon count carried by this boss (e.g. 3 for World 5+). */
   bossPartyTotal?: number;
+  isTower?: boolean;
+  towerFloor?: number;
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -1047,6 +1081,13 @@ export interface PokemonTrainerState {
   dailyLegendaryDispatchCount?: number;
   dailyEggHatchDate?: string;
   dailyEggHatchedDexIds?: number[];
+  battlePoints?: number;
+  battleTowerStreak?: number;
+  battleTowerBest?: number;
+  hasShinyCharm?: boolean;
+  shinyChainDexId?: number | null;
+  shinyChainCount?: number;
+  pvpElo?: number;
   logs: string[];
 }
 
@@ -1091,7 +1132,11 @@ export type PokemonActionPayload =
   | { type: 'pve_mega_evolve' }
   | { type: 'breed_pokemon'; parentAIndex: number; parentBIndex: number }
   | { type: 'hatch_egg'; eggId: string }
-  | { type: 'discard_egg'; eggId: string };
+  | { type: 'discard_egg'; eggId: string }
+  | { type: 'start_battle_tower' }
+  | { type: 'buy_bp_item'; itemKey: string; qty?: number }
+  | { type: 'hyper_train'; partyIndex: number; stat: keyof PokemonStatSpread | 'all' }
+  | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.
@@ -1105,6 +1150,7 @@ export interface PokemonOnlineTrainer {
   partyCount: number;
   pvpWins: number;
   pvpLosses: number;
+  pvpElo?: number;
   inMatch: boolean;
 }
 
@@ -1134,6 +1180,10 @@ export interface PokemonPvpMatchSnapshot {
   terrainTurns?: number;
   youStages?: PokemonStatStages;
   oppStages?: PokemonStatStages;
+  youSide?: PokemonSideEffects;
+  oppSide?: PokemonSideEffects;
+  youVolatile?: PokemonVolatileState;
+  oppVolatile?: PokemonVolatileState;
   you: {
     ownerId: string;
     username: string;
@@ -1184,6 +1234,7 @@ export type PokemonArenaClientMessage =
       partyCount: number;
       pvpWins: number;
       pvpLosses: number;
+      pvpElo?: number;
     }
   | { type: 'challenge_player'; targetOwnerId: string }
   | { type: 'respond_challenge'; challengeId: string; accept: boolean }

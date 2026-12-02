@@ -13,22 +13,34 @@ import type {
   PokemonOwnedInstance,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
+  PokemonSideEffects,
   PokemonStatStages,
   PokemonTerrain,
+  PokemonVolatileState,
   PokemonWeather,
 } from '../shared/types';
 import {
   ABILITY_CATALOG,
+  applyAutoHeldBerry,
+  applyCompetitiveMoveEffect,
+  applyDamageWithSubstitute,
   applyEndOfTurnEffects,
+  applyEntryHazards,
   applyMegaEvolution,
   applyStageDeltas,
+  applyVolatileEndOfTurn,
   clampStage,
   computeBattleDamage,
   createBattleFieldForMatch,
+  createEmptySideEffects,
   createEmptyStages,
+  createEmptyVolatileState,
   formatAbilityName,
+  getBattleTypeMultiplier,
   getEffectiveSpeed,
   resolvePreMoveStatus,
+  resolveVolatilePreMove,
+  tickSideScreens,
 } from '../src/pokemon/pokemonEngine';
 import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome } from './pokemon';
 
@@ -43,6 +55,7 @@ interface SocketAttachment {
   partyCount: number;
   pvpWins: number;
   pvpLosses: number;
+  pvpElo?: number;
   inMatch: boolean;
 }
 
@@ -76,6 +89,10 @@ interface ActivePvpMatch {
   p2Stages: PokemonStatStages;
   p1Protected?: boolean;
   p2Protected?: boolean;
+  p1Side: PokemonSideEffects;
+  p2Side: PokemonSideEffects;
+  p1Volatile: PokemonVolatileState;
+  p2Volatile: PokemonVolatileState;
   p1: ActiveFighterState;
   p2: ActiveFighterState;
   logs: string[];
@@ -121,6 +138,10 @@ export class PokemonArenaDO {
           m.terrainTurns = m.terrainTurns ?? 0;
           m.p1Stages = m.p1Stages ?? createEmptyStages();
           m.p2Stages = m.p2Stages ?? createEmptyStages();
+          m.p1Side = m.p1Side ?? createEmptySideEffects();
+          m.p2Side = m.p2Side ?? createEmptySideEffects();
+          m.p1Volatile = m.p1Volatile ?? createEmptyVolatileState();
+          m.p2Volatile = m.p2Volatile ?? createEmptyVolatileState();
           this.matches.set(m.matchId, m);
         }
       }
@@ -159,6 +180,7 @@ export class PokemonArenaDO {
         partyCount: att.partyCount,
         pvpWins: att.pvpWins,
         pvpLosses: att.pvpLosses,
+        pvpElo: att.pvpElo ?? 1000,
         inMatch: att.inMatch,
       });
     }
@@ -223,6 +245,10 @@ export class PokemonArenaDO {
       terrainTurns: match.terrainTurns,
       youStages: isP1 ? match.p1Stages : match.p2Stages,
       oppStages: isP1 ? match.p2Stages : match.p1Stages,
+      youSide: isP1 ? match.p1Side : match.p2Side,
+      oppSide: isP1 ? match.p2Side : match.p1Side,
+      youVolatile: isP1 ? match.p1Volatile : match.p2Volatile,
+      oppVolatile: isP1 ? match.p2Volatile : match.p1Volatile,
       you: {
         ownerId: you.ownerId,
         username: you.username,
@@ -268,12 +294,31 @@ export class PokemonArenaDO {
     if (match.status === 'finished') return;
     match.status = 'finished';
     match.winnerOwnerId = winner.ownerId;
-    match.logs = [reasonLog, ...match.logs].slice(0, 30);
     this.setOwnerInMatch(match.p1.ownerId, false);
     this.setOwnerInMatch(match.p2.ownerId, false);
     this.matches.delete(match.matchId);
+    const eloRes = await recordPokemonPvpOutcome(this.env.DB, winner.ownerId, loser.ownerId);
+    for (const ws of this.state.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att) continue;
+      if (att.ownerId === winner.ownerId) {
+        ws.serializeAttachment({
+          ...att,
+          pvpWins: att.pvpWins + 1,
+          pvpElo: eloRes.winnerElo,
+          inMatch: false,
+        });
+      } else if (att.ownerId === loser.ownerId) {
+        ws.serializeAttachment({
+          ...att,
+          pvpLosses: att.pvpLosses + 1,
+          pvpElo: eloRes.loserElo,
+          inMatch: false,
+        });
+      }
+    }
+    match.logs = [`${reasonLog} (+${eloRes.delta} ELO -> ${eloRes.winnerElo})`, ...match.logs].slice(0, 30);
     await this.persistAndScheduleAlarm();
-    await recordPokemonPvpOutcome(this.env.DB, winner.ownerId, loser.ownerId);
     this.broadcastMatch(match);
     this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
   }
@@ -326,6 +371,10 @@ export class PokemonArenaDO {
     const actorIsP1 = actor === match.p1;
     const actorStages = actorIsP1 ? match.p1Stages : match.p2Stages;
     const oppStages = actorIsP1 ? match.p2Stages : match.p1Stages;
+    const actorSide = actorIsP1 ? match.p1Side : match.p2Side;
+    const oppSide = actorIsP1 ? match.p2Side : match.p1Side;
+    let actorVolatile = actorIsP1 ? match.p1Volatile : match.p2Volatile;
+    let oppVolatile = actorIsP1 ? match.p2Volatile : match.p1Volatile;
     const oppProtected = actorIsP1 ? Boolean(match.p2Protected) : Boolean(match.p1Protected);
 
     // Clear actor's own Protect when their new turn executes
@@ -344,11 +393,20 @@ export class PokemonArenaDO {
         outgoing.statusTurns = 0;
       }
       actor.activeIndex = action.partyIndex;
-      if (actorIsP1) match.p1Stages = createEmptyStages();
-      else match.p2Stages = createEmptyStages();
+      if (actorIsP1) {
+        match.p1Stages = createEmptyStages();
+        match.p1Volatile = createEmptyVolatileState();
+        actorVolatile = match.p1Volatile;
+      } else {
+        match.p2Stages = createEmptyStages();
+        match.p2Volatile = createEmptyVolatileState();
+        actorVolatile = match.p2Volatile;
+      }
+      const freshStages = actorIsP1 ? match.p1Stages : match.p2Stages;
+      const hazardLogs = applyEntryHazards(target, actorSide, freshStages, getBattleTypeMultiplier);
 
       const oppMon = opponent.party[opponent.activeIndex];
-      let entryNote = '';
+      const notes = [...hazardLogs];
       if (oppMon) {
         const entry = createBattleFieldForMatch(target, oppMon);
         if (entry.field.weather !== 'none') {
@@ -362,8 +420,10 @@ export class PokemonArenaDO {
         if (entry.field.enemyStages.atk < 0) {
           oppStages.atk = clampStage(oppStages.atk + entry.field.enemyStages.atk);
         }
-        if (entry.entryLogs.length > 0) entryNote = ` | ${entry.entryLogs[0]}`;
+        if (entry.entryLogs.length > 0) notes.push(entry.entryLogs[0]!);
       }
+      notes.push(...applyAutoHeldBerry(target, actorVolatile));
+      const entryNote = notes.length > 0 ? ` | ${notes.join(' | ')}` : '';
       turnLogs.push(`${actor.displayName} đổi ra ${target.name.toUpperCase()}!${entryNote}`);
     } else {
       const atkMon = actor.party[actor.activeIndex];
@@ -378,13 +438,27 @@ export class PokemonArenaDO {
       atkMon.statusTurns = pre.turnsAfter;
       turnLogs.push(...pre.logs);
 
-      if (pre.canAct) {
+      let canExecute = pre.canAct;
+      if (canExecute) {
+        const preVol = resolveVolatilePreMove(atkMon, actorVolatile, move);
+        turnLogs.push(...preVol.logs);
+        canExecute = preVol.canAct;
+      }
+
+      if (canExecute) {
         const res = computeBattleDamage(
           { ...atkMon, stages: actorStages },
           { ...defMon, stages: oppStages },
           move,
           Math.random,
-          { weather: match.weather, terrain: match.terrain, defenderProtected: oppProtected },
+          {
+            weather: match.weather,
+            terrain: match.terrain,
+            defenderProtected: oppProtected,
+            defenderSide: oppSide,
+            defenderFocusSashUsed: oppVolatile.focusSashUsed,
+            defenderSubstituteActive: oppVolatile.substituteHp > 0,
+          },
         );
         if (!res.hit) {
           turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} nhưng trượt!`);
@@ -415,7 +489,13 @@ export class PokemonArenaDO {
             turnLogs.push(`🌍 Địa hình chuyển sang ${res.terrainSet.toUpperCase()} Terrain!`);
           }
           if (res.damage > 0) {
-            defMon.hp = Math.max(0, defMon.hp - res.damage);
+            const hitOut = applyDamageWithSubstitute({
+              defender: defMon,
+              defenderVolatile: oppVolatile,
+              attackerAbility: atkMon.ability,
+              damage: res.damage,
+              focusSashTriggered: res.focusSashTriggered,
+            });
             const eff =
               res.effectiveness >= 2
                 ? ' (Siêu hiệu quả!)'
@@ -429,7 +509,34 @@ export class PokemonArenaDO {
             turnLogs.push(
               `${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${hitTag}${eff}${sturdyNote}.`,
             );
-          } else if (move.category === 'status' && !res.selfHeal && !res.weatherSet && !res.terrainSet && !res.selfStageDeltas && !res.targetStageDeltas && !res.appliedStatus) {
+            turnLogs.push(...hitOut.logs);
+          }
+
+          const compLogs = applyCompetitiveMoveEffect({
+            move,
+            attacker: atkMon,
+            defender: defMon,
+            attackerSide: actorSide,
+            defenderSide: oppSide,
+            attackerVolatile: actorVolatile,
+            defenderVolatile: oppVolatile,
+            defenderStages: oppStages,
+            weather: match.weather,
+            damageDealt: res.damage,
+          });
+          turnLogs.push(...compLogs);
+
+          if (
+            res.damage === 0 &&
+            compLogs.length === 0 &&
+            move.category === 'status' &&
+            !res.selfHeal &&
+            !res.weatherSet &&
+            !res.terrainSet &&
+            !res.selfStageDeltas &&
+            !res.targetStageDeltas &&
+            !res.appliedStatus
+          ) {
             turnLogs.push(`${actor.displayName}'s ${atkMon.name.toUpperCase()} dùng ${move.name}!`);
           }
 
@@ -455,12 +562,19 @@ export class PokemonArenaDO {
             atkMon.hp = Math.max(0, atkMon.hp - res.recoilDamage);
             turnLogs.push(`💥 ${atkMon.name.toUpperCase()} chịu -${res.recoilDamage} dmg phản lực!`);
           }
+          if (res.lifeOrbRecoil && res.lifeOrbRecoil > 0) {
+            atkMon.hp = Math.max(0, atkMon.hp - res.lifeOrbRecoil);
+            turnLogs.push(`💎 ${atkMon.name.toUpperCase()} mất -${res.lifeOrbRecoil} HP do Life Orb!`);
+          }
           if (res.contactRecoil && res.contactRecoil > 0) {
             atkMon.hp = Math.max(0, atkMon.hp - res.contactRecoil);
             turnLogs.push(
-              `${actor.displayName}'s ${atkMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(defMon.ability)}!`,
+              `${actor.displayName}'s ${atkMon.name.toUpperCase()} chịu -${res.contactRecoil} dmg phản đòn từ ${formatAbilityName(defMon.ability) || 'Rocky Helmet'}!`,
             );
           }
+
+          turnLogs.push(...applyAutoHeldBerry(defMon, oppVolatile));
+          turnLogs.push(...applyAutoHeldBerry(atkMon, actorVolatile));
 
           if (defMon.hp <= 0) {
             turnLogs.push(`${opponent.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
@@ -474,9 +588,28 @@ export class PokemonArenaDO {
             const nextAlive = opponent.party.findIndex((p) => p.hp > 0);
             if (nextAlive >= 0) {
               opponent.activeIndex = nextAlive;
-              if (actorIsP1) match.p2Stages = createEmptyStages();
-              else match.p1Stages = createEmptyStages();
-              turnLogs.push(`${opponent.displayName} tung ra ${opponent.party[nextAlive]!.name.toUpperCase()}!`);
+              if (actorIsP1) {
+                match.p2Stages = createEmptyStages();
+                match.p2Volatile = createEmptyVolatileState();
+                oppVolatile = match.p2Volatile;
+              } else {
+                match.p1Stages = createEmptyStages();
+                match.p1Volatile = createEmptyVolatileState();
+                oppVolatile = match.p1Volatile;
+              }
+              const freshOppStages = actorIsP1 ? match.p2Stages : match.p1Stages;
+              const switchHazardLogs = applyEntryHazards(
+                opponent.party[nextAlive]!,
+                oppSide,
+                freshOppStages,
+                getBattleTypeMultiplier,
+              );
+              const berryLogs = applyAutoHeldBerry(opponent.party[nextAlive]!, oppVolatile);
+              turnLogs.push(
+                `${opponent.displayName} tung ra ${opponent.party[nextAlive]!.name.toUpperCase()}!`,
+                ...switchHazardLogs,
+                ...berryLogs,
+              );
             }
           }
         }
@@ -484,7 +617,10 @@ export class PokemonArenaDO {
 
       if (atkMon.hp > 0) {
         turnLogs.push(...applyEndOfTurnEffects(atkMon, actorStages, match.weather, match.terrain));
+        turnLogs.push(...applyVolatileEndOfTurn(atkMon, defMon, actorVolatile));
+        turnLogs.push(...applyAutoHeldBerry(atkMon, actorVolatile));
       }
+      turnLogs.push(...tickSideScreens(actorSide, actor.displayName));
       if (match.weather !== 'none') {
         match.weatherTurns = Math.max(0, match.weatherTurns - 1);
         if (match.weatherTurns === 0) match.weather = 'none';
@@ -559,6 +695,7 @@ export class PokemonArenaDO {
       partyCount: availableParty.length,
       pvpWins: trainer.pvpWins,
       pvpLosses: trainer.pvpLosses,
+      pvpElo: trainer.pvpElo ?? 1000,
       inMatch: Boolean(activeMatch),
     };
     server.serializeAttachment(att);
@@ -609,6 +746,7 @@ export class PokemonArenaDO {
         partyCount: msg.partyCount,
         pvpWins: msg.pvpWins,
         pvpLosses: msg.pvpLosses,
+        pvpElo: msg.pvpElo ?? att.pvpElo ?? 1000,
       });
       this.emit({ type: 'lobby_sync', onlineTrainers: this.getOnlineTrainers() });
       return;
@@ -722,6 +860,10 @@ export class PokemonArenaDO {
         terrainTurns: initField.field.terrainTurns,
         p1Stages: initField.field.playerStages,
         p2Stages: initField.field.enemyStages,
+        p1Side: initField.field.playerSide ?? createEmptySideEffects(),
+        p2Side: initField.field.enemySide ?? createEmptySideEffects(),
+        p1Volatile: initField.field.playerVolatile ?? createEmptyVolatileState(),
+        p2Volatile: initField.field.enemyVolatile ?? createEmptyVolatileState(),
         p1: {
           ownerId: challenger.ownerId,
           username: challenger.username,
