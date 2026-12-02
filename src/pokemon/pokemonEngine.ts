@@ -65,6 +65,25 @@ export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
 
 export const BASE_LEVEL_CAP = 12;
 
+/**
+ * @brief Maximum Pokémon level achievable across all unlocked Worlds (Worlds 1–8).
+ */
+export const MAX_POKEMON_LEVEL = 200;
+
+/**
+ * @brief Definition for an individual Pokémon fielded by a World Boss.
+ */
+export interface WorldBossMemberSpec {
+  dexId: number;
+  pokemonName: string;
+  types: string[];
+  level: number;
+  rarity: PokemonRarity;
+  ability?: string;
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+  moves: PokemonBattleMove[];
+}
+
 export interface WorldBossSpec {
   zoneId: string;
   zoneName: string;
@@ -80,7 +99,30 @@ export interface WorldBossSpec {
   rarity: PokemonRarity;
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
+  /** Ordered roster for multi-Pokémon bosses (Worlds 5–8); last entry is the boss ace. */
+  team?: WorldBossMemberSpec[];
 }
+
+/**
+ * @brief Zone-tiered exploration EXP and PvE battle EXP/Yen multipliers across Worlds 1–8.
+ */
+export interface ZoneRewardSpec {
+  exploreBaseExp: number;
+  exploreSpanExp: number;
+  battleExpMult: number;
+  battleYenMult: number;
+}
+
+export const ZONE_REWARD_CONFIG: Record<string, ZoneRewardSpec> = {
+  'route-1': { exploreBaseExp: 8, exploreSpanExp: 8, battleExpMult: 1.0, battleYenMult: 1.0 },
+  cerulean: { exploreBaseExp: 25, exploreSpanExp: 20, battleExpMult: 1.5, battleYenMult: 1.0 },
+  'mt-silver': { exploreBaseExp: 80, exploreSpanExp: 60, battleExpMult: 2.2, battleYenMult: 1.0 },
+  'victory-road': { exploreBaseExp: 200, exploreSpanExp: 150, battleExpMult: 3.2, battleYenMult: 1.0 },
+  'sinnoh-peak': { exploreBaseExp: 480, exploreSpanExp: 300, battleExpMult: 4.5, battleYenMult: 2.2 },
+  'kalos-citadel': { exploreBaseExp: 950, exploreSpanExp: 500, battleExpMult: 6.2, battleYenMult: 3.2 },
+  'ultra-space': { exploreBaseExp: 1800, exploreSpanExp: 800, battleExpMult: 8.5, battleYenMult: 4.5 },
+  'hall-of-origin': { exploreBaseExp: 3200, exploreSpanExp: 1400, battleExpMult: 11.5, battleYenMult: 6.0 },
+};
 
 export const WORLD_BOSSES: WorldBossSpec[] = [
   {
@@ -167,6 +209,278 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
       { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
     ],
   },
+  {
+    zoneId: 'sinnoh-peak',
+    zoneName: 'Mt. Coronet Peak',
+    bossName: 'Champion Cynthia',
+    unlocksCap: 125,
+    requiresZoneId: 'victory-road',
+    rewardYen: 65_000,
+    rewardExp: 42_000,
+    dexId: 445,
+    pokemonName: 'garchomp',
+    types: ['dragon', 'ground'],
+    level: 102,
+    rarity: 'epic',
+    baseStats: { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+    moves: [
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+      { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+    ],
+    team: [
+      {
+        dexId: 442,
+        pokemonName: 'spiritomb',
+        types: ['ghost', 'dark'],
+        level: 96,
+        rarity: 'epic',
+        ability: 'pressure',
+        baseStats: { hp: 50, atk: 92, def: 108, spa: 92, spd: 108, spe: 35 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dark-pulse', type: 'dark', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'will-o-wisp', type: 'fire', category: 'status', power: null, accuracy: 85, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 350,
+        pokemonName: 'milotic',
+        types: ['water'],
+        level: 98,
+        rarity: 'epic',
+        ability: 'marvel-scale',
+        baseStats: { hp: 95, atk: 60, def: 79, spa: 100, spd: 125, spe: 81 },
+        moves: [
+          { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 445,
+        pokemonName: 'garchomp',
+        types: ['dragon', 'ground'],
+        level: 102,
+        rarity: 'epic',
+        ability: 'rough-skin',
+        baseStats: { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+        moves: [
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'swords-dance', type: 'normal', category: 'status', power: null, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'kalos-citadel',
+    zoneName: 'Lumiose Citadel',
+    bossName: 'Champion Leon',
+    unlocksCap: 150,
+    requiresZoneId: 'sinnoh-peak',
+    rewardYen: 120_000,
+    rewardExp: 85_000,
+    dexId: 6,
+    pokemonName: 'charizard',
+    types: ['fire', 'flying'],
+    level: 126,
+    rarity: 'epic',
+    baseStats: { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+    moves: [
+      { name: 'fire-blast', type: 'fire', category: 'special', power: 110, accuracy: 85, pp: 5, maxPp: 5 },
+      { name: 'air-slash', type: 'flying', category: 'special', power: 75, accuracy: 95, pp: 15, maxPp: 15 },
+      { name: 'solar-beam', type: 'grass', category: 'special', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 887,
+        pokemonName: 'dragapult',
+        types: ['dragon', 'ghost'],
+        level: 120,
+        rarity: 'epic',
+        ability: 'infiltrator',
+        baseStats: { hp: 88, atk: 120, def: 75, spa: 100, spd: 75, spe: 142 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 681,
+        pokemonName: 'aegislash',
+        types: ['steel', 'ghost'],
+        level: 122,
+        rarity: 'epic',
+        ability: 'clear-body',
+        baseStats: { hp: 60, atk: 140, def: 140, spa: 140, spd: 140, spe: 60 },
+        moves: [
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'protect', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 6,
+        pokemonName: 'charizard',
+        types: ['fire', 'flying'],
+        level: 126,
+        rarity: 'epic',
+        ability: 'drought',
+        baseStats: { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+        moves: [
+          { name: 'fire-blast', type: 'fire', category: 'special', power: 110, accuracy: 85, pp: 5, maxPp: 5 },
+          { name: 'air-slash', type: 'flying', category: 'special', power: 75, accuracy: 95, pp: 15, maxPp: 15 },
+          { name: 'solar-beam', type: 'grass', category: 'special', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'ultra-space',
+    zoneName: 'Ultra Megalopolis',
+    bossName: 'Boss Giovanni EX',
+    unlocksCap: 175,
+    requiresZoneId: 'kalos-citadel',
+    rewardYen: 220_000,
+    rewardExp: 160_000,
+    dexId: 150,
+    pokemonName: 'mewtwo',
+    types: ['psychic'],
+    level: 152,
+    rarity: 'legendary',
+    baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+    moves: [
+      { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 248,
+        pokemonName: 'tyranitar',
+        types: ['rock', 'dark'],
+        level: 145,
+        rarity: 'epic',
+        ability: 'sand-stream',
+        baseStats: { hp: 100, atk: 134, def: 110, spa: 95, spd: 100, spe: 61 },
+        moves: [
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 487,
+        pokemonName: 'giratina',
+        types: ['ghost', 'dragon'],
+        level: 148,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 150, atk: 100, def: 120, spa: 100, spd: 120, spe: 90 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'will-o-wisp', type: 'fire', category: 'status', power: null, accuracy: 85, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 150,
+        pokemonName: 'mewtwo',
+        types: ['psychic'],
+        level: 152,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'hall-of-origin',
+    zoneName: 'Hall of Origin',
+    bossName: 'Creator Arceus',
+    unlocksCap: 200,
+    requiresZoneId: 'ultra-space',
+    rewardYen: 400_000,
+    rewardExp: 320_000,
+    dexId: 493,
+    pokemonName: 'arceus',
+    types: ['normal'],
+    level: 182,
+    rarity: 'mythical',
+    baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+    moves: [
+      { name: 'hyper-beam', type: 'normal', category: 'special', power: 150, accuracy: 90, pp: 5, maxPp: 5 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+    ],
+    team: [
+      {
+        dexId: 483,
+        pokemonName: 'dialga',
+        types: ['steel', 'dragon'],
+        level: 172,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 100, atk: 120, def: 120, spa: 150, spd: 100, spe: 90 },
+        moves: [
+          { name: 'flash-cannon', type: 'steel', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 484,
+        pokemonName: 'palkia',
+        types: ['water', 'dragon'],
+        level: 175,
+        rarity: 'legendary',
+        ability: 'pressure',
+        baseStats: { hp: 90, atk: 120, def: 100, spa: 150, spd: 120, spe: 100 },
+        moves: [
+          { name: 'hydro-pump', type: 'water', category: 'special', power: 110, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 493,
+        pokemonName: 'arceus',
+        types: ['normal'],
+        level: 182,
+        rarity: 'mythical',
+        ability: 'multiscale',
+        baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+        moves: [
+          { name: 'hyper-beam', type: 'normal', category: 'special', power: 150, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 5, maxPp: 5 },
+        ],
+      },
+    ],
+  },
 ];
 
 /**
@@ -210,36 +524,80 @@ export function getTrainerLevelCap(state: Pick<PokemonTrainerState, 'defeatedBos
 }
 
 /**
- * @brief Builds a PvE encounter snapshot for a World Boss battle.
+ * @brief Builds a single World Boss team member encounter snapshot.
+ * @param boss Parent WorldBossSpec metadata.
+ * @param member Roster member stats and move definition.
+ * @param idx Zero-based position in the boss roster.
+ * @param total Total Pokémon carried by the boss.
+ * @return Constructed PokemonWildEncounter for that roster slot.
+ */
+function buildBossMemberEncounter(
+  boss: WorldBossSpec,
+  member: WorldBossMemberSpec,
+  idx: number,
+  total: number,
+): PokemonWildEncounter {
+  const scaled = computeScaledStats(member.baseStats, member.level);
+  const hpMult = total > 1 ? 1.65 : 2.4;
+  const atkMult = total > 1 ? 1.2 : 1.25;
+  const defMult = total > 1 ? 1.15 : 1.2;
+  const speMult = total > 1 ? 1.1 : 1.15;
+  const bossHp = Math.round(scaled.maxHp * hpMult);
+  return {
+    uid: `boss-${boss.zoneId}-${idx + 1}-${Date.now()}`,
+    dexId: member.dexId,
+    name: member.pokemonName,
+    types: [...member.types],
+    level: member.level,
+    hp: bossHp,
+    maxHp: bossHp,
+    atk: Math.round(scaled.atk * atkMult),
+    def: Math.round(scaled.def * defMult),
+    spa: Math.round(scaled.spa * atkMult),
+    spd: Math.round(scaled.spd * defMult),
+    spe: Math.round(scaled.spe * speMult),
+    baseStats: { ...member.baseStats },
+    moves: member.moves.map((m) => ({ ...m })),
+    catchRate: 0,
+    zoneId: boss.zoneId,
+    rarity: member.rarity,
+    ability: member.ability,
+    isBoss: true,
+    bossTitle: `${boss.bossName} (${boss.zoneName})`,
+    bossPartyIndex: idx + 1,
+    bossPartyTotal: total,
+  };
+}
+
+/**
+ * @brief Builds a PvE encounter snapshot for a World Boss battle (single or multi-Pokémon team).
  * @param zoneId Target zone ID.
- * @return Boss PokemonWildEncounter or null if zoneId has no boss.
+ * @return Lead Boss PokemonWildEncounter (with `bossQueue` when `boss.team` has >1 Pokémon) or null.
  */
 export function buildWorldBossEncounter(zoneId: string): PokemonWildEncounter | null {
   const boss = getWorldBoss(zoneId);
   if (!boss) return null;
-  const scaled = computeScaledStats(boss.baseStats, boss.level);
-  const bossHp = Math.round(scaled.maxHp * 2.4);
-  return {
-    uid: `boss-${boss.zoneId}-${Date.now()}`,
-    dexId: boss.dexId,
-    name: boss.pokemonName,
-    types: [...boss.types],
-    level: boss.level,
-    hp: bossHp,
-    maxHp: bossHp,
-    atk: Math.round(scaled.atk * 1.25),
-    def: Math.round(scaled.def * 1.2),
-    spa: Math.round(scaled.spa * 1.25),
-    spd: Math.round(scaled.spd * 1.2),
-    spe: Math.round(scaled.spe * 1.15),
-    baseStats: { ...boss.baseStats },
-    moves: boss.moves.map((m) => ({ ...m })),
-    catchRate: 0,
-    zoneId: boss.zoneId,
-    rarity: boss.rarity,
-    isBoss: true,
-    bossTitle: `${boss.bossName} (${boss.zoneName})`,
-  };
+  const roster: WorldBossMemberSpec[] =
+    boss.team && boss.team.length > 0
+      ? boss.team
+      : [
+          {
+            dexId: boss.dexId,
+            pokemonName: boss.pokemonName,
+            types: boss.types,
+            level: boss.level,
+            rarity: boss.rarity,
+            baseStats: boss.baseStats,
+            moves: boss.moves,
+          },
+        ];
+  const encounters = roster.map((member, idx) => buildBossMemberEncounter(boss, member, idx, roster.length));
+  const [lead, ...rest] = encounters;
+  if (!lead) return null;
+  if (rest.length > 0) {
+    lead.bossQueue = rest;
+  }
+  return lead;
 }
 
 /**
@@ -1340,6 +1698,75 @@ export function getMovePriority(move: PokemonBattleMove, attackerAbility?: strin
  * @param p2Mon Enemy/Opponent active Pokémon.
  * @return Initialized `PokemonBattleFieldState` and entry log lines.
  */
+/**
+ * @brief Applies switch-in weather, terrain, or Intimidate abilities onto the battle field.
+ * @param mon Incoming Pokémon whose ability triggers on entry.
+ * @param targetMon Active opposing Pokémon targeted by Intimidate.
+ * @param field Mutable battle field state updated with weather/terrain changes.
+ * @param targetStages Opposing stat stage object mutated by Intimidate.
+ * @return Log lines emitted by the entry ability.
+ */
+export function applyPokemonEntryAbility(
+  mon: { name: string; ability?: string },
+  targetMon: { name: string; ability?: string },
+  field: PokemonBattleFieldState,
+  targetStages: PokemonStatStages,
+): string[] {
+  const entryLogs: string[] = [];
+  const ab = mon.ability;
+  if (!ab) return entryLogs;
+
+  if (ab === 'drought' || ab === 'orichalcum-pulse') {
+    field.weather = 'sun';
+    field.weatherTurns = 5;
+    entryLogs.push(`☀ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi nắng gắt (Sun 5 lượt)!`);
+  } else if (ab === 'drizzle' || ab === 'primordial-sea') {
+    field.weather = 'rain';
+    field.weatherTurns = 5;
+    entryLogs.push(`🌧 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi mưa lớn (Rain 5 lượt)!`);
+  } else if (ab === 'sand-stream') {
+    field.weather = 'sandstorm';
+    field.weatherTurns = 5;
+    entryLogs.push(`🏜 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] tạo Bão Cát (Sandstorm 5 lượt)!`);
+  } else if (ab === 'snow-warning') {
+    field.weather = 'snow';
+    field.weatherTurns = 5;
+    entryLogs.push(`❄ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi Bão Tuyết (Snow 5 lượt)!`);
+  } else if (ab === 'electric-surge' || ab === 'hadron-engine') {
+    field.terrain = 'electric';
+    field.terrainTurns = 5;
+    entryLogs.push(`⚡ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Electric Terrain!`);
+  } else if (ab === 'grassy-surge') {
+    field.terrain = 'grassy';
+    field.terrainTurns = 5;
+    entryLogs.push(`🌿 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Grassy Terrain!`);
+  } else if (ab === 'psychic-surge') {
+    field.terrain = 'psychic';
+    field.terrainTurns = 5;
+    entryLogs.push(`🔮 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Psychic Terrain!`);
+  } else if (ab === 'misty-surge') {
+    field.terrain = 'misty';
+    field.terrainTurns = 5;
+    entryLogs.push(`🌫 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Misty Terrain!`);
+  } else if (ab === 'intimidate') {
+    const tAb = targetMon.ability;
+    if (tAb === 'clear-body' || tAb === 'white-smoke' || tAb === 'hyper-cutter' || tAb === 'full-metal-body') {
+      entryLogs.push(`${targetMon.name.toUpperCase()} [${formatAbilityName(tAb)}] chặn Intimidate!`);
+    } else {
+      targetStages.atk = clampStage(targetStages.atk - 1);
+      entryLogs.push(`💢 ${mon.name.toUpperCase()} [Intimidate] giảm -1 ATK của ${targetMon.name.toUpperCase()}!`);
+    }
+  }
+
+  return entryLogs;
+}
+
+/**
+ * @brief Initializes Weather, Terrain, and Switch-In Abilities (Drought/Drizzle/Intimidate/etc.) at battle start.
+ * @param p1Mon Player active Pokémon.
+ * @param p2Mon Enemy/Opponent active Pokémon.
+ * @return Initialized `PokemonBattleFieldState` and entry log lines.
+ */
 export function createBattleFieldForMatch(
   p1Mon: { name: string; ability?: string },
   p2Mon: { name: string; ability?: string },
@@ -1354,60 +1781,10 @@ export function createBattleFieldForMatch(
     playerProtected: false,
     enemyProtected: false,
   };
-  const entryLogs: string[] = [];
-
-  const applyEntry = (
-    mon: { name: string; ability?: string },
-    targetMon: { name: string; ability?: string },
-    targetStages: PokemonStatStages,
-  ) => {
-    const ab = mon.ability;
-    if (!ab) return;
-    if (ab === 'drought' || ab === 'orichalcum-pulse') {
-      field.weather = 'sun';
-      field.weatherTurns = 5;
-      entryLogs.push(`☀ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi nắng gắt (Sun 5 lượt)!`);
-    } else if (ab === 'drizzle' || ab === 'primordial-sea') {
-      field.weather = 'rain';
-      field.weatherTurns = 5;
-      entryLogs.push(`🌧 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi mưa lớn (Rain 5 lượt)!`);
-    } else if (ab === 'sand-stream') {
-      field.weather = 'sandstorm';
-      field.weatherTurns = 5;
-      entryLogs.push(`🏜 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] tạo Bão Cát (Sandstorm 5 lượt)!`);
-    } else if (ab === 'snow-warning') {
-      field.weather = 'snow';
-      field.weatherTurns = 5;
-      entryLogs.push(`❄ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] gọi Bão Tuyết (Snow 5 lượt)!`);
-    } else if (ab === 'electric-surge' || ab === 'hadron-engine') {
-      field.terrain = 'electric';
-      field.terrainTurns = 5;
-      entryLogs.push(`⚡ ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Electric Terrain!`);
-    } else if (ab === 'grassy-surge') {
-      field.terrain = 'grassy';
-      field.terrainTurns = 5;
-      entryLogs.push(`🌿 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Grassy Terrain!`);
-    } else if (ab === 'psychic-surge') {
-      field.terrain = 'psychic';
-      field.terrainTurns = 5;
-      entryLogs.push(`🔮 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Psychic Terrain!`);
-    } else if (ab === 'misty-surge') {
-      field.terrain = 'misty';
-      field.terrainTurns = 5;
-      entryLogs.push(`🌫 ${mon.name.toUpperCase()} [${formatAbilityName(ab)}] kích hoạt Misty Terrain!`);
-    } else if (ab === 'intimidate') {
-      const tAb = targetMon.ability;
-      if (tAb === 'clear-body' || tAb === 'white-smoke' || tAb === 'hyper-cutter' || tAb === 'full-metal-body') {
-        entryLogs.push(`${targetMon.name.toUpperCase()} [${formatAbilityName(tAb)}] chặn Intimidate!`);
-      } else {
-        targetStages.atk = clampStage(targetStages.atk - 1);
-        entryLogs.push(`💢 ${mon.name.toUpperCase()} [Intimidate] giảm -1 ATK của ${targetMon.name.toUpperCase()}!`);
-      }
-    }
-  };
-
-  applyEntry(p1Mon, p2Mon, field.enemyStages);
-  applyEntry(p2Mon, p1Mon, field.playerStages);
+  const entryLogs = [
+    ...applyPokemonEntryAbility(p1Mon, p2Mon, field, field.enemyStages),
+    ...applyPokemonEntryAbility(p2Mon, p1Mon, field, field.playerStages),
+  ];
   return { field, entryLogs };
 }
 
@@ -1655,7 +2032,7 @@ export function recommendPartyCounters(
 /**
  * @brief Computes scaled HP and combat stats for a Pokémon at a given level with Nature, IVs, and EVs.
  * @param base Base stats from Pokédex.
- * @param level Target level (1..100).
+ * @param level Target level (1..MAX_POKEMON_LEVEL).
  * @param nature Optional Pokémon Nature applying +10% / -10% stat modifiers.
  * @param ivs Optional IV spread (defaults to 15 per stat when omitted).
  * @param evs Optional EV spread (0..252 per stat).
@@ -1668,7 +2045,7 @@ export function computeScaledStats(
   ivs?: PokemonStatSpread,
   evs?: PokemonStatSpread,
 ): { maxHp: number; atk: number; def: number; spa: number; spd: number; spe: number } {
-  const lv = Math.max(1, Math.min(100, Math.floor(level)));
+  const lv = Math.max(1, Math.min(MAX_POKEMON_LEVEL, Math.floor(level)));
   const iv = (stat: keyof PokemonStatSpread) => ivs?.[stat] ?? 15;
   const evBonus = (stat: keyof PokemonStatSpread) => Math.floor((evs?.[stat] ?? 0) / 4);
   const scale = (b: number, stat: NatureStatKey) => {
@@ -2480,13 +2857,13 @@ function resolveLevelUpUnlocks(
  * @brief Grants EXP to a Pokémon, handling level-ups, stat scaling, skill unlocks, and automatic evolution.
  * @param mon Owned Pokémon instance.
  * @param gainedExp EXP awarded.
- * @param maxLevel Optional maximum level cap (defaults to 100; pass `getTrainerLevelCap(state)` during gameplay).
+ * @param maxLevel Optional maximum level cap (defaults to MAX_POKEMON_LEVEL; pass `getTrainerLevelCap(state)` during gameplay).
  * @return Updated Pokémon instance and optional event log message.
  */
 export function grantExpAndLevelUp(
   mon: PokemonOwnedInstance,
   gainedExp: number,
-  maxLevel: number = 100,
+  maxLevel: number = MAX_POKEMON_LEVEL,
 ): { mon: PokemonOwnedInstance; log: string | null } {
   const prevMaxHp = mon.maxHp;
   const prevAtk = mon.atk;
@@ -2494,7 +2871,7 @@ export function grantExpAndLevelUp(
   const prevSpa = mon.spa;
   const prevSpd = mon.spd;
   const prevSpe = mon.spe;
-  const cap = Math.max(1, Math.min(100, Math.floor(maxLevel)));
+  const cap = Math.max(1, Math.min(MAX_POKEMON_LEVEL, Math.floor(maxLevel)));
 
   let next: PokemonOwnedInstance = {
     ...mon,
@@ -2601,6 +2978,29 @@ function encounterToOwned(encounter: PokemonWildEncounter): PokemonOwnedInstance
     nextEvolution: encounter.nextEvolution ? { ...encounter.nextEvolution } : undefined,
     evolutionBranches: encounter.evolutionBranches?.map((b) => ({ ...b })),
   };
+}
+
+/**
+ * @brief Grants +2 EV points to the attacking Pokémon based on the defeated opponent's highest base stat.
+ * @param mon Active Pokémon receiving EV points.
+ * @param baseStats Defeated opponent's base stat spread.
+ * @return Updated Pokémon instance with EV points added.
+ */
+function awardDefeatedPokemonEvs(
+  mon: PokemonOwnedInstance,
+  baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+): PokemonOwnedInstance {
+  const topStat = (
+    [
+      ['hp', baseStats.hp],
+      ['atk', baseStats.atk],
+      ['def', baseStats.def],
+      ['spa', baseStats.spa],
+      ['spd', baseStats.spd],
+      ['spe', baseStats.spe],
+    ] as Array<[keyof PokemonStatSpread, number]>
+  ).sort((a, b) => b[1] - a[1])[0]![0];
+  return awardEvPoints(mon, topStat, 2);
 }
 
 /**
@@ -2730,17 +3130,8 @@ export function applyPokemonActionPure(
       }
 
       // Zone-scaled exploration EXP shared across all alive party members
-      const zoneTier =
-        action.zoneId === 'victory-road'
-          ? 4
-          : action.zoneId === 'mt-silver'
-            ? 3
-            : action.zoneId === 'cerulean'
-              ? 2
-              : 1;
-      const tierBaseExp = zoneTier === 4 ? 200 : zoneTier === 3 ? 80 : zoneTier === 2 ? 25 : 8;
-      const tierSpan = zoneTier === 4 ? 150 : zoneTier === 3 ? 60 : zoneTier === 2 ? 20 : 8;
-      const exploreExp = tierBaseExp + Math.floor(rng() * tierSpan);
+      const zoneReward = ZONE_REWARD_CONFIG[action.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
+      const exploreExp = zoneReward.exploreBaseExp + Math.floor(rng() * zoneReward.exploreSpanExp);
       const exploreCap = getTrainerLevelCap(prev);
       const nextParty = prev.party.map((member) => {
         if (member.hp <= 0) return member;
@@ -2889,7 +3280,9 @@ export function applyPokemonActionPure(
           ? prev.activePartyIndex
           : compliantAliveIdx;
       const bossField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
-      const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${boss.pokemonName.toUpperCase()} (Lv.${boss.level})!${bossField.entryLogs.length ? ` | ${bossField.entryLogs.join(' | ')}` : ''}`;
+      const rosterTag =
+        (encounter.bossPartyTotal ?? 1) > 1 ? ` [1/${encounter.bossPartyTotal}]` : '';
+      const log = `KHIÊU CHIẾN WORLD BOSS: ${boss.bossName} — ${encounter.name.toUpperCase()} (Lv.${encounter.level})${rosterTag}!${bossField.entryLogs.length ? ` | ${bossField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs({ ...prev, activePartyIndex: leadIdx, activeEncounter: encounter, battleField: bossField.field }, log),
@@ -3181,20 +3574,68 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
+        if (nextEnc.isBoss && Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
+          const splitExp = Math.max(
+            500,
+            Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
+          );
+          const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
+          for (let i = 0; i < party.length; i += 1) {
+            const member = party[i];
+            if (!member) continue;
+            if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+            const amount = i === prev.activePartyIndex ? splitExp : benchSplitExp;
+            const lvl = grantExpAndLevelUp(member, amount, levelCap);
+            party[i] = lvl.mon;
+            if (lvl.log) logs.push(lvl.log);
+          }
+          if (party[prev.activePartyIndex]) {
+            party[prev.activePartyIndex] = awardDefeatedPokemonEvs(
+              party[prev.activePartyIndex]!,
+              nextEnc.baseStats,
+            );
+          }
+
+          const [incomingBoss, ...restQueue] = nextEnc.bossQueue;
+          const totalTeam = nextEnc.bossPartyTotal ?? 1 + nextEnc.bossQueue.length;
+          const nextIdx = (nextEnc.bossPartyIndex ?? 1) + 1;
+          const nextBossEnc: PokemonWildEncounter = {
+            ...incomingBoss!,
+            bossQueue: restQueue,
+            bossPartyIndex: nextIdx,
+            bossPartyTotal: totalTeam,
+          };
+          field.enemyStages = createEmptyStages();
+          field.enemyProtected = false;
+          const entryLogs = applyPokemonEntryAbility(
+            nextBossEnc,
+            party[prev.activePartyIndex]!,
+            field,
+            field.playerStages,
+          );
+          logs.push(...entryLogs);
+          logs.push(
+            `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${nextEnc.bossTitle ?? 'Boss'} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
+          );
+          const nextState: PokemonTrainerState = {
+            ...prev,
+            party,
+            activeEncounter: nextBossEnc,
+            battleField: field,
+            logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+          };
+          return { ok: true, state: nextState, actionLog: logs[0] ?? 'Boss tung ra Pokémon tiếp theo!' };
+        }
+
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
-        const zoneExpMult =
-          nextEnc.zoneId === 'victory-road'
-            ? 3.2
-            : nextEnc.zoneId === 'mt-silver'
-              ? 2.2
-              : nextEnc.zoneId === 'cerulean'
-                ? 1.5
-                : 1.0;
+        const zoneReward = ZONE_REWARD_CONFIG[nextEnc.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
         const gainedExp = bossSpec
           ? bossSpec.rewardExp
-          : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneExpMult));
+          : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneReward.battleExpMult));
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
-        const rewardYen = bossSpec ? bossSpec.rewardYen : Math.max(80, Math.round(nextEnc.level * 25 * mult));
+        const rewardYen = bossSpec
+          ? bossSpec.rewardYen
+          : Math.max(80, Math.round(nextEnc.level * 25 * mult * zoneReward.battleYenMult));
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {
@@ -3218,13 +3659,14 @@ export function applyPokemonActionPure(
         if (nextEnc.isBoss) {
           const stoneKey = EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
           const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
+          const candyBonus = (nextEnc.bossPartyTotal ?? 1) > 1 ? 4 : 2;
           nextBag.items[stoneKey] = (nextBag.items[stoneKey] ?? 0) + 1;
           nextBag.items[tmKey] = (nextBag.items[tmKey] ?? 0) + 1;
-          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + 2;
+          nextBag.items['rare-candy'] = (nextBag.items['rare-candy'] ?? 0) + candyBonus;
           lootDropped.push(
             `+1 ${BAG_ITEM_CATALOG[stoneKey]?.name ?? stoneKey}`,
             `+1 ${TM_HM_CATALOG[tmKey]?.name ?? tmKey}`,
-            '+2 Rare Candy',
+            `+${candyBonus} Rare Candy`,
           );
         } else {
           // Wild Pokémon loot drop: 70% Berry/Ball/Potion/Stardust + rarity-scaled Stone drop
@@ -3285,20 +3727,11 @@ export function applyPokemonActionPure(
         } else {
           logs.push(`Thắng ${nextEnc.name.toUpperCase()}! +${gainedExp} EXP${shareText}, +${rewardYen} ¥${lootStr}.`);
         }
-        // Award EV based on defeated opponent's highest base stat
-        const bs = nextEnc.baseStats;
-        const evStatEntry = (
-          [
-            ['hp', bs.hp],
-            ['atk', bs.atk],
-            ['def', bs.def],
-            ['spa', bs.spa],
-            ['spd', bs.spd],
-            ['spe', bs.spe],
-          ] as Array<[keyof PokemonStatSpread, number]>
-        ).sort((a, b) => b[1] - a[1])[0]!;
         if (party[prev.activePartyIndex]) {
-          party[prev.activePartyIndex] = awardEvPoints(party[prev.activePartyIndex]!, evStatEntry[0], 2);
+          party[prev.activePartyIndex] = awardDefeatedPokemonEvs(
+            party[prev.activePartyIndex]!,
+            nextEnc.baseStats,
+          );
         }
 
         const revertedParty = party.map(revertMegaEvolution);

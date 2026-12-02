@@ -957,6 +957,12 @@ export interface PokemonWildEncounter {
   ivs?: PokemonStatSpread;
   isBoss?: boolean;
   bossTitle?: string;
+  /** Remaining boss team members queued behind the currently active boss Pokémon (Worlds 5+). */
+  bossQueue?: PokemonWildEncounter[];
+  /** 1-based index of the currently active boss Pokémon (e.g. 1 of 3). */
+  bossPartyIndex?: number;
+  /** Total Pokémon count carried by this boss (e.g. 3 for World 5+). */
+  bossPartyTotal?: number;
   nextEvolution?: {
     dexId: number;
     name: string;

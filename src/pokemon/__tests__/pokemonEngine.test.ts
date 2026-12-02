@@ -25,7 +25,10 @@ import {
   getMovePriority,
   getNatureMultiplier,
   getTrainerLevelCap,
+  getWorldBoss,
   grantExpAndLevelUp,
+  isZoneUnlocked,
+  MAX_POKEMON_LEVEL,
   MEGA_STONE_KEYS,
   NATURE_KEYS,
   normalizeTrainerState,
@@ -33,6 +36,7 @@ import {
   recommendPartyCounters,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
+  WORLD_BOSSES,
 } from '../pokemonEngine';
 
 describe('pokemonEngine', () => {
@@ -1512,5 +1516,166 @@ describe('pokemonEngine', () => {
     expect(discarded.ok).toBe(true);
     expect(discarded.state.eggs?.length).toBe(0);
     expect(discarded.state.yen).toBe(300_000);
+  });
+
+  it('supports Worlds 5-8 progression up to Lv.200 and 3-Pokemon World Boss sequences', () => {
+    expect(MAX_POKEMON_LEVEL).toBe(200);
+
+    // Level scaling beyond Lv.100 up to Lv.200
+    const dragonBase = { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 };
+    const lv100 = computeScaledStats(dragonBase, 100);
+    const lv150 = computeScaledStats(dragonBase, 150);
+    const lv200 = computeScaledStats(dragonBase, 200);
+    expect(lv150.maxHp).toBeGreaterThan(lv100.maxHp);
+    expect(lv200.maxHp).toBeGreaterThan(lv150.maxHp);
+    expect(lv200.atk).toBeGreaterThan(lv150.atk);
+
+    let state = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const leveledHigh = grantExpAndLevelUp(state.party[0]!, 50_000_000, MAX_POKEMON_LEVEL).mon;
+    expect(leveledHigh.level).toBe(200);
+
+    // Check sequential unlock ladder and 3-Pokemon rosters on Worlds 5-8
+    const newWorldIds = ['sinnoh-peak', 'kalos-citadel', 'ultra-space', 'hall-of-origin'];
+    const expectedCaps = [125, 150, 175, 200];
+    for (let i = 0; i < newWorldIds.length; i += 1) {
+      const boss = getWorldBoss(newWorldIds[i]!);
+      expect(boss).toBeDefined();
+      expect(boss!.unlocksCap).toBe(expectedCaps[i]);
+      expect(boss!.team?.length).toBe(3);
+    }
+    expect(WORLD_BOSSES.length).toBe(8);
+    expect(getTrainerLevelCap({ defeatedBossZones: newWorldIds })).toBe(200);
+
+    // Defeating World 1-4 unlocks World 5 (sinnoh-peak) while keeping World 6 locked
+    const testHeroBase = { hp: 255, atk: 255, def: 220, spa: 255, spd: 220, spe: 255 };
+    const testHeroIvs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+    const testHeroScaled = computeScaledStats(testHeroBase, 100, 'adamant', testHeroIvs);
+    state = {
+      ...state,
+      defeatedBossZones: ['route-1', 'cerulean', 'mt-silver', 'victory-road'],
+      party: [
+        {
+          ...state.party[0]!,
+          dexId: 384,
+          name: 'rayquaza',
+          types: ['dragon', 'flying'],
+          nature: 'adamant',
+          ivs: testHeroIvs,
+          baseStats: testHeroBase,
+          level: 100,
+          hp: testHeroScaled.maxHp,
+          maxHp: testHeroScaled.maxHp,
+          atk: testHeroScaled.atk,
+          def: testHeroScaled.def,
+          spa: testHeroScaled.spa,
+          spd: testHeroScaled.spd,
+          spe: testHeroScaled.spe,
+          moves: [
+            {
+              name: 'outrage',
+              type: 'dragon',
+              category: 'physical',
+              power: 250,
+              accuracy: 100,
+              pp: 20,
+              maxPp: 20,
+            },
+          ],
+        },
+      ],
+    };
+    expect(getTrainerLevelCap(state)).toBe(100);
+    expect(isZoneUnlocked(state, 'sinnoh-peak')).toBe(true);
+    expect(isZoneUnlocked(state, 'kalos-citadel')).toBe(false);
+
+    // Challenge World 5 Boss (Champion Cynthia): spawns 1/3 Spiritomb with 2 queued
+    const bossStart = applyPokemonActionPure(state, { type: 'challenge_boss', zoneId: 'sinnoh-peak' });
+    expect(bossStart.ok).toBe(true);
+    const enc1 = bossStart.state.activeEncounter!;
+    expect(enc1.name).toBe('spiritomb');
+    expect(enc1.level).toBe(96);
+    expect(enc1.bossPartyIndex).toBe(1);
+    expect(enc1.bossPartyTotal).toBe(3);
+    expect(enc1.bossQueue?.length).toBe(2);
+
+    // KO 1st boss Pokemon -> shifts to 2/3 Milotic without ending battle
+    const ko1 = applyPokemonActionPure(bossStart.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko1.ok).toBe(true);
+    const enc2 = ko1.state.activeEncounter!;
+    expect(enc2).not.toBeNull();
+    expect(enc2.name).toBe('milotic');
+    expect(enc2.level).toBe(98);
+    expect(enc2.bossPartyIndex).toBe(2);
+    expect(enc2.bossPartyTotal).toBe(3);
+    expect(enc2.bossQueue?.length).toBe(1);
+    expect(ko1.state.defeatedBossZones).not.toContain('sinnoh-peak');
+    expect(getTrainerLevelCap(ko1.state)).toBe(100);
+
+    // KO 2nd boss Pokemon -> shifts to 3/3 Garchomp (Ace)
+    const ko2 = applyPokemonActionPure(ko1.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko2.ok).toBe(true);
+    const enc3 = ko2.state.activeEncounter!;
+    expect(enc3).not.toBeNull();
+    expect(enc3.name).toBe('garchomp');
+    expect(enc3.level).toBe(102);
+    expect(enc3.bossPartyIndex).toBe(3);
+    expect(enc3.bossPartyTotal).toBe(3);
+    expect(enc3.bossQueue?.length).toBe(0);
+
+    // KO 3rd boss Pokemon -> victory, unlocks Lv.125 and World 6
+    const ko3 = applyPokemonActionPure(ko2.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(ko3.ok).toBe(true);
+    expect(ko3.state.activeEncounter).toBeNull();
+    expect(ko3.state.defeatedBossZones).toContain('sinnoh-peak');
+    expect(getTrainerLevelCap(ko3.state)).toBe(125);
+    expect(isZoneUnlocked(ko3.state, 'kalos-citadel')).toBe(true);
+
+    // Higher-world explore grants substantially higher EXP
+    const allUnlockedState = {
+      ...ko3.state,
+      defeatedBossZones: [
+        'route-1',
+        'cerulean',
+        'mt-silver',
+        'victory-road',
+        'sinnoh-peak',
+        'kalos-citadel',
+        'ultra-space',
+      ],
+      party: [{ ...ko3.state.party[0]!, exp: 0 }],
+    };
+    const dummyWild: PokemonWildEncounter = {
+      uid: 'wild-probe',
+      dexId: 493,
+      name: 'arceus',
+      level: 160,
+      hp: 500,
+      maxHp: 500,
+      atk: 120,
+      def: 120,
+      spa: 120,
+      spd: 120,
+      spe: 120,
+      baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+      catchRate: 3,
+      types: ['normal'],
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      zoneId: 'hall-of-origin',
+    };
+    const expW4 = applyPokemonActionPure(
+      allUnlockedState,
+      { type: 'explore_zone', zoneId: 'victory-road', candidates: [dummyWild] },
+      () => 0.5,
+    ).actionLog;
+    const expW8 = applyPokemonActionPure(
+      allUnlockedState,
+      { type: 'explore_zone', zoneId: 'hall-of-origin', candidates: [dummyWild] },
+      () => 0.5,
+    ).actionLog;
+    expect(expW4).toContain('+275 EXP/team');
+    expect(expW8).toContain('+3900 EXP/team');
   });
 });

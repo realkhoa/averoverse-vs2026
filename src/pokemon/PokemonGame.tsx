@@ -145,6 +145,38 @@ const WILD_ZONES: WildZoneSpec[] = [
     maxDexId: 1025,
     allowedRarities: new Set(['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythical']),
   },
+  {
+    id: 'sinnoh-peak',
+    label: 'Mt. Coronet Peak (Lv.71-98)',
+    minLv: 71,
+    maxLv: 98,
+    maxDexId: 1025,
+    allowedRarities: new Set(['uncommon', 'rare', 'epic', 'legendary', 'mythical']),
+  },
+  {
+    id: 'kalos-citadel',
+    label: 'Lumiose Citadel (Lv.99-122)',
+    minLv: 99,
+    maxLv: 122,
+    maxDexId: 1025,
+    allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+  },
+  {
+    id: 'ultra-space',
+    label: 'Ultra Megalopolis (Lv.123-148)',
+    minLv: 123,
+    maxLv: 148,
+    maxDexId: 1025,
+    allowedRarities: new Set(['rare', 'epic', 'legendary', 'mythical']),
+  },
+  {
+    id: 'hall-of-origin',
+    label: 'Hall of Origin (Lv.149-180)',
+    minLv: 149,
+    maxLv: 180,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+  },
 ];
 
 /**
@@ -528,7 +560,7 @@ export function PokemonGame() {
     return () => {
       active = false;
     };
-  }, [trainer.activeEncounter?.dexId]);
+  }, [trainer.activeEncounter?.uid, trainer.activeEncounter?.dexId]);
 
   useEffect(() => {
     let active = true;
@@ -987,7 +1019,9 @@ export function PokemonGame() {
                               <span className="text-base-content/65">
                                 {!unlocked
                                   ? `Cần hạ ${reqBoss?.bossName ?? 'Boss trước'} (${reqBoss?.zoneName ?? ''})`
-                                  : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
+                                  : boss.team && boss.team.length > 1
+                                    ? `Boss: ${boss.bossName} (${boss.team.length} Pokémon — Ace: ${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`
+                                    : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
                               </span>
                               <span className={bossDefeated ? 'text-success font-semibold' : 'text-warning'}>
                                 {bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`}
@@ -1033,7 +1067,12 @@ export function PokemonGame() {
                           }
                           className="border border-error/70 bg-error/15 px-3 py-1.5 font-semibold text-error hover:bg-error/25 disabled:opacity-40"
                         >
-                          [3] {alreadyDefeated ? `Re-Challenge ${zBoss.bossName}` : `Boss: ${zBoss.bossName} (Lv.${zBoss.level})`}
+                          [3]{' '}
+                          {alreadyDefeated
+                            ? `Re-Challenge ${zBoss.bossName}`
+                            : zBoss.team && zBoss.team.length > 1
+                              ? `Boss: ${zBoss.bossName} (${zBoss.team.length} Poke, Ace Lv.${zBoss.level})`
+                              : `Boss: ${zBoss.bossName} (Lv.${zBoss.level})`}
                         </button>
                       );
                     })()}
@@ -1292,6 +1331,25 @@ export function PokemonGame() {
                         }
                         preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
                       />
+                      {trainer.activeEncounter.isBoss && (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
+                          <span className="text-[9px] text-warning font-semibold">
+                            Đội Boss ({1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
+                            {trainer.activeEncounter.bossPartyTotal} còn lại):
+                          </span>
+                          <span className="border border-warning bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold text-warning">
+                            ● {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          </span>
+                          {(trainer.activeEncounter.bossQueue ?? []).map((queued) => (
+                            <span
+                              key={queued.uid}
+                              className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[9px] text-base-content/70"
+                            >
+                              {formatPokemonName(queued.name)} Lv.{queued.level}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
