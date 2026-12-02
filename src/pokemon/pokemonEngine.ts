@@ -1907,6 +1907,11 @@ export function normalizeTrainerState(
       baseStats: safeBase,
       hp: typeof rawM.hp === 'number' ? rawM.hp : 100,
       maxHp: typeof rawM.maxHp === 'number' ? rawM.maxHp : 100,
+      atk: typeof rawM.atk === 'number' && Number.isFinite(rawM.atk) ? rawM.atk : 70,
+      def: typeof rawM.def === 'number' && Number.isFinite(rawM.def) ? rawM.def : 70,
+      spa: typeof rawM.spa === 'number' && Number.isFinite(rawM.spa) ? rawM.spa : 70,
+      spd: typeof rawM.spd === 'number' && Number.isFinite(rawM.spd) ? rawM.spd : 70,
+      spe: typeof rawM.spe === 'number' && Number.isFinite(rawM.spe) ? rawM.spe : 70,
     };
     if (Array.isArray(m.unlockedMoves)) return m;
     const known = new Set(safeMoves.map((mv) => mv.name));
