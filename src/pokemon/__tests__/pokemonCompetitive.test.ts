@@ -741,5 +741,101 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(koSecond.state.battleTowerBest).toBe(10);
     expect(koSecond.state.battlePoints).toBe(100 + f10.rewardBp);
     expect(koSecond.state.bag.items?.['bottle-cap']).toBe(1);
+    expect(koSecond.state.towerLootLogs).toHaveLength(1);
+    expect(koSecond.state.towerLootLogs?.[0]?.floor).toBe(10);
+    expect(koSecond.state.towerLootLogs?.[0]?.items.some((i) => i.key === 'bottle-cap')).toBe(true);
+  });
+
+  it('records persistent Tower loot drops and towerLootLogs across normal, F10, and F25 milestone floors', () => {
+    const hero = makeTrainer('charmander', {
+      defeatedBossZones: [
+        'route-1',
+        'viridian-forest',
+        'mt-moon',
+        'cerulean-cape',
+        'rock-tunnel',
+        'safari-zone',
+        'power-plant',
+        'victory-road',
+      ],
+    });
+    hero.party[0] = {
+      ...hero.party[0]!,
+      name: 'charizard',
+      dexId: 6,
+      types: ['fire', 'flying'],
+      level: 100,
+      hp: 600,
+      maxHp: 600,
+      atk: 350,
+      spa: 350,
+      spe: 350,
+      moves: [
+        {
+          name: 'flamethrower',
+          type: 'fire',
+          category: 'special',
+          power: 95,
+          accuracy: 100,
+          pp: 15,
+          maxPp: 15,
+        },
+      ],
+    };
+
+    const mkField = () => ({
+      weather: 'none' as const,
+      weatherTurns: 0,
+      terrain: 'none' as const,
+      terrainTurns: 0,
+      playerProtected: false,
+      enemyProtected: false,
+      playerStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      enemyStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      playerSide: createEmptySideEffects(),
+      enemySide: createEmptySideEffects(),
+      playerVolatile: createEmptyVolatileState(),
+      enemyVolatile: createEmptyVolatileState(),
+    });
+
+    // Normal floor F1 with rng=0.2 (<0.4 -> rare-candy)
+    const f1State: PokemonTrainerState = {
+      ...hero,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 200, isTower: true, towerFloor: 1, level: 52 }),
+      battleField: mkField(),
+    };
+    const f1Win = applyPokemonActionPure(f1State, { type: 'pve_fight', moveIndex: 0 }, () => 0.2);
+    expect(f1Win.ok).toBe(true);
+    expect(f1Win.state.bag.items?.['rare-candy']).toBe(1);
+    expect(f1Win.state.towerLootLogs?.[0]?.floor).toBe(1);
+    expect(f1Win.state.towerLootLogs?.[0]?.items.find((i) => i.key === 'rare-candy')?.qty).toBe(1);
+    expect(f1Win.state.logs[0]).toContain('Nhặt được');
+
+    // Milestone F25 awards Gold Bottle Cap, Master Ball, Rare Candy x2+1, Stone/TM, and prepends log
+    const existingLogs = Array.from({ length: 50 }, (_, idx) => ({
+      floor: idx + 1,
+      bp: 10,
+      yen: 2500,
+      exp: 1500,
+      items: [{ key: 'nugget', name: 'Nugget', qty: 1 }],
+      atMs: 1_700_000_000_000 + idx,
+    }));
+    const startMasterBalls = f1Win.state.bag.masterBall;
+    const f25State: PokemonTrainerState = {
+      ...f1Win.state,
+      towerLootLogs: existingLogs,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 300, isTower: true, towerFloor: 25, level: 148 }),
+      battleField: mkField(),
+    };
+    const f25Win = applyPokemonActionPure(f25State, { type: 'pve_fight', moveIndex: 0 }, () => 0.2);
+    expect(f25Win.ok).toBe(true);
+    expect(f25Win.state.bag.items?.['gold-bottle-cap']).toBe(1);
+    expect(f25Win.state.bag.masterBall).toBe(startMasterBalls + 1);
+    expect(f25Win.state.towerLootLogs).toHaveLength(50);
+    expect(f25Win.state.towerLootLogs?.[0]?.floor).toBe(25);
+    const f25Keys = new Set(f25Win.state.towerLootLogs?.[0]?.items.map((i) => i.key));
+    expect(f25Keys.has('gold-bottle-cap')).toBe(true);
+    expect(f25Keys.has('master-ball')).toBe(true);
+    expect(f25Keys.has('rare-candy')).toBe(true);
   });
 });

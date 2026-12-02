@@ -5,8 +5,11 @@
 
 import type {
   PokemonActionPayload,
+  PokemonTowerGlobalDropEntry,
   PokemonTowerLeaderboardEntry,
   PokemonTowerLeaderboardSnapshot,
+  PokemonTowerLootItem,
+  PokemonTowerLootLogEntry,
   PokemonTrainerState,
 } from '../shared/types';
 import {
@@ -218,7 +221,11 @@ export async function getPokemonTowerLeaderboard(
     .all<PokemonTrainerRow>();
 
   const rows: Array<Omit<PokemonTowerLeaderboardEntry, 'rank'>> = [];
+  const globalDropsPool: PokemonTowerGlobalDropEntry[] = [];
   let callerBestFloor = 0;
+
+  const rarePriority = (key: string): number =>
+    key === 'gold-bottle-cap' ? 3 : key === 'master-ball' ? 2 : key === 'bottle-cap' ? 1 : 0;
 
   for (const row of results ?? []) {
     try {
@@ -232,10 +239,50 @@ export async function getPokemonTowerLeaderboard(
       const party = Array.isArray(state.party) ? state.party : [];
       const activeIdx = typeof state.activePartyIndex === 'number' ? state.activePartyIndex : 0;
       const lead = party[activeIdx] ?? party[0];
+
+      const rawLogs: PokemonTowerLootLogEntry[] = Array.isArray(state.towerLootLogs)
+        ? state.towerLootLogs.filter(
+            (l): l is PokemonTowerLootLogEntry =>
+              Boolean(l && typeof l.floor === 'number' && Array.isArray(l.items)),
+          )
+        : [];
+      const recentLootLogs = rawLogs.slice(0, 10);
+
+      // Aggregate climber's looted items across stored logs prioritizing rare milestone drops
+      const summaryMap = new Map<string, PokemonTowerLootItem>();
+      for (const logEntry of rawLogs) {
+        for (const it of logEntry.items) {
+          if (!it?.key || typeof it.qty !== 'number' || it.qty <= 0) continue;
+          const prev = summaryMap.get(it.key);
+          if (prev) {
+            prev.qty += it.qty;
+          } else {
+            summaryMap.set(it.key, { key: it.key, name: it.name || it.key, qty: it.qty });
+          }
+        }
+      }
+      const topLootSummary = Array.from(summaryMap.values())
+        .sort((a, b) => rarePriority(b.key) - rarePriority(a.key) || b.qty - a.qty)
+        .slice(0, 6);
+
+      const displayName = row.display_name || row.username;
+      for (const logEntry of rawLogs.slice(0, 5)) {
+        if (logEntry.items.length === 0) continue;
+        globalDropsPool.push({
+          ownerId: row.owner_id,
+          username: row.username,
+          displayName,
+          floor: logEntry.floor,
+          bp: logEntry.bp ?? 0,
+          items: logEntry.items,
+          atMs: typeof logEntry.atMs === 'number' ? logEntry.atMs : 0,
+        });
+      }
+
       rows.push({
         ownerId: row.owner_id,
         username: row.username,
-        displayName: row.display_name || row.username,
+        displayName,
         bestFloor,
         currentStreak: typeof state.battleTowerStreak === 'number' ? state.battleTowerStreak : 0,
         battlePoints: typeof state.battlePoints === 'number' ? state.battlePoints : 0,
@@ -244,6 +291,8 @@ export async function getPokemonTowerLeaderboard(
         leadLevel: lead?.level ?? 0,
         leadDexId: lead?.dexId ?? 25,
         updatedAt: row.updated_at ?? '',
+        recentLootLogs,
+        topLootSummary,
       });
     } catch {
       // Skip malformed JSON records cleanly
@@ -259,6 +308,8 @@ export async function getPokemonTowerLeaderboard(
       a.updatedAt.localeCompare(b.updatedAt),
   );
 
+  globalDropsPool.sort((a, b) => b.atMs - a.atMs || b.floor - a.floor);
+
   const callerIndex = callerOwnerId ? rows.findIndex((r) => r.ownerId === callerOwnerId) : -1;
   const entries: PokemonTowerLeaderboardEntry[] = rows.slice(0, 25).map((item, idx) => ({
     rank: idx + 1,
@@ -270,6 +321,7 @@ export async function getPokemonTowerLeaderboard(
     totalClimbers: rows.length,
     yourRank: callerIndex >= 0 ? callerIndex + 1 : null,
     yourBestFloor: callerBestFloor,
+    globalRecentDrops: globalDropsPool.slice(0, 15),
     generatedAt: new Date().toISOString(),
   };
 }

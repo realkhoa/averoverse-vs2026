@@ -345,6 +345,7 @@ export function PokemonGame() {
   const [authRev, setAuthRev] = useState(0);
   const [towerLeaderboard, setTowerLeaderboard] = useState<PokemonTowerLeaderboardSnapshot | null>(null);
   const [towerLbLoading, setTowerLbLoading] = useState(false);
+  const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
 
   // ASCII sprites cache for active PvE and PvP combatant portraits
   const [enemyAscii, setEnemyAscii] = useState<string | null>(null);
@@ -1191,6 +1192,30 @@ export function PokemonGame() {
                     </div>
                   )}
 
+                  {(trainer.towerLootLogs?.length ?? 0) > 0 && (() => {
+                    const latestLoot = trainer.towerLootLogs![0]!;
+                    return (
+                      <div className="border border-purple-400/50 bg-purple-500/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-purple-300">
+                            🎁 Vừa nhặt tại Tháp F#{latestLoot.floor}:
+                          </span>{' '}
+                          <span className="text-base-content/85">
+                            +{latestLoot.bp} BP ·{' '}
+                            {latestLoot.items.map((it) => `${it.name} x${it.qty}`).join(', ')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTab('tower')}
+                          className="shrink-0 border border-purple-400/60 bg-base-100 px-2 py-0.5 text-[9px] text-purple-300 hover:bg-purple-500/15"
+                        >
+                          [Nhật ký Tháp ({trainer.towerLootLogs!.length})]
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Spotted Wild Pokémon List from World Explorer */}
                   {(trainer.spottedWild?.length ?? 0) > 0 && (
                     <div className="border border-base-300 bg-base-100 p-2.5 space-y-2">
@@ -1765,6 +1790,68 @@ export function PokemonGame() {
                       </div>
                     </div>
 
+                    {/* Tower Victory Loot Log */}
+                    <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
+                        <span className="font-semibold text-warning">
+                          // Nhật ký nhặt đồ Tháp Vô Hạn ({trainer.towerLootLogs?.length ?? 0} tầng gần nhất)
+                        </span>
+                        <span className="text-[9px] text-base-content/55">
+                          Mốc F5: Rare Candy + Stone/TM · Mốc F10: Bottle Cap + Held Item · Mốc F25: Gold Cap + Master Ball
+                        </span>
+                      </div>
+                      {(trainer.towerLootLogs?.length ?? 0) === 0 ? (
+                        <div className="p-2 text-base-content/55 text-[10px]">
+                          // Chưa có lịch sử nhặt đồ trong Tháp. Thắng mỗi tầng sẽ tự ghi đồ đã nhặt tại đây!
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-base-300/60 border border-base-300 bg-base-100 max-h-56 overflow-y-auto">
+                          {trainer.towerLootLogs!.slice(0, 20).map((entry, idx) => (
+                            <div
+                              key={`${entry.floor}-${entry.atMs}-${idx}`}
+                              className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-purple-300">
+                                  {entry.floor % 10 === 0 ? '👑 ' : entry.floor % 5 === 0 ? '⚔ ' : ''}F#{entry.floor}
+                                </span>{' '}
+                                <span className="text-[9px] text-base-content/50">
+                                  [{new Date(entry.atMs).toLocaleTimeString('vi-VN', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    second: '2-digit',
+                                  })}]
+                                </span>{' '}
+                                <span className="text-base-content/75">
+                                  +{entry.bp} BP · +{entry.yen.toLocaleString('en-US')} ¥ · +{entry.exp.toLocaleString('en-US')} EXP
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {entry.items.map((it) => {
+                                  const isRareMilestone =
+                                    it.key === 'bottle-cap' ||
+                                    it.key === 'gold-bottle-cap' ||
+                                    it.key === 'master-ball';
+                                  return (
+                                    <span
+                                      key={it.key}
+                                      className={`border px-1.5 py-0 text-[9px] font-semibold ${
+                                        isRareMilestone
+                                          ? 'border-warning/70 bg-warning/15 text-warning'
+                                          : 'border-success/50 bg-success/10 text-success'
+                                      }`}
+                                    >
+                                      🎁 {it.name} x{it.qty}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
                     {/* Global Infinite Tower Leaderboard */}
                     <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
@@ -1800,37 +1887,174 @@ export function PokemonGame() {
                             const isSelf =
                               entry.ownerId === guestId ||
                               (towerLeaderboard.yourRank !== null && entry.rank === towerLeaderboard.yourRank);
+                            const climberLogs = entry.recentLootLogs ?? [];
+                            const climberSummary = entry.topLootSummary ?? [];
+                            const isExpanded = expandedTowerOwnerId === entry.ownerId;
                             return (
                               <div
                                 key={`${entry.ownerId}-${entry.rank}`}
-                                className={`px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 ${
-                                  isSelf ? 'bg-purple-500/10' : ''
-                                }`}
+                                className={isSelf ? 'bg-purple-500/10' : ''}
                               >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="w-7 text-center font-bold text-warning">{medal}</span>
-                                  <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="font-semibold truncate">{entry.displayName}</span>
-                                      <span className="text-[10px] text-base-content/50">@{entry.username}</span>
-                                      <span className={`border px-1 py-0 text-[8px] font-bold ${tier.badgeClass}`}>
-                                        {tier.tier} {entry.pvpElo}
-                                      </span>
-                                    </div>
-                                    <div className="text-[9px] text-base-content/60">
-                                      Lead: {formatPokemonName(entry.leadName)} Lv.{entry.leadLevel} | Chuỗi:{' '}
-                                      F{entry.currentStreak} | BP: {entry.battlePoints}
+                                <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-7 text-center font-bold text-warning">{medal}</span>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-semibold truncate">{entry.displayName}</span>
+                                        <span className="text-[10px] text-base-content/50">@{entry.username}</span>
+                                        <span className={`border px-1 py-0 text-[8px] font-bold ${tier.badgeClass}`}>
+                                          {tier.tier} {entry.pvpElo}
+                                        </span>
+                                      </div>
+                                      <div className="text-[9px] text-base-content/60">
+                                        Lead: {formatPokemonName(entry.leadName)} Lv.{entry.leadLevel} | Chuỗi:{' '}
+                                        F{entry.currentStreak} | BP: {entry.battlePoints}
+                                      </div>
+                                      {climberSummary.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                                          {climberSummary.map((it) => {
+                                            const isRare =
+                                              it.key === 'bottle-cap' ||
+                                              it.key === 'gold-bottle-cap' ||
+                                              it.key === 'master-ball';
+                                            return (
+                                              <span
+                                                key={it.key}
+                                                className={`border px-1 py-0 text-[8px] font-semibold ${
+                                                  isRare
+                                                    ? 'border-warning/70 bg-warning/15 text-warning'
+                                                    : 'border-success/50 bg-success/10 text-success'
+                                                }`}
+                                              >
+                                                🎁 {it.name} x{it.qty}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {climberLogs.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedTowerOwnerId((cur) =>
+                                            cur === entry.ownerId ? null : entry.ownerId,
+                                          )
+                                        }
+                                        className="border border-info/60 bg-info/10 px-2 py-0.5 text-[9px] text-info hover:bg-info/20"
+                                      >
+                                        {isExpanded ? '[Ẩn đồ]' : `[🎁 Xem đồ (${climberLogs.length})]`}
+                                      </button>
+                                    )}
+                                    <span className="border border-purple-400/70 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                                      Kỷ lục F{entry.bestFloor}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <span className="border border-purple-400/70 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
-                                    Kỷ lục F{entry.bestFloor}
-                                  </span>
-                                </div>
+
+                                {isExpanded && climberLogs.length > 0 && (
+                                  <div className="border-t border-base-300/60 bg-base-200/40 px-3 py-2 space-y-1 text-[9px]">
+                                    <div className="font-semibold text-info">
+                                      // Lịch sử nhặt đồ gần đây của {entry.displayName}:
+                                    </div>
+                                    {climberLogs.map((log, logIdx) => (
+                                      <div
+                                        key={`${entry.ownerId}-log-${log.floor}-${log.atMs}-${logIdx}`}
+                                        className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300/40 pb-1 last:border-b-0 last:pb-0"
+                                      >
+                                        <span className="text-base-content/75">
+                                          <strong className="text-purple-300">F#{log.floor}</strong>{' '}
+                                          {log.atMs > 0 && (
+                                            <span className="text-base-content/50">
+                                              [{new Date(log.atMs).toLocaleTimeString('vi-VN', {
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                                second: '2-digit',
+                                              })}]
+                                            </span>
+                                          )}{' '}
+                                          · +{log.bp} BP
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {log.items.map((it) => {
+                                            const isRare =
+                                              it.key === 'bottle-cap' ||
+                                              it.key === 'gold-bottle-cap' ||
+                                              it.key === 'master-ball';
+                                            return (
+                                              <span
+                                                key={it.key}
+                                                className={`border px-1 py-0 text-[8px] font-semibold ${
+                                                  isRare
+                                                    ? 'border-warning/70 bg-warning/15 text-warning'
+                                                    : 'border-success/50 bg-success/10 text-success'
+                                                }`}
+                                              >
+                                                🎁 {it.name} x{it.qty}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
+                        </div>
+                      )}
+
+                      {(towerLeaderboard?.globalRecentDrops?.length ?? 0) > 0 && (
+                        <div className="border border-base-300 bg-base-100 p-2.5 space-y-1.5">
+                          <div className="text-[10px] font-semibold text-warning">
+                            📡 Đồ vừa nhặt trên toàn server ({towerLeaderboard!.globalRecentDrops!.length} lượt gần nhất):
+                          </div>
+                          <div className="divide-y divide-base-300/40 max-h-40 overflow-y-auto text-[9px]">
+                            {towerLeaderboard!.globalRecentDrops!.map((drop, dIdx) => (
+                              <div
+                                key={`${drop.ownerId}-${drop.floor}-${drop.atMs}-${dIdx}`}
+                                className="py-1 flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <span className="text-base-content/80">
+                                  <strong>{drop.displayName}</strong>{' '}
+                                  <span className="text-base-content/50">@{drop.username}</span>{' '}
+                                  <span className="text-purple-300 font-semibold">· F#{drop.floor}</span>
+                                  {drop.atMs > 0 && (
+                                    <span className="text-base-content/50 ml-1">
+                                      [{new Date(drop.atMs).toLocaleTimeString('vi-VN', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                        second: '2-digit',
+                                      })}]
+                                    </span>
+                                  )}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {drop.items.map((it) => {
+                                    const isRare =
+                                      it.key === 'bottle-cap' ||
+                                      it.key === 'gold-bottle-cap' ||
+                                      it.key === 'master-ball';
+                                    return (
+                                      <span
+                                        key={it.key}
+                                        className={`border px-1 py-0 text-[8px] font-semibold ${
+                                          isRare
+                                            ? 'border-warning/70 bg-warning/15 text-warning'
+                                            : 'border-success/50 bg-success/10 text-success'
+                                        }`}
+                                      >
+                                        🎁 {it.name} x{it.qty}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

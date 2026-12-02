@@ -5049,6 +5049,19 @@ describe('Stock Watchlist Collections API', () => {
           pvpElo: 1120,
           activePartyIndex: 0,
           party: [{ dexId: 25, name: 'pikachu', level: 55 }],
+          towerLootLogs: [
+            {
+              floor: 10,
+              bp: 50,
+              yen: 25_000,
+              exp: 15_000,
+              items: [
+                { key: 'bottle-cap', name: 'Bottle Cap', qty: 1 },
+                { key: 'rare-candy', name: 'Rare Candy', qty: 2 },
+              ],
+              atMs: 1_700_000_200_000,
+            },
+          ],
         }),
         '2026-12-02T01:00:00Z',
       )
@@ -5066,6 +5079,20 @@ describe('Stock Watchlist Collections API', () => {
           pvpElo: 1840,
           activePartyIndex: 0,
           party: [{ dexId: 6, name: 'charizard', level: 180 }],
+          towerLootLogs: [
+            {
+              floor: 25,
+              bp: 80,
+              yen: 62_500,
+              exp: 37_500,
+              items: [
+                { key: 'rare-candy', name: 'Rare Candy', qty: 3 },
+                { key: 'gold-bottle-cap', name: 'Gold Bottle Cap', qty: 1 },
+                { key: 'master-ball', name: 'Master Ball', qty: 1 },
+              ],
+              atMs: 1_700_000_100_000,
+            },
+          ],
         }),
         '2026-12-02T01:05:00Z',
       )
@@ -5092,10 +5119,18 @@ describe('Stock Watchlist Collections API', () => {
     );
     expect(towerLbRes.status).toBe(200);
     const towerLb = (await towerLbRes.json()) as {
-      entries: Array<{ rank: number; ownerId: string; bestFloor: number; leadName: string }>;
+      entries: Array<{
+        rank: number;
+        ownerId: string;
+        bestFloor: number;
+        leadName: string;
+        recentLootLogs?: Array<{ floor: number; items: Array<{ key: string; qty: number }> }>;
+        topLootSummary?: Array<{ key: string; qty: number }>;
+      }>;
       totalClimbers: number;
       yourRank: number | null;
       yourBestFloor: number;
+      globalRecentDrops?: Array<{ ownerId: string; floor: number }>;
     };
     expect(towerLb.totalClimbers).toBe(2);
     expect(towerLb.entries.map((e) => [e.rank, e.ownerId, e.bestFloor])).toEqual([
@@ -5103,6 +5138,13 @@ describe('Stock Watchlist Collections API', () => {
       [2, 'climber-low', 12],
     ]);
     expect(towerLb.entries[0].leadName).toBe('charizard');
+    expect(towerLb.entries[0].recentLootLogs?.[0]?.floor).toBe(25);
+    expect(towerLb.entries[0].topLootSummary?.[0]?.key).toBe('gold-bottle-cap');
+    expect(towerLb.entries[1].recentLootLogs?.[0]?.floor).toBe(10);
+    expect(towerLb.globalRecentDrops?.map((d) => [d.ownerId, d.floor])).toEqual([
+      ['climber-low', 10],
+      ['climber-top', 25],
+    ]);
     expect(towerLb.yourRank).toBe(2);
     expect(towerLb.yourBestFloor).toBe(12);
 

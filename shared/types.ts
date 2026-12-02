@@ -691,6 +691,19 @@ export interface LeaderboardEntry {
 }
 
 /**
+ * @brief Server-wide recent Battle Tower drop entry across all climbers.
+ */
+export interface PokemonTowerGlobalDropEntry {
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly floor: number;
+  readonly bp: number;
+  readonly items: PokemonTowerLootItem[];
+  readonly atMs: number;
+}
+
+/**
  * @brief Ranked climber entry returned by `GET /api/pokemon/tower-leaderboard`.
  */
 export interface PokemonTowerLeaderboardEntry {
@@ -706,6 +719,8 @@ export interface PokemonTowerLeaderboardEntry {
   readonly leadLevel: number;
   readonly leadDexId: number;
   readonly updatedAt: string;
+  readonly recentLootLogs?: PokemonTowerLootLogEntry[];
+  readonly topLootSummary?: PokemonTowerLootItem[];
 }
 
 /**
@@ -716,6 +731,7 @@ export interface PokemonTowerLeaderboardSnapshot {
   readonly totalClimbers: number;
   readonly yourRank: number | null;
   readonly yourBestFloor: number;
+  readonly globalRecentDrops?: PokemonTowerGlobalDropEntry[];
   readonly generatedAt: string;
 }
 
@@ -1083,6 +1099,27 @@ export interface PokemonTeamPreset {
 }
 
 /**
+ * @brief Single item entry dropped upon clearing an Infinite Battle Tower floor.
+ */
+export interface PokemonTowerLootItem {
+  key: string;
+  name: string;
+  qty: number;
+}
+
+/**
+ * @brief Persistent Battle Tower victory loot record shown in the Tower Loot Log.
+ */
+export interface PokemonTowerLootLogEntry {
+  floor: number;
+  bp: number;
+  yen: number;
+  exp: number;
+  items: PokemonTowerLootItem[];
+  atMs: number;
+}
+
+/**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
 export interface PokemonTrainerState {
@@ -1114,6 +1151,7 @@ export interface PokemonTrainerState {
   battlePoints?: number;
   battleTowerStreak?: number;
   battleTowerBest?: number;
+  towerLootLogs?: PokemonTowerLootLogEntry[];
   hasShinyCharm?: boolean;
   shinyChainDexId?: number | null;
   shinyChainCount?: number;

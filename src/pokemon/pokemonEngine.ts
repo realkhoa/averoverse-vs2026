@@ -19,6 +19,8 @@ import type {
   PokemonStatStages,
   PokemonStatusCondition,
   PokemonTerrain,
+  PokemonTowerLootItem,
+  PokemonTowerLootLogEntry,
   PokemonTrainerState,
   PokemonWeather,
   PokemonWildEncounter,
@@ -1331,6 +1333,7 @@ export function normalizeTrainerState(state: PokemonTrainerState): PokemonTraine
     battlePoints: state.battlePoints ?? 0,
     battleTowerStreak: state.battleTowerStreak ?? 0,
     battleTowerBest: state.battleTowerBest ?? 0,
+    towerLootLogs: Array.isArray(state.towerLootLogs) ? state.towerLootLogs.slice(0, 50) : [],
     hasShinyCharm: Boolean(state.hasShinyCharm),
     shinyChainDexId: state.shinyChainDexId ?? null,
     shinyChainCount: state.shinyChainCount ?? 0,
@@ -2171,6 +2174,7 @@ export function createInitialTrainerState(): PokemonTrainerState {
     battlePoints: 0,
     battleTowerStreak: 0,
     battleTowerBest: 0,
+    towerLootLogs: [],
     hasShinyCharm: false,
     shinyChainDexId: null,
     shinyChainCount: 0,
@@ -3932,16 +3936,98 @@ export function applyPokemonActionPure(
             );
           }
           const towerBagItems = { ...(prev.bag.items ?? {}) };
-          let dropNote = '';
-          if (profile.bonusDrop) {
-            towerBagItems[profile.bonusDrop] = (towerBagItems[profile.bonusDrop] ?? 0) + 1;
-            const itemName = BAG_ITEM_CATALOG[profile.bonusDrop]?.name ?? profile.bonusDrop;
-            dropNote = ` | 🎁 Mốc F${floor}: +1x ${itemName}!`;
+          const towerBagBerries = { ...(prev.bag.berries ?? {}) };
+          let towerMasterBalls = prev.bag.masterBall ?? 0;
+          const lootItems: PokemonTowerLootItem[] = [];
+
+          /**
+           * @brief Credits a Battle Tower floor item drop to the trainer's bag and records it in lootItems.
+           * @param itemKey Catalog key of the dropped item.
+           * @param qty Quantity awarded.
+           * @param bucket Target bag storage bucket (`item` | `berry` | `masterBall`).
+           */
+          const addLoot = (itemKey: string, qty: number, bucket: 'item' | 'berry' | 'masterBall') => {
+            if (qty <= 0) return;
+            if (bucket === 'masterBall') {
+              towerMasterBalls += qty;
+            } else if (bucket === 'berry') {
+              towerBagBerries[itemKey] = (towerBagBerries[itemKey] ?? 0) + qty;
+            } else {
+              towerBagItems[itemKey] = (towerBagItems[itemKey] ?? 0) + qty;
+            }
+            const displayName =
+              itemKey === 'master-ball'
+                ? 'Master Ball'
+                : (BAG_ITEM_CATALOG[itemKey]?.name ?? TM_HM_CATALOG[itemKey]?.name ?? itemKey);
+            const existing = lootItems.find((entry) => entry.key === itemKey);
+            if (existing) {
+              existing.qty += qty;
+            } else {
+              lootItems.push({ key: itemKey, name: displayName, qty });
+            }
+          };
+
+          // Standard per-floor Battle Tower supply drop
+          const supplyRoll = rng();
+          if (supplyRoll < 0.4) {
+            addLoot('rare-candy', 1, 'item');
+          } else if (supplyRoll < 0.7) {
+            addLoot('sitrus-berry', 1, 'berry');
+          } else if (supplyRoll < 0.9) {
+            addLoot('nugget', 1, 'item');
+          } else {
+            const stoneKey =
+              EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+            addLoot(stoneKey, 1, 'item');
           }
+
+          // Boss milestone floors (every 5th floor) grant bonus Rare Candy + Stone or TM
+          if (floor % 5 === 0) {
+            addLoot('rare-candy', floor >= 25 ? 2 : 1, 'item');
+            if (rng() < 0.5 && TM_ONLY_KEYS.length > 0) {
+              const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
+              addLoot(tmKey, 1, 'item');
+            } else {
+              const stoneKey =
+                EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+              addLoot(stoneKey, 1, 'item');
+            }
+          }
+
+          // Special Hyper Training cap milestone (F10 Bottle Cap / F25 Gold Bottle Cap)
+          if (profile.bonusDrop) {
+            addLoot(profile.bonusDrop, 1, 'item');
+          }
+
+          // Major Boss floors (every 10th floor) drop a competitive Held Item
+          if (floor % 10 === 0 && COMPETITIVE_HELD_ITEMS.length > 0) {
+            const pickedHeld =
+              COMPETITIVE_HELD_ITEMS[Math.floor(rng() * COMPETITIVE_HELD_ITEMS.length)] ??
+              COMPETITIVE_HELD_ITEMS[0]!;
+            addLoot(pickedHeld.key, 1, 'item');
+          }
+
+          // Apex Quarter-Century milestone (every 25th floor) awards a Master Ball
+          if (floor % 25 === 0) {
+            addLoot('master-ball', 1, 'masterBall');
+          }
+
           const nextTowerBag = {
             ...prev.bag,
+            masterBall: towerMasterBalls,
+            berries: towerBagBerries,
             items: towerBagItems,
           };
+          const lootEntry: PokemonTowerLootLogEntry = {
+            floor,
+            bp: bpGain,
+            yen: rewardYen,
+            exp: gainedExp,
+            items: lootItems,
+            atMs: Date.now(),
+          };
+          const nextTowerLootLogs = [lootEntry, ...(prev.towerLootLogs ?? [])].slice(0, 50);
+          const lootSummaryText = lootItems.map((it) => `${it.name} x${it.qty}`).join(', ');
           const towerHealedParty = party.map(revertMegaEvolution).map((m) => ({
             ...m,
             hp: m.maxHp,
@@ -3950,7 +4036,7 @@ export function applyPokemonActionPure(
             moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
           }));
           logs.push(
-            `🗼 CHIẾN THẮNG BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP${dropNote} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
+            `🗼 CHIẾN THẮNG BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP | 🎁 Nhặt được: ${lootSummaryText} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
           );
           const next: PokemonTrainerState = {
             ...prev,
@@ -3959,6 +4045,7 @@ export function applyPokemonActionPure(
             battlePoints: (prev.battlePoints ?? 0) + bpGain,
             battleTowerStreak: nextStreak,
             battleTowerBest: nextBest,
+            towerLootLogs: nextTowerLootLogs,
             party: towerHealedParty,
             activeEncounter: null,
             battleField: null,
