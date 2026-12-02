@@ -796,6 +796,54 @@ export interface LeaderboardSnapshot {
 }
 
 /**
+ * @brief Shared D1 World Raid Boss encounter state rendered to all server trainers.
+ */
+export interface PokemonWorldRaidBossSnapshot {
+  readonly raidId: string;
+  readonly bossDexId: number;
+  readonly bossName: string;
+  readonly bossTitle: string;
+  readonly bossLevel: number;
+  readonly types: string[];
+  readonly teraType: string;
+  readonly maxHp: number;
+  readonly currentHp: number;
+  readonly startedAtMs: number;
+  readonly endsAtMs: number;
+  readonly status: 'active' | 'defeated' | 'expired';
+}
+
+/**
+ * @brief Single player's damage contribution entry inside a World Raid Boss leaderboard.
+ */
+export interface PokemonRaidContributionEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly totalDamage: number;
+  readonly hitsCount: number;
+  readonly claimed: boolean;
+}
+
+/**
+ * @brief Comprehensive server World Raid state + claimable rewards returned by `GET /api/pokemon/raid`.
+ */
+export interface PokemonWorldRaidOverview {
+  readonly activeRaid: PokemonWorldRaidBossSnapshot;
+  readonly leaderboard: PokemonRaidContributionEntry[];
+  readonly yourContribution: PokemonRaidContributionEntry | null;
+  readonly claimableRaids: Array<{
+    raid: PokemonWorldRaidBossSnapshot;
+    contribution: PokemonRaidContributionEntry;
+  }>;
+  readonly recentFinishedRaids: PokemonWorldRaidBossSnapshot[];
+  readonly dailyTicketsUsed: number;
+  readonly dailyTicketsMax: number;
+  readonly serverNowMs: number;
+}
+
+/**
  * @brief Player-listed seed offer inside the P2P Mutant Seed Exchange (D1).
  */
 export interface MutantMarketListing {
@@ -1363,6 +1411,8 @@ export interface PokemonTrainerState {
   careerStats?: PokemonCareerStats;
   dailyMirrorRewardDate?: string;
   dailyMirrorRewardCount?: number;
+  dailyRaidDate?: string;
+  dailyRaidCount?: number;
   pvpElo?: number;
   pvpSeasonKey?: string;
   pvpSeasonGames?: number;

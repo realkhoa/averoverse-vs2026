@@ -102,6 +102,11 @@ import {
   listMirrorOpponents,
   loadOrCreatePokemonTrainer,
 } from './pokemon';
+import {
+  attackWorldRaidBoss,
+  claimWorldRaidReward,
+  getWorldRaidOverview,
+} from './pokemonRaid';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -2168,6 +2173,69 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const player = await resolvePlayerIdentity(request, sessionSecret);
     const opponents = await listMirrorOpponents(env.DB, player.ownerId);
     return jsonResponse({ opponents }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const overview = await getWorldRaidOverview(env.DB, player.ownerId, player.username, player.displayName);
+    return jsonResponse(overview, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid/attack' && request.method === 'POST') {
+    let body: { guestId?: string; partyIndices?: number[] } = {};
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      body = {};
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await attackWorldRaidBoss(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.partyIndices,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'RAID_ATTACK',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/raid/claim' && request.method === 'POST') {
+    let body: { guestId?: string; raidId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.raidId) {
+      return jsonResponse({ error: 'Missing raidId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const res = await claimWorldRaidReward(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.raidId,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'RAID_CLAIM',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
   }
 
   if (url.pathname.startsWith('/api/pokemon/profile/') && request.method === 'GET') {

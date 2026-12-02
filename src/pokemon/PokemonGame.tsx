@@ -23,6 +23,7 @@ import type {
   PokemonTowerLeaderboardSnapshot,
   PokemonTrainerState,
   PokemonWildEncounter,
+  PokemonWorldRaidOverview,
 } from '../../shared/types';
 import {
   AUTH_CHANGED_EVENT,
@@ -32,7 +33,10 @@ import {
   fetchPokemonPvpLeaderboard,
   fetchPokemonTowerLeaderboard,
   fetchPokemonTrainerState,
+  fetchPokemonWorldRaid,
   postPokemonAction,
+  postPokemonRaidAttack,
+  postPokemonRaidClaim,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
@@ -40,6 +44,7 @@ import {
   PokemonMirrorArenaPanel,
   PokemonPvpSeasonPanel,
 } from './PokemonMirrorAndRankedPanel';
+import { PokemonRaidPanel } from './PokemonRaidPanel';
 import {
   PokemonPublicProfileModal,
   PokemonQuestsPanel,
@@ -124,7 +129,7 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'tower' | 'quests' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
+type GameTab = 'pve' | 'tower' | 'raid' | 'quests' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -437,6 +442,9 @@ export function PokemonGame() {
   const [mirrorLoading, setMirrorLoading] = useState(false);
   const [pvpLeaderboard, setPvpLeaderboard] = useState<PokemonPvpLeaderboardSnapshot | null>(null);
   const [pvpLbLoading, setPvpLbLoading] = useState(false);
+  const [raidOverview, setRaidOverview] = useState<PokemonWorldRaidOverview | null>(null);
+  const [raidLoading, setRaidLoading] = useState(false);
+  const [lastRaidTurnLogs, setLastRaidTurnLogs] = useState<string[]>([]);
   const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
   const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
   const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
@@ -547,6 +555,59 @@ export function PokemonGame() {
     }
   }, [guestId]);
 
+  const loadRaidOverview = useCallback(async () => {
+    setRaidLoading(true);
+    try {
+      const data = await fetchPokemonWorldRaid(guestId);
+      setRaidOverview(data);
+    } catch {
+      // Ignore transient raid fetch errors cleanly
+    } finally {
+      setRaidLoading(false);
+    }
+  }, [guestId]);
+
+  const handleRaidAttack = useCallback(
+    async (partyIndices: number[]) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonRaidAttack(guestId, partyIndices);
+        setTrainer(res.trainer);
+        setRaidOverview(res.overview);
+        if (res.turnLogs.length > 0) setLastRaidTurnLogs(res.turnLogs);
+        setFeedback({ ok: res.ok, text: res.actionLog });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối World Raid Boss.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleRaidClaim = useCallback(
+    async (raidId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonRaidClaim(guestId, raidId);
+        setTrainer(res.trainer);
+        setRaidOverview(res.overview);
+        setFeedback({ ok: res.ok, text: res.actionLog });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Không thể nhận thưởng World Raid.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
   useEffect(() => {
     void loadTrainer();
   }, [loadTrainer, authRev]);
@@ -559,6 +620,9 @@ export function PokemonGame() {
     if (tab === 'pvp') {
       void loadMirrorAndPvpData();
     }
+    if (tab === 'raid') {
+      void loadRaidOverview();
+    }
   }, [
     hydrated,
     tab,
@@ -566,6 +630,7 @@ export function PokemonGame() {
     trainer.battleTowerStreak,
     loadTowerLeaderboard,
     loadMirrorAndPvpData,
+    loadRaidOverview,
   ]);
 
   useEffect(() => {
@@ -1088,6 +1153,13 @@ export function PokemonGame() {
                   [
                     { id: 'pve', label: 'PvE Wild' },
                     { id: 'tower', label: `🗼 Tower (F${trainer.battleTowerBest ?? 0})` },
+                    {
+                      id: 'raid',
+                      label:
+                        (raidOverview?.claimableRaids?.length ?? 0) > 0
+                          ? `🐉 Raid (${raidOverview!.claimableRaids.length}🎁)`
+                          : '🐉 Raid Boss',
+                    },
                     { id: 'quests', label: claimableCount > 0 ? `📋 Quests (${claimableCount})` : '📋 Quests' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
@@ -2620,6 +2692,18 @@ export function PokemonGame() {
                 );
               })()}
             </div>
+          ) : tab === 'raid' ? (
+            <PokemonRaidPanel
+              trainer={trainer}
+              overview={raidOverview}
+              loading={raidLoading}
+              busy={busy}
+              lastTurnLogs={lastRaidTurnLogs}
+              onRefresh={() => void loadRaidOverview()}
+              onAttack={(indices) => void handleRaidAttack(indices)}
+              onClaimReward={(raidId) => void handleRaidClaim(raidId)}
+              onOpenProfile={(id) => void openPublicProfile(id)}
+            />
           ) : tab === 'quests' ? (
             <PokemonQuestsPanel
               trainer={trainer}

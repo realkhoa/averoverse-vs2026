@@ -328,6 +328,36 @@ function createMockD1(): D1Database {
       created_at: string;
     }
   >();
+  const worldRaids = new Map<
+    string,
+    {
+      raid_id: string;
+      boss_dex_id: number;
+      boss_name: string;
+      boss_title: string;
+      boss_level: number;
+      types_json: string;
+      tera_type: string;
+      max_hp: number;
+      current_hp: number;
+      started_at_ms: number;
+      ends_at_ms: number;
+      status: 'active' | 'defeated' | 'expired';
+    }
+  >();
+  const raidContributions = new Map<
+    string,
+    {
+      raid_id: string;
+      owner_id: string;
+      username: string;
+      display_name: string;
+      total_damage: number;
+      hits_count: number;
+      claimed: number;
+      updated_at: string;
+    }
+  >();
   const serverLogs: Array<{
     id: number;
     actor: string;
@@ -454,6 +484,17 @@ function createMockD1(): D1Database {
             );
             return { results: sorted as unknown as T[] };
           }
+          if (q.includes('FROM pokemon_world_raids')) {
+            const sorted = Array.from(worldRaids.values()).sort((a, b) => b.started_at_ms - a.started_at_ms);
+            return { results: sorted as unknown as T[] };
+          }
+          if (q.includes('FROM pokemon_raid_contributions WHERE raid_id = ?1')) {
+            const [raidId] = bound as [string];
+            const filtered = Array.from(raidContributions.values())
+              .filter((r) => r.raid_id === raidId)
+              .sort((a, b) => b.total_damage - a.total_damage);
+            return { results: filtered as unknown as T[] };
+          }
           return { results: [] as T[] };
         },
         async first<T>() {
@@ -480,6 +521,10 @@ function createMockD1(): D1Database {
           if (q.includes('FROM pokemon_trainers WHERE owner_id = ?1')) {
             const [ownerId] = bound as [string];
             return (pokemonTrainers.get(ownerId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM pokemon_world_raids WHERE raid_id = ?1')) {
+            const [raidId] = bound as [string];
+            return (worldRaids.get(raidId) ?? null) as unknown as T | null;
           }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -661,8 +706,92 @@ function createMockD1(): D1Database {
           } else if (query.startsWith('DELETE FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
             mutantMarketListings.delete(id);
+          } else if (query.startsWith('INSERT INTO pokemon_world_raids')) {
+            const [
+              raid_id,
+              boss_dex_id,
+              boss_name,
+              boss_title,
+              boss_level,
+              types_json,
+              tera_type,
+              max_hp,
+              current_hp,
+              started_at_ms,
+              ends_at_ms,
+              status,
+            ] = bound as [
+              string,
+              number,
+              string,
+              string,
+              number,
+              string,
+              string,
+              number,
+              number,
+              number,
+              number,
+              'active' | 'defeated' | 'expired',
+            ];
+            worldRaids.set(raid_id, {
+              raid_id,
+              boss_dex_id,
+              boss_name,
+              boss_title,
+              boss_level,
+              types_json,
+              tera_type,
+              max_hp,
+              current_hp,
+              started_at_ms,
+              ends_at_ms,
+              status,
+            });
+          } else if (query.startsWith('UPDATE pokemon_world_raids SET status = ?1 WHERE raid_id = ?2')) {
+            const [nextStatus, raidId, reqStatus] = bound as ['active' | 'defeated' | 'expired', string, string];
+            const found = worldRaids.get(raidId);
+            if (!found || found.status !== reqStatus) return { success: true, meta: { changes: 0 } };
+            found.status = nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('UPDATE pokemon_world_raids SET current_hp = MAX(0, current_hp - ?1)')) {
+            const [dmg, nextStatus, raidId, reqStatus] = bound as [number, 'active' | 'defeated', string, string];
+            const found = worldRaids.get(raidId);
+            if (!found || found.status !== reqStatus) return { success: true, meta: { changes: 0 } };
+            found.current_hp = Math.max(0, found.current_hp - dmg);
+            found.status = found.current_hp <= 0 ? 'defeated' : nextStatus;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT INTO pokemon_raid_contributions')) {
+            const [raid_id, owner_id, username, display_name, dmg, updated_at] =
+              bound as [string, string, string, string, number, string];
+            const key = `${raid_id}:${owner_id}`;
+            const existing = raidContributions.get(key);
+            if (existing) {
+              existing.username = username;
+              existing.display_name = display_name;
+              existing.total_damage += dmg;
+              existing.hits_count += 1;
+              existing.updated_at = updated_at;
+            } else {
+              raidContributions.set(key, {
+                raid_id,
+                owner_id,
+                username,
+                display_name,
+                total_damage: dmg,
+                hits_count: 1,
+                claimed: 0,
+                updated_at,
+              });
+            }
+          } else if (query.startsWith('UPDATE pokemon_raid_contributions SET claimed = 1')) {
+            const [raidId, ownerId] = bound as [string, string];
+            const existing = raidContributions.get(`${raidId}:${ownerId}`);
+            if (!existing || existing.claimed !== 0) return { success: true, meta: { changes: 0 } };
+            existing.claimed = 1;
+            return { success: true, meta: { changes: 1 } };
           }
-          return { success: true };
+          return { success: true, meta: { changes: 1 } };
         },
       };
       return stmt;
@@ -5255,5 +5384,86 @@ describe('Stock Watchlist Collections API', () => {
     expect(mirrorStarted.state.activeEncounter?.isMirrorPvp).toBe(true);
     expect(mirrorStarted.state.activeEncounter?.name).toBe('charizard');
     expect(mirrorStarted.state.pvpElo).toBe(1000);
+
+    // Cooperative World Raid Boss: GET overview, attack with tickets, kill boss, & claim Clone Lv.70 reward
+    const raidGetRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid?guestId=climber-top'),
+      env,
+    );
+    expect(raidGetRes.status).toBe(200);
+    const raidInit = (await raidGetRes.json()) as {
+      activeRaid: { raidId: string; currentHp: number; maxHp: number; status: string };
+      dailyTicketsUsed: number;
+      dailyTicketsMax: number;
+    };
+    expect(raidInit.activeRaid.status).toBe('active');
+    expect(raidInit.activeRaid.currentHp).toBe(raidInit.activeRaid.maxHp);
+    expect(raidInit.dailyTicketsMax).toBe(5);
+
+    const strikeRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/attack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top' }),
+      }),
+      env,
+    );
+    expect(strikeRes.status).toBe(200);
+    const strikeJson = (await strikeRes.json()) as {
+      ok: boolean;
+      damageDealt: number;
+      overview: {
+        activeRaid: { raidId: string; currentHp: number; maxHp: number };
+        leaderboard: Array<{ rank: number; ownerId: string; totalDamage: number }>;
+        dailyTicketsUsed: number;
+      };
+      trainer: { yen: number; careerStats?: { totalRaidDamage?: number; totalRaidsJoined?: number } };
+    };
+    expect(strikeJson.ok).toBe(true);
+    expect(strikeJson.damageDealt).toBeGreaterThan(0);
+    expect(strikeJson.overview.activeRaid.currentHp).toBeLessThan(raidInit.activeRaid.maxHp);
+    expect(strikeJson.overview.leaderboard[0]?.ownerId).toBe('climber-top');
+    expect(strikeJson.overview.dailyTicketsUsed).toBe(1);
+    expect(strikeJson.trainer.careerStats?.totalRaidDamage).toBe(strikeJson.damageDealt);
+
+    // Finish active raid cleanly via atomic D1 update & claim Top 1 MVP reward (+Clone Lv.70 & double-claim block)
+    const activeRaidId = strikeJson.overview.activeRaid.raidId;
+    await env.DB.prepare('UPDATE pokemon_world_raids SET current_hp = MAX(0, current_hp - ?1), status = ?2 WHERE raid_id = ?3 AND status = ?4')
+      .bind(999_999_999, 'defeated', activeRaidId, 'active')
+      .run();
+
+    const claimRaidRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top', raidId: activeRaidId }),
+      }),
+      env,
+    );
+    expect(claimRaidRes.status).toBe(200);
+    const claimJson = (await claimRaidRes.json()) as {
+      ok: boolean;
+      trainer: {
+        bag: { masterBall: number; items?: Record<string, number> };
+        party: Array<{ dexId: number; level: number }>;
+        box: Array<{ dexId: number; level: number }>;
+      };
+    };
+    expect(claimJson.ok).toBe(true);
+    expect(claimJson.trainer.bag.items?.['gold-bottle-cap']).toBeGreaterThanOrEqual(1);
+    expect(claimJson.trainer.bag.masterBall).toBeGreaterThanOrEqual(1);
+    expect(
+      [...claimJson.trainer.party, ...claimJson.trainer.box].some((m) => m.level === 70),
+    ).toBe(true);
+
+    const dupRaidClaimRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/raid/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId: 'climber-top', raidId: activeRaidId }),
+      }),
+      env,
+    );
+    expect(dupRaidClaimRes.status).toBe(400);
   });
 });

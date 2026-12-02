@@ -1379,6 +1379,86 @@ export async function fetchPokemonPvpLeaderboard(
 }
 
 /**
+ * @brief Fetches the shared server World Raid Boss overview from `GET /api/pokemon/raid`.
+ * @param guestId Persistent guest ID when not signed in.
+ * @return Hydrated `PokemonWorldRaidOverview`.
+ */
+export async function fetchPokemonWorldRaid(
+  guestId: string,
+): Promise<import('../../shared/types').PokemonWorldRaidOverview> {
+  const response = await fetch(`/api/pokemon/raid?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch World Raid overview (${response.status})`);
+  }
+  return (await response.json()) as import('../../shared/types').PokemonWorldRaidOverview;
+}
+
+/**
+ * @brief Submits a 5-turn World Raid Boss strike via `POST /api/pokemon/raid/attack`.
+ * @param guestId Persistent guest ID when not signed in.
+ * @param partyIndices Optional array of party indices participating in the strike.
+ * @return Strike result with updated trainer, raid overview, and turn logs.
+ */
+export async function postPokemonRaidAttack(
+  guestId: string,
+  partyIndices?: number[],
+): Promise<{
+  ok: boolean;
+  trainer: import('../../shared/types').PokemonTrainerState;
+  overview: import('../../shared/types').PokemonWorldRaidOverview;
+  damageDealt: number;
+  raidDefeated: boolean;
+  turnLogs: string[];
+  actionLog: string;
+}> {
+  const response = await fetch('/api/pokemon/raid/attack', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, partyIndices }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer: import('../../shared/types').PokemonTrainerState;
+    overview: import('../../shared/types').PokemonWorldRaidOverview;
+    damageDealt: number;
+    raidDefeated: boolean;
+    turnLogs: string[];
+    actionLog: string;
+  };
+}
+
+/**
+ * @brief Claims completion rewards for a defeated/expired World Raid via `POST /api/pokemon/raid/claim`.
+ * @param guestId Persistent guest ID when not signed in.
+ * @param raidId Target finished World Raid ID.
+ * @return Updated trainer state and World Raid overview.
+ */
+export async function postPokemonRaidClaim(
+  guestId: string,
+  raidId: string,
+): Promise<{
+  ok: boolean;
+  trainer: import('../../shared/types').PokemonTrainerState;
+  overview: import('../../shared/types').PokemonWorldRaidOverview;
+  actionLog: string;
+}> {
+  const response = await fetch('/api/pokemon/raid/claim', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, raidId }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer: import('../../shared/types').PokemonTrainerState;
+    overview: import('../../shared/types').PokemonWorldRaidOverview;
+    actionLog: string;
+  };
+}
+
+/**
  * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
  * @param guestId Persistent guest ID when not signed in.
  * @param action Discriminated PokemonActionPayload.
