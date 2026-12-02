@@ -963,4 +963,89 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(soloWipe.state.party[0]?.hp).toBe(0);
     expect(soloWipe.state.party[0]?.isMega).toBe(false);
   });
+
+  it('reduces Battle Tower re-clear rewards to 1 BP without milestone rare drops after losing or fleeing', () => {
+    const base = makeTrainer('charmander', {
+      battlePoints: 50,
+      yen: 10_000,
+      battleTowerStreak: 9,
+      battleTowerBest: 15,
+      defeatedBossZones: [
+        'route-1',
+        'viridian-forest',
+        'mt-moon',
+        'cerulean-cape',
+        'rock-tunnel',
+        'safari-zone',
+        'power-plant',
+        'victory-road',
+      ],
+    });
+    base.party[0] = {
+      ...base.party[0]!,
+      name: 'charizard',
+      dexId: 6,
+      types: ['fire', 'flying'],
+      level: 100,
+      hp: 500,
+      maxHp: 500,
+      atk: 350,
+      spa: 350,
+      spe: 350,
+      moves: [
+        {
+          name: 'flamethrower',
+          type: 'fire',
+          category: 'special',
+          power: 95,
+          accuracy: 100,
+          pp: 15,
+          maxPp: 15,
+        },
+      ],
+    };
+
+    const mkTowerBattle = (floor: number): PokemonTrainerState => ({
+      ...base,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 300, isTower: true, towerFloor: floor, level: 48 + floor * 4 }),
+      battleField: {
+        weather: 'none',
+        weatherTurns: 0,
+        terrain: 'none',
+        terrainTurns: 0,
+        playerProtected: false,
+        enemyProtected: false,
+        playerStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        enemyStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        playerSide: createEmptySideEffects(),
+        enemySide: createEmptySideEffects(),
+        playerVolatile: createEmptyVolatileState(),
+        enemyVolatile: createEmptyVolatileState(),
+      },
+    });
+
+    // Re-clearing Floor 10 (10 <= best 15) awards ONLY +1 BP, 30% Yen, and NO Bottle Cap / Held Item
+    const reClear = applyPokemonActionPure(mkTowerBattle(10), { type: 'pve_fight', moveIndex: 0 }, () => 0.95);
+    expect(reClear.ok).toBe(true);
+    expect(reClear.state.battlePoints).toBe(51);
+    expect(reClear.state.yen).toBe(10_000 + Math.round(10 * 2_500 * 0.3));
+    expect(reClear.state.battleTowerStreak).toBe(10);
+    expect(reClear.state.battleTowerBest).toBe(15);
+    expect(reClear.state.bag.items?.['bottle-cap']).toBeUndefined();
+    expect(reClear.state.bag.items?.['gold-bottle-cap']).toBeUndefined();
+    expect(reClear.state.bag.items?.['nugget']).toBe(1);
+    expect(reClear.state.towerLootLogs?.[0]?.isFirstClear).toBe(false);
+    expect(reClear.state.towerLootLogs?.[0]?.bp).toBe(1);
+
+    // Clearing a new record Floor 16 (16 > best 15) restores full first-clear BP & full Yen
+    const f16Profile = getBattleTowerFloorProfile(16);
+    const firstClear = applyPokemonActionPure(mkTowerBattle(16), { type: 'pve_fight', moveIndex: 0 }, () => 0.2);
+    expect(firstClear.ok).toBe(true);
+    expect(firstClear.state.battlePoints).toBe(50 + f16Profile.rewardBp);
+    expect(firstClear.state.yen).toBe(10_000 + 16 * 2_500);
+    expect(firstClear.state.battleTowerBest).toBe(16);
+    expect(firstClear.state.bag.items?.['rare-candy']).toBe(1);
+    expect(firstClear.state.towerLootLogs?.[0]?.isFirstClear).toBe(true);
+    expect(firstClear.state.towerLootLogs?.[0]?.bp).toBe(f16Profile.rewardBp);
+  });
 });

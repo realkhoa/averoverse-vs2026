@@ -4007,11 +4007,14 @@ export function applyPokemonActionPure(
         if (nextEnc.isTower) {
           const floor = nextEnc.towerFloor ?? (prev.battleTowerStreak ?? 0) + 1;
           const profile = getBattleTowerFloorProfile(floor);
+          const prevBest = prev.battleTowerBest ?? 0;
+          const isFirstClear = floor > prevBest;
           const nextStreak = floor;
-          const nextBest = Math.max(prev.battleTowerBest ?? 0, nextStreak);
-          const bpGain = profile.rewardBp;
-          const rewardYen = floor * 2_500;
-          const gainedExp = floor * 1_500;
+          const nextBest = Math.max(prevBest, nextStreak);
+          // Only first-time clears award full BP/Yen/EXP & rare milestones; re-clears grant 1 BP & basic supply
+          const bpGain = isFirstClear ? profile.rewardBp : 1;
+          const rewardYen = isFirstClear ? floor * 2_500 : Math.max(300, Math.round(floor * 2_500 * 0.3));
+          const gainedExp = isFirstClear ? floor * 1_500 : Math.max(300, Math.round(floor * 1_500 * 0.35));
           const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
@@ -4060,49 +4063,60 @@ export function applyPokemonActionPure(
             }
           };
 
-          // Standard per-floor Battle Tower supply drop
           const supplyRoll = rng();
-          if (supplyRoll < 0.4) {
-            addLoot('rare-candy', 1, 'item');
-          } else if (supplyRoll < 0.7) {
-            addLoot('sitrus-berry', 1, 'berry');
-          } else if (supplyRoll < 0.9) {
-            addLoot('nugget', 1, 'item');
-          } else {
-            const stoneKey =
-              EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
-            addLoot(stoneKey, 1, 'item');
-          }
-
-          // Boss milestone floors (every 5th floor) grant bonus Rare Candy + Stone or TM
-          if (floor % 5 === 0) {
-            addLoot('rare-candy', floor >= 25 ? 2 : 1, 'item');
-            if (rng() < 0.5 && TM_ONLY_KEYS.length > 0) {
-              const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
-              addLoot(tmKey, 1, 'item');
+          if (isFirstClear) {
+            // Standard per-floor Battle Tower supply drop (first clear)
+            if (supplyRoll < 0.4) {
+              addLoot('rare-candy', 1, 'item');
+            } else if (supplyRoll < 0.7) {
+              addLoot('sitrus-berry', 1, 'berry');
+            } else if (supplyRoll < 0.9) {
+              addLoot('nugget', 1, 'item');
             } else {
               const stoneKey =
                 EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
               addLoot(stoneKey, 1, 'item');
             }
-          }
 
-          // Special Hyper Training cap milestone (F10 Bottle Cap / F25 Gold Bottle Cap)
-          if (profile.bonusDrop) {
-            addLoot(profile.bonusDrop, 1, 'item');
-          }
+            // Boss milestone floors (every 5th floor) grant bonus Rare Candy + Stone or TM
+            if (floor % 5 === 0) {
+              addLoot('rare-candy', floor >= 25 ? 2 : 1, 'item');
+              if (rng() < 0.5 && TM_ONLY_KEYS.length > 0) {
+                const tmKey = TM_ONLY_KEYS[Math.floor(rng() * TM_ONLY_KEYS.length)] ?? 'tm-flamethrower';
+                addLoot(tmKey, 1, 'item');
+              } else {
+                const stoneKey =
+                  EVOLUTION_STONE_KEYS[Math.floor(rng() * EVOLUTION_STONE_KEYS.length)] ?? 'fire-stone';
+                addLoot(stoneKey, 1, 'item');
+              }
+            }
 
-          // Major Boss floors (every 10th floor) drop a competitive Held Item
-          if (floor % 10 === 0 && COMPETITIVE_HELD_ITEMS.length > 0) {
-            const pickedHeld =
-              COMPETITIVE_HELD_ITEMS[Math.floor(rng() * COMPETITIVE_HELD_ITEMS.length)] ??
-              COMPETITIVE_HELD_ITEMS[0]!;
-            addLoot(pickedHeld.key, 1, 'item');
-          }
+            // Special Hyper Training cap milestone (F10 Bottle Cap / F25 Gold Bottle Cap)
+            if (profile.bonusDrop) {
+              addLoot(profile.bonusDrop, 1, 'item');
+            }
 
-          // Apex Quarter-Century milestone (every 25th floor) awards a Master Ball
-          if (floor % 25 === 0) {
-            addLoot('master-ball', 1, 'masterBall');
+            // Major Boss floors (every 10th floor) drop a competitive Held Item
+            if (floor % 10 === 0 && COMPETITIVE_HELD_ITEMS.length > 0) {
+              const pickedHeld =
+                COMPETITIVE_HELD_ITEMS[Math.floor(rng() * COMPETITIVE_HELD_ITEMS.length)] ??
+                COMPETITIVE_HELD_ITEMS[0]!;
+              addLoot(pickedHeld.key, 1, 'item');
+            }
+
+            // Apex Quarter-Century milestone (every 25th floor) awards a Master Ball
+            if (floor % 25 === 0) {
+              addLoot('master-ball', 1, 'masterBall');
+            }
+          } else {
+            // Re-clear consolation supply only (prevents farming rare milestones & BP)
+            if (supplyRoll < 0.5) {
+              addLoot('sitrus-berry', 1, 'berry');
+            } else if (supplyRoll < 0.8) {
+              addLoot('oran-berry', 1, 'berry');
+            } else {
+              addLoot('nugget', 1, 'item');
+            }
           }
 
           const nextTowerBag = {
@@ -4117,6 +4131,7 @@ export function applyPokemonActionPure(
             yen: rewardYen,
             exp: gainedExp,
             items: lootItems,
+            isFirstClear,
             atMs: Date.now(),
           };
           const nextTowerLootLogs = [lootEntry, ...(prev.towerLootLogs ?? [])].slice(0, 50);
@@ -4128,8 +4143,9 @@ export function applyPokemonActionPure(
             statusTurns: 0,
             moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
           }));
+          const clearTag = isFirstClear ? '✨ VƯỢT LẦN ĐẦU' : '↻ LEO LẠI (1 BP)';
           logs.push(
-            `🗼 CHIẾN THẮNG BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP | 🎁 Nhặt được: ${lootSummaryText} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
+            `🗼 [${clearTag}] BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP | 🎁 Nhặt được: ${lootSummaryText} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
           );
           const next: PokemonTrainerState = {
             ...prev,

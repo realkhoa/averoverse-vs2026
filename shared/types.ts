@@ -1116,6 +1116,7 @@ export interface PokemonTowerLootLogEntry {
   yen: number;
   exp: number;
   items: PokemonTowerLootItem[];
+  isFirstClear?: boolean;
   atMs: number;
 }
 

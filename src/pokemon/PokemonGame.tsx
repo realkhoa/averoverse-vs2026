@@ -1158,15 +1158,17 @@ export function PokemonGame() {
                     {(() => {
                       const nextFloor = (trainer.battleTowerStreak ?? 0) + 1;
                       const towerPreview = getBattleTowerFloorProfile(nextFloor);
+                      const isNextFirstClear = nextFloor > (trainer.battleTowerBest ?? 0);
+                      const expectedBp = isNextFirstClear ? towerPreview.rewardBp : 1;
                       return (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void runAction({ type: 'start_battle_tower' })}
-                          title={`Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${towerPreview.rewardBp} BP`}
+                          title={`Thử thách Tháp Vô Hạn Tầng #${nextFloor} (Lv.${towerPreview.enemyLevel}, ${towerPreview.teamSize} Pokémon, HP x${towerPreview.hpMultiplier}) — thưởng +${expectedBp} BP (${isNextFirstClear ? 'Vượt lần đầu' : 'Leo lại: 1 BP'})`}
                           className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
                         >
-                          [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · Best: F{trainer.battleTowerBest ?? 0})
+                          [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · +{expectedBp} BP · Best: F{trainer.battleTowerBest ?? 0})
                         </button>
                       );
                     })()}
@@ -1732,6 +1734,14 @@ export function PokemonGame() {
                 const personalBest = trainer.battleTowerBest ?? 0;
                 const nextFloor = currentStreak + 1;
                 const nextProfile = getBattleTowerFloorProfile(nextFloor);
+                const isNextFirstClear = nextFloor > personalBest;
+                const expectedBp = isNextFirstClear ? nextProfile.rewardBp : 1;
+                const expectedYen = isNextFirstClear
+                  ? nextFloor * 2_500
+                  : Math.max(300, Math.round(nextFloor * 2_500 * 0.3));
+                const expectedExp = isNextFirstClear
+                  ? nextFloor * 1_500
+                  : Math.max(300, Math.round(nextFloor * 1_500 * 0.35));
                 return (
                   <div className="space-y-3">
                     {/* Tower Status & Next Floor Forecast */}
@@ -1774,17 +1784,33 @@ export function PokemonGame() {
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300/80 bg-base-100 p-2 text-[10px]">
                         <div>
-                          <span className="font-semibold text-success">Phần thưởng F{nextFloor}:</span>{' '}
-                          <span>+{nextProfile.rewardBp} BP</span>,{' '}
-                          <span>+{(nextFloor * 2_500).toLocaleString('en-US')} ¥</span>,{' '}
-                          <span>+{(nextFloor * 1_500).toLocaleString('en-US')} EXP</span>
-                          {nextProfile.bonusDrop && (
-                            <span className="ml-1.5 border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
-                              🎁 Mốc thưởng: +1x {nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                            <span className="font-semibold text-success">Phần thưởng F{nextFloor}:</span>
+                            {isNextFirstClear ? (
+                              <span className="border border-success/60 bg-success/15 px-1.5 py-0 text-[9px] text-success font-semibold">
+                                ✨ Vượt lần đầu (Quà đầy đủ)
+                              </span>
+                            ) : (
+                              <span className="border border-warning/60 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
+                                ↻ Tầng đã qua (Chỉ 1 BP · Giảm quà — qua F{personalBest} để mở quà mới)
+                              </span>
+                            )}
+                          </div>
+                          <span>+{expectedBp} BP</span>,{' '}
+                          <span>+{expectedYen.toLocaleString('en-US')} ¥</span>,{' '}
+                          <span>+{expectedExp.toLocaleString('en-US')} EXP</span>
+                          {nextProfile.bonusDrop &&
+                            (isNextFirstClear ? (
+                              <span className="ml-1.5 border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
+                                🎁 Mốc thưởng: +1x {nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}
+                              </span>
+                            ) : (
+                              <span className="ml-1.5 text-[9px] text-base-content/55">
+                                (Mốc F{nextFloor} đã nhận ở lần vượt đầu)
+                              </span>
+                            ))}
                           <div className="text-[9px] text-base-content/55 mt-0.5">
-                            *Thua hoặc bỏ chạy sẽ reset chuỗi về F0 (Kỷ lục F{personalBest} và BP vẫn giữ nguyên). Tự hồi full HP/PP sau mỗi tầng thắng!
+                            *Thua hoặc bỏ chạy sẽ reset chuỗi về F0; khi leo lại các tầng ≤ F{personalBest} chỉ nhận 1 BP &amp; quà cơ bản. Tự hồi full HP/PP sau mỗi tầng thắng!
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1850,6 +1876,17 @@ export function PokemonGame() {
                                 <span className="font-bold text-purple-300">
                                   {entry.floor % 10 === 0 ? '👑 ' : entry.floor % 5 === 0 ? '⚔ ' : ''}F#{entry.floor}
                                 </span>{' '}
+                                {entry.isFirstClear !== undefined && (
+                                  <span
+                                    className={`border px-1 py-0 text-[8px] font-semibold mr-1 ${
+                                      entry.isFirstClear
+                                        ? 'border-success/60 bg-success/15 text-success'
+                                        : 'border-base-300 bg-base-200/70 text-base-content/60'
+                                    }`}
+                                  >
+                                    {entry.isFirstClear ? '✨ 1st' : '↻ Re'}
+                                  </span>
+                                )}
                                 <span className="text-[9px] text-base-content/50">
                                   [{new Date(entry.atMs).toLocaleTimeString('vi-VN', {
                                     hour: '2-digit',
