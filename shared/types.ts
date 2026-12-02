@@ -1039,6 +1039,8 @@ export interface PokemonTrainerState {
   dailyDispatchCount?: number;
   dailyLegendaryDispatchDate?: string;
   dailyLegendaryDispatchCount?: number;
+  dailyEggHatchDate?: string;
+  dailyEggHatchedDexIds?: number[];
   logs: string[];
 }
 
@@ -1082,7 +1084,8 @@ export type PokemonActionPayload =
   | { type: 'claim_dispatch'; jobId: string }
   | { type: 'pve_mega_evolve' }
   | { type: 'breed_pokemon'; parentAIndex: number; parentBIndex: number }
-  | { type: 'hatch_egg'; eggId: string };
+  | { type: 'hatch_egg'; eggId: string }
+  | { type: 'discard_egg'; eggId: string };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.

@@ -1432,5 +1432,85 @@ describe('pokemonEngine', () => {
     expect(hatched.state.eggs?.length).toBe(0);
     expect(hatched.state.party.length).toBe(3);
     expect(hatched.state.yen).toBe(50_000);
+
+    // Same-day second hatch of same species (Charizard dexId 6) must be blocked
+    const bredSameSpecies = applyPokemonActionPure(
+      { ...hatched.state, yen: 500_000 },
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      now + 100_001,
+    );
+    expect(bredSameSpecies.ok).toBe(true);
+    const sameSpeciesEggId = bredSameSpecies.state.eggs![0]!.id;
+
+    const sameDayBlocked = applyPokemonActionPure(
+      bredSameSpecies.state,
+      { type: 'hatch_egg', eggId: sameSpeciesEggId },
+      () => 0.1,
+      now + 200_001,
+    );
+    expect(sameDayBlocked.ok).toBe(false);
+    expect(sameDayBlocked.state.eggs?.length).toBe(1);
+    expect(sameDayBlocked.state.yen).toBe(500_000);
+
+    // Same-day hatch of a different species (Pikachu dexId 25) is allowed
+    const bredOtherSpecies = applyPokemonActionPure(
+      sameDayBlocked.state,
+      { type: 'breed_pokemon', parentAIndex: 1, parentBIndex: 0 },
+      () => 0.1,
+      now + 200_002,
+    );
+    expect(bredOtherSpecies.ok).toBe(true);
+    const otherEggId = bredOtherSpecies.state.eggs![1]!.id;
+
+    const otherHatched = applyPokemonActionPure(
+      bredOtherSpecies.state,
+      { type: 'hatch_egg', eggId: otherEggId },
+      () => 0.1,
+      now + 300_002,
+    );
+    expect(otherHatched.ok).toBe(true);
+    expect(otherHatched.state.yen).toBe(400_000);
+    expect(otherHatched.state.eggs?.length).toBe(1);
+
+    // Next-day hatch of previously hatched species succeeds after daily reset
+    const nextDayNow = now + 86_400_000 + 250_000;
+    const nextDayHatched = applyPokemonActionPure(
+      otherHatched.state,
+      { type: 'hatch_egg', eggId: sameSpeciesEggId },
+      () => 0.1,
+      nextDayNow,
+    );
+    expect(nextDayHatched.ok).toBe(true);
+    expect(nextDayHatched.state.yen).toBe(300_000);
+    expect(nextDayHatched.state.eggs?.length).toBe(0);
+
+    // Discard egg removes egg without costing Yen and rejects unknown IDs
+    const bredToDiscard = applyPokemonActionPure(
+      nextDayHatched.state,
+      { type: 'breed_pokemon', parentAIndex: 0, parentBIndex: 1 },
+      () => 0.1,
+      nextDayNow + 1000,
+    );
+    expect(bredToDiscard.ok).toBe(true);
+    expect(bredToDiscard.state.eggs?.length).toBe(1);
+
+    const discardInvalid = applyPokemonActionPure(
+      bredToDiscard.state,
+      { type: 'discard_egg', eggId: 'missing-egg-id' },
+      () => 0.1,
+      nextDayNow + 2000,
+    );
+    expect(discardInvalid.ok).toBe(false);
+
+    const discarded = applyPokemonActionPure(
+      bredToDiscard.state,
+      { type: 'discard_egg', eggId: bredToDiscard.state.eggs![0]!.id },
+      () => 0.1,
+      nextDayNow + 3000,
+    );
+    expect(discarded.ok).toBe(true);
+    expect(discarded.state.eggs?.length).toBe(0);
+    expect(discarded.state.yen).toBe(300_000);
   });
 });

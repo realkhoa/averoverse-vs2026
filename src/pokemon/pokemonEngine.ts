@@ -482,6 +482,24 @@ export function getDispatchDailyStatus(
   };
 }
 
+/**
+ * @brief Computes today's hatched Pokémon species Dex IDs (resets at 00:00 UTC+7).
+ * @param state Trainer state holding `dailyEggHatchDate` and `dailyEggHatchedDexIds`.
+ * @param nowMs Current epoch timestamp in milliseconds.
+ * @return `{ dayKey, hatchedDexIds }` for the current UTC+7 calendar day.
+ */
+export function getDailyHatchedDexIds(
+  state: Pick<PokemonTrainerState, 'dailyEggHatchDate' | 'dailyEggHatchedDexIds'>,
+  nowMs: number = Date.now(),
+): { dayKey: string; hatchedDexIds: number[] } {
+  const dayKey = getDispatchDayKey(nowMs);
+  const hatchedDexIds =
+    state.dailyEggHatchDate === dayKey && Array.isArray(state.dailyEggHatchedDexIds)
+      ? Array.from(new Set(state.dailyEggHatchedDexIds))
+      : [];
+  return { dayKey, hatchedDexIds };
+}
+
 export const DISPATCH_MISSIONS: DispatchMissionSpec[] = [
   {
     id: 'patrol-1m',
@@ -4797,6 +4815,14 @@ export function applyPokemonActionPure(
         const rem = Math.ceil((egg.hatchAtMs - nowMs) / 1000);
         return { ok: false, state: prev, actionLog: `Trứng chưa sẵn sàng nở (còn ${rem}s)!` };
       }
+      const { dayKey, hatchedDexIds } = getDailyHatchedDexIds(prev, nowMs);
+      if (hatchedDexIds.includes(egg.speciesDexId)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `${egg.speciesName.toUpperCase()} đã được ấp nở hôm nay rồi! Mỗi Pokémon chỉ được ấp nở 1 lần/ngày (reset 00:00).`,
+        };
+      }
       if (prev.yen < EGG_HATCH_COST_YEN) {
         return {
           ok: false,
@@ -4858,11 +4884,24 @@ export function applyPokemonActionPure(
             party,
             box,
             caughtDexIds: Array.from(new Set([...prev.caughtDexIds, hatched.dexId])),
+            dailyEggHatchDate: dayKey,
+            dailyEggHatchedDexIds: Array.from(new Set([...hatchedDexIds, egg.speciesDexId])),
           },
           log,
         ),
         actionLog: log,
       };
+    }
+
+    case 'discard_egg': {
+      const eggs = [...(prev.eggs ?? [])];
+      const idx = eggs.findIndex((e) => e.id === action.eggId);
+      if (idx === -1) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Trứng này.' };
+      }
+      const [removed] = eggs.splice(idx, 1);
+      const log = `🗑️ Đã bỏ Trứng ${removed!.speciesName.toUpperCase()}.`;
+      return { ok: true, state: pushLogs({ ...prev, eggs }, log), actionLog: log };
     }
   }
 }
