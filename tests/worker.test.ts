@@ -6815,4 +6815,24 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     );
     expect(bobWs.sent.at(-1)).toEqual({ type: 'bida_error', error: 'Not your turn to strike.' });
   });
+
+  it('catches up 20 full 720s Bistro cycles safely under Worker CPU budget using cached spatial context', () => {
+    let rest = createInitialRestaurantState();
+    let bal = 5_000_000;
+    const t0 = Date.now();
+    for (let c = 1; c <= 20; c += 1) {
+      const simRes = simulateRestaurantDuration(rest, 720, bal, false);
+      const settled = settleRestaurantCycle(simRes.state, simRes.nextBalanceVnd, c);
+      rest = settled.state;
+      bal = settled.nextBalanceVnd;
+    }
+    const elapsedMs = Date.now() - t0;
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(rest.totalServed).toBeGreaterThan(0);
+
+    const closed = { ...createInitialRestaurantState(), operatingStatus: 'CLOSED' as const };
+    const closedCatchup = simulateRestaurantDuration(closed, 720, 1_000_000, false);
+    expect(closedCatchup.nextBalanceVnd).toBe(1_000_000);
+    expect(closedCatchup.state.totalServed).toBe(0);
+  });
 });

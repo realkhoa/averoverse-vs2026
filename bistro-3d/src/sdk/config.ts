@@ -85,10 +85,7 @@ export function buildApiUrl(path: string): string {
 
 export function buildGameWsUrl(guestId: string, token: string | null): string {
   const base = getApiBaseUrl();
-  const params = new URLSearchParams({ guestId });
-  if (token) {
-    params.set('token', token);
-  }
+  const params = new URLSearchParams(token ? { token } : { guestId });
   if (base) {
     const wsBase = base.replace(/^http/i, 'ws');
     return `${wsBase}/api/game/ws?${params.toString()}`;

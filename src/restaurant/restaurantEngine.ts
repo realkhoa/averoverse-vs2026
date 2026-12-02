@@ -820,6 +820,50 @@ function syncTableSlotsToCount(existing: RestaurantTableSlot[], count: number): 
   return result;
 }
 
+interface CachedSpatialContext {
+  readiness: RestaurantReadinessReport;
+  ambience: AmbienceBreakdown;
+}
+
+const layoutSpatialContextCache = new WeakMap<BistroLayoutState, Map<string, CachedSpatialContext>>();
+
+function isAlreadyNormalizedLayout(layout?: BistroLayoutState | null): layout is BistroLayoutState {
+  return Boolean(
+    layout &&
+      layout.version === 2 &&
+      Array.isArray(layout.items) &&
+      layout.items.length > 0 &&
+      layout.surfaces &&
+      typeof layout.surfaces.kitchenTile === 'string' &&
+      typeof layout.surfaces.diningFloor === 'string' &&
+      typeof layout.surfaces.wallStyle === 'string',
+  );
+}
+
+function getCachedSpatialContext(
+  layout: BistroLayoutState,
+  activeMenuHasFood: boolean,
+  activeMenuHasDrink: boolean,
+): CachedSpatialContext {
+  const key = `${activeMenuHasFood ? 1 : 0}:${activeMenuHasDrink ? 1 : 0}`;
+  let byMenu = layoutSpatialContextCache.get(layout);
+  const hit = byMenu?.get(key);
+  if (hit) return hit;
+
+  const readiness = evaluateRestaurantReadiness(layout, {
+    activeMenuHasFood,
+    activeMenuHasDrink,
+  });
+  const ambience = computeBistroAmbience(layout, undefined, readiness.validation.metrics);
+  const computed: CachedSpatialContext = { readiness, ambience };
+  if (!byMenu) {
+    byMenu = new Map();
+    layoutSpatialContextCache.set(layout, byMenu);
+  }
+  byMenu.set(key, computed);
+  return computed;
+}
+
 /**
  * @brief Safely normalizes an optional RestaurantState (auto-migrating legacy saves to unifiedBuildV2).
  * @param raw Optional RestaurantState.
@@ -837,12 +881,15 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     roster = base.staffRoster;
   }
 
-  const normalizedLayout = normalizeBistroLayout(raw.layout, {
-    tableCount: raw.tableCount ?? base.tableCount,
-    stoveTier: raw.stoveTier ?? base.stoveTier,
-    drinkBarTier: raw.drinkBarTier ?? base.drinkBarTier,
-    fridgeCapacity: raw.fridgeCapacity ?? base.fridgeCapacity,
-  });
+  const normalizedLayout =
+    raw.unifiedBuildV2 && isAlreadyNormalizedLayout(raw.layout)
+      ? raw.layout
+      : normalizeBistroLayout(raw.layout, {
+          tableCount: raw.tableCount ?? base.tableCount,
+          stoveTier: raw.stoveTier ?? base.stoveTier,
+          drinkBarTier: raw.drinkBarTier ?? base.drinkBarTier,
+          fridgeCapacity: raw.fridgeCapacity ?? base.fridgeCapacity,
+        });
 
   const ownedSurfaces = Array.from(
     new Set([...DEFAULT_OWNED_SURFACES, ...(raw.ownedSurfaces ?? [])])
@@ -861,12 +908,12 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
   }
 
   const menuInfo = menuKindsPresent(raw.activeMenu ?? base.activeMenu);
-  const readiness = evaluateRestaurantReadiness(normalizedLayout, {
-    activeMenuHasFood: menuInfo.hasFood,
-    activeMenuHasDrink: menuInfo.hasDrink,
-  });
+  const { readiness, ambience } = getCachedSpatialContext(
+    normalizedLayout,
+    menuInfo.hasFood,
+    menuInfo.hasDrink,
+  );
   const cap = readiness.capacities;
-  const ambience = computeBistroAmbience(normalizedLayout, undefined, readiness.validation.metrics);
 
   const operatingStatus: 'OPEN' | 'CLOSED' =
     raw.operatingStatus === 'CLOSED' || !readiness.canOpen ? 'CLOSED' : 'OPEN';
@@ -1685,20 +1732,22 @@ export function stepRestaurantSimulation(
   const tables = prev.tables.map((t) => ({ ...t }));
   const orders = prev.orders.map((o) => ({ ...o }));
 
-  const layout = normalizeBistroLayout(prev.layout, {
-    tableCount: tables.length,
-    stoveTier: prev.stoveTier,
-    drinkBarTier: prev.drinkBarTier,
-    fridgeCapacity: prev.fridgeCapacity,
-  });
+  const layout = isAlreadyNormalizedLayout(prev.layout)
+    ? prev.layout
+    : normalizeBistroLayout(prev.layout, {
+        tableCount: tables.length,
+        stoveTier: prev.stoveTier,
+        drinkBarTier: prev.drinkBarTier,
+        fridgeCapacity: prev.fridgeCapacity,
+      });
   const menuInfo = menuKindsPresent(prev.activeMenu);
-  const readiness = evaluateRestaurantReadiness(layout, {
-    activeMenuHasFood: menuInfo.hasFood,
-    activeMenuHasDrink: menuInfo.hasDrink,
-  });
+  const { readiness, ambience } = getCachedSpatialContext(
+    layout,
+    menuInfo.hasFood,
+    menuInfo.hasDrink,
+  );
   const layoutValidation = readiness.validation;
   const capacities = readiness.capacities;
-  const ambience = computeBistroAmbience(layout, undefined, layoutValidation.metrics);
 
   // Prep / Build / Missing-Equipment Phase (CLOSED): pause service cleanly without draining patience
   if (prev.operatingStatus === 'CLOSED' || !readiness.canOpen) {
@@ -2150,7 +2199,7 @@ export function simulateRestaurantDuration(
   rng: () => number = Math.random,
 ): { state: RestaurantState; nextBalanceVnd: number } {
   const safeTotal = Math.max(0, Math.min(720, totalSec));
-  if (safeTotal <= 0 || prev.activeMenu.length === 0) {
+  if (safeTotal <= 0 || prev.activeMenu.length === 0 || prev.operatingStatus === 'CLOSED') {
     return { state: { ...prev, lastSimMs: Date.now() }, nextBalanceVnd: balanceVnd };
   }
   let rest = prev;
@@ -2162,6 +2211,7 @@ export function simulateRestaurantDuration(
     rest = res.state;
     bal = res.nextBalanceVnd;
     rem -= slice;
+    if (rest.operatingStatus === 'CLOSED') break;
   }
   return {
     state: { ...rest, lastSimMs: Date.now() },
@@ -2268,9 +2318,15 @@ export function settleRestaurantCycle(
     }
   }
 
-  const normalizedLayout = normalizeBistroLayout(prev.layout, prev.tableCount);
-  const validation = validateBistroLayout(normalizedLayout);
-  const ambienceBreakdown = computeBistroAmbience(normalizedLayout, undefined, validation.metrics);
+  const normalizedLayout = isAlreadyNormalizedLayout(prev.layout)
+    ? prev.layout
+    : normalizeBistroLayout(prev.layout, prev.tableCount);
+  const menuInfo = menuKindsPresent(prev.activeMenu);
+  const { ambience: ambienceBreakdown } = getCachedSpatialContext(
+    normalizedLayout,
+    menuInfo.hasFood,
+    menuInfo.hasDrink,
+  );
   let upkeepPaid = 0;
   if (hasActivity && ambienceBreakdown.upkeepPerCycleVnd > 0) {
     upkeepPaid = Math.min(nextBalance, ambienceBreakdown.upkeepPerCycleVnd);
