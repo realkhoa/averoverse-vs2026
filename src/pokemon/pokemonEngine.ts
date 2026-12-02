@@ -3183,6 +3183,99 @@ export function applyPokemonActionPure(
     logs: [msg, ...state.logs].slice(0, 30),
   });
 
+  /**
+   * @brief Returns the first party index eligible to fight (HP > 0, within Level Cap, and not Dispatched).
+   */
+  const findNextEligiblePartyIndex = (
+    party: PokemonOwnedInstance[],
+    levelCap: number,
+    dispatched: ReadonlySet<string>,
+  ): number => party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
+
+  /**
+   * @brief Deep-clones an optional `PokemonBattleFieldState` so turn mutations remain pure.
+   */
+  const cloneBattleField = (bf?: PokemonBattleFieldState | null): PokemonBattleFieldState | null => {
+    if (!bf) return null;
+    return {
+      ...bf,
+      playerStages: { ...bf.playerStages },
+      enemyStages: { ...bf.enemyStages },
+      playerSide: { ...(bf.playerSide ?? createEmptySideEffects()) },
+      enemySide: { ...(bf.enemySide ?? createEmptySideEffects()) },
+      playerVolatile: { ...(bf.playerVolatile ?? createEmptyVolatileState()) },
+      enemyVolatile: { ...(bf.enemyVolatile ?? createEmptyVolatileState()) },
+    };
+  };
+
+  /**
+   * @brief Resolves a PvE active Pokémon fainting by switching in the next eligible teammate
+   *        (applying field entry hazards/abilities) or ending the battle cleanly on full wipe.
+   */
+  const resolvePlayerFaintInPve = (params: {
+    party: PokemonOwnedInstance[];
+    currentPartyIndex: number;
+    enc: PokemonWildEncounter;
+    field: PokemonBattleFieldState | null;
+    levelCap: number;
+    dispatched: ReadonlySet<string>;
+    logs: string[];
+  }): {
+    party: PokemonOwnedInstance[];
+    activePartyIndex: number;
+    activeEncounter: PokemonWildEncounter | null;
+    battleField: PokemonBattleFieldState | null;
+    wiped: boolean;
+  } => {
+    let workingParty = params.party;
+    const f = params.field;
+    while (true) {
+      const nextIdx = findNextEligiblePartyIndex(workingParty, params.levelCap, params.dispatched);
+      if (nextIdx === -1) {
+        params.logs.push(
+          params.enc.isTower
+            ? 'Toàn đội kiệt sức tại Battle Tower! Chuỗi thắng trở về 0.'
+            : 'Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.',
+        );
+        workingParty = workingParty.map(revertMegaEvolution);
+        return {
+          party: workingParty,
+          activePartyIndex: params.currentPartyIndex,
+          activeEncounter: null,
+          battleField: null,
+          wiped: true,
+        };
+      }
+      const nextMon = workingParty[nextIdx]!;
+      params.logs.push(`Tung ${nextMon.name.toUpperCase()} ra sân!`);
+      if (f) {
+        f.playerStages = createEmptyStages();
+        f.playerProtected = false;
+        f.playerVolatile = createEmptyVolatileState();
+        params.logs.push(
+          ...applyEntryHazards(
+            nextMon,
+            f.playerSide ?? createEmptySideEffects(),
+            f.playerStages,
+            getBattleTypeMultiplier,
+          ),
+        );
+        if (nextMon.hp <= 0) {
+          params.logs.push(`${nextMon.name.toUpperCase()} gục ngay khi vào sân vì bẫy!`);
+          continue;
+        }
+        params.logs.push(...applyPokemonEntryAbility(nextMon, params.enc, f, f.enemyStages));
+      }
+      return {
+        party: workingParty,
+        activePartyIndex: nextIdx,
+        activeEncounter: params.enc,
+        battleField: f,
+        wiped: false,
+      };
+    }
+  };
+
   switch (action.type) {
     case 'choose_starter': {
       if (prev.starterChosen) {
@@ -4188,31 +4281,22 @@ export function applyPokemonActionPure(
 
       if (playerMon.hp <= 0) {
         logs.push(`${playerMon.name.toUpperCase()} đã gục!`);
-        const aliveIdx = party.findIndex((m) => m.hp > 0);
-        if (aliveIdx === -1) {
-          logs.push(
-            nextEnc.isTower
-              ? 'Toàn đội kiệt sức tại Battle Tower! Chuỗi thắng trở về 0.'
-              : 'Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.',
-          );
-          party = party.map(revertMegaEvolution);
-        } else {
-          field.playerVolatile = createEmptyVolatileState();
-          const autoHazardLogs = applyEntryHazards(
-            party[aliveIdx]!,
-            field.playerSide!,
-            field.playerStages,
-            getBattleTypeMultiplier,
-          );
-          logs.push(...autoHazardLogs);
-        }
+        const resolved = resolvePlayerFaintInPve({
+          party,
+          currentPartyIndex: prev.activePartyIndex,
+          enc: nextEnc,
+          field,
+          levelCap,
+          dispatched: getDispatchedUidSet(prev),
+          logs,
+        });
         const next: PokemonTrainerState = {
           ...prev,
-          party,
-          activePartyIndex: aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? nextEnc : null,
-          battleField: aliveIdx >= 0 ? field : null,
-          battleTowerStreak: aliveIdx === -1 && nextEnc.isTower ? 0 : prev.battleTowerStreak,
+          party: resolved.party,
+          activePartyIndex: resolved.activePartyIndex,
+          activeEncounter: resolved.activeEncounter,
+          battleField: resolved.battleField,
+          battleTowerStreak: resolved.wiped && nextEnc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         };
         return { ok: true, state: next, actionLog: logs[0] ?? 'Pokémon đã gục!' };
@@ -4236,6 +4320,23 @@ export function applyPokemonActionPure(
       if (enc.isBoss || enc.isTower) {
         return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball trong World Boss hoặc Battle Tower!' };
       }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      const leadMon = prev.party[prev.activePartyIndex];
+      if (!leadMon || leadMon.hp <= 0) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Pokémon hiện tại đã gục! Hãy đổi Pokémon còn HP ra sân trước khi ném bóng.',
+        };
+      }
+      if (leadMon.level > levelCap || dispatched.has(leadMon.uid)) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: 'Pokémon hiện tại không đủ điều kiện chiến đấu! Hãy đổi Pokémon hợp lệ ra sân.',
+        };
+      }
       const isLegacyBall =
         action.ballType === 'redBall' || action.ballType === 'greatBall' || action.ballType === 'masterBall';
       const count = isLegacyBall
@@ -4254,7 +4355,6 @@ export function applyPokemonActionPure(
         const caughtMon = encounterToOwned(enc);
         const party = prev.party.map(revertMegaEvolution);
         const box = [...prev.box];
-        const levelCap = getTrainerLevelCap(prev);
         let dest = 'đội hình';
         let capNote = '';
         if (caughtMon.level > levelCap) {
@@ -4285,23 +4385,44 @@ export function applyPokemonActionPure(
       }
 
       // Wild Pokémon counter-attacks on failed catch
-      let party = prev.party.map((m) => ({ ...m }));
-      const activeMon = party[prev.activePartyIndex];
-      let counterLog = `Ôi không! ${enc.name.toUpperCase()} đã thoát khỏi ${ballLabel}!`;
+      let party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
+      let nextActiveIdx = prev.activePartyIndex;
+      const activeMon = party[nextActiveIdx];
       let nextEnc: PokemonWildEncounter | null = enc;
-      let nextField: PokemonBattleFieldState | null | undefined = prev.battleField;
-      if (activeMon && activeMon.hp > 0) {
-        const enemyMove = enc.moves[0];
-        if (enemyMove) {
-          const dmgRes = computeBattleDamage(enc, activeMon, enemyMove, rng);
-          if (dmgRes.hit && dmgRes.damage > 0) {
-            activeMon.hp = Math.max(0, activeMon.hp - dmgRes.damage);
-            counterLog += ` (${enc.name.toUpperCase()} phản công gây ${dmgRes.damage} dmg)`;
-            if (activeMon.hp <= 0 && party.every((m) => m.hp <= 0)) {
-              nextEnc = null;
-              nextField = null;
-              party = party.map(revertMegaEvolution);
-            }
+      let nextField = cloneBattleField(prev.battleField);
+      const turnLogs: string[] = [`Ôi không! ${enc.name.toUpperCase()} đã thoát khỏi ${ballLabel}!`];
+
+      if (activeMon && activeMon.hp > 0 && enc.moves.length > 0) {
+        const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0]!;
+        const dmgRes = computeBattleDamage(
+          enc,
+          activeMon,
+          enemyMove,
+          rng,
+          nextField
+            ? { weather: nextField.weather, terrain: nextField.terrain, defenderSide: nextField.playerSide }
+            : {},
+        );
+        if (!dmgRes.hit) {
+          turnLogs[0] += ` (${enc.name.toUpperCase()} phản công nhưng trượt!)`;
+        } else if (dmgRes.damage > 0) {
+          activeMon.hp = Math.max(0, activeMon.hp - dmgRes.damage);
+          turnLogs[0] += ` (${enc.name.toUpperCase()} phản công gây ${dmgRes.damage} dmg)`;
+          if (activeMon.hp <= 0) {
+            turnLogs.push(`${activeMon.name.toUpperCase()} đã gục!`);
+            const resolved = resolvePlayerFaintInPve({
+              party,
+              currentPartyIndex: nextActiveIdx,
+              enc,
+              field: nextField,
+              levelCap,
+              dispatched,
+              logs: turnLogs,
+            });
+            party = resolved.party;
+            nextActiveIdx = resolved.activePartyIndex;
+            nextEnc = resolved.activeEncounter;
+            nextField = resolved.battleField;
           }
         }
       }
@@ -4309,10 +4430,12 @@ export function applyPokemonActionPure(
         ...prev,
         bag: nextBag,
         party,
+        activePartyIndex: nextActiveIdx,
         activeEncounter: nextEnc,
-        battleField: nextField ?? null,
+        battleField: nextField,
+        logs: [...turnLogs.reverse(), ...prev.logs].slice(0, 30),
       };
-      return { ok: true, state: pushLogs(next, counterLog), actionLog: counterLog };
+      return { ok: true, state: next, actionLog: turnLogs[0] ?? 'Ném bóng thất bại!' };
     }
 
     case 'pve_guard': {
@@ -4323,6 +4446,7 @@ export function applyPokemonActionPure(
         return { ok: false, state: prev, actionLog: 'Không có trận PvE hợp lệ.' };
       }
       const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
       if (playerMon.level > levelCap) {
         return {
           ok: false,
@@ -4338,6 +4462,7 @@ export function applyPokemonActionPure(
       const logs: string[] = [
         `${playerMon.name.toUpperCase()} vào thế Guard (+${healAmt} HP, +2 PP các chiêu, giảm 50% sát thương lượt này).`,
       ];
+      let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
         const res = computeBattleDamage(
@@ -4353,17 +4478,36 @@ export function applyPokemonActionPure(
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} gây ${res.damage} dmg (đã đỡ).`);
         }
       }
-      const aliveIdx = party.findIndex((m) => m.hp > 0);
-      if (playerMon.hp <= 0 && aliveIdx === -1) {
-        logs.push('Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.');
+      let nextActiveIdx = prev.activePartyIndex;
+      let nextEnc: PokemonWildEncounter | null = enc;
+      let wiped = false;
+      let finalParty = party;
+      if (playerMon.hp <= 0) {
+        logs.push(`${playerMon.name.toUpperCase()} đã gục!`);
+        const resolved = resolvePlayerFaintInPve({
+          party: finalParty,
+          currentPartyIndex: nextActiveIdx,
+          enc,
+          field: nextField,
+          levelCap,
+          dispatched,
+          logs,
+        });
+        finalParty = resolved.party;
+        nextActiveIdx = resolved.activePartyIndex;
+        nextEnc = resolved.activeEncounter;
+        nextField = resolved.battleField;
+        wiped = resolved.wiped;
       }
       return {
         ok: true,
         state: {
           ...prev,
-          party,
-          activePartyIndex: playerMon.hp > 0 ? prev.activePartyIndex : aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? enc : null,
+          party: finalParty,
+          activePartyIndex: nextActiveIdx,
+          activeEncounter: nextEnc,
+          battleField: nextField,
+          battleTowerStreak: wiped && enc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         },
         actionLog: logs[0] ?? 'Guard thành công.',
@@ -4374,6 +4518,8 @@ export function applyPokemonActionPure(
       const enc = prev.activeEncounter;
       const party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
       const mon = party[prev.activePartyIndex];
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
       const reqSpec = BAG_ITEM_CATALOG[action.itemKey];
       const canCureStatus = Boolean(
         reqSpec?.cureStatus && mon?.status && (reqSpec.cureStatus === 'all' || reqSpec.cureStatus === mon.status),
@@ -4435,6 +4581,7 @@ export function applyPokemonActionPure(
         `Dùng ${label} hồi +${healAmount} HP${curedText} cho ${mon.name.toUpperCase()} (${mon.hp}/${mon.maxHp}).`,
       ];
 
+      let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
         const res = computeBattleDamage(enc, mon, enemyMove, rng);
@@ -4445,15 +4592,37 @@ export function applyPokemonActionPure(
           logs.push(`${enc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg!`);
         }
       }
-      const aliveIdx = party.findIndex((m) => m.hp > 0);
+      let nextActiveIdx = prev.activePartyIndex;
+      let nextEnc: PokemonWildEncounter | null = enc;
+      let wiped = false;
+      let finalParty = party;
+      if (mon.hp <= 0) {
+        logs.push(`${mon.name.toUpperCase()} đã gục!`);
+        const resolved = resolvePlayerFaintInPve({
+          party: finalParty,
+          currentPartyIndex: nextActiveIdx,
+          enc,
+          field: nextField,
+          levelCap,
+          dispatched,
+          logs,
+        });
+        finalParty = resolved.party;
+        nextActiveIdx = resolved.activePartyIndex;
+        nextEnc = resolved.activeEncounter;
+        nextField = resolved.battleField;
+        wiped = resolved.wiped;
+      }
       return {
         ok: true,
         state: {
           ...prev,
           bag,
-          party,
-          activePartyIndex: mon.hp > 0 ? prev.activePartyIndex : aliveIdx >= 0 ? aliveIdx : prev.activePartyIndex,
-          activeEncounter: aliveIdx >= 0 ? enc : null,
+          party: finalParty,
+          activePartyIndex: nextActiveIdx,
+          activeEncounter: nextEnc,
+          battleField: nextField,
+          battleTowerStreak: wiped && enc.isTower ? 0 : prev.battleTowerStreak,
           logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
         },
         actionLog: logs[0] ?? 'Đã dùng vật phẩm.',

@@ -838,4 +838,129 @@ describe('pokemonCompetitive helpers & engine', () => {
     expect(f25Keys.has('master-ball')).toBe(true);
     expect(f25Keys.has('rare-candy')).toBe(true);
   });
+
+  it('blocks PokéBall throws at 0 HP and auto-switches next eligible teammate (or wipes) on counter-attack faint', () => {
+    const first = makeTrainer('charmander').party[0]!;
+    const secondBase = makeTrainer('squirtle').party[0]!;
+    const second: PokemonOwnedInstance = {
+      ...secondBase,
+      uid: 'teammate-2',
+      hp: 80,
+      maxHp: 80,
+      level: 10,
+    };
+    const overCapThird: PokemonOwnedInstance = {
+      ...makeTrainer('pikachu').party[0]!,
+      uid: 'teammate-overcap',
+      hp: 100,
+      maxHp: 100,
+      level: 99,
+    };
+    const strongWild = makeEncounter({
+      dexId: 150,
+      name: 'mewtwo',
+      types: ['psychic'],
+      level: 80,
+      hp: 300,
+      maxHp: 300,
+      spa: 400,
+      catchRate: 3,
+      moves: [
+        {
+          name: 'psychic',
+          type: 'psychic',
+          category: 'special',
+          power: 120,
+          accuracy: 100,
+          pp: 10,
+          maxPp: 10,
+        },
+      ],
+    });
+
+    // 1. Pre-throw guard rejects throwing when active Pokémon already has 0 HP
+    const faintedLeadState = makeTrainer('charmander', {
+      party: [{ ...first, hp: 0 }, second],
+      activePartyIndex: 0,
+      activeEncounter: strongWild,
+      bag: {
+        redBall: 5,
+        greatBall: 0,
+        masterBall: 1,
+        potion: 2,
+        superPotion: 0,
+        revive: 0,
+        berries: {},
+        items: {},
+      },
+    });
+    const blockedThrow = applyPokemonActionPure(faintedLeadState, {
+      type: 'pve_throw_ball',
+      ballType: 'redBall',
+    });
+    expect(blockedThrow.ok).toBe(false);
+    expect(blockedThrow.state.bag.redBall).toBe(5);
+
+    // 2. Failed catch -> lethal counter-attack KOs slot 0 -> auto-switches to slot 1 & resets playerVolatile
+    const trapBattleState = makeTrainer('charmander', {
+      party: [{ ...first, hp: 5 }, second],
+      activePartyIndex: 0,
+      activeEncounter: strongWild,
+      battleField: {
+        weather: 'none',
+        weatherTurns: 0,
+        terrain: 'none',
+        terrainTurns: 0,
+        playerProtected: false,
+        enemyProtected: false,
+        playerStages: { atk: -2, def: 0, spa: 0, spd: 0, spe: 0 },
+        enemyStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        playerSide: createEmptySideEffects(),
+        enemySide: createEmptySideEffects(),
+        playerVolatile: { ...createEmptyVolatileState(), confusedTurns: 2 },
+        enemyVolatile: createEmptyVolatileState(),
+      },
+    });
+    const failAndSwitch = applyPokemonActionPure(
+      trapBattleState,
+      { type: 'pve_throw_ball', ballType: 'redBall' },
+      () => 0.99,
+    );
+    expect(failAndSwitch.ok).toBe(true);
+    expect(failAndSwitch.state.party[0]?.hp).toBe(0);
+    expect(failAndSwitch.state.activePartyIndex).toBe(1);
+    expect(failAndSwitch.state.activeEncounter).not.toBeNull();
+    expect(failAndSwitch.state.battleField?.playerVolatile?.confusedTurns).toBe(0);
+    expect(failAndSwitch.state.battleField?.playerStages?.atk).toBe(0);
+
+    // 3. When only over-cap/dispatched teammates remain after fatal counter-attack, battle wipes cleanly
+    const soloMegaState = makeTrainer('charmander', {
+      party: [
+        {
+          ...first,
+          hp: 5,
+          isMega: true,
+          megaBaseBackup: {
+            name: first.name,
+            types: [...first.types],
+            baseStats: { ...first.baseStats },
+            ability: first.ability ?? 'blaze',
+          },
+        },
+        overCapThird,
+      ],
+      activePartyIndex: 0,
+      activeEncounter: strongWild,
+    });
+    const soloWipe = applyPokemonActionPure(
+      soloMegaState,
+      { type: 'pve_throw_ball', ballType: 'redBall' },
+      () => 0.99,
+    );
+    expect(soloWipe.ok).toBe(true);
+    expect(soloWipe.state.activeEncounter).toBeNull();
+    expect(soloWipe.state.battleField).toBeNull();
+    expect(soloWipe.state.party[0]?.hp).toBe(0);
+    expect(soloWipe.state.party[0]?.isMega).toBe(false);
+  });
 });

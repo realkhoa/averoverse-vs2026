@@ -1555,7 +1555,12 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.redBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
+                          disabled={
+                            busy ||
+                            activeLead.hp <= 0 ||
+                            trainer.bag.redBall <= 0 ||
+                            Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                          }
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
                           className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -1563,7 +1568,12 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.greatBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
+                          disabled={
+                            busy ||
+                            activeLead.hp <= 0 ||
+                            trainer.bag.greatBall <= 0 ||
+                            Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                          }
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
                           className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -1571,7 +1581,12 @@ export function PokemonGame() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.masterBall <= 0 || Boolean(trainer.activeEncounter.isBoss)}
+                          disabled={
+                            busy ||
+                            activeLead.hp <= 0 ||
+                            trainer.bag.masterBall <= 0 ||
+                            Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                          }
                           onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
                           className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
                         >
@@ -1583,7 +1598,11 @@ export function PokemonGame() {
                             <button
                               key={k}
                               type="button"
-                              disabled={busy || Boolean(trainer.activeEncounter?.isBoss)}
+                              disabled={
+                                busy ||
+                                activeLead.hp <= 0 ||
+                                Boolean(trainer.activeEncounter?.isBoss || trainer.activeEncounter?.isTower)
+                              }
                               onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
                               className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                             >
@@ -1592,7 +1611,12 @@ export function PokemonGame() {
                           ))}
                         <button
                           type="button"
-                          disabled={busy || trainer.bag.potion <= 0 || activeLead.hp >= activeLead.maxHp}
+                          disabled={
+                            busy ||
+                            activeLead.hp <= 0 ||
+                            trainer.bag.potion <= 0 ||
+                            activeLead.hp >= activeLead.maxHp
+                          }
                           onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'potion' })}
                           className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                         >
@@ -1601,7 +1625,7 @@ export function PokemonGame() {
                         {(trainer.bag.superPotion ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'superPotion' })}
                             className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                           >
@@ -1611,7 +1635,7 @@ export function PokemonGame() {
                         {(trainer.bag.berries?.['oran-berry'] ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'oran-berry' })}
                             className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
                           >
@@ -1621,7 +1645,7 @@ export function PokemonGame() {
                         {(trainer.bag.berries?.['sitrus-berry'] ?? 0) > 0 && (
                           <button
                             type="button"
-                            disabled={busy || activeLead.hp >= activeLead.maxHp}
+                            disabled={busy || activeLead.hp <= 0 || activeLead.hp >= activeLead.maxHp}
                             onClick={() => void runAction({ type: 'pve_use_item', itemKey: 'sitrus-berry' })}
                             className="border border-success/60 bg-success/15 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                           >
@@ -1641,7 +1665,7 @@ export function PokemonGame() {
                             <button
                               key={k}
                               type="button"
-                              disabled={busy}
+                              disabled={busy || activeLead.hp <= 0}
                               onClick={() => void runAction({ type: 'pve_use_item', itemKey: k })}
                               className="border border-success/50 bg-success/10 px-2 py-0.5 text-[10px] text-success disabled:opacity-35"
                             >
