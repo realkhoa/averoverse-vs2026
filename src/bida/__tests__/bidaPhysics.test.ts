@@ -73,6 +73,7 @@ describe('bidaPhysics', () => {
     expect(outcome.firstCueHitBallId).toBe(1);
     expect(outcome.cueHitBallIds).toContain(1);
     expect(outcome.pottedOrder).toContain(1);
+    expect(outcome.durationSec).toBeLessThanOrEqual(4.0);
 
     for (const b of outcome.finalBalls) {
       if (!b.potted) {
@@ -102,5 +103,28 @@ describe('bidaPhysics', () => {
     expect(outcome.pottedOrder).toEqual([]);
     expect(outcome.finalBalls.every((b) => !b.potted)).toBe(true);
     expect(outcome.railContacts).toBeGreaterThan(0);
+  });
+
+  it('settles a full 16-ball power-100 Pool break shot completely in realistic time', () => {
+    const rackBalls: BidaBallState[] = [
+      { id: 0, asciiLabel: 'W', group: 'cue', x: 50, y: 50, vx: 0, vy: 0, potted: false },
+      { id: 1, asciiLabel: '1', group: 'solids', x: 142, y: 50, vx: 0, vy: 0, potted: false },
+      { id: 2, asciiLabel: '2', group: 'solids', x: 147.6, y: 46.7, vx: 0, vy: 0, potted: false },
+      { id: 9, asciiLabel: 'a', group: 'stripes', x: 147.6, y: 53.3, vx: 0, vy: 0, potted: false },
+      { id: 3, asciiLabel: '3', group: 'solids', x: 153.2, y: 43.4, vx: 0, vy: 0, potted: false },
+      { id: 8, asciiLabel: '8', group: 'eight', x: 153.2, y: 50, vx: 0, vy: 0, potted: false },
+      { id: 10, asciiLabel: 'b', group: 'stripes', x: 153.2, y: 56.6, vx: 0, vy: 0, potted: false },
+    ];
+    const outcome = simulateShotDeterministic(rackBalls, 'pool', {
+      cueBallId: 0,
+      p1: { x: 56, y: 50 },
+      p2: { x: 30, y: 50 },
+      power: 100,
+    });
+
+    expect(outcome.firstCueHitBallId).toBe(1);
+    expect(outcome.durationSec).toBeLessThanOrEqual(3.5);
+    expect(outcome.frames.length).toBeLessThanOrEqual(110);
+    expect(outcome.finalBalls.every((b) => b.vx === 0 && b.vy === 0)).toBe(true);
   });
 });

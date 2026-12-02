@@ -39,28 +39,31 @@ export const MIN_P1_P2_SPAN = 0.5;
 export const BALL_RESTITUTION = 0.94;
 
 /** @brief Elastic restitution coefficient when a ball rebounds off a table cushion. */
-export const RAIL_RESTITUTION = 0.85;
+export const RAIL_RESTITUTION = 0.78;
 
 /** @brief Constant sliding/rolling table cloth friction deceleration (units/s^2). */
-export const CLOTH_DECEL = 55;
+export const CLOTH_DECEL = 115;
 
-/** @brief Linear damping factor representing gentle aerodynamic/cloth micro-drag per second. */
-export const CLOTH_LINEAR_DRAG = 0.14;
+/** @brief Linear damping factor representing gentle cloth drag per second so fast breaks settle crisply. */
+export const CLOTH_LINEAR_DRAG = 0.35;
 
 /** @brief Velocity threshold below which rolling balls settle completely to rest. */
-export const STOP_SPEED_EPS = 0.9;
+export const STOP_SPEED_EPS = 2.0;
 
 /** @brief Minimum cue strike speed at power `1` (units/s). */
-export const MIN_SHOT_SPEED = 22;
+export const MIN_SHOT_SPEED = 28;
 
 /** @brief Maximum cue strike speed at power `100` (units/s). */
-export const MAX_SHOT_SPEED = 240;
+export const MAX_SHOT_SPEED = 230;
 
 /** @brief Primary fixed integration step duration in seconds (`120 Hz`). */
 export const FIXED_DT = 1 / 120;
 
 /** @brief Maximum simulated wall-clock duration guard (seconds) per shot. */
-export const MAX_SHOT_DURATION_SEC = 18;
+export const MAX_SHOT_DURATION_SEC = 10;
+
+/** @brief Duration (milliseconds) represented by each captured playback keyframe (`frameStride = 4` at `120 Hz`). */
+export const BIDA_KEYFRAME_MS = (4 / 120) * 1000;
 
 /** @brief Six regulation funnel pockets positioned slightly inside the cloth corners & mid-rails. */
 export const POOL_POCKETS: readonly BidaPocket[] = [

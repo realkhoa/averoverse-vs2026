@@ -40,6 +40,7 @@ import {
   type AsciiCellKind,
 } from './bidaAsciiRenderer';
 import {
+  BIDA_KEYFRAME_MS,
   clampPointNearCueBall,
   clampTablePoint,
   computeCastVector,
@@ -151,9 +152,13 @@ export function BidaWorkspace({
   const p2Ref = useRef<BidaPoint | null>(null);
   const lastPreviewSentRef = useRef<number>(0);
   const authGenRef = useRef<number>(0);
+  const initialModeRef = useRef<BidaGameMode>(initialMode);
+  const collabPrefRef = useRef<'coop' | 'pvp'>(collabPref);
 
   p1Ref.current = p1;
   p2Ref.current = p2;
+  initialModeRef.current = initialMode;
+  collabPrefRef.current = collabPref;
 
   const isCollabOnline = wsStatus === 'connected' && connectedRoom !== null;
   const activeMatch = isCollabOnline ? connectedRoom.match : match;
@@ -212,21 +217,34 @@ export function BidaWorkspace({
     return ((Math.atan2(castDir.y, castDir.x) * 180) / Math.PI).toFixed(1);
   }, [castDir]);
 
-  // Frame-by-frame playback loop when a shot fires
+  // Wall-clock synchronized rAF playback so shots always settle crisply in real time
   useEffect(() => {
     if (!animFrames || animFrames.length === 0) return;
-    if (animIdx >= animFrames.length - 1) {
-      const doneTimer = window.setTimeout(() => {
+    if (animFrames.length === 1) {
+      setAnimFrames(null);
+      setAnimIdx(0);
+      return;
+    }
+
+    let rafId = 0;
+    const startAt = performance.now();
+    const totalFrames = animFrames.length;
+
+    const step = (now: number) => {
+      const elapsedMs = now - startAt;
+      const targetIdx = Math.min(totalFrames - 1, Math.floor(elapsedMs / BIDA_KEYFRAME_MS));
+      setAnimIdx(targetIdx);
+      if (targetIdx >= totalFrames - 1) {
         setAnimFrames(null);
         setAnimIdx(0);
-      }, 90);
-      return () => window.clearTimeout(doneTimer);
-    }
-    const tickTimer = window.setTimeout(() => {
-      setAnimIdx((i) => i + 1);
-    }, 30);
-    return () => window.clearTimeout(tickTimer);
-  }, [animFrames, animIdx]);
+        return;
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [animFrames]);
 
   // Reconnect listener when initialMode changes on mount
   useEffect(() => {
@@ -282,7 +300,7 @@ export function BidaWorkspace({
       setRoomCodeInput(cleanId);
       setQueryParams({ bidaRoom: cleanId });
 
-      const url = buildBidaWebSocketUrl(cleanId, guestId, activeMatch.mode, collabPref);
+      const url = buildBidaWebSocketUrl(cleanId, guestId, initialModeRef.current, collabPrefRef.current);
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
@@ -338,7 +356,7 @@ export function BidaWorkspace({
         }
       };
     },
-    [guestId, activeMatch.mode, collabPref],
+    [guestId],
   );
 
   const disconnectRoom = useCallback(() => {
@@ -353,7 +371,7 @@ export function BidaWorkspace({
     setStatusHint('Da chuyen ve che do Solo Offline.');
   }, []);
 
-  // Auto-join room from URL parameter & reconnect cleanly upon sign-in auth change
+  // Auto-join room from URL parameter on mount & reconnect cleanly upon sign-in auth change
   useEffect(() => {
     const initialRoom = (getQueryParam('bidaRoom') ?? '').trim().toUpperCase();
     if (initialRoom) {
@@ -417,6 +435,19 @@ export function BidaWorkspace({
   );
 
   /**
+   * @brief Cancels an active charge interval cleanly without triggering a shot (used on blur/cancel/unmount).
+   */
+  const cancelCharging = useCallback(() => {
+    if (!isChargingRef.current) return;
+    isChargingRef.current = false;
+    setIsCharging(false);
+    if (chargeTimerRef.current !== null) {
+      window.clearInterval(chargeTimerRef.current);
+      chargeTimerRef.current = null;
+    }
+  }, []);
+
+  /**
    * @brief Starts sweeping hold power between `1` and `100` while pointer or Space key is depressed.
    */
   const startCharging = useCallback(() => {
@@ -434,7 +465,7 @@ export function BidaWorkspace({
       window.clearInterval(chargeTimerRef.current);
     }
     chargeTimerRef.current = window.setInterval(() => {
-      let next = powerRef.current + chargeDirRef.current * 2;
+      let next = powerRef.current + chargeDirRef.current;
       if (next >= 100) {
         next = 100;
         chargeDirRef.current = -1;
@@ -450,7 +481,7 @@ export function BidaWorkspace({
         power: next,
         charging: true,
       });
-    }, 24);
+    }, 22);
   }, [canControl, activeMatch.needsCuePlacement, emitAimPreview]);
 
   /**
@@ -474,6 +505,11 @@ export function BidaWorkspace({
         releaseAndShoot();
       }
     };
+    const onWindowBlurOrCancel = () => {
+      if (isChargingRef.current) {
+        cancelCharging();
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -493,17 +529,21 @@ export function BidaWorkspace({
       }
     };
     window.addEventListener('pointerup', onGlobalPointerUp);
+    window.addEventListener('pointercancel', onWindowBlurOrCancel);
+    window.addEventListener('blur', onWindowBlurOrCancel);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('pointerup', onGlobalPointerUp);
+      window.removeEventListener('pointercancel', onWindowBlurOrCancel);
+      window.removeEventListener('blur', onWindowBlurOrCancel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       if (chargeTimerRef.current !== null) {
         window.clearInterval(chargeTimerRef.current);
       }
     };
-  }, [canControl, activeMatch.needsCuePlacement, startCharging, releaseAndShoot]);
+  }, [canControl, activeMatch.needsCuePlacement, startCharging, releaseAndShoot, cancelCharging]);
 
   /**
    * @brief Handles clicks on the ASCII `<pre>` viewport to place Cue Ball (foul recovery), P1 (near cue ball), or P2 (cast tail).
@@ -608,29 +648,39 @@ export function BidaWorkspace({
     }
   };
 
-  const asciiRows = useMemo(
-    () =>
-      buildAsciiTableGrid({
-        mode: activeMatch.mode,
-        balls: displayedBalls,
-        cueBallId: activeMatch.activeCueBallId,
-        p1: visibleAim.p1,
-        p2: visibleAim.p2,
-        showP1Zone: canControl && !isAnimating && !activeMatch.needsCuePlacement && (aimTarget === 'p1' || !p1),
-      }),
-    [
-      activeMatch.mode,
-      activeMatch.activeCueBallId,
-      activeMatch.needsCuePlacement,
-      displayedBalls,
-      visibleAim.p1,
-      visibleAim.p2,
-      canControl,
-      isAnimating,
-      aimTarget,
-      p1,
-    ],
-  );
+  const asciiSpanRuns = useMemo(() => {
+    const grid = buildAsciiTableGrid({
+      mode: activeMatch.mode,
+      balls: displayedBalls,
+      cueBallId: activeMatch.activeCueBallId,
+      p1: visibleAim.p1,
+      p2: visibleAim.p2,
+      showP1Zone: canControl && !isAnimating && !activeMatch.needsCuePlacement && (aimTarget === 'p1' || !p1),
+    });
+    return grid.map((row) => {
+      const runs: Array<{ text: string; kind: AsciiCellKind }> = [];
+      for (const cell of row) {
+        const last = runs[runs.length - 1];
+        if (last && last.kind === cell.kind) {
+          last.text += cell.ch;
+        } else {
+          runs.push({ text: cell.ch, kind: cell.kind });
+        }
+      }
+      return runs;
+    });
+  }, [
+    activeMatch.mode,
+    activeMatch.activeCueBallId,
+    activeMatch.needsCuePlacement,
+    displayedBalls,
+    visibleAim.p1,
+    visibleAim.p2,
+    canControl,
+    isAnimating,
+    aimTarget,
+    p1,
+  ]);
 
   const handleCopyInviteLink = async () => {
     const code = roomCodeInput || connectedRoom?.roomId || '';
@@ -890,11 +940,11 @@ export function BidaWorkspace({
             }`}
             aria-label="ASCII Billiards Table"
           >
-            {asciiRows.map((row, rIdx) => (
+            {asciiSpanRuns.map((runs, rIdx) => (
               <div key={rIdx} className="whitespace-pre">
-                {row.map((cell, cIdx) => (
-                  <span key={cIdx} className={CELL_TONE_CLASS[cell.kind]}>
-                    {cell.ch}
+                {runs.map((run, cIdx) => (
+                  <span key={cIdx} className={CELL_TONE_CLASS[run.kind]}>
+                    {run.text}
                   </span>
                 ))}
               </div>
@@ -1014,12 +1064,23 @@ export function BidaWorkspace({
               disabled={!readyToCharge}
               onPointerDown={(e) => {
                 e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore if unsupported in test env
+                }
                 startCharging();
               }}
               onPointerUp={(e) => {
                 e.preventDefault();
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
                 releaseAndShoot();
               }}
+              onPointerCancel={() => cancelCharging()}
               className={`btn btn-sm h-9 px-3 text-[11px] font-bold select-none ${
                 isCharging
                   ? 'btn-error animate-pulse'
