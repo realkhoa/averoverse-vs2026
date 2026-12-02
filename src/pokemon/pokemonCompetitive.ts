@@ -291,6 +291,24 @@ export const BP_SHOP_CATALOG: BpShopItemSpec[] = [
     bpCost: 25,
     description: 'Phản 1/6 Max HP khi dính đòn Vật lý.',
   },
+  {
+    key: 'tera-prism',
+    name: 'Tera Prism',
+    bpCost: 20,
+    description: 'Đổi Tera Type của 1 Pokémon sang hệ bất kỳ (Terastal STAB ×2.0).',
+  },
+  {
+    key: 'shiny-lure',
+    name: 'Shiny Lure',
+    bpCost: 25,
+    description: 'Radar cao cấp (15 lượt): tăng 6x tỉ lệ gặp loài chọn & +50% tỉ lệ ★ Shiny.',
+  },
+  {
+    key: 'fresh-start-mochi',
+    name: 'Fresh-Start Mochi',
+    bpCost: 12,
+    description: 'Tẩy sạch toàn bộ 510 EV về 0 để build lại từ đầu.',
+  },
 ];
 
 /**

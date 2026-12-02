@@ -928,6 +928,7 @@ export interface PokemonVolatileState {
 }
 
 export interface PokemonBattleFieldState {
+  battleTurn?: number;
   weather: PokemonWeather;
   weatherTurns: number;
   terrain: PokemonTerrain;
@@ -936,6 +937,10 @@ export interface PokemonBattleFieldState {
   enemyStages: PokemonStatStages;
   playerProtected?: boolean;
   enemyProtected?: boolean;
+  playerTerastallized?: boolean;
+  playerTeraType?: string | null;
+  enemyTerastallized?: boolean;
+  enemyTeraType?: string | null;
   playerSide?: PokemonSideEffects;
   enemySide?: PokemonSideEffects;
   playerVolatile?: PokemonVolatileState;
@@ -964,7 +969,9 @@ export interface PokemonOwnedInstance {
   uid: string;
   dexId: number;
   name: string;
+  nickname?: string;
   types: string[];
+  teraType?: string;
   rarity?: PokemonRarity;
   nature?: string;
   ability?: string;
@@ -1015,6 +1022,7 @@ export interface PokemonWildEncounter {
   dexId: number;
   name: string;
   types: string[];
+  teraType?: string;
   level: number;
   hp: number;
   maxHp: number;
@@ -1125,6 +1133,25 @@ export interface PokemonTowerLootLogEntry {
 }
 
 /**
+ * @brief Active Poké Radar / Shiny Lure target tracking for boosted species encounters in a Wild Zone.
+ */
+export interface PokemonRadarState {
+  dexId: number;
+  pokemonName: string;
+  zoneId: string;
+  remainingUses: number;
+  bonusMult: number;
+  shinyMult?: number;
+}
+
+/**
+ * @brief Optional player Quality-of-Life combat and Tower automation preferences.
+ */
+export interface PokemonQolSettings {
+  autoHealAfterPve?: boolean;
+}
+
+/**
  * @brief Authoritative Pokémon Trainer state persisted in Cloudflare D1 (`pokemon_trainers`).
  */
 export interface PokemonTrainerState {
@@ -1161,6 +1188,8 @@ export interface PokemonTrainerState {
   hasShinyCharm?: boolean;
   shinyChainDexId?: number | null;
   shinyChainCount?: number;
+  activeRadar?: PokemonRadarState | null;
+  qolSettings?: PokemonQolSettings;
   pvpElo?: number;
   logs: string[];
 }
@@ -1204,6 +1233,13 @@ export type PokemonActionPayload =
   | { type: 'start_dispatch'; pokemonUid: string; missionId: string }
   | { type: 'claim_dispatch'; jobId: string }
   | { type: 'pve_mega_evolve' }
+  | { type: 'pve_terastallize' }
+  | { type: 'change_tera_type'; partyIndex: number; teraType: string }
+  | { type: 'rename_pokemon'; partyIndex?: number; boxIndex?: number; nickname: string }
+  | { type: 'reset_pokemon_evs'; partyIndex: number }
+  | { type: 'activate_radar'; dexId: number; pokemonName: string; zoneId: string; itemKey?: 'poke-radar' | 'shiny-lure' }
+  | { type: 'toggle_qol_setting'; key: 'autoHealAfterPve'; value: boolean }
+  | { type: 'auto_climb_tower'; maxFloors?: number }
   | { type: 'breed_pokemon'; parentAIndex: number; parentBIndex: number }
   | { type: 'hatch_egg'; eggId: string }
   | { type: 'discard_egg'; eggId: string }
@@ -1235,6 +1271,7 @@ export type PokemonPvpTurnAction =
   | { type: 'move'; moveIndex: number }
   | { type: 'switch'; partyIndex: number }
   | { type: 'mega_evolve' }
+  | { type: 'terastallize' }
   | { type: 'forfeit' };
 
 /**
@@ -1258,6 +1295,10 @@ export interface PokemonPvpMatchSnapshot {
   oppSide?: PokemonSideEffects;
   youVolatile?: PokemonVolatileState;
   oppVolatile?: PokemonVolatileState;
+  youTerastallized?: boolean;
+  oppTerastallized?: boolean;
+  youTeraType?: string | null;
+  oppTeraType?: string | null;
   you: {
     ownerId: string;
     username: string;

@@ -93,6 +93,10 @@ interface ActivePvpMatch {
   p2Side: PokemonSideEffects;
   p1Volatile: PokemonVolatileState;
   p2Volatile: PokemonVolatileState;
+  p1TeraUid?: string | null;
+  p1TeraType?: string | null;
+  p2TeraUid?: string | null;
+  p2TeraType?: string | null;
   p1: ActiveFighterState;
   p2: ActiveFighterState;
   logs: string[];
@@ -231,6 +235,10 @@ export class PokemonArenaDO {
     const isP1 = match.p1.ownerId === viewerOwnerId;
     const you = isP1 ? match.p1 : match.p2;
     const opp = isP1 ? match.p2 : match.p1;
+    const youActive = you.party[you.activeIndex];
+    const oppActive = opp.party[opp.activeIndex];
+    const youTeraUid = isP1 ? match.p1TeraUid : match.p2TeraUid;
+    const oppTeraUid = isP1 ? match.p2TeraUid : match.p1TeraUid;
     return {
       matchId: match.matchId,
       turn: match.turn,
@@ -249,6 +257,10 @@ export class PokemonArenaDO {
       oppSide: isP1 ? match.p2Side : match.p1Side,
       youVolatile: isP1 ? match.p1Volatile : match.p2Volatile,
       oppVolatile: isP1 ? match.p2Volatile : match.p1Volatile,
+      youTerastallized: Boolean(youTeraUid && youActive && youTeraUid === youActive.uid),
+      oppTerastallized: Boolean(oppTeraUid && oppActive && oppTeraUid === oppActive.uid),
+      youTeraType: (isP1 ? match.p1TeraType : match.p2TeraType) ?? youActive?.teraType ?? youActive?.types[0] ?? null,
+      oppTeraType: (isP1 ? match.p2TeraType : match.p1TeraType) ?? oppActive?.teraType ?? oppActive?.types[0] ?? null,
       you: {
         ownerId: you.ownerId,
         username: you.username,
@@ -446,9 +458,21 @@ export class PokemonArenaDO {
       }
 
       if (canExecute) {
+        const atkTeraUid = actorIsP1 ? match.p1TeraUid : match.p2TeraUid;
+        const defTeraUid = actorIsP1 ? match.p2TeraUid : match.p1TeraUid;
         const res = computeBattleDamage(
-          { ...atkMon, stages: actorStages },
-          { ...defMon, stages: oppStages },
+          {
+            ...atkMon,
+            stages: actorStages,
+            isTerastallized: Boolean(atkTeraUid && atkTeraUid === atkMon.uid),
+            teraType: (actorIsP1 ? match.p1TeraType : match.p2TeraType) ?? atkMon.teraType,
+          },
+          {
+            ...defMon,
+            stages: oppStages,
+            isTerastallized: Boolean(defTeraUid && defTeraUid === defMon.uid),
+            teraType: (actorIsP1 ? match.p2TeraType : match.p1TeraType) ?? defMon.teraType,
+          },
           move,
           Math.random,
           {
@@ -951,6 +975,35 @@ export class PokemonArenaDO {
           if (entry.entryLogs.length > 0) extraNote = ` | ${entry.entryLogs[0]}`;
         }
         match.logs = [`${megaRes.log}${extraNote}`, ...match.logs].slice(0, 30);
+        await this.persistAndScheduleAlarm();
+        this.broadcastMatch(match);
+        return;
+      }
+
+      if (msg.action.type === 'terastallize') {
+        const activeMon = actor.party[actor.activeIndex];
+        if (!activeMon || activeMon.hp <= 0) {
+          this.emit({ type: 'pvp_error', error: 'Không có Pokémon hợp lệ để Terastallize.' }, att.ownerId);
+          return;
+        }
+        const actorIsP1 = actor === match.p1;
+        const alreadyUsed = actorIsP1 ? Boolean(match.p1TeraUid) : Boolean(match.p2TeraUid);
+        if (alreadyUsed) {
+          this.emit({ type: 'pvp_error', error: 'Mỗi trận PvP chỉ được kích hoạt Terastal 1 lần!' }, att.ownerId);
+          return;
+        }
+        const teraType = activeMon.teraType ?? activeMon.types[0] ?? 'normal';
+        if (actorIsP1) {
+          match.p1TeraUid = activeMon.uid;
+          match.p1TeraType = teraType;
+        } else {
+          match.p2TeraUid = activeMon.uid;
+          match.p2TeraType = teraType;
+        }
+        match.logs = [
+          `💎 TERASTAL! ${actor.displayName}'s ${activeMon.name.toUpperCase()} hóa ngọc hệ ${teraType.toUpperCase()}!`,
+          ...match.logs,
+        ].slice(0, 30);
         await this.persistAndScheduleAlarm();
         this.broadcastMatch(match);
         return;
