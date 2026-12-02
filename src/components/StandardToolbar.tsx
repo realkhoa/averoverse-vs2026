@@ -17,7 +17,7 @@ import {
   FolderOpen,
   Search,
 } from 'lucide-react';
-import { UiIcon } from './StealthPrimitives';
+import { UiDivider, UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/StandardToolbar.tsx
@@ -99,7 +99,7 @@ export function StandardToolbar({
         </button>
       </div>
 
-      <div className="h-4 w-px bg-base-300 mx-0.5 hidden md:block" />
+      <UiDivider orientation="vertical" className="h-4 w-px bg-base-300 mx-0.5 hidden md:block" />
 
       {/* Undo / Redo / Find */}
       <div className="hidden md:flex items-center gap-0.5">
@@ -114,7 +114,7 @@ export function StandardToolbar({
         </button>
       </div>
 
-      <div className="h-4 w-px bg-base-300 mx-0.5" />
+      <UiDivider orientation="vertical" />
 
       {/* Solution Configuration & Platform Dropdowns */}
       <div className="flex items-center gap-1">
@@ -203,7 +203,7 @@ export function StandardToolbar({
         </button>
       </div>
 
-      <div className="h-4 w-px bg-base-300 mx-0.5" />
+      <UiDivider orientation="vertical" />
 
       {/* Build Actions */}
       <div className="flex items-center gap-0.5">

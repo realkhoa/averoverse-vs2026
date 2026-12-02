@@ -311,6 +311,7 @@ function BattleSkillButton({
   effectText?: string;
   onClick: () => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const mult = move.category === 'status' ? 1 : getBattleTypeMultiplier(move.type, opponentTypes);
   const isStab = attackerTypes.includes(move.type) && (move.power ?? 0) > 0;
 
@@ -373,7 +374,7 @@ function BattleSkillButton({
           </span>
         </div>
         <div className="text-[9px] text-base-content/65">
-          [{move.type}] {move.category.slice(0, 3)} pwr:{move.power ?? '—'} pp:{move.pp}/{move.maxPp}
+          {fmtUi(`[${move.type}] ${move.category.slice(0, 3)} pwr:${move.power ?? '—'} pp:${move.pp}/${move.maxPp}`)}
         </div>
       </button>
 
@@ -384,9 +385,9 @@ function BattleSkillButton({
           <span className={`border px-1 text-[9px] ${badgeClass}`}>{effSummary}</span>
         </div>
         <div className="text-base-content/75">
-          [{move.type.toUpperCase()}] {move.category.toUpperCase()} | PWR: {move.power ?? '—'} | ACC:{' '}
-          {move.accuracy ?? '—'}%
-          {isStab ? ' | STAB x1.5' : ''}
+          {fmtUi(
+            `[${move.type.toUpperCase()}] ${move.category.toUpperCase()} | PWR: ${move.power ?? '—'} | ACC: ${move.accuracy ?? '—'}%${isStab ? ' | STAB x1.5' : ''}`,
+          )}
         </div>
         {effectText && (
           <div className="mt-1 text-base-content/70 leading-snug">// {effectText}</div>

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../../shared/types';
 import { useUiMode } from '../utils/uiMode';
-import { UiIcon } from './StealthPrimitives';
+import { UiDivider, UiIcon, UiStatusDot } from './StealthPrimitives';
 
 /**
  * @file src/components/TopTitleAndMenuBar.tsx
@@ -162,7 +162,7 @@ export function TopTitleAndMenuBar({
                   Toolbox (Ctrl+Alt+X)
                 </a>
               </li>
-              <li className="my-0.5 border-t border-base-300" />
+              <UiDivider asListItem />
               <li>
                 <a
                   className="flex items-center justify-between"
@@ -190,7 +190,7 @@ export function TopTitleAndMenuBar({
                   {bottomDockOpen && activeBottomTab === 'console' && <UiIcon icon={Check} ascii="[v]" className="h-3.5 w-3.5 text-primary" />}
                 </a>
               </li>
-              <li className="my-0.5 border-t border-base-300" />
+              <UiDivider asListItem />
               <li>
                 <a onClick={() => { onFocusToolWindow('toggle-bottom'); closeDropdown(); }}>
                   {bottomDockOpen ? 'Hide Output / Bottom Panel' : 'Show Output Panel'}
@@ -238,7 +238,7 @@ export function TopTitleAndMenuBar({
                   Light (Fluent)
                 </a>
               </li>
-              <li className="my-0.5 border-t border-base-300" />
+              <UiDivider asListItem />
               <li className="menu-title text-[11px]">UI Mode (Ctrl+Alt+M)</li>
               <li>
                 <a className={uiMode === 'normal' ? 'active' : ''} onClick={() => { setUiMode('normal'); closeDropdown(); }}>
@@ -247,7 +247,7 @@ export function TopTitleAndMenuBar({
               </li>
               <li>
                 <a className={uiMode === 'stealth' ? 'active' : ''} onClick={() => { setUiMode('stealth'); closeDropdown(); }}>
-                  Stealth Mode (ASCII -50% Sat)
+                  Stealth Mode (ASCII -30% Sat)
                 </a>
               </li>
             </ul>
@@ -272,11 +272,7 @@ export function TopTitleAndMenuBar({
           </label>
 
           <div className="flex items-center gap-1.5 rounded-md bg-base-300/70 px-2 py-0.5 text-[11px] font-medium">
-            {isStealth ? (
-              <span className="font-mono text-[10px] text-primary">[*]</span>
-            ) : (
-              <span className={`h-1.5 w-1.5 rounded-full ${isDebugging ? 'bg-warning animate-pulse' : 'bg-primary'}`} />
-            )}
+            <UiStatusDot tone={isDebugging ? 'warning' : 'primary'} pulse={isDebugging} />
             <span>{solutionName}</span>
             {isDebugging && <span className="text-warning">(Running)</span>}
           </div>
@@ -292,7 +288,7 @@ export function TopTitleAndMenuBar({
             title={
               isStealth
                 ? 'Switch to Normal Mode (Ctrl+Alt+M)'
-                : 'Switch to Stealth Mode — ASCII & 50% Desaturated (Ctrl+Alt+M)'
+                : 'Switch to Stealth Mode — ASCII & 70% Saturation (Ctrl+Alt+M)'
             }
             aria-pressed={isStealth}
             className={`btn btn-xs h-6 gap-1 rounded-sm px-2 font-mono text-[10px] ${

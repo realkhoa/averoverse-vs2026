@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import wetThemeUrl from '../../music/Afternoon_at_the_Dock_Wet Theme.mp3';
 import dryThemeUrl from '../../music/Noon_at_the_Orchard_Dry Theme.mp3';
-import { UiIcon } from '../components/StealthPrimitives';
+import { UiIcon, UiProgressBar } from '../components/StealthPrimitives';
 import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
 import { StealthText } from '../utils/stealthText';
 import { useUiMode } from '../utils/uiMode';
@@ -1659,10 +1659,12 @@ export function Garden() {
                           {COW_BUILD_CYCLES - cowBarn.cyclesRemaining}/{COW_BUILD_CYCLES} cycle (Còn {cowBarn.cyclesRemaining}c)
                         </span>
                       </div>
-                      <progress
-                        className="progress progress-warning w-full h-2"
+                      <UiProgressBar
+                        tone="warning"
+                        className="w-full h-2"
                         value={COW_BUILD_CYCLES - cowBarn.cyclesRemaining}
                         max={COW_BUILD_CYCLES}
+                        width={20}
                       />
                     </div>
                   )}
@@ -2020,10 +2022,12 @@ export function Garden() {
                           {DUCK_BUILD_CYCLES - duckCoop.cyclesRemaining}/{DUCK_BUILD_CYCLES} cycle (Còn {duckCoop.cyclesRemaining}c)
                         </span>
                       </div>
-                      <progress
-                        className="progress progress-info w-full h-2"
+                      <UiProgressBar
+                        tone="info"
+                        className="w-full h-2"
                         value={DUCK_BUILD_CYCLES - duckCoop.cyclesRemaining}
                         max={DUCK_BUILD_CYCLES}
+                        width={20}
                       />
                     </div>
                   )}
@@ -2308,10 +2312,12 @@ export function Garden() {
                           {COOP_BUILD_CYCLES - chickenCoop.cyclesRemaining}/{COOP_BUILD_CYCLES} cycle (Còn {chickenCoop.cyclesRemaining}c)
                         </span>
                       </div>
-                      <progress
-                        className="progress progress-info w-full h-2"
+                      <UiProgressBar
+                        tone="info"
+                        className="w-full h-2"
                         value={COOP_BUILD_CYCLES - chickenCoop.cyclesRemaining}
                         max={COOP_BUILD_CYCLES}
+                        width={20}
                       />
                     </div>
                   )}
@@ -2586,10 +2592,12 @@ export function Garden() {
                           {FISH_POND_BUILD_CYCLES - fishPond.cyclesRemaining}/{FISH_POND_BUILD_CYCLES} cycle (Còn {fishPond.cyclesRemaining} cycle)
                         </span>
                       </div>
-                      <progress
-                        className="progress progress-info w-full h-2"
+                      <UiProgressBar
+                        tone="info"
+                        className="w-full h-2"
                         value={FISH_POND_BUILD_CYCLES - fishPond.cyclesRemaining}
                         max={FISH_POND_BUILD_CYCLES}
+                        width={20}
                       />
                       <div className="text-[10px] opacity-75">
                         Sau khi xây xong sẽ chuyển sang bước xử lí hồ ({formatVnd(SHOP_PRICES.fishPondTreatment)}).
@@ -2643,10 +2651,12 @@ export function Garden() {
                           {FISH_POND_PUMP_CYCLES - fishPond.cyclesRemaining}/{FISH_POND_PUMP_CYCLES} cycle (Còn {fishPond.cyclesRemaining} cycle)
                         </span>
                       </div>
-                      <progress
-                        className="progress progress-primary w-full h-2"
+                      <UiProgressBar
+                        tone="primary"
+                        className="w-full h-2"
                         value={FISH_POND_PUMP_CYCLES - fishPond.cyclesRemaining}
                         max={FISH_POND_PUMP_CYCLES}
+                        width={20}
                       />
                       <div className="text-[10px] opacity-75">
                         Khi đủ {FISH_POND_PUMP_CYCLES} cycle, hồ sẽ đầy nước sạch 100% và đi vào hoạt động.
@@ -2667,10 +2677,12 @@ export function Garden() {
                           Chất lượng nước: {fishPond.waterQualityPct}%
                         </span>
                       </div>
-                      <progress
-                        className={`progress w-full h-2 ${fishPond.waterQualityPct < 80 ? 'progress-warning' : 'progress-success'}`}
+                      <UiProgressBar
+                        tone={fishPond.waterQualityPct < 80 ? 'warning' : 'success'}
+                        className="w-full h-2"
                         value={fishPond.waterQualityPct}
                         max={100}
+                        width={20}
                       />
                       {fishPond.needsSeasonTreatment ? (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-warning/50 bg-warning/10 px-2.5 py-2">
@@ -3601,10 +3613,12 @@ export function Garden() {
                       </span>
                     </div>
                   </div>
-                  <progress
-                    className="progress progress-info w-full h-1.5"
+                  <UiProgressBar
+                    tone="info"
+                    className="w-full h-1.5"
                     value={worldState.stamina}
                     max={worldState.maxStamina}
+                    width={24}
                   />
                 </div>
 

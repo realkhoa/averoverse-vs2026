@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ListFilter, ArrowDownAZ, Wrench, Pin, X } from 'lucide-react';
 import type { SolutionNode } from '../../shared/types';
-import { UiIcon } from './StealthPrimitives';
+import { UiDivider, UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/PropertiesWindow.tsx
@@ -57,7 +57,7 @@ export function PropertiesWindow({ selectedNode }: PropertiesWindowProps) {
         <button className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Alphabetical">
           <UiIcon icon={ArrowDownAZ} ascii="[AZ]" className="h-3 w-3 opacity-75" />
         </button>
-        <div className="h-3.5 w-px bg-base-300 mx-0.5" />
+        <UiDivider orientation="vertical" className="h-3.5 w-px bg-base-300 mx-0.5" />
         <button className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Property Pages">
           <UiIcon icon={Wrench} ascii="[*]" className="h-3 w-3 opacity-75" />
         </button>

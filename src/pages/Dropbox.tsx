@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUser, DropboxFileItem } from '../../shared/types';
-import { UiIcon } from '../components/StealthPrimitives';
+import { UiIcon, UiProgressBar } from '../components/StealthPrimitives';
 import { deleteDropboxFile, fetchDropboxFiles, uploadDropboxFile } from '../services/workerApi';
 import { StealthText } from '../utils/stealthText';
 import { useUiMode } from '../utils/uiMode';
@@ -421,10 +421,12 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
 
               {uploading && (
                 <div className="max-w-md mx-auto mt-3 space-y-1">
-                  <progress
-                    className="progress progress-primary w-full"
+                  <UiProgressBar
+                    tone="primary"
+                    className="w-full"
                     value={uploadPct}
                     max={100}
+                    width={24}
                   />
                   <div className="text-[11px] font-mono text-primary">{uploadPct}%</div>
                 </div>

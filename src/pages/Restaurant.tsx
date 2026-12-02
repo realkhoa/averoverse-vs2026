@@ -18,7 +18,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { buildStealthAsciiBar, UiIcon } from '../components/StealthPrimitives';
+import { buildStealthAsciiBar, UiIcon, UiProgressBar } from '../components/StealthPrimitives';
 import { buildAsciiLineOrCandleGrid, sampleAsciiSeries } from '../utils/stealthChart';
 import { useStealthFormatter } from '../utils/stealthText';
 import { useUiMode } from '../utils/uiMode';
@@ -656,12 +656,12 @@ export function Restaurant() {
                               {tbl.customerName} {fmtUi('·')} <span className="text-info">{ord?.dishName}</span>
                             </div>
                             {tbl.status === 'waiting_order' && (
-                              <progress
-                                className={`progress w-full h-1.5 ${
-                                  tbl.patiencePct < 35 ? 'progress-error' : 'progress-warning'
-                                }`}
+                              <UiProgressBar
+                                tone={tbl.patiencePct < 35 ? 'error' : 'warning'}
+                                className="w-full h-1.5"
                                 value={tbl.patiencePct}
                                 max={100}
+                                width={12}
                               />
                             )}
                             {tbl.status === 'eating' && (
@@ -722,11 +722,13 @@ export function Restaurant() {
                             </span>
                           </div>
                           {ord.status === 'cooking' && (
-                            <progress className="progress progress-warning w-full h-1.5" value={cookPct} max={100} />
+                            <UiProgressBar tone="warning" className="w-full h-1.5" value={cookPct} max={100} width={14} />
                           )}
                           <div className="flex items-center justify-between font-mono text-[10px] opacity-75">
                             <span>
-                              {chef ? `${chef.avatar} ${chef.name}` : waiter ? `${waiter.avatar} ${waiter.name}` : 'Chờ nhân sự...'}
+                              {fmtUi(
+                                chef ? `${chef.avatar} ${chef.name}` : waiter ? `${waiter.avatar} ${waiter.name}` : 'Chờ nhân sự...',
+                              )}
                             </span>
                             <span className="text-success font-semibold">{formatVnd(ord.priceVnd)}</span>
                           </div>
@@ -975,28 +977,44 @@ export function Restaurant() {
                       ? selectedChartIdx
                       : cycleChartPoints.length - 1;
                   const activePt = cycleChartPoints[activeIdx];
-                  const sampledRoi = sampleAsciiSeries(cycleChartPoints, 20);
+                  const indexedRoi = cycleChartPoints.map((pt, idx) => ({ pt, idx }));
+                  const sampledRoi = sampleAsciiSeries(indexedRoi, 26);
                   return (
                     <>
                       {isStealth ? (
                         <div className="font-mono text-[10px] leading-[1.2] text-base-content/90 overflow-x-auto space-y-1">
                           <pre className="m-0 whitespace-pre">
                             {buildAsciiLineOrCandleGrid({
-                              rows: 7,
+                              rows: 9,
                               colStride: 2,
+                              connectLine: true,
                               referenceValue: 0,
                               minBound: -20,
                               maxBound: 40,
                               formatTick: (val) => `${Math.round(val)}%`,
-                              points: sampledRoi.map((pt) => ({
+                              points: sampledRoi.map(({ pt }) => ({
                                 value: pt.roiPct,
                                 isPositive: pt.roiPct >= 0,
                                 isHighlighted: activePt ? pt.cycle === activePt.cycle : false,
                               })),
                             }).join('\n')}
                           </pre>
-                          <div className="text-[9px] text-base-content/65">
-                            {sampledRoi.map((pt) => `C${pt.cycle}${pt.isLive ? '*' : ''}`).join(' ')} | * &gt;=0% | x &lt;0% | @ SEL
+                          <div className="flex flex-wrap items-center gap-1 font-mono text-[9px] text-base-content/70">
+                            {sampledRoi.map(({ pt, idx }) => {
+                              const isSel = activePt ? pt.cycle === activePt.cycle : false;
+                              return (
+                                <button
+                                  key={`sel-${pt.cycle}`}
+                                  type="button"
+                                  onMouseEnter={() => setSelectedChartIdx(idx)}
+                                  onClick={() => setSelectedChartIdx(idx)}
+                                  className={`px-1 rounded-sm ${isSel ? 'bg-primary/25 text-primary font-bold' : 'hover:bg-base-200'}`}
+                                >
+                                  {`C${pt.cycle}${pt.isLive ? '*' : ''}`}
+                                </button>
+                              );
+                            })}
+                            <span className="opacity-70 ml-1">| * &gt;=0% | x &lt;0% | /\\ slope | @ SEL</span>
                           </div>
                         </div>
                       ) : (
@@ -1079,8 +1097,22 @@ export function Restaurant() {
                     <span>Doanh thu vs Chi phí theo Cycle</span>
                   </span>
                   <span className="flex items-center gap-2 font-mono text-[10px]">
-                    <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-xs bg-success" />Doanh thu</span>
-                    <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-xs bg-error" />Chi phí (Market+Lương)</span>
+                    <span className="flex items-center gap-1">
+                      {isStealth ? (
+                        <span className="text-success font-bold">[+]</span>
+                      ) : (
+                        <span className="inline-block h-2 w-2 rounded-xs bg-success" />
+                      )}
+                      Doanh thu
+                    </span>
+                    <span className="flex items-center gap-1">
+                      {isStealth ? (
+                        <span className="text-error font-bold">[-]</span>
+                      ) : (
+                        <span className="inline-block h-2 w-2 rounded-xs bg-error" />
+                      )}
+                      Chi phí (Market+Lương)
+                    </span>
                   </span>
                 </div>
                 {(() => {
@@ -1744,9 +1776,11 @@ export function Restaurant() {
                         <span className="text-xs opacity-75">/ 5.00 ⭐</span>
                       </div>
                       <div className="text-[10px] opacity-80">
-                        {restaurant.rating >= 4.5
-                          ? 'Đạt chuẩn 4.5⭐+: Khách thưởng +12% tiền Tip mỗi món!'
-                          : 'Dưới 4.5⭐: Tip hiện tại +5%. Phục vụ nhanh để tăng lên 4.5⭐+ (+12% Tip).'}
+                        {fmtUi(
+                          restaurant.rating >= 4.5
+                            ? 'Đạt chuẩn 4.5⭐+: Khách thưởng +12% tiền Tip mỗi món!'
+                            : 'Dưới 4.5⭐: Tip hiện tại +5%. Phục vụ nhanh để tăng lên 4.5⭐+ (+12% Tip).',
+                        )}
                       </div>
                     </div>
 
@@ -1759,11 +1793,16 @@ export function Restaurant() {
                         return (
                           <div key={c.stars} className="flex items-center gap-2 font-mono text-[10px]">
                             <span className="w-10 text-warning">{fmtUi(`${c.stars} ★`)}</span>
-                            <progress
-                              className={`progress h-2 flex-1 ${c.stars >= 4 ? 'progress-success' : c.stars === 3 ? 'progress-warning' : 'progress-error'}`}
-                              value={pct}
-                              max={100}
-                            />
+                            <div className="flex-1">
+                              <UiProgressBar
+                                tone={c.stars >= 4 ? 'success' : c.stars === 3 ? 'warning' : 'error'}
+                                className="h-2 w-full"
+                                value={pct}
+                                max={100}
+                                width={16}
+                                showPercent={false}
+                              />
+                            </div>
                             <span className="w-14 text-right opacity-75">
                               {c.count} ({pct}%)
                             </span>

@@ -15,7 +15,7 @@ import type { AuthUser, SolutionNode } from '../../shared/types';
 import type { IdeNotification } from './NotificationCenter';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 import { useUiMode } from '../utils/uiMode';
-import { UiIcon } from './StealthPrimitives';
+import { UiIcon, UiStatusDot } from './StealthPrimitives';
 
 const Chat = lazy(() => import('../pages/Chat').then((m) => ({ default: m.Chat })));
 const Garden = lazy(() => import('../pages/Garden').then((m) => ({ default: m.Garden })));
@@ -319,11 +319,7 @@ export function EditorWell({
               <UiIcon icon={FileCode2} ascii="[TS]" className="h-3.5 w-3.5 shrink-0 text-info" />
               <span className="truncate">{tab.name}</span>
               {tab.dirty && (
-                isStealth ? (
-                  <span className="font-mono text-[10px] text-primary shrink-0" title="Unsaved changes">*</span>
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" title="Unsaved changes" />
-                )
+                <UiStatusDot tone="primary" sizeClassName="h-1.5 w-1.5" title="Unsaved changes" />
               )}
               <button
                 type="button"
@@ -536,7 +532,17 @@ export function EditorWell({
               </div>
 
               {/* Change Indicator + Outlining Margin */}
-              <div className="w-2 border-l border-base-300/40 bg-success/20" title="Saved" />
+              {isStealth ? (
+                <div className="w-2.5 text-center text-xs leading-6 text-success/75" title="Saved">
+                  {lines.map((_, idx) => (
+                    <div key={idx} className="h-6">
+                      |
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="w-2 border-l border-base-300/40 bg-success/20" title="Saved" />
+              )}
             </div>
 
             {/* Synchronized Syntax-Highlighted Overlay + Editable Textarea */}

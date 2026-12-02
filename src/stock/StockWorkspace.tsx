@@ -9,7 +9,7 @@ import {
   type StockTimeframe,
 } from '../../shared/types';
 import type { IdeNotification } from '../components/NotificationCenter';
-import { UiIcon } from '../components/StealthPrimitives';
+import { UiIcon, UiStatusDot } from '../components/StealthPrimitives';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
 import { StealthText } from '../utils/stealthText';
 import { PriceBoard, getVnPriceColor } from './PriceBoard';
@@ -292,7 +292,7 @@ export function StockWorkspace({
             }`}
             title="Toggle 3s fresh realtime polling"
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${livePolling ? 'bg-success animate-pulse' : 'bg-base-content/40'}`} />
+            <UiStatusDot active={livePolling} tone="success" pulse />
             <span>{livePolling ? 'LIVE 3s' : 'PAUSED'}</span>
           </button>
           <span

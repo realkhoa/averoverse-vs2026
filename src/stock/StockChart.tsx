@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { CandlestickChart, EyeOff } from 'lucide-react';
 import { STOCK_TIMEFRAMES, type StockCandle, type StockTimeframe } from '../../shared/types';
-import { buildStealthAsciiBar, UiIcon } from '../components/StealthPrimitives';
+import { UiIcon, UiStatusDot } from '../components/StealthPrimitives';
 import { buildAsciiLineOrCandleGrid, buildAsciiVolumeRows, sampleAsciiSeries } from '../utils/stealthChart';
 import { useUiMode } from '../utils/uiMode';
 
@@ -259,7 +259,7 @@ export function StockChart({
           <span className="font-bold text-primary">{symbol}</span>
           {isRealtime && (
             <span className="inline-flex items-center gap-1 rounded-sm bg-success/15 px-1.5 py-0.5 text-[9px] font-semibold text-success">
-              <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
+              <UiStatusDot tone="success" pulse />
               <span>LIVE{lastSyncedAt ? ` ${lastSyncedAt}` : ''}</span>
             </span>
           )}
@@ -343,20 +343,31 @@ export function StockChart({
       <div className="relative w-full overflow-hidden">
         {isStealth ? (
           (() => {
-            const indexedCandles = candles.map((c, idx) => ({ candle: c, ma20: ma20Series[idx] ?? null, idx }));
-            const sampled = sampleAsciiSeries(indexedCandles, 52);
+            const indexedCandles = candles.map((c, idx) => ({
+              candle: c,
+              ma20: ma20Series[idx] ?? null,
+              bb: bbSeries[idx] ?? null,
+              rsi: rsiSeries[idx] ?? null,
+              idx,
+            }));
+            const sampled = sampleAsciiSeries(indexedCandles, 64);
+            const activeHoverIdx = hoverIdx ?? candles.length - 1;
             const gridLines = buildAsciiLineOrCandleGrid({
-              rows: 10,
+              rows: 13,
               colStride: 1,
+              connectLine: mode === 'stealth',
+              referenceValue: latest.close,
               formatTick: (val) => val.toFixed(1),
               overlay: showMa20 ? sampled.map((s) => s.ma20) : undefined,
+              upperBand: showBb ? sampled.map((s) => s.bb?.upper ?? null) : undefined,
+              lowerBand: showBb ? sampled.map((s) => s.bb?.lower ?? null) : undefined,
               points: sampled.map(({ candle: c, idx }) => ({
                 value: c.close,
                 open: mode === 'candle' ? c.open : undefined,
                 high: mode === 'candle' ? c.high : undefined,
                 low: mode === 'candle' ? c.low : undefined,
                 isPositive: c.close >= c.open,
-                isHighlighted: idx === (hoverIdx ?? candles.length - 1),
+                isHighlighted: idx === activeHoverIdx,
               })),
             });
             const volLines = buildAsciiVolumeRows(
@@ -365,7 +376,24 @@ export function StockChart({
               1,
               sampled.map((s) => s.candle.close >= s.candle.open),
             );
-            const padPrefix = ' '.repeat(Math.max(4, (gridLines[0]?.indexOf('|') ?? 5) - 1));
+            const rsiLines = showRsi
+              ? buildAsciiLineOrCandleGrid({
+                  rows: 5,
+                  colStride: 1,
+                  connectLine: true,
+                  minBound: 0,
+                  maxBound: 100,
+                  referenceValues: [70, 30],
+                  formatTick: (val) => `${Math.round(val)}`,
+                  points: sampled.map((s) => ({
+                    value: s.rsi ?? 50,
+                    isPositive: (s.rsi ?? 50) >= 50,
+                    isHighlighted: s.idx === activeHoverIdx,
+                  })),
+                })
+              : [];
+            const tickPrefixW = Math.max(4, (gridLines[0]?.indexOf('|') ?? 5) - 1);
+            const padPrefix = ' '.repeat(tickPrefixW);
             const firstT = sampled[0]?.candle.time ?? '';
             const lastT = sampled[sampled.length - 1]?.candle.time ?? '';
             const axisLine = `${padPrefix} +-${'-'.repeat(sampled.length)}`;
@@ -376,20 +404,58 @@ export function StockChart({
                     ...gridLines,
                     axisLine,
                     ...volLines.map((row, rIdx) => `${rIdx === 0 ? 'VOL'.padStart(padPrefix.length, ' ') : padPrefix} | ${row}`),
+                    ...(showRsi
+                      ? [
+                          axisLine,
+                          ...rsiLines.map((row) => {
+                            const sepIdx = row.indexOf('|');
+                            const lbl = sepIdx > 0 ? row.slice(0, sepIdx).trim() : '';
+                            const body = sepIdx >= 0 ? row.slice(sepIdx + 2) : row;
+                            return `${(lbl ? `R${lbl}` : '').padStart(tickPrefixW, ' ')} | ${body}`;
+                          }),
+                        ]
+                      : []),
                   ].join('\n')}
                 </pre>
+                <div
+                  className="flex items-center font-mono text-[9px] text-base-content/55 select-none"
+                  title="Hover or click bars to inspect exact OHLCV candle"
+                >
+                  <span style={{ width: `${tickPrefixW + 3}ch` }} className="shrink-0 text-right pr-1">
+                    BAR
+                  </span>
+                  <div className="inline-flex">
+                    {sampled.map((s) => {
+                      const active = s.idx === activeHoverIdx;
+                      return (
+                        <button
+                          key={s.idx}
+                          type="button"
+                          onMouseEnter={() => setHoverIdx(s.idx)}
+                          onClick={() => setHoverIdx(s.idx)}
+                          className={`w-[1ch] text-center leading-none hover:text-primary ${
+                            active ? 'bg-primary/25 text-primary font-bold' : ''
+                          }`}
+                          aria-label={`Inspect bar ${s.candle.time}`}
+                        >
+                          {active ? '^' : '.'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-base-content/65 border-t border-base-300/60 pt-1">
                   <span>
                     {firstT} {'->'} {lastT} |{' '}
-                    {mode === 'candle' ? '# UP | v DN | | WICK' : '* CLOSE | x DN'}{' '}
-                    {showMa20 ? '| . MA20 ' : ''}
-                    {showBb && bbSeries.length > 0 ? '| [BB20 ON] ' : ''}
-                    | VOL (+ UP / : DN)
+                    {mode === 'candle' ? '# UP | v DN | | WICK | @ SEL' : '* / \\ CLOSE | @ SEL'}{' '}
+                    | - LAST ({latest.close.toFixed(2)})
+                    {showMa20 ? ' | . MA20' : ''}
+                    {showBb && bbSeries.length > 0 ? " | ' BB+ / , BB-" : ''}
+                    {' | VOL (+ UP / : DN)'}
                   </span>
                   {showRsi && (
                     <span>
-                      RSI(14) [{buildStealthAsciiBar(latestRsi ?? 0, 100, 12)}]{' '}
-                      {latestRsi !== null ? latestRsi.toFixed(1) : '--'} (30/70)
+                      RSI(14): {latestRsi !== null ? latestRsi.toFixed(1) : '--'} [ref 30 / 70]
                     </span>
                   )}
                 </div>

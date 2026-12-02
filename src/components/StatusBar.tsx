@@ -51,7 +51,7 @@ export function StatusBar({
       className={`flex h-6 shrink-0 items-center justify-between px-2.5 text-[11px] transition-colors ${
         isDebugging
           ? isStealth
-            ? 'bg-[color-mix(in_oklab,#ca5100_50%,#28282f)] text-white'
+            ? 'bg-[color-mix(in_oklab,#ca5100_70%,#28282f)] text-white'
             : 'bg-[#ca5100] text-white'
           : 'bg-secondary text-secondary-content'
       }`}

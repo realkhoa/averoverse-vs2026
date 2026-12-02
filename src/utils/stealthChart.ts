@@ -72,13 +72,21 @@ export interface AsciiLineGridOptions {
   readonly points: readonly AsciiPlotPoint[];
   /** Optional aligned overlay values (e.g. moving average line). */
   readonly overlay?: ReadonlyArray<number | null>;
+  /** Optional upper envelope series (e.g. Bollinger Upper Band). */
+  readonly upperBand?: ReadonlyArray<number | null>;
+  /** Optional lower envelope series (e.g. Bollinger Lower Band). */
+  readonly lowerBand?: ReadonlyArray<number | null>;
   /** Optional horizontal reference value (e.g. `0%` zero line or reference price). */
   readonly referenceValue?: number;
+  /** Additional horizontal reference thresholds (e.g. RSI `30` / `70` bands). */
+  readonly referenceValues?: readonly number[];
+  /** Connect consecutive line points with ASCII slope segments (`/`, `\`, `-`). */
+  readonly connectLine?: boolean;
   /** Explicit minimum Y bound override. */
   readonly minBound?: number;
   /** Explicit maximum Y bound override. */
   readonly maxBound?: number;
-  /** Formatter rendering Y-axis right/left labels cleanly. */
+  /** Formatter rendering Y-axis left labels cleanly. */
   readonly formatTick?: (val: number) => string;
   /** Column width for each observation (`1` or `2`, default `1`). */
   readonly colStride?: 1 | 2;
@@ -102,14 +110,26 @@ export function buildAsciiLineOrCandleGrid(opts: AsciiLineGridOptions): string[]
     if (typeof p.high === 'number') allValues.push(p.high);
     if (typeof p.low === 'number') allValues.push(p.low);
   }
-  if (opts.overlay) {
-    for (const ov of opts.overlay) {
-      if (typeof ov === 'number' && Number.isFinite(ov)) allValues.push(ov);
+  const collectSeries = (series?: ReadonlyArray<number | null>) => {
+    if (!series) return;
+    for (const val of series) {
+      if (typeof val === 'number' && Number.isFinite(val)) allValues.push(val);
+    }
+  };
+  collectSeries(opts.overlay);
+  collectSeries(opts.upperBand);
+  collectSeries(opts.lowerBand);
+
+  const refs: number[] = [];
+  if (typeof opts.referenceValue === 'number' && Number.isFinite(opts.referenceValue)) {
+    refs.push(opts.referenceValue);
+  }
+  if (opts.referenceValues) {
+    for (const rv of opts.referenceValues) {
+      if (typeof rv === 'number' && Number.isFinite(rv)) refs.push(rv);
     }
   }
-  if (typeof opts.referenceValue === 'number' && Number.isFinite(opts.referenceValue)) {
-    allValues.push(opts.referenceValue);
-  }
+  for (const rv of refs) allValues.push(rv);
 
   let minVal = opts.minBound !== undefined ? Math.min(opts.minBound, ...allValues) : Math.min(...allValues);
   let maxVal = opts.maxBound !== undefined ? Math.max(opts.maxBound, ...allValues) : Math.max(...allValues);
@@ -121,19 +141,71 @@ export function buildAsciiLineOrCandleGrid(opts: AsciiLineGridOptions): string[]
   const width = points.length * stride;
   const canvas: string[][] = Array.from({ length: rows }, () => Array<string>(width).fill(' '));
 
-  if (typeof opts.referenceValue === 'number' && Number.isFinite(opts.referenceValue)) {
-    const refRow = mapValueToAsciiRow(opts.referenceValue, minVal, maxVal, rows);
+  // Subtle horizontal reference rule lines (0%, 30/70 RSI, live price / base price)
+  for (const rv of refs) {
+    const refRow = mapValueToAsciiRow(rv, minVal, maxVal, rows);
     for (let x = 0; x < width; x += 1) {
-      canvas[refRow]![x] = '-';
+      canvas[refRow]![x] = x % 2 === 0 ? '-' : ' ';
     }
   }
 
-  if (opts.overlay) {
+  const paintSeries = (series: ReadonlyArray<number | null> | undefined, glyph: string, connectChar?: string) => {
+    if (!series) return;
+    let prevRow: number | null = null;
     for (let i = 0; i < points.length; i += 1) {
-      const ov = opts.overlay[i];
-      if (typeof ov !== 'number' || !Number.isFinite(ov)) continue;
-      const r = mapValueToAsciiRow(ov, minVal, maxVal, rows);
-      canvas[r]![i * stride] = '.';
+      const val = series[i];
+      if (typeof val !== 'number' || !Number.isFinite(val)) {
+        prevRow = null;
+        continue;
+      }
+      const r = mapValueToAsciiRow(val, minVal, maxVal, rows);
+      const x = i * stride;
+      if (prevRow !== null && connectChar && stride === 2 && x > 0) {
+        const midR = Math.round((prevRow + r) / 2);
+        if (canvas[midR]![x - 1] === ' ' || canvas[midR]![x - 1] === '-') {
+          canvas[midR]![x - 1] = connectChar;
+        }
+      }
+      if (canvas[r]![x] === ' ' || canvas[r]![x] === '-') {
+        canvas[r]![x] = glyph;
+      }
+      prevRow = r;
+    }
+  };
+
+  paintSeries(opts.upperBand, "'");
+  paintSeries(opts.lowerBand, ',');
+  paintSeries(opts.overlay, '.');
+
+  if (opts.connectLine) {
+    let prevX: number | null = null;
+    let prevR: number | null = null;
+    for (let i = 0; i < points.length; i += 1) {
+      const pt = points[i]!;
+      if (typeof pt.open === 'number') {
+        prevX = null;
+        prevR = null;
+        continue;
+      }
+      const rVal = mapValueToAsciiRow(pt.value, minVal, maxVal, rows);
+      const xVal = i * stride;
+      if (prevX !== null && prevR !== null) {
+        const dr = rVal - prevR;
+        if (stride === 2 && xVal > prevX + 1) {
+          const midR = Math.round((prevR + rVal) / 2);
+          canvas[midR]![xVal - 1] = dr < 0 ? '/' : dr > 0 ? '\\' : '-';
+        }
+        const steps = Math.abs(dr);
+        for (let step = 1; step < steps; step += 1) {
+          const interpR = prevR + Math.sign(dr) * step;
+          const targetX = dr < 0 ? xVal : prevX;
+          if (canvas[interpR]![targetX] === ' ' || canvas[interpR]![targetX] === '-') {
+            canvas[interpR]![targetX] = dr < 0 ? '/' : '\\';
+          }
+        }
+      }
+      prevX = xVal;
+      prevR = rVal;
     }
   }
 

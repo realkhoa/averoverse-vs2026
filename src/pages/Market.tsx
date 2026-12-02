@@ -238,31 +238,38 @@ function MarketCandleChart({
       <div className="relative w-full overflow-hidden">
         {isStealth ? (
           (() => {
-            const sampled = sampleAsciiSeries(candles, 32);
+            const indexed = candles.map((c, idx) => {
+              const slice = candles.slice(Math.max(0, idx - 4), idx + 1);
+              const ma5 = slice.reduce((acc, row) => acc + row.close, 0) / slice.length;
+              return { candle: c, ma5, idx };
+            });
+            const sampled = sampleAsciiSeries(indexed, 36);
+            const activeIdx = hoverIdx ?? candles.length - 1;
             const gridLines = buildAsciiLineOrCandleGrid({
-              rows: 9,
+              rows: 11,
               colStride: 2,
               referenceValue: item.basePriceVnd,
+              overlay: sampled.map((s) => s.ma5),
               formatTick: (val) => `${Math.round(val / 1000)}k`,
-              points: sampled.map((c, idx) => ({
+              points: sampled.map(({ candle: c, idx }) => ({
                 value: c.close,
                 open: c.open,
                 high: c.high,
                 low: c.low,
                 isPositive: c.close >= c.open,
-                isHighlighted: idx === sampled.length - 1,
+                isHighlighted: idx === activeIdx,
               })),
             });
             const imbRows = buildAsciiSignedBarRows(
-              sampled.map((c) => c.imbalance),
+              sampled.map((s) => s.candle.imbalance),
               2,
               2,
             );
             const tickPrefixW = Math.max(4, (gridLines[0]?.indexOf('|') ?? 5) - 1);
             const padPrefix = ' '.repeat(tickPrefixW);
             const axisLine = `${padPrefix} +-${'-'.repeat(sampled.length * 2)}`;
-            const firstC = sampled[0]?.cycle ?? 1;
-            const lastC = sampled[sampled.length - 1]?.cycle ?? firstC;
+            const firstC = sampled[0]?.candle.cycle ?? 1;
+            const lastC = sampled[sampled.length - 1]?.candle.cycle ?? firstC;
             return (
               <div className="p-2 font-mono text-[10px] leading-[1.15] text-base-content/90 overflow-x-auto space-y-1">
                 <pre className="m-0 whitespace-pre">
@@ -272,8 +279,35 @@ function MarketCandleChart({
                     ...imbRows.map((row, rIdx) => `${rIdx === 0 ? 'IMB'.padStart(tickPrefixW, ' ') : padPrefix} | ${row}`),
                   ].join('\n')}
                 </pre>
+                <div
+                  className="flex items-center font-mono text-[9px] text-base-content/55 select-none"
+                  title="Hover or click cycle columns to inspect OHLC & Order Imbalance"
+                >
+                  <span style={{ width: `${tickPrefixW + 3}ch` }} className="shrink-0 text-right pr-1">
+                    CYC
+                  </span>
+                  <div className="inline-flex">
+                    {sampled.map((s) => {
+                      const active = s.idx === activeIdx;
+                      return (
+                        <button
+                          key={s.idx}
+                          type="button"
+                          onMouseEnter={() => setHoverIdx(s.idx)}
+                          onClick={() => setHoverIdx(s.idx)}
+                          className={`w-[2ch] text-left leading-none hover:text-primary ${
+                            active ? 'bg-primary/25 text-primary font-bold' : ''
+                          }`}
+                          aria-label={`Inspect cycle ${s.candle.cycle}`}
+                        >
+                          {active ? '^' : '.'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="text-[9px] text-base-content/65 border-t border-base-300/60 pt-1">
-                  C#{firstC} {'->'} C#{lastC} | # UP | v DN | - BASE ({formatVnd(item.basePriceVnd)}) | ^ BUY / v SELL IMB
+                  C#{firstC} {'->'} C#{lastC} | # UP | v DN | . MA5 | - BASE ({formatVnd(item.basePriceVnd)}) | @ SEL | ^ BUY / v SELL IMB
                 </div>
               </div>
             );

@@ -60,6 +60,199 @@ export function buildStealthAsciiBar(value: number, max: number, width = 12): st
   return `[${'#'.repeat(filled)}${'.'.repeat(width - filled)}]`;
 }
 
+export interface UiDividerProps {
+  /** Layout axis of the divider line (`horizontal` or `vertical`). */
+  readonly orientation?: 'horizontal' | 'vertical';
+  /** CSS classes applied in Normal Mode (e.g. `h-4 w-px bg-base-300 mx-0.5`). */
+  readonly className?: string;
+  /** Optional ASCII override character (`-` or `=` for horizontal, `|` for vertical). */
+  readonly asciiChar?: string;
+  /** Render inside a `<li>` menu divider wrapper when nested directly inside DaisyUI `.menu` lists. */
+  readonly asListItem?: boolean;
+}
+
+/**
+ * @brief Renders a sleek CSS hairline divider in Normal Mode or a crisp repeating ASCII rule (`|` / `----`) in Stealth Mode.
+ * @param props Orientation, Normal Mode styling, optional ASCII character, and list-item wrapper flag.
+ * @return Hairline div/li or ASCII rule element.
+ */
+export function UiDivider({
+  orientation = 'horizontal',
+  className,
+  asciiChar,
+  asListItem = false,
+}: UiDividerProps) {
+  const { isStealth } = useUiMode();
+
+  if (orientation === 'vertical') {
+    if (!isStealth) {
+      return <div aria-hidden="true" className={className ?? 'h-4 w-px bg-base-300 mx-0.5'} />;
+    }
+    return (
+      <span
+        aria-hidden="true"
+        className={`inline-block select-none font-mono text-[11px] leading-none text-base-content/45 ${className ?? 'mx-0.5'}`}
+      >
+        {asciiChar ?? '|'}
+      </span>
+    );
+  }
+
+  if (!isStealth) {
+    return asListItem ? (
+      <li aria-hidden="true" className={className ?? 'my-0.5 border-t border-base-300'} />
+    ) : (
+      <div aria-hidden="true" className={className ?? 'my-1 h-px w-full bg-base-300'} />
+    );
+  }
+
+  const ruleText = (asciiChar ?? '-').repeat(160);
+  if (asListItem) {
+    return (
+      <li
+        aria-hidden="true"
+        className="pointer-events-none my-0.5 overflow-hidden whitespace-nowrap px-1 font-mono text-[10px] leading-none text-base-content/40 select-none"
+      >
+        {ruleText}
+      </li>
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`overflow-hidden whitespace-nowrap font-mono text-[10px] leading-none text-base-content/40 select-none ${className ?? 'my-0.5 w-full'}`}
+    >
+      {ruleText}
+    </div>
+  );
+}
+
+export type UiProgressTone = 'primary' | 'secondary' | 'info' | 'success' | 'warning' | 'error';
+
+export interface UiProgressBarProps {
+  /** Current metric value. */
+  readonly value: number;
+  /** Maximum metric bound (defaults to `100`). */
+  readonly max?: number;
+  /** Character cell width of the `[###...]` bar rendered in Stealth Mode. */
+  readonly width?: number;
+  /** Semantic color tone applied consistently to `<progress>` and Stealth ASCII text. */
+  readonly tone?: UiProgressTone;
+  /** Extra CSS class applied cleanly to `<progress>` in Normal Mode. */
+  readonly className?: string;
+  /** Extra CSS class applied cleanly to the Stealth wrapper container. */
+  readonly stealthClassName?: string;
+  /** Append numeric percentage suffix (` 65%`) in Stealth Mode. */
+  readonly showPercent?: boolean;
+}
+
+const PROGRESS_TONE_CLASS: Readonly<Record<UiProgressTone, { bar: string; text: string }>> = {
+  primary: { bar: 'progress-primary', text: 'text-primary' },
+  secondary: { bar: 'progress-secondary', text: 'text-secondary' },
+  info: { bar: 'progress-info', text: 'text-info' },
+  success: { bar: 'progress-success', text: 'text-success' },
+  warning: { bar: 'progress-warning', text: 'text-warning' },
+  error: { bar: 'progress-error', text: 'text-error' },
+};
+
+/**
+ * @brief Renders an HTML `<progress>` bar in Normal Mode or a fixed-width ASCII gauge `[###...]` in Stealth Mode.
+ * @param props Value, max bound, ASCII slot count, tone, and styling classes.
+ * @return Native `<progress>` bar or monospace ASCII progress bar element.
+ */
+export function UiProgressBar({
+  value,
+  max = 100,
+  width = 16,
+  tone = 'primary',
+  className = 'w-full h-2',
+  stealthClassName,
+  showPercent = true,
+}: UiProgressBarProps) {
+  const { isStealth } = useUiMode();
+  const palette = PROGRESS_TONE_CLASS[tone];
+  const safeMax = Math.max(1, max);
+  const clamped = Math.max(0, Math.min(safeMax, value));
+
+  if (!isStealth) {
+    return <progress className={`progress ${palette.bar} ${className}`} value={clamped} max={safeMax} />;
+  }
+
+  const pct = Math.round((clamped / safeMax) * 100);
+  const bar = buildStealthAsciiBar(clamped, safeMax, width);
+  return (
+    <div
+      role="progressbar"
+      aria-valuenow={Math.round(clamped)}
+      aria-valuemin={0}
+      aria-valuemax={safeMax}
+      className={`flex items-center justify-between gap-2 font-mono text-[10px] leading-tight ${palette.text} ${stealthClassName ?? 'w-full'}`}
+    >
+      <span className="truncate tracking-tight">{bar}</span>
+      {showPercent && <span className="shrink-0 opacity-85">{pct}%</span>}
+    </div>
+  );
+}
+
+export interface UiStatusDotProps {
+  /** True when the represented stream or entity is active. */
+  readonly active?: boolean;
+  /** Semantic color tone (`success` | `warning` | `error` | `primary` | `muted`). */
+  readonly tone?: 'success' | 'warning' | 'error' | 'primary' | 'muted';
+  /** Apply pulsing animation when active. */
+  readonly pulse?: boolean;
+  /** Dot dimensions in Normal Mode (e.g. `h-1.5 w-1.5` or `h-2 w-2`). */
+  readonly sizeClassName?: string;
+  /** Optional accessible tooltip title. */
+  readonly title?: string;
+}
+
+const DOT_TONE_CLASS: Readonly<Record<NonNullable<UiStatusDotProps['tone']>, { bg: string; text: string }>> = {
+  success: { bg: 'bg-success', text: 'text-success' },
+  warning: { bg: 'bg-warning', text: 'text-warning' },
+  error: { bg: 'bg-error', text: 'text-error' },
+  primary: { bg: 'bg-primary', text: 'text-primary' },
+  muted: { bg: 'bg-base-content/40', text: 'text-base-content/50' },
+};
+
+/**
+ * @brief Renders a rounded status dot in Normal Mode or an ASCII `*`/`o` beacon in Stealth Mode.
+ * @param props Active flag, color tone, pulse toggle, dot size, and tooltip title.
+ * @return Status indicator span.
+ */
+export function UiStatusDot({
+  active = true,
+  tone = 'success',
+  pulse = false,
+  sizeClassName = 'h-1.5 w-1.5',
+  title,
+}: UiStatusDotProps) {
+  const { isStealth } = useUiMode();
+  const resolvedTone = active ? tone : 'muted';
+  const classes = DOT_TONE_CLASS[resolvedTone];
+
+  if (!isStealth) {
+    return (
+      <span
+        aria-hidden="true"
+        title={title}
+        className={`inline-block shrink-0 rounded-full ${sizeClassName} ${classes.bg} ${active && pulse ? 'animate-pulse' : ''}`}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      title={title}
+      className={`inline-block shrink-0 font-mono text-[10px] font-bold leading-none ${classes.text} ${active && pulse ? 'animate-pulse' : ''}`}
+    >
+      {active ? '*' : 'o'}
+    </span>
+  );
+}
+
 export interface StealthMediaGateProps {
   /** Human-readable media descriptor displayed inside the Stealth ASCII frame. */
   readonly label: string;

@@ -26,7 +26,7 @@ import type {
   ChatSocketEvent,
 } from '../../shared/types';
 import { createChatRoom, fetchChatRooms, fetchChatUsers, uploadDropboxFile } from '../services/workerApi';
-import { StealthMediaGate, UiIcon } from '../components/StealthPrimitives';
+import { StealthMediaGate, UiDivider, UiIcon, UiStatusDot } from '../components/StealthPrimitives';
 import { playNotificationSound } from '../utils/sound';
 import type { IdeNotification } from '../components/NotificationCenter';
 import { StealthText } from '../utils/stealthText';
@@ -691,7 +691,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                         <StealthText text={emoji} />
                       </button>
                     ))}
-                    <div className="mx-0.5 h-3 w-px bg-base-300" />
+                    <UiDivider orientation="vertical" className="mx-0.5 h-3 w-px bg-base-300" />
                     <button
                       type="button"
                       onClick={() => {
@@ -803,10 +803,9 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                   }`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                        cand.isOnline ? 'bg-success' : 'bg-base-content/30'
-                      }`}
+                    <UiStatusDot
+                      active={cand.isOnline}
+                      tone="success"
                       title={cand.isOnline ? 'Online' : 'Offline'}
                     />
                     <span className="truncate">{cand.displayName}</span>
@@ -969,7 +968,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                   u.isAuthenticated ? 'hover:bg-base-300/60 cursor-pointer' : 'opacity-75 cursor-default'
                 }`}
               >
-                <span className="h-2 w-2 rounded-full bg-success shrink-0" />
+                <UiStatusDot tone="success" sizeClassName="h-2 w-2" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1 truncate font-medium">
                     <span className="truncate">{u.displayName}</span>

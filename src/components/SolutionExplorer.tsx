@@ -136,12 +136,19 @@ export function SolutionExplorer({
   const normalizedFilter = filter.trim().toLowerCase();
 
   /**
-   * @brief Recursively renders a SolutionNode and its visible children.
+   * @brief Recursively renders a SolutionNode and its visible children with full-depth ASCII tree connectors in Stealth Mode.
    * @param node Current node to render.
    * @param depth Nesting depth for indentation.
+   * @param isLast Whether this node is the last visible sibling at its level.
+   * @param ancestorContinues Flags tracking which ancestor levels still have remaining siblings (`|  ` vs `   `).
    * @return JSX element or null if filtered out.
    */
-  const renderNode = (node: SolutionNode, depth: number, isLast = true) => {
+  const renderNode = (
+    node: SolutionNode,
+    depth: number,
+    isLast = true,
+    ancestorContinues: boolean[] = [],
+  ) => {
     if (!matchesFilter(node, normalizedFilter)) {
       return null;
     }
@@ -149,13 +156,17 @@ export function SolutionExplorer({
     const hasChildren = (node.children?.length ?? 0) > 0;
     const isExpanded = normalizedFilter.length > 0 || expandedIds.has(node.id);
     const isSelected = selectedNodeId === node.id;
+    const treePrefix =
+      depth === 0
+        ? ''
+        : `${ancestorContinues.map((cont) => (cont ? '|  ' : '   ')).join('')}${isLast ? '`--' : '|--'}`;
 
     return (
       <div key={node.id}>
         <div
           role="treeitem"
           aria-selected={isSelected}
-          style={{ paddingLeft: `${depth * 13 + 4}px` }}
+          style={isStealth ? { paddingLeft: '4px' } : { paddingLeft: `${depth * 13 + 4}px` }}
           className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-2 text-[12px] transition-colors ${
             isSelected
               ? 'bg-primary/20 text-base-content font-medium'
@@ -176,8 +187,8 @@ export function SolutionExplorer({
           }}
         >
           {isStealth && depth > 0 && (
-            <span aria-hidden="true" className="font-mono text-[10px] text-base-content/40 shrink-0">
-              {isLast ? "'-" : '|-'}
+            <span aria-hidden="true" className="font-mono text-[10px] leading-none whitespace-pre text-base-content/45 shrink-0">
+              {treePrefix}
             </span>
           )}
           {hasChildren ? (
@@ -205,7 +216,14 @@ export function SolutionExplorer({
 
         {hasChildren && isExpanded && (
           <div>
-            {node.children!.map((child, idx, arr) => renderNode(child, depth + 1, idx === arr.length - 1))}
+            {node.children!.map((child, idx, arr) =>
+              renderNode(
+                child,
+                depth + 1,
+                idx === arr.length - 1,
+                depth === 0 ? ancestorContinues : [...ancestorContinues, !isLast],
+              ),
+            )}
           </div>
         )}
       </div>

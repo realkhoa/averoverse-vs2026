@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../../shared/types';
 import { uploadDropboxFile } from '../services/workerApi';
-import { StealthMediaGate, UiIcon } from '../components/StealthPrimitives';
+import { StealthMediaGate, UiIcon, UiProgressBar } from '../components/StealthPrimitives';
 import { StealthText, useStealthFormatter } from '../utils/stealthText';
 import { tryFastCanvasImageConvert, tryFastWebCodecsConvert } from '../converter/fastEngine';
 import {
@@ -1154,10 +1154,13 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                           )}
                         </div>
                         {item.status === 'processing' && (
-                          <div className="mt-1.5 h-1.5 w-full max-w-xs overflow-hidden rounded bg-[#1e1e1e]">
-                            <div
-                              className="h-full bg-[#0e639c] transition-all"
-                              style={{ width: `${item.progressPct}%` }}
+                          <div className="mt-1.5 w-full max-w-xs">
+                            <UiProgressBar
+                              tone="info"
+                              className="h-1.5 w-full"
+                              value={item.progressPct}
+                              max={100}
+                              width={20}
                             />
                           </div>
                         )}

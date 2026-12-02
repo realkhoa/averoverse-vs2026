@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Droplets, Flower2, RefreshCw, ShoppingBag, Sparkles, UtensilsCrossed } from 'lucide-react';
 import type { GardenActionPayload, GardenWorldInfo, GameSocketClientMessage, GameSocketServerEvent } from '../../shared/types';
-import { UiIcon } from '../components/StealthPrimitives';
+import { UiIcon, UiProgressBar } from '../components/StealthPrimitives';
 import { useStealthFormatter } from '../utils/stealthText';
 import {
   applyGardenActionPure,
@@ -358,10 +358,12 @@ export function FlowerBackyard() {
                       ) : (
                         <div className="space-y-1">
                           <div className="font-semibold text-[11px]">{spec.name}</div>
-                          <progress
-                            className={`progress w-full h-1.5 ${ready ? 'progress-success' : 'progress-secondary'}`}
+                          <UiProgressBar
+                            tone={ready ? 'success' : 'secondary'}
+                            className="w-full h-1.5"
                             value={pct}
                             max={100}
+                            width={14}
                           />
                           <div className="flex items-center justify-between text-[10px] opacity-75">
                             <span>

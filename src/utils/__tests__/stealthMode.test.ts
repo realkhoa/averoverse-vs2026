@@ -7,7 +7,15 @@ import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Star } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
-import { buildStealthAsciiBar, StealthMediaGate, UiIcon } from '../../components/StealthPrimitives';
+import {
+  buildStealthAsciiBar,
+  StealthMediaGate,
+  UiDivider,
+  UiIcon,
+  UiProgressBar,
+  UiStatusDot,
+} from '../../components/StealthPrimitives';
+import { SolutionExplorer } from '../../components/SolutionExplorer';
 import { buildCropAsciiTag, CropIcon } from '../../garden/CropIcon';
 import { PokemonAsciiAvatar } from '../../pokemon/PokemonAsciiAvatar';
 import { buildPokemonEffectBadges, PokemonEffectBadgeBar } from '../../pokemon/PokemonEffectBadges';
@@ -71,11 +79,22 @@ describe('Stealth Mode foundation & formatting', () => {
     expect(sampled.length).toBe(16);
     expect(sampled[sampled.length - 1]).toEqual(series[series.length - 1]);
 
-    const grid = buildAsciiLineOrCandleGrid({ rows: 6, points: sampled });
+    const grid = buildAsciiLineOrCandleGrid({
+      rows: 8,
+      colStride: 2,
+      connectLine: true,
+      upperBand: sampled.map((s) => s.high),
+      lowerBand: sampled.map((s) => s.low),
+      referenceValues: [21.5, 20.5],
+      points: sampled.map((s) => ({ value: s.value })),
+    });
     const volRows = buildAsciiVolumeRows(sampled.map((s) => s.volume), 2, 1);
     const imbRows = buildAsciiSignedBarRows([-10, 0, 15, -5], 1, 1);
 
-    expect(grid).toHaveLength(6);
+    expect(grid).toHaveLength(8);
+    expect(grid.join('\n')).toMatch(/[\/\\\-]/);
+    expect(grid.join('\n')).toContain("'");
+    expect(grid.join('\n')).toContain(',');
     expect(volRows).toHaveLength(2);
     expect(imbRows).toHaveLength(3);
     expect(grid.join('\n')).not.toMatch(EMOJI_AND_SYMBOL_RE);
@@ -206,5 +225,93 @@ describe('Stealth Mode React component rendering', () => {
     expect(stealthPokemon).not.toContain('<svg');
     expect(stealthPokemon).not.toMatch(EMOJI_AND_SYMBOL_RE);
     expect(stealthPokemon).toContain('[FIR] * [TERA]');
+  });
+
+  it('converts custom dividers, progress bars, status dots, and multi-depth tree lines to ASCII in Stealth Mode', () => {
+    const normalCustom = renderToStaticMarkup(
+      createElement(UiModeProvider, {
+        initialMode: 'normal',
+        children: createElement(
+          Fragment,
+          null,
+          createElement(UiDivider, { orientation: 'vertical' }),
+          createElement(UiDivider, { orientation: 'horizontal' }),
+          createElement(UiProgressBar, { value: 50, max: 100 }),
+          createElement(UiStatusDot, { active: true, tone: 'success' }),
+        ),
+      }),
+    );
+    expect(normalCustom).toContain('<progress');
+    expect(normalCustom).toContain('rounded-full');
+
+    const stealthCustom = renderToStaticMarkup(
+      createElement(UiModeProvider, {
+        initialMode: 'stealth',
+        children: createElement(
+          Fragment,
+          null,
+          createElement(UiDivider, { orientation: 'vertical' }),
+          createElement(UiDivider, { orientation: 'horizontal' }),
+          createElement(UiProgressBar, { value: 50, max: 100, width: 10 }),
+          createElement(UiStatusDot, { active: true, tone: 'success' }),
+          createElement(UiStatusDot, { active: false, tone: 'success' }),
+        ),
+      }),
+    );
+    expect(stealthCustom).not.toContain('<progress');
+    expect(stealthCustom).toContain('|');
+    expect(stealthCustom).toContain('----');
+    expect(stealthCustom).toContain('[#####.....]');
+    expect(stealthCustom).toContain('50%');
+    expect(stealthCustom).toContain('>*<');
+    expect(stealthCustom).toContain('>o<');
+
+    const treeHtml = renderToStaticMarkup(
+      createElement(UiModeProvider, {
+        initialMode: 'stealth',
+        children: createElement(SolutionExplorer, {
+          root: {
+            id: 'sln-averoverse',
+            name: 'AveroVerse.sln',
+            kind: 'solution',
+            path: '/',
+            properties: {},
+            children: [
+              {
+                id: 'proj-web',
+                name: 'src',
+                kind: 'project',
+                path: '/src',
+                properties: {},
+                children: [
+                  {
+                    id: 'file-a',
+                    name: 'App.tsx',
+                    kind: 'file',
+                    path: '/src/App.tsx',
+                    language: 'typescript',
+                    properties: {},
+                  },
+                ],
+              },
+              {
+                id: 'proj-worker',
+                name: 'worker',
+                kind: 'project',
+                path: '/worker',
+                properties: {},
+              },
+            ],
+          },
+          selectedNodeId: null,
+          onSelectNode: () => {},
+          onOpenFile: () => {},
+          onRefresh: () => {},
+        }),
+      }),
+    );
+    expect(treeHtml).toContain('|--');
+    expect(treeHtml).toContain('|  `--');
+    expect(treeHtml).toContain('`--');
   });
 });
