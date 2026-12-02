@@ -20,8 +20,6 @@ import type { GardenActionPayload } from '../../shared/types';
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
   createInitialRestaurantState,
-  getFridgeUsedCount,
-  getIngredientFridgeUnitWeightKg,
   getRestaurantState,
   settleRestaurantCycle,
   type RestaurantState,
@@ -3857,16 +3855,16 @@ export function getFarmWorkerState(state: Pick<GardenState, 'farmWorker'>): Farm
 }
 
 /**
- * @brief Transfers cookable produce/fish/eggs/meat directly from Garden Shipping Bin into the Restaurant Fridge at 0 VND cost.
+ * @brief Transfers cookable produce/fish/eggs/meat directly from Garden Shipping Bin into the Bistro Fridge at 0 VND cost.
+ * @details Bistro fridge capacity is unlimited, so all eligible items transfer completely without splitting.
  * @param state Current GardenState.
  * @param targetCropId Optional specific item ID to transfer (omit to transfer all cookable items).
  * @return Updated GardenState with transferred items removed from shippingBin and added to restaurant.fridge.
  */
 export function transferShippingBinToFridge(state: GardenState, targetCropId?: string): GardenState {
+  if (state.shippingBin.length === 0) return state;
   const restaurant = getRestaurantState(state.restaurant);
   const fridge = { ...restaurant.fridge };
-  let spaceLeft = Math.max(0, restaurant.fridgeCapacity - getFridgeUsedCount(fridge));
-  if (spaceLeft <= 0 || state.shippingBin.length === 0) return state;
 
   let transferredUnits = 0;
   const remainingBin: HarvestItem[] = [];
@@ -3874,29 +3872,14 @@ export function transferShippingBinToFridge(state: GardenState, targetCropId?: s
   for (const item of state.shippingBin) {
     const matchesTarget = !targetCropId || item.cropId === targetCropId;
     const isCookable = ALL_RESTAURANT_INGREDIENT_IDS.has(item.cropId);
-    if (!matchesTarget || !isCookable || spaceLeft <= 0) {
+    if (!matchesTarget || !isCookable) {
       remainingBin.push(item);
       continue;
     }
     const rawWeight = Number.isFinite(item.weightKg) && item.weightKg > 0 ? item.weightKg : 1;
     const units = Math.round(rawWeight * 1000) / 1000;
-    const unitWeightKg = getIngredientFridgeUnitWeightKg(item.cropId);
-    const maxUnitsBySpace =
-      unitWeightKg < 1
-        ? Math.floor(spaceLeft / unitWeightKg + 1e-9)
-        : Math.round((spaceLeft / unitWeightKg) * 1000) / 1000;
-    const take = Math.min(units, maxUnitsBySpace);
-    if (take <= 0) {
-      remainingBin.push(item);
-      continue;
-    }
-    fridge[item.cropId] = Math.round(((fridge[item.cropId] ?? 0) + take) * 1000) / 1000;
-    const consumedKg = Math.round(take * unitWeightKg * 1000) / 1000;
-    spaceLeft = Math.max(0, Math.round((spaceLeft - consumedKg) * 1000) / 1000);
-    transferredUnits = Math.round((transferredUnits + take) * 1000) / 1000;
-    if (take < units) {
-      remainingBin.push({ ...item, weightKg: Math.round((units - take) * 1000) / 1000 });
-    }
+    fridge[item.cropId] = Math.round(((fridge[item.cropId] ?? 0) + units) * 1000) / 1000;
+    transferredUnits = Math.round((transferredUnits + units) * 1000) / 1000;
   }
 
   if (transferredUnits === 0) return state;
@@ -5593,7 +5576,6 @@ export function advanceOneCycle(
       ...(nextRestaurant
         ? {
             bistroFridge: nextRestaurant.fridge,
-            bistroFridgeCapacity: nextRestaurant.fridgeCapacity,
             bistroDecor: {
               cyclesLeft: nextRestaurant.flowerDecorCyclesLeft ?? 0,
               flowerName: nextRestaurant.flowerDecorName ?? null,
@@ -5704,7 +5686,6 @@ export function applyGardenActionPure(
         waterLevel: prev.waterLevel,
         flowerBackyard: prev.flowerBackyard,
         bistroFridge: rest.fridge,
-        bistroFridgeCapacity: rest.fridgeCapacity,
         bistroDecor: {
           cyclesLeft: rest.flowerDecorCyclesLeft ?? 0,
           flowerName: rest.flowerDecorName ?? null,

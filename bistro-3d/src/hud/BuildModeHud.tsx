@@ -298,7 +298,7 @@ export function BuildModeHud() {
               {ambience.score}/100 ({ambience.tierName})
             </span>
             <span className="opacity-75 font-num text-[10px]">
-              {readiness.capacities.tableCount} bàn · {readiness.capacities.fridgeCapacityKg}kg kho ·{' '}
+              {readiness.capacities.tableCount} bàn · {readiness.capacities.fridgeCount} tủ (∞) ·{' '}
               {readiness.capacities.stoveSlots} slot bếp · Bảo trì {formatVnd(ambience.upkeepPerCycleVnd)}/c
             </span>
           </div>

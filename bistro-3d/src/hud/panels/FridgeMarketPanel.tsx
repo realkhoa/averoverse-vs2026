@@ -21,7 +21,6 @@ export function FridgeMarketPanel() {
   const marketByItem = useBistroStore((s) => s.marketByItem);
   const actionBusy = useBistroStore((s) => s.actionBusy);
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
-  const setActiveDrawer = useBistroStore((s) => s.setActiveDrawer);
   const [onlyMenu, setOnlyMenu] = useState(false);
 
   const isReadOnly = Boolean(visitingOwner);
@@ -44,8 +43,6 @@ export function FridgeMarketPanel() {
     () => catalog.reduce((sum, e) => sum + (e.inActiveMenu ? e.targetQty : 0), 0),
     [catalog],
   );
-  const fridgeFull = fridgeUsed >= restaurant.fridgeCapacity;
-  const fillPct = Math.min(100, Math.round((fridgeUsed / Math.max(1, restaurant.fridgeCapacity)) * 100));
 
   return (
     <div className="space-y-3 text-xs">
@@ -77,22 +74,17 @@ export function FridgeMarketPanel() {
 
         <div className="paper-card rounded-2xl p-3 space-y-2">
           <div className="flex items-center justify-between text-xs font-bold">
-            <span>🧊 Dung tích Tủ Lạnh</span>
-            <span className="font-num" style={{ color: fridgeFull ? 'var(--wax)' : 'var(--ceramic)' }}>
-              {fridgeUsed} / {restaurant.fridgeCapacity} kg
+            <span>🧊 Kho Lạnh Bistro</span>
+            <span className="font-num" style={{ color: 'var(--ceramic)' }}>
+              {fridgeUsed} kg · Không giới hạn (∞)
             </span>
           </div>
           <div
-            className="h-3 w-full overflow-hidden rounded-full border"
-            style={{ background: 'var(--paper-bg)', borderColor: 'var(--paper-line)' }}
+            className="flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-[11px] font-bold"
+            style={{ background: 'var(--paper-bg)', borderColor: 'var(--paper-line)', color: 'var(--herb)' }}
           >
-            <div
-              className="h-full rounded-full transition-all"
-              style={{
-                width: `${fillPct}%`,
-                background: fridgeFull ? 'var(--wax)' : 'var(--ceramic)',
-              }}
-            />
+            <span>Sức chứa tối đa</span>
+            <span className="font-num">∞ Không giới hạn</span>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
             <span>
@@ -102,16 +94,6 @@ export function FridgeMarketPanel() {
                 : '10 suất/món'}{' '}
               (Mục tiêu {Math.round(totalBaselineTarget * 10) / 10}kg)
             </span>
-            {totalBaselineTarget > restaurant.fridgeCapacity && (
-              <button
-                type="button"
-                onClick={() => setActiveDrawer('upgrades')}
-                className="font-bold underline"
-                style={{ color: 'var(--wax)' }}
-              >
-                Mở rộng tủ →
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -212,7 +194,6 @@ export function FridgeMarketPanel() {
                       disabled={
                         isReadOnly ||
                         actionBusy ||
-                        fridgeFull ||
                         activeGarden.balanceVnd < buyPrice * qty
                       }
                       onClick={() =>

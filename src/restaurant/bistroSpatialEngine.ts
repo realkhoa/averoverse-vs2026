@@ -362,7 +362,7 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
   // 2. Storage & Farm Logistics
   {
     id: 'fridge_t1',
-    name: 'Tủ Lạnh Gia Đình (+60 kg)',
+    name: 'Tủ Lạnh Gia Đình (∞)',
     role: 'fridge',
     tab: 'storage',
     zone: 'kitchen',
@@ -373,14 +373,14 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 450_000,
     ambiencePoints: 2,
     assetId: 'fridge_tier_1',
-    description: 'Lưu trữ +60 kg nguyên liệu. Đặt nhiều tủ để cộng dồn sức chứa (tối đa 320 kg).',
+    description: 'Kho lạnh lưu trữ nguyên liệu không giới hạn (+2 Ambience). Đặt thêm tủ để tăng thẩm mỹ bếp.',
     maxStackSuggested: 4,
     tier: 1,
     capacityKg: 60,
   },
   {
     id: 'fridge_t2',
-    name: 'Tủ Lạnh Đôi Inox (+120 kg)',
+    name: 'Tủ Lạnh Đôi Inox (∞)',
     role: 'fridge',
     tab: 'storage',
     zone: 'kitchen',
@@ -391,14 +391,14 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 1_100_000,
     ambiencePoints: 4,
     assetId: 'fridge_tier_2',
-    description: 'Tủ lạnh công suất gấp đôi (+120 kg) chỉ chiếm 1×1m sàn.',
+    description: 'Tủ lạnh inox công nghiệp gọn 1×1m, lưu trữ không giới hạn (+4 Ambience).',
     maxStackSuggested: 3,
     tier: 2,
     capacityKg: 120,
   },
   {
     id: 'fridge_t3',
-    name: 'Kho Lạnh Công Nghiệp (+180 kg)',
+    name: 'Kho Lạnh Công Nghiệp (∞)',
     role: 'fridge',
     tab: 'storage',
     zone: 'kitchen',
@@ -409,7 +409,7 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 2_200_000,
     ambiencePoints: 6,
     assetId: 'fridge_tier_3',
-    description: 'Kho lạnh 2×1m sức chứa lớn +180 kg cho thực đơn quy mô.',
+    description: 'Kho lạnh 2×1m cho bếp quy mô lớn, lưu trữ không giới hạn (+6 Ambience).',
     maxStackSuggested: 2,
     tier: 3,
     capacityKg: 180,
@@ -2101,7 +2101,7 @@ export function evaluateRestaurantReadiness(
           ? 'Chưa đặt Tủ lạnh nào trên sàn'
           : !isRoleReachable('fridge')
             ? 'Tủ lạnh đang bị chặn lối đi'
-            : `${capacities.fridgeCount} tủ (${capacities.fridgeCapacityKg} kg kho lạnh)`,
+            : `${capacities.fridgeCount} tủ (kho lạnh không giới hạn)`,
       suggestedRole: 'fridge',
     },
     {

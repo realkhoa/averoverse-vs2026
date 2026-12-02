@@ -209,7 +209,7 @@ export const BistroFloorplan2D: React.FC<BistroFloorplan2DProps> = ({ restaurant
           </span>
           <span className="badge badge-sm badge-info font-mono">
             {readiness.capacities.stoveCount} Bếp ({readiness.capacities.stoveSlots} slot) ·{' '}
-            {readiness.capacities.fridgeCapacityKg}kg Kho · {readiness.capacities.tableCount} Bàn
+            {readiness.capacities.fridgeCount} Tủ (∞) · {readiness.capacities.tableCount} Bàn
           </span>
           {ambience.smokePenaltyPoints > 0 && (
             <span className="badge badge-sm badge-error gap-1 font-mono">

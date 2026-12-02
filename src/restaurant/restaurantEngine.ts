@@ -1206,7 +1206,8 @@ export function toggleMenuDish(state: RestaurantState, dishId: string): Restaura
 }
 
 /**
- * @brief Purchases an ingredient into the Restaurant Fridge from Market using shared balanceVnd.
+ * @brief Purchases an ingredient into the Bistro fridge from Market using shared balanceVnd.
+ * @details Bistro fridge storage is unlimited, so purchases are constrained only by valid quantity and balanceVnd.
  * @param state Current RestaurantState.
  * @param balanceVnd Shared player balance in VND.
  * @param itemId Market item ID.
@@ -1221,20 +1222,10 @@ export function buyIngredientIntoFridge(
   qty: number,
   unitBuyPriceVnd: number,
 ): { state: RestaurantState; nextBalanceVnd: number; boughtQty: number } {
-  const used = getFridgeUsedCount(state.fridge);
-  const spaceKg = Math.max(0, roundStockQty(state.fridgeCapacity - used));
-  const unitWeightKg = getIngredientFridgeUnitWeightKg(itemId);
-  const maxUnitsBySpace =
-    unitWeightKg < 1
-      ? Math.floor(spaceKg / unitWeightKg + 1e-9)
-      : roundStockQty(spaceKg / unitWeightKg);
-  const buyQty = Math.min(qty, maxUnitsBySpace);
+  const buyQty = Number.isFinite(qty) && qty > 0 ? roundStockQty(qty) : 0;
   if (buyQty <= 0) {
     return {
-      state: {
-        ...state,
-        logs: ['Tủ lạnh đã đầy! Hãy nâng cấp sức chứa tủ lạnh trước khi nhập thêm.', ...state.logs].slice(0, 25),
-      },
+      state,
       nextBalanceVnd: balanceVnd,
       boughtQty: 0,
     };
@@ -1256,7 +1247,7 @@ export function buyIngredientIntoFridge(
       ...state,
       fridge: {
         ...state.fridge,
-        [itemId]: (state.fridge[itemId] ?? 0) + buyQty,
+        [itemId]: roundStockQty((state.fridge[itemId] ?? 0) + buyQty),
       },
       marketBuysCount: nextBuys,
       cycleIngredientSpendVnd: (state.cycleIngredientSpendVnd ?? 0) + totalCost,
@@ -3056,7 +3047,7 @@ export function saveRestaurantLayout(
       logs: [
         nextOperatingStatus === 'CLOSED' && !readiness.canOpen
           ? `Đã lưu sơ đồ tạm đóng (còn thiếu ${readiness.hardMissingCount} mục để mở cửa).`
-          : `Đã lưu sơ đồ Bistro (${ambience.score}/100 Ambience · ${cap.tableCount} bàn · ${cap.fridgeCapacityKg}kg kho).`,
+          : `Đã lưu sơ đồ Bistro (${ambience.score}/100 Ambience · ${cap.tableCount} bàn · ${cap.fridgeCount} tủ lạnh ∞).`,
         ...state.logs,
       ].slice(0, 25),
     },

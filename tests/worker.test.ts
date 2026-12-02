@@ -5047,7 +5047,7 @@ describe('Flower Backyard & Apiary Integration', () => {
     expect(cur.flowerBackyard?.totalHoneyCollected ?? 0).toBeGreaterThan(0);
   });
 
-  it('caps manual and worker Flower Backyard transfers to Bistro fridgeCapacity', () => {
+  it('transfers all Flower Backyard supply into Bistro fridge without capacity cap (manual and worker)', () => {
     const base = createInitialGardenState();
     const nearFullRest = {
       ...createInitialRestaurantState(),
@@ -5070,19 +5070,23 @@ describe('Flower Backyard & Apiary Integration', () => {
       },
     };
 
-    // Only 5 kg space left in fridge -> transfers 5 jasmine bundles, leaves remaining bundles/honey in Flower Backyard
+    // Bistro fridge is unlimited -> transfers all jasmine (10), orchid (10), and raw_honey (12) beyond 60 kg
     const manualRes = applyGardenActionPure(state, { type: 'flower_transfer_to_bistro' });
     expect(manualRes.ok).toBe(true);
-    expect(manualRes.state.restaurant?.fridge.jasmine_flower).toBe(5);
-    expect(manualRes.state.flowerBackyard?.flowerBundles.jasmine).toBe(5);
-    expect(manualRes.state.flowerBackyard?.apiaryProducts.raw_honey).toBe(12);
+    expect(manualRes.state.restaurant?.fridge.jasmine_flower).toBe(10);
+    expect(manualRes.state.restaurant?.fridge.orchid_flower).toBe(10);
+    expect(manualRes.state.restaurant?.fridge.raw_honey).toBe(12);
+    expect(manualRes.state.flowerBackyard?.flowerBundles.jasmine).toBe(0);
+    expect(manualRes.state.flowerBackyard?.flowerBundles.orchid).toBe(0);
+    expect(manualRes.state.flowerBackyard?.apiaryProducts.raw_honey).toBe(0);
+    expect(getFridgeUsedCount(manualRes.state.restaurant?.fridge ?? {})).toBe(87);
 
-    // Fridge is now 60/60 -> second transfer is rejected cleanly without overflowing
-    const fullRes = applyGardenActionPure(manualRes.state, { type: 'flower_transfer_to_bistro' });
-    expect(fullRes.ok).toBe(false);
-    expect(fullRes.actionLog).toContain('Tủ lạnh Bistro đã đầy');
+    // No eligible flower/honey stock remaining -> second transfer reports empty supply cleanly
+    const emptyRes = applyGardenActionPure(manualRes.state, { type: 'flower_transfer_to_bistro' });
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.actionLog).toContain('Chưa có Hoa Nhài');
 
-    // Worker automation with prioritizeRestaurant + sell respects fridgeCapacity and sells overflow
+    // Worker automation with prioritizeRestaurant also transfers harvests beyond legacy 60 kg cap
     const hired = applyGardenActionPure(manualRes.state, { type: 'hire_worker' });
     expect(hired.ok).toBe(true);
     const withPrio = applyGardenActionPure(hired.state, {
@@ -5091,14 +5095,11 @@ describe('Flower Backyard & Apiary Integration', () => {
     });
     expect(withPrio.ok).toBe(true);
     const afterCycle = advanceOneCycle(withPrio.state, () => 0.1);
-    const totalFridgeAfter = Object.values(afterCycle.restaurant?.fridge ?? {}).reduce(
-      (sum, v) => sum + Math.max(0, v),
-      0,
-    );
-    expect(totalFridgeAfter).toBeLessThanOrEqual(60);
+    const totalFridgeAfter = getFridgeUsedCount(afterCycle.restaurant?.fridge ?? {});
+    expect(totalFridgeAfter).toBeGreaterThanOrEqual(87);
   });
 
-  it('weights eggs at 0.1 kg per piece in the fridge so ingredients can still be restocked', () => {
+  it('weights eggs at 0.1 kg and allows unlimited Bistro fridge purchases and bin transfers', () => {
     const rest = {
       ...createInitialRestaurantState(),
       fridgeCapacity: 60,
@@ -5108,7 +5109,7 @@ describe('Flower Backyard & Apiary Integration', () => {
         beef_meat: 20,
       },
     };
-    // 50*0.1 + 40*0.1 + 20 = 29 kg (< 60 kg capacity)
+    // 50*0.1 + 40*0.1 + 20 = 29 kg
     expect(getFridgeUsedCount(rest.fridge)).toBe(29);
 
     const buyRes = buyIngredientIntoFridge(rest, 2_000_000, 'tomato', 10, 40_000);
@@ -5122,15 +5123,42 @@ describe('Flower Backyard & Apiary Integration', () => {
     expect(eggRes.state.fridge.chicken_egg).toBe(70);
     expect(getFridgeUsedCount(eggRes.state.fridge)).toBe(41);
 
-    // When truly full, returns 0 boughtQty with a clear Vietnamese log
-    const fullRest = {
+    // Reaching 60 kg (legacy fridgeCapacity) no longer blocks Market purchases
+    const atLegacyCapRest = {
       ...eggRes.state,
       fridge: { ...eggRes.state.fridge, rice: 19 },
     };
-    expect(getFridgeUsedCount(fullRest.fridge)).toBe(60);
-    const blocked = buyIngredientIntoFridge(fullRest, 1_000_000, 'tomato', 5, 40_000);
-    expect(blocked.boughtQty).toBe(0);
-    expect(blocked.state.logs[0]).toContain('Tủ lạnh đã đầy');
+    expect(getFridgeUsedCount(atLegacyCapRest.fridge)).toBe(60);
+    const overCap = buyIngredientIntoFridge(atLegacyCapRest, 5_000_000, 'tomato', 50, 40_000);
+    expect(overCap.boughtQty).toBe(50);
+    expect(overCap.state.fridge.tomato).toBe(60);
+    expect(getFridgeUsedCount(overCap.state.fridge)).toBe(110);
+
+    // Garden Shipping Bin transfers 100 kg straight into Bistro fridge with zero remainder
+    const baseGarden = createInitialGardenState();
+    const gardenWithHeavyBin = {
+      ...baseGarden,
+      restaurant: overCap.state,
+      shippingBin: [
+        {
+          id: 'bin-beef-100',
+          cropId: 'beef_meat',
+          name: 'Thịt Bò',
+          weightKg: 100,
+          appearancePct: 100,
+          isOverripe: false,
+          unitPriceVnd: 100_000,
+        },
+      ],
+    };
+    const afterBin = transferShippingBinToFridge(gardenWithHeavyBin, 'beef_meat');
+    expect(afterBin.shippingBin).toHaveLength(0);
+    expect(afterBin.restaurant?.fridge.beef_meat).toBe(120);
+    expect(getFridgeUsedCount(afterBin.restaurant?.fridge ?? {})).toBe(210);
+
+    // Affordability guard still prevents purchases exceeding balanceVnd
+    const cantAfford = buyIngredientIntoFridge(overCap.state, 10_000, 'tomato', 5, 40_000);
+    expect(cantAfford.boughtQty).toBe(0);
   });
 });
 

@@ -40,7 +40,7 @@ export function UpgradesQuestsPanel() {
     {
       icon: '🧊',
       label: 'Tủ Lạnh Kho',
-      value: `${cap.fridgeCount} tủ · Tổng ${cap.fridgeCapacityKg}/320 kg`,
+      value: `${cap.fridgeCount} tủ · Không giới hạn (∞)`,
     },
     {
       icon: '🪑',

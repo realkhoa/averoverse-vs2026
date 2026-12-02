@@ -567,7 +567,7 @@ export function Restaurant() {
                     : 'ROI & Tài chính',
               },
               { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length}/${MAX_ACTIVE_MENU})` },
-              { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed}/${restaurant.fridgeCapacity} kg)` },
+              { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed} kg · ∞)` },
               { id: 'gacha', label: `Nhân sự & Gacha (${restaurant.gachaTickets} vé)` },
               { id: 'upgrades', label: 'Nhiệm vụ & Nâng cấp' },
               { id: 'reviews', label: `Đánh giá ⭐ (${(restaurant.reviews ?? []).length})` },
@@ -1588,21 +1588,6 @@ export function Restaurant() {
               </div>
             )}
 
-            {fridgeUsed >= restaurant.fridgeCapacity && (
-              <div className="rounded-sm border border-error/40 bg-error/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-error">
-                <span>
-                  {fmtUi(`⚠️ Tủ lạnh đã đầy (${fridgeUsed}/${restaurant.fridgeCapacity} kg) — không thể nhập thêm hàng cho đến khi bán bớt hoặc nâng cấp sức chứa.`)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTab('upgrades')}
-                  className="btn btn-xs btn-error btn-outline h-6 min-h-0"
-                >
-                  {fmtUi('Nâng cấp Tủ lạnh →')}
-                </button>
-              </div>
-            )}
-
             {/* Farm-to-Table Transfer Card */}
             <div className="rounded-sm border border-success/40 bg-success/5 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
@@ -1649,19 +1634,8 @@ export function Restaurant() {
                 </span>
               </div>
               <div className="font-mono text-[10px]">
-                Tổng mục tiêu Menu: <strong>{Math.round(totalBaselineTargetQty * 10) / 10}</strong> / Sức chứa:{' '}
-                <strong className={totalBaselineTargetQty > restaurant.fridgeCapacity ? 'text-warning' : 'text-success'}>
-                  {restaurant.fridgeCapacity}
-                </strong>
-                {totalBaselineTargetQty > restaurant.fridgeCapacity && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('upgrades')}
-                    className="ml-2 link link-warning"
-                  >
-                    {fmtUi('Nâng cấp Tủ lạnh →')}
-                  </button>
-                )}
+                Tổng mục tiêu Menu: <strong>{Math.round(totalBaselineTargetQty * 10) / 10} kg</strong> · Sức chứa:{' '}
+                <strong className="text-success">Không giới hạn (∞)</strong>
               </div>
             </div>
 
@@ -1683,7 +1657,6 @@ export function Restaurant() {
                   {ingredientCatalog.map((entry) => {
                     const mkt = marketByItem[entry.itemId];
                     const buyPrice = mkt?.buyPriceVnd ?? 50_000;
-                    const fridgeFull = fridgeUsed >= restaurant.fridgeCapacity;
                     return (
                       <tr key={entry.itemId} className="hover:bg-base-200/50">
                         <td className="font-medium">
@@ -1724,8 +1697,8 @@ export function Restaurant() {
                           <div className="inline-flex gap-1">
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice}
-                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 1 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.1 kg)' : 'kg'}`}
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice}
+                              title={`Nhập 1 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.1 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 1)}
                               className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -1733,8 +1706,8 @@ export function Restaurant() {
                             </button>
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice * 5}
-                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 5 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.5 kg)' : 'kg'}`}
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 5}
+                              title={`Nhập 5 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (0.5 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 5)}
                               className="btn btn-xs btn-outline h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -1742,8 +1715,8 @@ export function Restaurant() {
                             </button>
                             <button
                               type="button"
-                              disabled={isReadOnly || actionBusy || fridgeFull || activeState.balanceVnd < buyPrice * 10}
-                              title={fridgeFull ? 'Tủ lạnh đã đầy' : `Nhập 10 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (1 kg)' : 'kg'}`}
+                              disabled={isReadOnly || actionBusy || activeState.balanceVnd < buyPrice * 10}
+                              title={`Nhập 10 ${entry.itemId === 'chicken_egg' || entry.itemId === 'duck_egg' ? 'quả (1 kg)' : 'kg'}`}
                               onClick={() => void handleBuyFromMarket(entry.itemId, 10)}
                               className="btn btn-xs btn-warning h-5 min-h-0 px-1.5 text-[10px]"
                             >
@@ -1901,7 +1874,7 @@ export function Restaurant() {
                 <div className="rounded-sm border border-base-300 bg-base-100 p-2">
                   <div className="opacity-70 text-[10px]">Kho Lạnh</div>
                   <div className="font-mono font-semibold">
-                    {ambienceOverview.capacities.fridgeCount} tủ · {ambienceOverview.capacities.fridgeCapacityKg}/320 kg
+                    {ambienceOverview.capacities.fridgeCount} tủ · Không giới hạn (∞)
                   </div>
                 </div>
                 <div className="rounded-sm border border-base-300 bg-base-100 p-2">

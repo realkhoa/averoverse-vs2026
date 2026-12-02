@@ -111,7 +111,7 @@ export class StationsLayer {
     const cookableBinCount = shippingBin.filter((it) =>
       ALL_RESTAURANT_INGREDIENT_IDS.has(it.cropId),
     ).length;
-    const alertRed = fridgeUsed >= restaurant.fridgeCapacity || cookableMenuCount === 0;
+    const alertRed = cookableMenuCount === 0;
 
     const seen = new Set<string>();
     this.interactiveRoots.length = 0;
@@ -237,7 +237,6 @@ export class StationsLayer {
       }
 
       // Overlay builder
-      const totalCap = restaurant.fridgeCapacity;
       const workSlots = spec.workSlots ?? 2;
       const specName = spec.name;
       const tblStatus = tbl?.status ?? null;
@@ -289,7 +288,7 @@ export class StationsLayer {
 
         if (spec.role === 'fridge') {
           if (!isHovered && !alertRed) return null;
-          const sig = isHovered ? `f:h:${fridgeUsed}/${totalCap}:${alertRed ? 1 : 0}` : 'f:alert';
+          const sig = isHovered ? `f:h:${fridgeUsed}:${alertRed ? 1 : 0}` : 'f:alert';
           return {
             key: `station:${capturedRec.uid}`,
             anchorObj: capturedRec.root,
@@ -301,7 +300,7 @@ export class StationsLayer {
               el.innerHTML = '';
               if (isHovered) {
                 el.appendChild(
-                  elPill(`🧊 ${fridgeUsed}/${totalCap} kg`, {
+                  elPill(`🧊 ${fridgeUsed} kg (∞)`, {
                     borderColor: alertRed ? 'var(--wax)' : 'var(--ceramic)',
                   }),
                 );
