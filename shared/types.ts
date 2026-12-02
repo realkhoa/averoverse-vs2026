@@ -3,6 +3,8 @@
  * @brief Shared TypeScript contracts between the React frontend and Cloudflare Worker backend.
  */
 
+import type { BistroLayoutState } from '../src/restaurant/bistroSpatialEngine';
+
 /**
  * @brief Node kind inside the Visual Studio Solution Explorer tree.
  */
@@ -432,6 +434,16 @@ export type RestaurantActionPayload =
   | { type: 'upgrade_facility'; kind: 'table' | 'stove' | 'drinkBar' | 'fridge' }
   | { type: 'claim_quest'; questId: string }
   | { type: 'toggle_auto_restock' }
+  | { type: 'buy_decor'; decorId: string }
+  | { type: 'buy_asset'; assetId: string }
+  | { type: 'sell_asset'; assetId: string }
+  | { type: 'set_operating_status'; status: 'OPEN' | 'CLOSED' }
+  | { type: 'buy_surface'; surfaceId: string }
+  | { type: 'apply_surface'; surfaceId: string }
+  | { type: 'save_layout'; layout: BistroLayoutState }
+  | { type: 'set_daily_special'; dishId: string | null }
+  | { type: 'prioritize_order'; tableIndex: number }
+  | { type: 'assist_table'; tableIndex: number }
   | { type: 'tick'; dt: number; isRushHour?: boolean };
 
 export type GardenActionPayload =
@@ -559,6 +571,7 @@ export type GameSocketServerEvent =
       ok: boolean;
       actionType: string;
       actionLog: string;
+      actionMeta?: Record<string, unknown>;
       error?: string;
     }
   | {

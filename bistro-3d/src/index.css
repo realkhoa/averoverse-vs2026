@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: 'Baloo 2', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+/* Phương án 1 (Default): La Carte & Brass */
+.theme-brass {
+  --wood-dark: #25160e;
+  --wood-mid: #3d2417;
+  --wood-light: #5c3824;
+  --wood-border: #170d08;
+  --paper-bg: #f6eedc;
+  --paper-card: #efe3ca;
+  --paper-line: #d6c3a1;
+  --ink-main: #261811;
+  --ink-muted: #6e5544;
+  --gold: #e79c24;
+  --gold-deep: #b86c0e;
+  --gold-text: #2a1504;
+  --herb: #2e7d52;
+  --herb-soft: rgba(46, 125, 82, 0.14);
+  --wax: #c23b2b;
+  --wax-soft: rgba(194, 59, 43, 0.14);
+  --ceramic: #2b6a8e;
+  --ceramic-soft: rgba(43, 106, 142, 0.14);
+  --wine: #7a3e8c;
+  --wine-soft: rgba(122, 62, 140, 0.14);
+  --hud-pill-bg: #3b2316;
+  --hud-pill-text: #fdf4e3;
+  --hud-pill-border: #784b31;
+  --hud-shadow: #140b06;
+  --scene-backdrop: radial-gradient(circle at 50% 35%, #3d2b1d 0%, #241911 58%, #160f0a 100%);
+}
+
+/* Phương án 2: Warm Izakaya Slate */
+.theme-izakaya {
+  --wood-dark: #14100e;
+  --wood-mid: #231c18;
+  --wood-light: #352a24;
+  --wood-border: #0b0807;
+  --paper-bg: #29211c;
+  --paper-card: #332923;
+  --paper-line: #4d3e35;
+  --ink-main: #f6ebd6;
+  --ink-muted: #bca992;
+  --gold: #eba131;
+  --gold-deep: #f4b95a;
+  --gold-text: #1c1004;
+  --herb: #49a070;
+  --herb-soft: rgba(73, 160, 112, 0.18);
+  --wax: #d95240;
+  --wax-soft: rgba(217, 82, 64, 0.18);
+  --ceramic: #4b94be;
+  --ceramic-soft: rgba(75, 148, 190, 0.18);
+  --wine: #a768bd;
+  --wine-soft: rgba(167, 104, 189, 0.18);
+  --hud-pill-bg: #231b17;
+  --hud-pill-text: #f7ecd7;
+  --hud-pill-border: #594639;
+  --hud-shadow: #090706;
+  --scene-backdrop: radial-gradient(circle at 50% 35%, #2b231e 0%, #1a1512 60%, #0f0c0a 100%);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    font-family: var(--font-body);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-btn {
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.12s ease;
+  box-shadow: 0 3px 0 var(--hud-shadow);
+}
+
+.game-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.game-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--hud-shadow);
+}
+
+.hotbar-key {
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  box-shadow: 0 4px 0 var(--hud-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.hotbar-key:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.hotbar-key.active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--hud-shadow), inset 0 2px 4px rgba(0, 0, 0, 0.22);
+}
+
+.folio-shell {
+  background: var(--wood-mid);
+  border: 3px solid var(--wood-border);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 6px 0 var(--wood-dark);
+}
+
+.folio-page {
+  background: var(--paper-bg);
+  color: var(--ink-main);
+  border: 1.5px solid var(--paper-line);
+}
+
+.paper-card {
+  background: var(--paper-card);
+  border: 1.5px solid var(--paper-line);
+  color: var(--ink-main);
+}
+
+.wax-stamp {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  transform: rotate(-3deg);
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.ledger-dots {
+  background-image: radial-gradient(var(--paper-line) 1px, transparent 1px);
+  background-size: 6px 6px;
+  background-position: 0 100%;
+  background-repeat: repeat-x;
+}
+
+.hud-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hud-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.hud-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb {
+  background: var(--paper-line);
+  border-radius: 99px;
+}
+
+.safe-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

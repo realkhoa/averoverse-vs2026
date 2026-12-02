@@ -172,18 +172,42 @@ import {
   shipWorldBagToBin,
 } from '../src/garden/worldEngine';
 import {
+  applyRestaurantSurface,
+  assistRestaurantTable,
   autoRestockRestaurantFromMarket,
   buyIngredientIntoFridge,
+  buyRestaurantAsset,
+  buyRestaurantDecor,
+  buyRestaurantSurface,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
   getFridgeUsedCount,
+  getRestaurantAmbienceOverview,
   getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
+  getRestaurantState,
+  MAX_ACTIVE_MENU,
+  MAX_TIP_RATE,
+  prioritizeRestaurantOrder,
   RESTAURANT_DISHES,
+  saveRestaurantLayout,
+  sellRestaurantAsset,
+  setRestaurantDailySpecial,
+  setRestaurantOperatingStatus,
   settleRestaurantCycle,
   simulateRestaurantDuration,
   stepRestaurantSimulation,
+  toggleMenuDish,
 } from '../src/restaurant/restaurantEngine';
+import {
+  BistroAgentSimulator,
+  buildColliderGrid,
+  computeBistroAmbience,
+  createDefaultBistroLayout,
+  findPathAStar,
+  validateBistroLayout,
+} from '../src/restaurant/bistroSpatialEngine';
+import { executeRestaurantAction } from '../worker/restaurant';
 import {
   DAY_CYCLE_MS,
   EFFECTS,
@@ -3518,12 +3542,58 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       restaurantDishes: Record<string, unknown>;
       cowCheeseRecipes: Record<string, unknown>;
       plotAttachments: Record<string, unknown>;
+      restaurantConfig: {
+        maxTables: number;
+        gachaPityLimit: number;
+        facilities: {
+          table: { baseCostVnd: number; stepCostVnd: number };
+          stove: { maxTier: number; tierCostsVnd: Record<string, number> };
+          drinkBar: { maxTier: number; tierCostsVnd: Record<string, number> };
+          fridge: { baseCapacityKg: number; maxCapacityKg: number; stepCapacityKg: number };
+        };
+      };
     };
     expect(Object.keys(catalog.crops).length).toBe(46);
     expect(Object.keys(catalog.worldItems).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.restaurantDishes).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.cowCheeseRecipes).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.plotAttachments).length).toBeGreaterThan(0);
+    expect(catalog.restaurantConfig.maxTables).toBe(12);
+    expect(catalog.restaurantConfig.gachaPityLimit).toBe(30);
+    expect(catalog.restaurantConfig.facilities.table.baseCostVnd).toBe(900_000);
+    expect(catalog.restaurantConfig.facilities.stove.tierCostsVnd['2']).toBe(2_200_000);
+    expect(catalog.restaurantConfig.facilities.fridge.maxCapacityKg).toBe(260);
+
+    // Authoritative POST /api/restaurant/action gacha_pull returns structured actionMeta.pulledResults
+    const gachaRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/restaurant/action?guestId=gacha-meta-guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'gacha_pull', count: 1, useTicket: true } }),
+      }),
+      env,
+    );
+    expect(gachaRes.status).toBe(200);
+    const gachaJson = (await gachaRes.json()) as {
+      ok: boolean;
+      actionMeta?: {
+        pulledResults?: Array<{
+          templateId: string;
+          rarity: string;
+          isDuplicate: boolean;
+          newStars: number;
+          newLevel: number;
+        }>;
+      };
+    };
+    expect(gachaJson.ok).toBe(true);
+    expect(gachaJson.actionMeta?.pulledResults?.length).toBe(1);
+    const pullEntry = gachaJson.actionMeta?.pulledResults?.[0];
+    expect(pullEntry?.templateId).toBeTruthy();
+    expect(['N', 'R', 'SR', 'SSR']).toContain(pullEntry?.rarity);
+    expect(typeof pullEntry?.isDuplicate).toBe('boolean');
+    expect(pullEntry?.newStars).toBeGreaterThanOrEqual(1);
+    expect(pullEntry?.newLevel).toBeGreaterThanOrEqual(1);
 
     const protocolRes = await handleRequest(
       new Request('https://averoverse.workers.dev/api/game/protocol'),
@@ -5304,6 +5374,597 @@ describe('Stock Watchlist Collections API', () => {
     const normalized = normalizeWatchlistCollections([{ id: 'c1', name: '  T+  ', symbols: ['ssi', 'SSI'] }], 'missing');
     expect(normalized.activeCollectionId).toBe('c1');
     expect(normalized.collections[0].symbols).toEqual(['SSI']);
+  });
+
+  it('enforces A* collider no-corner-cutting, BFS reachability, anti-inflation Ambience economy, and Cach B travel duration', async () => {
+    // 1. A* pathfinding + no corner-cutting around solid wall tiles
+    const baseLayout = createDefaultBistroLayout(4);
+    const blockedWallLayout = {
+      ...baseLayout,
+      items: [
+        ...baseLayout.items,
+        { uid: 'd1', assetId: 'prep_island', gx: 5, gz: 5, rotation: 0 as const },
+        { uid: 'd2', assetId: 'spice_shelf', gx: 6, gz: 6, rotation: 0 as const },
+      ],
+    };
+    const grid = buildColliderGrid(blockedWallLayout);
+    // Diagonal step from (5,6) to (6,5) crosses corner flanked by SOLID (5,5) and (6,6), must detour
+    const cornerPath = findPathAStar(grid, { gx: 5, gz: 6 }, { gx: 6, gz: 5 });
+    expect(cornerPath.length).toBeGreaterThan(2);
+    for (const pt of cornerPath) {
+      expect(grid.cells[pt.gz][pt.gx]).not.toBe('SOLID');
+    }
+
+    // 2. BFS blocks completely walled-off tables
+    const walledLayout = {
+      ...baseLayout,
+      items: [
+        ...baseLayout.items,
+        { uid: 'w1', assetId: 'bamboo_screen', gx: 7, gz: 1, rotation: 0 as const },
+        { uid: 'w2', assetId: 'bamboo_screen', gx: 6, gz: 2, rotation: 0 as const },
+        { uid: 'w3', assetId: 'bamboo_screen', gx: 8, gz: 2, rotation: 0 as const },
+        { uid: 'w4', assetId: 'bamboo_screen', gx: 7, gz: 3, rotation: 0 as const },
+      ],
+    };
+    const walledValidation = validateBistroLayout(walledLayout, 4);
+    expect(walledValidation.valid).toBe(false);
+    expect(walledValidation.errors.some((e) => e.includes('Bàn #1'))).toBe(true);
+
+    // 3. Anti-inflation Ambience: duplicate decay + hard caps + upkeep deduction on cycle settle
+    const spamDecor = Array.from({ length: 12 }, (_, idx) => ({
+      uid: `spam_${idx}`,
+      assetId: 'olive_potted_tree',
+      gx: idx < 6 ? 1 : 2,
+      gz: 7 + (idx % 4),
+      rotation: 0 as const,
+    }));
+    const spamAmbience = computeBistroAmbience({
+      ...baseLayout,
+      items: [...baseLayout.items, ...spamDecor],
+    });
+    expect(spamAmbience.score).toBeLessThanOrEqual(100);
+    expect(spamAmbience.tipBonusPct).toBeLessThanOrEqual(10);
+    expect(spamAmbience.patienceDecayScale).toBeGreaterThanOrEqual(0.85);
+    expect(spamAmbience.diminishingItemsCount).toBeGreaterThan(0);
+    expect(spamAmbience.upkeepPerCycleVnd).toBeGreaterThan(0);
+
+    // Cycle settle deducts Ambience upkeep cost sink when restaurant was active
+    const richLayoutBase = createDefaultBistroLayout({ tableCount: 6, stoveTier: 3, drinkBarTier: 3 });
+    const richLayout = {
+      ...richLayoutBase,
+      items: [
+        ...richLayoutBase.items,
+        { uid: 'd_gram', assetId: 'vintage_gramophone', gx: 12, gz: 1, rotation: 0 as const },
+        { uid: 'd_koi', assetId: 'koi_fountain', gx: 12, gz: 9, rotation: 0 as const },
+      ],
+    };
+    let richRest = createInitialRestaurantState();
+    richRest = {
+      ...richRest,
+      tableCount: 6,
+      stoveTier: 3,
+      drinkBarTier: 3,
+      ownedAssets: { ...(richRest.ownedAssets ?? {}), vintage_gramophone: 1, koi_fountain: 1 },
+      layout: richLayout,
+      cycleRevenueVnd: 500_000,
+      totalServed: 4,
+    };
+    const beforeSettleBal = 2_000_000;
+    const settled = settleRestaurantCycle(richRest, beforeSettleBal, 10);
+    expect(settled.state.totalAmbienceUpkeepVnd).toBeGreaterThan(0);
+    expect(settled.state.cycleHistory?.[0]?.upkeepVnd).toBeGreaterThan(0);
+
+    // 4. Cach B: Far kitchen/dining layout increases real cookDurationSec vs compact layout
+    const compactRest = { ...createInitialRestaurantState(), spawnCooldownSec: 0 };
+    const farLayout = createDefaultBistroLayout(4);
+    farLayout.items = farLayout.items.map((it) => {
+      if (it.assetId.startsWith('fridge_')) return { ...it, gx: 0, gz: 10 };
+      if (it.assetId.startsWith('pass_counter')) return { ...it, gx: 12, gz: 0 };
+      return it;
+    });
+    const farRest = { ...createInitialRestaurantState(), layout: farLayout, spawnCooldownSec: 0 };
+
+    const compactStep = stepRestaurantSimulation(compactRest, 0.5, 1_000_000, false, () => 0);
+    const farStep = stepRestaurantSimulation(farRest, 0.5, 1_000_000, false, () => 0);
+    expect(farStep.state.orders[0].cookDurationSec).toBeGreaterThan(compactStep.state.orders[0].cookDurationSec);
+
+    // 5. Ownership checks & Multi-Agent Simulator stepping
+    let restAcc = createInitialRestaurantState();
+    // Unowned asset placement rejected by saveRestaurantLayout
+    const cheatSave = saveRestaurantLayout(restAcc, {
+      ...createDefaultBistroLayout(4),
+      items: [
+        ...createDefaultBistroLayout(4).items,
+        { uid: 'cheat', assetId: 'koi_fountain', gx: 12, gz: 9, rotation: 0 },
+      ],
+    });
+    expect(cheatSave.valid).toBe(false);
+
+    // Buy decor & surface legitimately, then save
+    const boughtDecor = buyRestaurantDecor(restAcc, 2_000_000, 'olive_potted_tree');
+    expect(boughtDecor.error).toBeUndefined();
+    const boughtSurface = buyRestaurantSurface(boughtDecor.state, boughtDecor.nextBalanceVnd, 'bamboo_tatami');
+    expect(boughtSurface.error).toBeUndefined();
+    const legitSave = saveRestaurantLayout(boughtSurface.state, {
+      ...boughtSurface.state.layout!,
+      items: [
+        ...boughtSurface.state.layout!.items,
+        { uid: 'tree_1', assetId: 'olive_potted_tree', gx: 12, gz: 9, rotation: 0 },
+      ],
+    });
+    expect(legitSave.valid).toBe(true);
+    expect(legitSave.state.ambienceScore).toBeGreaterThan(restAcc.ambienceScore ?? 0);
+
+    const applied = applyRestaurantSurface(legitSave.state, 'oak_plank');
+    expect(applied.error).toBeUndefined();
+    expect(applied.state.layout?.surfaces.diningFloor).toBe('oak_plank');
+
+    // Multi-agent simulator steps chefs inside kitchen without NaN or obstacle overlap
+    const sim = new BistroAgentSimulator(legitSave.state.layout!);
+    sim.step(
+      0.2,
+      [{ id: 'c1', name: 'Hung', role: 'CHEF', workSpeed: 1.1 }],
+      [
+        {
+          id: 'ord-sim',
+          customerName: 'Lan',
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          station: 'stove',
+          tableNumber: 1,
+          status: 'COOKING',
+          assignedStaffId: 'c1',
+          cookProgressSec: 0.5,
+          cookDurationSec: 8,
+        },
+      ],
+    );
+    expect(sim.getAgents().length).toBeGreaterThanOrEqual(2);
+
+    // Worker D1 integration check via executeRestaurantAction
+    const env = createMockEnv();
+    const buyAction = await executeRestaurantAction(
+      env.DB,
+      'owner-spatial',
+      'spatial_chef',
+      'Spatial Chef',
+      { type: 'buy_decor', decorId: 'copper_pot_rack' },
+    );
+    expect(buyAction.ok).toBe(true);
+    expect(buyAction.state.restaurant?.ownedDecor?.copper_pot_rack).toBe(1);
+    const saveAction = await executeRestaurantAction(
+      env.DB,
+      'owner-spatial',
+      'spatial_chef',
+      'Spatial Chef',
+      {
+        type: 'save_layout',
+        layout: {
+          ...createDefaultBistroLayout(4),
+          items: [
+            ...createDefaultBistroLayout(4).items,
+            { uid: 'rack_1', assetId: 'copper_pot_rack', gx: 2, gz: 0, rotation: 0 },
+          ],
+        },
+      },
+    );
+    expect(saveAction.ok).toBe(true);
+    expect(saveAction.state.restaurant?.layout?.items.some((i) => i.assetId === 'copper_pot_rack')).toBe(true);
+  });
+
+  it('enforces Unified Build System: legacy migration, Open/Close Readiness Gate, flexible Drink Bar, multi-unit scaling, 65% resale, and Kitchen Smoke rule', async () => {
+    // 1. Legacy save auto-migration into unifiedBuildV2
+    const legacyRest = {
+      ...createInitialRestaurantState(),
+      unifiedBuildV2: false,
+      layout: undefined,
+      ownedAssets: undefined,
+      tableCount: 6,
+      stoveTier: 2,
+      drinkBarTier: 2,
+      fridgeCapacity: 140,
+      ownedDecor: { olive_potted_tree: 2 },
+    };
+    const migrated = getRestaurantState(legacyRest);
+    expect(migrated.unifiedBuildV2).toBe(true);
+    expect(migrated.tableCount).toBe(6);
+    expect(migrated.stoveTier).toBe(2);
+    expect(migrated.fridgeCapacity).toBe(180); // fridge_t3 migrated from 140kg legacy capacity
+    expect(migrated.ownedAssets?.olive_potted_tree).toBe(2);
+    expect(migrated.ownedAssets?.stove_t2).toBe(1);
+    expect(migrated.operatingStatus).toBe('OPEN');
+
+    // 2. Hard Readiness Gate: removing Stove or Register forces CLOSED and blocks OPEN
+    const base = createInitialRestaurantState();
+    const noStoveLayout = {
+      ...base.layout!,
+      items: base.layout!.items.filter((i) => !i.assetId.startsWith('stove_')),
+    };
+    const savedNoStove = saveRestaurantLayout(base, noStoveLayout);
+    expect(savedNoStove.valid).toBe(true); // valid partial layout can still be saved!
+    expect(savedNoStove.state.operatingStatus).toBe('CLOSED');
+    const tryOpen = setRestaurantOperatingStatus(savedNoStove.state, 'OPEN');
+    expect(tryOpen.ok).toBe(false);
+    expect(tryOpen.error).toContain('Bếp');
+
+    // While CLOSED, stepRestaurantSimulation does not spawn new customers
+    const closedTick = stepRestaurantSimulation(savedNoStove.state, 1, 1_000_000, false, () => 0);
+    expect(closedTick.state.orders.length).toBe(0);
+    expect(closedTick.state.operatingStatus).toBe('CLOSED');
+
+    // 3. Flexible Drink Bar (A2): removing Drink Bar when Menu has food+drink STILL allows OPEN
+    const noBarLayout = {
+      ...base.layout!,
+      items: base.layout!.items.filter((i) => !i.assetId.startsWith('drink_bar_')),
+    };
+    const savedNoBar = saveRestaurantLayout(base, noBarLayout);
+    expect(savedNoBar.valid).toBe(true);
+    expect(savedNoBar.state.operatingStatus).toBe('OPEN');
+    expect(savedNoBar.readiness?.canOpen).toBe(true);
+    expect((savedNoBar.readiness?.warningCount ?? 0)).toBeGreaterThanOrEqual(1);
+
+    // If activeMenu only has drinks and NO drinkBar -> OPEN is blocked!
+    const drinkOnlyMenu = { ...savedNoBar.state, activeMenu: ['tra_dao_cam_sa'] };
+    const drinkBlocked = setRestaurantOperatingStatus(drinkOnlyMenu, 'OPEN');
+    expect(drinkBlocked.ok).toBe(false);
+
+    // 4. Multi-unit scaling & 65% Resale
+    const b1 = buyRestaurantAsset(base, 2_000_000, 'fridge_t1');
+    expect(b1.error).toBeUndefined();
+    expect(b1.nextBalanceVnd).toBe(2_000_000 - 450_000);
+    // Place second fridge on grid -> fridgeCapacity doubles from 60 to 120kg
+    const twoFridgesLayout = {
+      ...b1.state.layout!,
+      items: [
+        ...b1.state.layout!.items,
+        { uid: 'fridge_2', assetId: 'fridge_t1', gx: 1, gz: 3, rotation: 0 as const },
+      ],
+    };
+    const savedTwoFridges = saveRestaurantLayout(b1.state, twoFridgesLayout);
+    expect(savedTwoFridges.valid).toBe(true);
+    expect(savedTwoFridges.state.fridgeCapacity).toBe(120);
+
+    // Refuses to sell fridge while both are placed; allows after storing one back
+    const failSell = sellRestaurantAsset(savedTwoFridges.state, b1.nextBalanceVnd, 'fridge_t1');
+    expect(failSell.error).toBeDefined();
+    const storedBack = saveRestaurantLayout(savedTwoFridges.state, base.layout!);
+    expect(storedBack.state.fridgeCapacity).toBe(60);
+    const okSell = sellRestaurantAsset(storedBack.state, b1.nextBalanceVnd, 'fridge_t1');
+    expect(okSell.error).toBeUndefined();
+    expect(okSell.nextBalanceVnd).toBe(b1.nextBalanceVnd + Math.round(450_000 * 0.65));
+
+    // 5. Kitchen Smoke Rule: stove right next to dining table causes penalty unless range_hood/half-wall present
+    const smokyLayout = {
+      ...base.layout!,
+      items: base.layout!.items.map((it) =>
+        it.assetId.startsWith('stove_') ? { ...it, gx: 6, gz: 1 } : it,
+      ),
+    };
+    const smokyAmb = computeBistroAmbience(smokyLayout);
+    expect(smokyAmb.smokePenaltyPoints).toBeGreaterThanOrEqual(3);
+
+    const ventedLayout = {
+      ...smokyLayout,
+      items: [
+        ...smokyLayout.items,
+        { uid: 'hood_1', assetId: 'range_hood', gx: 6, gz: 1, rotation: 0 as const },
+      ],
+    };
+    const ventedAmb = computeBistroAmbience(ventedLayout);
+    expect(ventedAmb.smokePenaltyPoints).toBe(0);
+
+    // 6. Worker D1 actions: buy_asset, sell_asset, set_operating_status
+    const env = createMockEnv();
+    const buyStove = await executeRestaurantAction(
+      env.DB,
+      'owner-unified',
+      'builder',
+      'Master Builder',
+      { type: 'buy_asset', assetId: 'fridge_t1' },
+    );
+    expect(buyStove.ok).toBe(true);
+    const sellStove = await executeRestaurantAction(
+      env.DB,
+      'owner-unified',
+      'builder',
+      'Master Builder',
+      { type: 'sell_asset', assetId: 'fridge_t1' },
+    );
+    expect(sellStove.ok).toBe(true);
+    const closeAct = await executeRestaurantAction(
+      env.DB,
+      'owner-unified',
+      'builder',
+      'Master Builder',
+      { type: 'set_operating_status', status: 'CLOSED' },
+    );
+    expect(closeAct.ok).toBe(true);
+    expect(closeAct.state.restaurant?.operatingStatus).toBe('CLOSED');
+
+    const overview = getRestaurantAmbienceOverview(base);
+    expect(overview.readiness.canOpen).toBe(true);
+  });
+
+  it('keeps BistroAgentSimulator customers seated during EATING and walks them out LEAVING when finished', () => {
+    const sim = new BistroAgentSimulator(createDefaultBistroLayout(4));
+    const order = {
+      id: 'ord-exit-test',
+      customerName: 'Anh Khoa',
+      dishId: 'pho_bo',
+      dishName: 'Phở Bò',
+      station: 'stove' as const,
+      tableNumber: 2,
+      status: 'COOKING' as const,
+      assignedStaffId: null,
+      cookProgressSec: 1,
+      cookDurationSec: 5,
+    };
+
+    for (let i = 0; i < 65; i++) {
+      sim.step(0.15, [], [order]);
+      if (sim.getAgents().find((a) => a.id === 'cust:ord-exit-test')?.state === 'SEATED') break;
+    }
+    const seatedCust = sim.getAgents().find((a) => a.id === 'cust:ord-exit-test');
+    expect(seatedCust?.state).toBe('SEATED');
+    expect(seatedCust?.seatWorldPos).toBeTruthy();
+
+    sim.step(0.15, [], [{ ...order, status: 'EATING' }]);
+    expect(sim.getAgents().find((a) => a.id === 'cust:ord-exit-test')?.state).toBe('SEATED');
+
+    sim.step(0.15, [], []);
+    expect(sim.getAgents().find((a) => a.id === 'cust:ord-exit-test')?.state).toBe('LEAVING');
+
+    for (let i = 0; i < 80; i++) {
+      sim.step(0.15, [], []);
+      if (!sim.getAgents().find((a) => a.id === 'cust:ord-exit-test')) break;
+    }
+    expect(sim.getAgents().find((a) => a.id === 'cust:ord-exit-test')).toBeUndefined();
+  });
+
+  it('activates Staff traits, Customer archetypes, Daily Special, Priority/Assist controls, Service Streak, 10-dish menu cap, MAX_TIP_RATE cap, and CLOSED cycle billing fix', async () => {
+    const base = createInitialRestaurantState();
+
+    // 1. MAX_ACTIVE_MENU = 10 cap enforcement + dailySpecial cleanup when removed
+    const allDishIds = Object.keys(RESTAURANT_DISHES);
+    let menuTest = { ...base, unlockedDishes: allDishIds, activeMenu: allDishIds.slice(0, MAX_ACTIVE_MENU) };
+    const overCap = toggleMenuDish(menuTest, allDishIds[MAX_ACTIVE_MENU]);
+    expect(overCap).toBe(menuTest);
+    expect(overCap.activeMenu.length).toBe(MAX_ACTIVE_MENU);
+    const withSpecial = setRestaurantDailySpecial(menuTest, allDishIds[0]);
+    expect(withSpecial.ok).toBe(true);
+    const clearedOnRemove = toggleMenuDish(withSpecial.state, allDishIds[0]);
+    expect(clearedOnRemove.dailySpecialDishId).toBeNull();
+
+    // 2. CLOSED restaurant with 0 cycle activity pays 0 payroll & 0 upkeep
+    const closedIdle = {
+      ...base,
+      operatingStatus: 'CLOSED' as const,
+      totalServed: 25,
+      cycleRevenueVnd: 0,
+      cycleDishSales: {},
+      orders: [],
+    };
+    const closedSettle = settleRestaurantCycle(closedIdle, 2_000_000, 12);
+    expect(closedSettle.nextBalanceVnd).toBe(2_000_000);
+    expect(closedSettle.state.totalPayrollPaidVnd).toBe(0);
+    expect(closedSettle.state.totalAmbienceUpkeepVnd).toBe(0);
+
+    // 3. Staff traits: Elodie slows patience decay, Critic drains faster than Regular
+    const waitSeed = {
+      ...base,
+      spawnCooldownSec: 50,
+      tables: base.tables.map((t) =>
+        t.index === 1
+          ? {
+              ...t,
+              status: 'waiting_order' as const,
+              customerName: 'Food Critic',
+              customerType: 'critic' as const,
+              patiencePct: 80,
+              activeOrderId: 'ord-c1',
+            }
+          : t.index === 2
+            ? {
+                ...t,
+                status: 'waiting_order' as const,
+                customerName: 'Anh Khoa',
+                customerType: 'regular' as const,
+                patiencePct: 80,
+                activeOrderId: 'ord-r1',
+              }
+            : t,
+      ),
+      orders: [],
+    };
+    const withoutElodie = stepRestaurantSimulation(waitSeed, 2, 1_000_000);
+    const withElodie = stepRestaurantSimulation(
+      {
+        ...waitSeed,
+        staffRoster: [
+          ...waitSeed.staffRoster,
+          {
+            id: 's-elodie',
+            templateId: 'waiter_sr_elodie',
+            name: 'Quản Lý Sảnh Élodie',
+            role: 'waiter',
+            rarity: 'SR',
+            avatar: '🤵',
+            level: 1,
+            stars: 1,
+            assigned: true,
+            unpaid: false,
+            busyOrderId: null,
+          },
+        ],
+      },
+      2,
+      1_000_000,
+    );
+    const criticNoElodie = withoutElodie.state.tables[0].patiencePct;
+    const regularNoElodie = withoutElodie.state.tables[1].patiencePct;
+    const regularWithElodie = withElodie.state.tables[1].patiencePct;
+    expect(criticNoElodie).toBeLessThan(regularNoElodie);
+    expect(regularWithElodie).toBeGreaterThan(regularNoElodie);
+
+    // 4. Tip Cap (MAX_TIP_RATE = 0.45) + Service Streak + Charles + Flower + Special + Lumiere floor
+    const cappedEatState = {
+      ...base,
+      spawnCooldownSec: 50,
+      flowerDecorCyclesLeft: 2,
+      dailySpecialDishId: 'pho_bo',
+      serviceStreak: 20,
+      bestServiceStreak: 20,
+      staffRoster: [
+        ...base.staffRoster,
+        {
+          id: 's-charles',
+          templateId: 'waiter_ssr_charles',
+          name: 'Maître D’ Charles',
+          role: 'waiter' as const,
+          rarity: 'SSR' as const,
+          avatar: '👑',
+          level: 1,
+          stars: 1,
+          assigned: true,
+          unpaid: false,
+          busyOrderId: null,
+        },
+        {
+          id: 's-lumiere',
+          templateId: 'chef_ssr_lumiere',
+          name: 'Michelin Chef Lumière',
+          role: 'chef' as const,
+          rarity: 'SSR' as const,
+          avatar: '🌟',
+          level: 1,
+          stars: 1,
+          assigned: true,
+          unpaid: false,
+          busyOrderId: null,
+        },
+      ],
+      tables: base.tables.map((t) =>
+        t.index === 1
+          ? {
+              ...t,
+              status: 'eating' as const,
+              customerName: 'Food Critic',
+              customerType: 'critic' as const,
+              patiencePct: 40, // Would be 3★ normally, Lumiere guarantees 4★+!
+              eatRemainingSec: 0.5,
+              activeOrderId: 'ord-eat-1',
+            }
+          : t,
+      ),
+      orders: [
+        {
+          id: 'ord-eat-1',
+          tableId: 'table-1',
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          priceVnd: 100_000,
+          status: 'eating' as const,
+          cookProgressSec: 5,
+          cookDurationSec: 5,
+          serveProgressSec: 2,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const eatDone = stepRestaurantSimulation(cappedEatState, 1, 0);
+    expect(eatDone.nextBalanceVnd).toBeLessThanOrEqual(Math.round(100_000 * (1 + MAX_TIP_RATE)));
+    expect(eatDone.state.reviews?.[0]?.stars).toBeGreaterThanOrEqual(4);
+    expect(eatDone.state.serviceStreak).toBe(21);
+    expect(eatDone.state.bestServiceStreak).toBe(21);
+
+    // 5. Critic walkout resets streak to 0 and applies -0.2 rating penalty
+    const walkoutSeed = {
+      ...base,
+      spawnCooldownSec: 50,
+      serviceStreak: 6,
+      bestServiceStreak: 6,
+      rating: 4.5,
+      tables: base.tables.map((t) =>
+        t.index === 1
+          ? {
+              ...t,
+              status: 'waiting_order' as const,
+              customerName: 'Food Critic',
+              customerType: 'critic' as const,
+              patiencePct: 0.2,
+              activeOrderId: 'ord-walk-crit',
+            }
+          : t,
+      ),
+      orders: [
+        {
+          id: 'ord-walk-crit',
+          tableId: 'table-1',
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          priceVnd: 95_000,
+          status: 'queued' as const,
+          cookProgressSec: 0,
+          cookDurationSec: 5,
+          serveProgressSec: 0,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const walked = stepRestaurantSimulation(walkoutSeed, 1, 0);
+    expect(walked.state.serviceStreak).toBe(0);
+    expect(walked.state.bestServiceStreak).toBe(6);
+    expect(walked.state.rating).toBe(4.3);
+
+    // 6. Pure + Worker D1 actions: set_daily_special, prioritize_order, assist_table (1x cap)
+    const priSeed = {
+      ...base,
+      tables: base.tables.map((t) =>
+        t.index === 1
+          ? { ...t, status: 'waiting_order' as const, customerName: 'Anh Khoa', patiencePct: 50, activeOrderId: 'ord-p1' }
+          : t,
+      ),
+      orders: [
+        {
+          id: 'ord-p1',
+          tableId: 'table-1',
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          priceVnd: 95_000,
+          status: 'queued' as const,
+          cookProgressSec: 0,
+          cookDurationSec: 5,
+          serveProgressSec: 0,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const pri1 = prioritizeRestaurantOrder(priSeed, 1);
+    expect(pri1.ok).toBe(true);
+    expect(pri1.state.orders[0].priority).toBe(true);
+    const ast1 = assistRestaurantTable(pri1.state, 1);
+    expect(ast1.ok).toBe(true);
+    expect(ast1.mode).toBe('greet');
+    expect(ast1.state.tables[0].patiencePct).toBe(68);
+    const astTwice = assistRestaurantTable(ast1.state, 1);
+    expect(astTwice.ok).toBe(false);
+
+    const env = createMockEnv();
+    const specialAct = await executeRestaurantAction(
+      env.DB,
+      'owner-gameplay',
+      'chef_gp',
+      'Chef GP',
+      { type: 'set_daily_special', dishId: 'pho_bo' },
+    );
+    expect(specialAct.ok).toBe(true);
+    expect(specialAct.state.restaurant?.dailySpecialDishId).toBe('pho_bo');
   });
 
   it('ranks Infinite Battle Tower climbers in /api/pokemon/tower-leaderboard and /api/leaderboard', async () => {

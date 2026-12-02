@@ -90,10 +90,12 @@ import {
 } from '../src/garden/gardenEngine';
 import { WORLD_LOCATIONS, WORLD_TOOL_PRICES } from '../src/garden/worldEngine';
 import {
+  RESTAURANT_CONFIG,
   RESTAURANT_DISHES,
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
 } from '../src/restaurant/restaurantEngine';
+import { BUILD_CATALOG, DECOR_CATALOG, SURFACE_CATALOG } from '../src/restaurant/bistroSpatialEngine';
 import {
   executePokemonAction,
   getPokemonPvpLeaderboard,
@@ -1210,6 +1212,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         cowBarnMaterials: COW_BARN_MATERIALS,
         restaurantDishes: RESTAURANT_DISHES,
         staffPool: STAFF_POOL,
+        restaurantConfig: RESTAURANT_CONFIG,
+        buildCatalog: BUILD_CATALOG,
+        decorCatalog: DECOR_CATALOG,
+        surfaceCatalog: SURFACE_CATALOG,
       },
       200,
       request,
@@ -2130,6 +2136,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         state: result.state,
         market: result.market,
         actionLog: result.actionLog,
+        ...(result.actionMeta ? { actionMeta: result.actionMeta } : {}),
       },
       result.ok ? 200 : 400,
       request,
