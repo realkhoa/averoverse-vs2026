@@ -27,6 +27,7 @@ import {
   postPokemonAction,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
+import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
   fetchAllMovesCatalog,
   fetchPokedexDirectory,
@@ -369,10 +370,12 @@ export function PokemonGame() {
   useEffect(() => {
     const hasActiveDispatch = tab === 'dispatch' && (trainer.dispatches?.length ?? 0) > 0;
     const hasGrowingBerry = tab === 'farm' && (trainer.berryPlots?.some((p) => Boolean(p.berryKey)) ?? false);
-    if (!hasActiveDispatch && !hasGrowingBerry) return;
+    const hasIncubatingEgg = tab === 'daycare' && (trainer.eggs?.length ?? 0) > 0;
+    if (!hasActiveDispatch && !hasGrowingBerry && !hasIncubatingEgg) return;
+    setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [tab, trainer.dispatches?.length, trainer.berryPlots]);
+  }, [tab, trainer.dispatches?.length, trainer.berryPlots, trainer.eggs?.length]);
 
   useEffect(() => {
     if (tab !== 'party' || !editingSkill) {
@@ -793,9 +796,9 @@ export function PokemonGame() {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
             {trainer.starterChosen && (
-              <div className="flex items-center border border-base-300 bg-base-100 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
                 {(
                   [
                     { id: 'pve', label: 'PvE Wild' },
@@ -803,17 +806,19 @@ export function PokemonGame() {
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
                     { id: 'farm', label: 'Berry Farm' },
-                    { id: 'daycare', label: `Daycare (${trainer.eggs?.length ?? 0})` },
+                    { id: 'daycare', label: `🥚 Daycare (${trainer.eggs?.length ?? 0})` },
                     { id: 'bag', label: 'Bag' },
                     { id: 'mart', label: 'Mart & Center' },
                   ] as const
-                ).map((item, idx) => (
+                ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`px-2 py-0.5 ${idx > 0 ? 'border-l border-base-300' : ''} ${
-                      tab === item.id ? 'bg-primary/15 text-base-content font-semibold' : 'text-base-content/60'
+                    className={`border px-2 py-0.5 whitespace-nowrap ${
+                      tab === item.id
+                        ? 'border-primary/60 bg-primary/15 text-base-content font-semibold'
+                        : 'border-base-300 bg-base-100 text-base-content/70 hover:bg-base-300/40'
                     }`}
                   >
                     {item.label}
@@ -825,7 +830,7 @@ export function PokemonGame() {
             <button
               type="button"
               onClick={() => setShowPokedex((v) => !v)}
-              className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] text-base-content/80 hover:bg-base-300/60"
+              className="border border-base-300 bg-base-100 px-2 py-0.5 whitespace-nowrap text-[10px] text-base-content/80 hover:bg-base-300/60"
             >
               {showPokedex ? 'Hide Pokedex »' : '« Show Pokedex'}
             </button>
@@ -1169,9 +1174,13 @@ export function PokemonGame() {
                             {activeLead.hp}/{activeLead.maxHp} HP
                           </span>
                         </div>
-                        <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
-                          {playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
-                        </pre>
+                        <PokemonAsciiAvatar
+                          dexId={activeLead.dexId}
+                          name={activeLead.name}
+                          isShiny={activeLead.isShiny}
+                          ascii={playerAscii ?? getFallbackAsciiPortrait(activeLead.dexId, activeLead.name)}
+                          preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                        />
                         {trainer.party.length > 1 && (
                           <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                             <span className="text-[9px] text-base-content/60">Đổi:</span>
@@ -1268,13 +1277,19 @@ export function PokemonGame() {
                           {trainer.activeEncounter.hp}/{trainer.activeEncounter.maxHp} HP
                         </span>
                       </div>
-                      <pre className="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70">
-                        {enemyAscii ??
+                      <PokemonAsciiAvatar
+                        dexId={trainer.activeEncounter.dexId}
+                        name={trainer.activeEncounter.name}
+                        isShiny={trainer.activeEncounter.isShiny}
+                        ascii={
+                          enemyAscii ??
                           getFallbackAsciiPortrait(
                             trainer.activeEncounter.dexId,
                             trainer.activeEncounter.name,
-                          )}
-                      </pre>
+                          )
+                        }
+                        preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
+                      />
                     </div>
                   </div>
 
@@ -2660,52 +2675,73 @@ export function PokemonGame() {
                   <div className="text-[10px] text-base-content/60">
                     // Cần ít nhất 2 Pokémon (Lv.10+) trong Party để lai tạo!
                   </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                    <label className="flex items-center gap-1">
-                      <span className="text-base-content/60">Bố/Mẹ A (Loài):</span>
-                      <select
-                        value={breedParentA}
-                        onChange={(e) => setBreedParentA(Number(e.target.value))}
-                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
-                      >
-                        {trainer.party.map((m, idx) => (
-                          <option key={m.uid} value={idx}>
-                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <span className="text-base-content/60">Bố/Mẹ B (Egg Moves/IV):</span>
-                      <select
-                        value={breedParentB}
-                        onChange={(e) => setBreedParentB(Number(e.target.value))}
-                        className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
-                      >
-                        {trainer.party.map((m, idx) => (
-                          <option key={m.uid} value={idx}>
-                            #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy || breedParentA === breedParentB || (trainer.eggs?.length ?? 0) >= 6}
-                      onClick={() =>
-                        void runAction({
-                          type: 'breed_pokemon',
-                          parentAIndex: breedParentA,
-                          parentBIndex: breedParentB,
-                        })
-                      }
-                      className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
-                    >
-                      🥚 Đặt Trứng (Breed)
-                    </button>
-                  </div>
-                )}
+                ) : (() => {
+                  const safeParentA = Math.min(breedParentA, trainer.party.length - 1);
+                  const safeParentB = Math.min(breedParentB, trainer.party.length - 1);
+                  const monA = trainer.party[safeParentA];
+                  const monB = trainer.party[safeParentB];
+                  const levelTooLow = !monA || !monB || monA.level < 10 || monB.level < 10;
+                  return (
+                    <div className="space-y-1.5 text-[10px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1">
+                          <span className="text-base-content/60">Bố/Mẹ A (Loài):</span>
+                          <select
+                            value={safeParentA}
+                            onChange={(e) => setBreedParentA(Number(e.target.value))}
+                            className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                          >
+                            {trainer.party.map((m, idx) => (
+                              <option key={m.uid} value={idx}>
+                                #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level} [{formatNatureTag(m.nature)}]
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <span className="text-base-content/60">Bố/Mẹ B (Egg Moves/IV):</span>
+                          <select
+                            value={safeParentB}
+                            onChange={(e) => setBreedParentB(Number(e.target.value))}
+                            className="border border-base-300 bg-base-100 px-1.5 py-0.5 outline-none"
+                          >
+                            {trainer.party.map((m, idx) => (
+                              <option key={m.uid} value={idx}>
+                                #{idx + 1} {formatPokemonName(m.name)} Lv.{m.level}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            safeParentA === safeParentB ||
+                            levelTooLow ||
+                            (trainer.eggs?.length ?? 0) >= 6
+                          }
+                          onClick={() =>
+                            void runAction({
+                              type: 'breed_pokemon',
+                              parentAIndex: safeParentA,
+                              parentBIndex: safeParentB,
+                            })
+                          }
+                          className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
+                        >
+                          🥚 Đặt Trứng (Breed)
+                        </button>
+                      </div>
+                      {safeParentA === safeParentB ? (
+                        <div className="text-[10px] text-warning/80">Chọn 2 Pokémon khác nhau.</div>
+                      ) : levelTooLow ? (
+                        <div className="text-[10px] text-warning/80">
+                          Cần cả 2 Pokémon đạt tối thiểu Lv.10 để lai tạo.
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })()}
 
                 <div className="pt-2 border-t border-base-300/60 space-y-1.5">
                   <div className="text-[10px] font-semibold text-info">

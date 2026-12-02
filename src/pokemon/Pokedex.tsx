@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PokemonOwnedInstance, PokemonRarity } from '../../shared/types';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
+import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
   ABILITY_CATALOG,
   classifyPokemonRarity,
@@ -1183,9 +1184,13 @@ export function Pokedex({
 
                     <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start">
                       {showAsciiBuffer && (
-                        <pre className="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70">
-                          {asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
-                        </pre>
+                        <PokemonAsciiAvatar
+                          dexId={detail.id}
+                          name={detail.name}
+                          spriteUrl={detail.spriteUrl}
+                          ascii={asciiPortrait ?? getFallbackAsciiPortrait(detail.id, detail.name)}
+                          preClassName="overflow-x-auto border border-base-300 bg-base-200/50 p-2 text-[9px] leading-[1.05] text-base-content/70"
+                        />
                       )}
 
                       {/* Watch Key-Value Properties */}
