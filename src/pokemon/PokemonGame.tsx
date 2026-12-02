@@ -29,6 +29,13 @@ import {
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
+  buildPokemonEffectBadges,
+  buildTeamEffectBadges,
+  formatCompactStatusIcon,
+  PokemonEffectBadgeBar,
+  TeamEffectBadgeBar,
+} from './PokemonEffectBadges';
+import {
   fetchAllMovesCatalog,
   fetchPokedexDirectory,
   fetchPokemonDetail,
@@ -79,29 +86,6 @@ import {
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
 type GameTab = 'pve' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
-
-function formatStatusLabel(status?: string | null): string | null {
-  if (!status) return null;
-  const map: Record<string, string> = {
-    burn: 'BRN',
-    paralysis: 'PAR',
-    poison: 'PSN',
-    toxic: 'TOX',
-    sleep: 'SLP',
-    freeze: 'FRZ',
-  };
-  return map[status] ?? status.toUpperCase();
-}
-
-function formatStagesList(stages?: { atk: number; def: number; spa: number; spd: number; spe: number }): string[] {
-  if (!stages) return [];
-  const out: string[] = [];
-  for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) {
-    const v = stages[k];
-    if (v !== 0) out.push(`${k.toUpperCase()}${v > 0 ? `+${v}` : v}`);
-  }
-  return out;
-}
 
 interface WildZoneSpec {
   id: string;
@@ -1151,26 +1135,39 @@ export function PokemonGame() {
                     </div>
                   )}
 
-                  {trainer.battleField &&
-                    (trainer.battleField.weather !== 'none' || trainer.battleField.terrain !== 'none') && (
-                      <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
-                        {trainer.battleField.weather !== 'none' && (
-                          <span className="font-semibold text-warning">
-                            Weather: {trainer.battleField.weather.toUpperCase()} ({trainer.battleField.weatherTurns}t)
-                          </span>
-                        )}
-                        {trainer.battleField.terrain !== 'none' && (
-                          <span className="font-semibold text-success">
-                            Terrain: {trainer.battleField.terrain.toUpperCase()} ({trainer.battleField.terrainTurns}t)
-                          </span>
-                        )}
-                      </div>
-                    )}
+                  <TeamEffectBadgeBar
+                    label="Hiệu ứng trận & đội"
+                    badges={buildTeamEffectBadges({
+                      party: trainer.party,
+                      weather: trainer.battleField?.weather,
+                      weatherTurns: trainer.battleField?.weatherTurns,
+                      terrain: trainer.battleField?.terrain,
+                      terrainTurns: trainer.battleField?.terrainTurns,
+                      dispatchedUids: getDispatchedUidSet(trainer),
+                      levelCap,
+                    })}
+                  />
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Player Active Pokemon */}
                     {activeLead && (
                       <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                        <PokemonEffectBadgeBar
+                          badges={buildPokemonEffectBadges({
+                            dexId: activeLead.dexId,
+                            name: activeLead.name,
+                            status: activeLead.status,
+                            statusTurns: activeLead.statusTurns,
+                            stages: trainer.battleField?.playerStages,
+                            isProtected: trainer.battleField?.playerProtected,
+                            isMega: activeLead.isMega,
+                            ability: activeLead.ability,
+                            heldItem: activeLead.heldItem,
+                            weather: trainer.battleField?.weather,
+                            terrain: trainer.battleField?.terrain,
+                            isFainted: activeLead.hp <= 0,
+                          })}
+                        />
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="font-semibold text-info">
                             YOU: {formatPokemonName(activeLead.name)} Lv.{activeLead.level}
@@ -1180,24 +1177,9 @@ export function PokemonGame() {
                               </span>
                             )}
                           </span>
-                          <div className="flex flex-wrap items-center gap-1">
-                            {formatStatusLabel(activeLead.status) && (
-                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                {formatStatusLabel(activeLead.status)}
-                              </span>
-                            )}
-                            {formatStagesList(trainer.battleField?.playerStages).map((st) => (
-                              <span
-                                key={st}
-                                className="border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
-                              >
-                                {st}
-                              </span>
-                            ))}
-                            <span className="text-[10px] text-base-content/60">
-                              [{activeLead.types.join('/')}]
-                            </span>
-                          </div>
+                          <span className="text-[10px] text-base-content/60">
+                            [{activeLead.types.join('/')}]
+                          </span>
                         </div>
                         <div className="text-[11px]">
                           <span
@@ -1225,27 +1207,32 @@ export function PokemonGame() {
                         {trainer.party.length > 1 && (
                           <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                             <span className="text-[9px] text-base-content/60">Đổi:</span>
-                            {trainer.party.map((mon, idx) => (
-                              <button
-                                key={mon.uid}
-                                type="button"
-                                disabled={
-                                  busy ||
-                                  idx === trainer.activePartyIndex ||
-                                  mon.hp <= 0 ||
-                                  mon.level > levelCap ||
-                                  getDispatchedUidSet(trainer).has(mon.uid)
-                                }
-                                onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
-                                className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-35 ${
-                                  idx === trainer.activePartyIndex
-                                    ? 'border-info bg-info/15 text-info font-semibold'
-                                    : 'border-base-300 bg-base-100 hover:border-info/60'
-                                }`}
-                              >
-                                {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
-                              </button>
-                            ))}
+                            {trainer.party.map((mon, idx) => {
+                              const compactStatus = formatCompactStatusIcon(mon.status);
+                              return (
+                                <button
+                                  key={mon.uid}
+                                  type="button"
+                                  disabled={
+                                    busy ||
+                                    idx === trainer.activePartyIndex ||
+                                    mon.hp <= 0 ||
+                                    mon.level > levelCap ||
+                                    getDispatchedUidSet(trainer).has(mon.uid)
+                                  }
+                                  onClick={() => void runAction({ type: 'pve_switch', partyIndex: idx })}
+                                  className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-35 ${
+                                    idx === trainer.activePartyIndex
+                                      ? 'border-info bg-info/15 text-info font-semibold'
+                                      : 'border-base-300 bg-base-100 hover:border-info/60'
+                                  }`}
+                                >
+                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
+                                  {compactStatus ? ` ${compactStatus}` : ''}
+                                  {mon.isMega ? ' ⚡M' : ''}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1253,6 +1240,20 @@ export function PokemonGame() {
 
                     {/* Wild Enemy */}
                     <div className="border border-base-300 bg-base-200/25 p-2.5 space-y-1.5">
+                      <PokemonEffectBadgeBar
+                        badges={buildPokemonEffectBadges({
+                          dexId: trainer.activeEncounter.dexId,
+                          name: trainer.activeEncounter.name,
+                          status: trainer.activeEncounter.status,
+                          statusTurns: trainer.activeEncounter.statusTurns,
+                          stages: trainer.battleField?.enemyStages,
+                          isProtected: trainer.battleField?.enemyProtected,
+                          ability: trainer.activeEncounter.ability,
+                          weather: trainer.battleField?.weather,
+                          terrain: trainer.battleField?.terrain,
+                          isFainted: trainer.activeEncounter.hp <= 0,
+                        })}
+                      />
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-warning">
                           {trainer.activeEncounter.isBoss
@@ -1266,19 +1267,6 @@ export function PokemonGame() {
                           )}
                         </span>
                         <div className="flex flex-wrap items-center gap-1">
-                          {formatStatusLabel(trainer.activeEncounter.status) && (
-                            <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                              {formatStatusLabel(trainer.activeEncounter.status)}
-                            </span>
-                          )}
-                          {formatStagesList(trainer.battleField?.enemyStages).map((st) => (
-                            <span
-                              key={st}
-                              className="border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
-                            >
-                              {st}
-                            </span>
-                          ))}
                           {trainer.activeEncounter.rarity && (
                             <span
                               className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider leading-none ${RARITY_BADGE_CLASS[trainer.activeEncounter.rarity]}`}
@@ -1292,14 +1280,6 @@ export function PokemonGame() {
                           {trainer.activeEncounter.nature && (
                             <span className="text-[9px] text-info">
                               {formatNatureTag(trainer.activeEncounter.nature)}
-                            </span>
-                          )}
-                          {trainer.activeEncounter.ability && (
-                            <span
-                              title={ABILITY_CATALOG[trainer.activeEncounter.ability]?.description}
-                              className="text-[9px] text-success"
-                            >
-                              Trait: {formatAbilityName(trainer.activeEncounter.ability)}
                             </span>
                           )}
                         </div>
@@ -1589,28 +1569,40 @@ export function PokemonGame() {
                         )}
                       </div>
 
-                      {((pvpMatch.weather && pvpMatch.weather !== 'none') ||
-                        (pvpMatch.terrain && pvpMatch.terrain !== 'none')) && (
-                        <div className="border border-info/50 bg-info/10 px-2.5 py-1 flex flex-wrap items-center gap-3 text-[10px]">
-                          {pvpMatch.weather && pvpMatch.weather !== 'none' && (
-                            <span className="font-semibold text-warning">
-                              Weather: {pvpMatch.weather.toUpperCase()} ({pvpMatch.weatherTurns ?? 0}t)
-                            </span>
-                          )}
-                          {pvpMatch.terrain && pvpMatch.terrain !== 'none' && (
-                            <span className="font-semibold text-success">
-                              Terrain: {pvpMatch.terrain.toUpperCase()} ({pvpMatch.terrainTurns ?? 0}t)
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <TeamEffectBadgeBar
+                        label="Hiệu ứng sân & đội bạn"
+                        badges={buildTeamEffectBadges({
+                          party: pvpMatch.you.party,
+                          weather: pvpMatch.weather,
+                          weatherTurns: pvpMatch.weatherTurns,
+                          terrain: pvpMatch.terrain,
+                          terrainTurns: pvpMatch.terrainTurns,
+                        })}
+                      />
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div
-                          className={`border p-2.5 space-y-1 ${
+                          className={`border p-2.5 space-y-1.5 ${
                             isYourTurn ? 'border-info bg-info/10' : 'border-base-300 bg-base-200/25'
                           }`}
                         >
+                          {yourMon && (
+                            <PokemonEffectBadgeBar
+                              badges={buildPokemonEffectBadges({
+                                dexId: yourMon.dexId,
+                                name: yourMon.name,
+                                status: yourMon.status,
+                                statusTurns: yourMon.statusTurns,
+                                stages: pvpMatch.youStages,
+                                isMega: yourMon.isMega,
+                                ability: yourMon.ability,
+                                heldItem: yourMon.heldItem,
+                                weather: pvpMatch.weather,
+                                terrain: pvpMatch.terrain,
+                                isFainted: yourMon.hp <= 0,
+                              })}
+                            />
+                          )}
                           <div className="flex flex-wrap justify-between gap-1 font-semibold text-info">
                             <span>
                               YOU ({pvpMatch.you.displayName}): {yourMon ? formatPokemonName(yourMon.name) : '—'} Lv.
@@ -1620,19 +1612,6 @@ export function PokemonGame() {
                                   ★ SHINY
                                 </span>
                               )}
-                              {formatStatusLabel(yourMon?.status) && (
-                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                  {formatStatusLabel(yourMon?.status)}
-                                </span>
-                              )}
-                              {formatStagesList(pvpMatch.youStages).map((st) => (
-                                <span
-                                  key={st}
-                                  className="ml-1 border border-info/50 bg-info/10 px-1 text-[8px] font-semibold text-info"
-                                >
-                                  {st}
-                                </span>
-                              ))}
                             </span>
                             <span>{pvpMatch.status === 'finished' ? '' : isYourTurn ? '[LƯỢT CỦA BẠN]' : '[ĐANG CHỜ]'}</span>
                           </div>
@@ -1645,32 +1624,54 @@ export function PokemonGame() {
                           {pvpMatch.you.party.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                               <span className="text-[9px] text-base-content/60">Đổi Pokémon:</span>
-                              {pvpMatch.you.party.map((mon, idx) => (
-                                <button
-                                  key={mon.uid}
-                                  type="button"
-                                  disabled={!isYourTurn || idx === pvpMatch.you.activeIndex || mon.hp <= 0}
-                                  onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
-                                  className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-40 ${
-                                    idx === pvpMatch.you.activeIndex
-                                      ? 'border-info bg-info/20 text-info font-semibold'
-                                      : 'border-base-300 bg-base-100 hover:border-info/60'
-                                  }`}
-                                >
-                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                </button>
-                              ))}
+                              {pvpMatch.you.party.map((mon, idx) => {
+                                const compactStatus = formatCompactStatusIcon(mon.status);
+                                return (
+                                  <button
+                                    key={mon.uid}
+                                    type="button"
+                                    disabled={!isYourTurn || idx === pvpMatch.you.activeIndex || mon.hp <= 0}
+                                    onClick={() => handleSubmitPvpTurn({ type: 'switch', partyIndex: idx })}
+                                    className={`border px-1.5 py-0.5 text-[9px] disabled:opacity-40 ${
+                                      idx === pvpMatch.you.activeIndex
+                                        ? 'border-info bg-info/20 text-info font-semibold'
+                                        : 'border-base-300 bg-base-100 hover:border-info/60'
+                                    }`}
+                                  >
+                                    {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                    {compactStatus ? ` ${compactStatus}` : ''}
+                                    {mon.isMega ? ' ⚡M' : ''}
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
 
                         <div
-                          className={`border p-2.5 space-y-1 ${
+                          className={`border p-2.5 space-y-1.5 ${
                             pvpMatch.status === 'active' && !isYourTurn
                               ? 'border-warning bg-warning/10'
                               : 'border-base-300 bg-base-200/25'
                           }`}
                         >
+                          {oppMon && (
+                            <PokemonEffectBadgeBar
+                              badges={buildPokemonEffectBadges({
+                                dexId: oppMon.dexId,
+                                name: oppMon.name,
+                                status: oppMon.status,
+                                statusTurns: oppMon.statusTurns,
+                                stages: pvpMatch.oppStages,
+                                isMega: oppMon.isMega,
+                                ability: oppMon.ability,
+                                heldItem: oppMon.heldItem,
+                                weather: pvpMatch.weather,
+                                terrain: pvpMatch.terrain,
+                                isFainted: oppMon.hp <= 0,
+                              })}
+                            />
+                          )}
                           <div className="flex flex-wrap justify-between gap-1 font-semibold text-warning">
                             <span>
                               OPP ({pvpMatch.opponent.displayName}): {oppMon ? formatPokemonName(oppMon.name) : '—'} Lv.
@@ -1680,19 +1681,6 @@ export function PokemonGame() {
                                   ★ SHINY
                                 </span>
                               )}
-                              {formatStatusLabel(oppMon?.status) && (
-                                <span className="ml-1 border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                  {formatStatusLabel(oppMon?.status)}
-                                </span>
-                              )}
-                              {formatStagesList(pvpMatch.oppStages).map((st) => (
-                                <span
-                                  key={st}
-                                  className="ml-1 border border-warning/50 bg-warning/10 px-1 text-[8px] font-semibold text-warning"
-                                >
-                                  {st}
-                                </span>
-                              ))}
                             </span>
                             <span>
                               {pvpMatch.status === 'finished' ? '' : !isYourTurn ? '[LƯỢT ĐỐI THỦ]' : '[ĐANG CHỜ]'}
@@ -1710,20 +1698,25 @@ export function PokemonGame() {
                                 Đội hình ({pvpMatch.opponent.party.filter((m) => m.hp > 0).length}/
                                 {pvpMatch.opponent.party.length}):
                               </span>
-                              {pvpMatch.opponent.party.map((mon, idx) => (
-                                <span
-                                  key={mon.uid}
-                                  className={`border px-1.5 py-0.5 text-[9px] ${
-                                    mon.hp <= 0
-                                      ? 'border-base-300 bg-base-200/40 text-base-content/40 line-through'
-                                      : idx === pvpMatch.opponent.activeIndex
-                                        ? 'border-warning bg-warning/20 text-warning font-semibold'
-                                        : 'border-base-300 bg-base-100 text-base-content/80'
-                                  }`}
-                                >
-                                  {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                </span>
-                              ))}
+                              {pvpMatch.opponent.party.map((mon, idx) => {
+                                const compactStatus = formatCompactStatusIcon(mon.status);
+                                return (
+                                  <span
+                                    key={mon.uid}
+                                    className={`border px-1.5 py-0.5 text-[9px] ${
+                                      mon.hp <= 0
+                                        ? 'border-base-300 bg-base-200/40 text-base-content/40 line-through'
+                                        : idx === pvpMatch.opponent.activeIndex
+                                          ? 'border-warning bg-warning/20 text-warning font-semibold'
+                                          : 'border-base-300 bg-base-100 text-base-content/80'
+                                    }`}
+                                  >
+                                    {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
+                                    {compactStatus ? ` ${compactStatus}` : ''}
+                                    {mon.isMega ? ' ⚡M' : ''}
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -1938,6 +1931,15 @@ export function PokemonGame() {
                   </div>
                 </div>
 
+                <TeamEffectBadgeBar
+                  label="Hiệu ứng toàn đội"
+                  badges={buildTeamEffectBadges({
+                    party: trainer.party,
+                    dispatchedUids: getDispatchedUidSet(trainer),
+                    levelCap,
+                  })}
+                />
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {trainer.party.map((mon, idx) => {
                     const isLead = idx === trainer.activePartyIndex;
@@ -1961,6 +1963,20 @@ export function PokemonGame() {
                               : 'border-base-300 bg-base-100'
                         }`}
                       >
+                        <PokemonEffectBadgeBar
+                          badges={buildPokemonEffectBadges({
+                            dexId: mon.dexId,
+                            name: mon.name,
+                            status: mon.status,
+                            statusTurns: mon.statusTurns,
+                            isMega: mon.isMega,
+                            ability: mon.ability,
+                            heldItem: mon.heldItem,
+                            isDispatched: getDispatchedUidSet(trainer).has(mon.uid),
+                            isOverCap: mon.level > levelCap,
+                            isFainted: mon.hp <= 0,
+                          })}
+                        />
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="text-[10px] text-base-content/50 font-semibold">#{idx + 1}</span>
@@ -1975,11 +1991,6 @@ export function PokemonGame() {
                             {mon.isShiny && (
                               <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
                                 ★ SHINY
-                              </span>
-                            )}
-                            {formatStatusLabel(mon.status) && (
-                              <span className="border border-error/60 bg-error/15 px-1 text-[8px] font-bold text-error">
-                                {formatStatusLabel(mon.status)}
                               </span>
                             )}
                             {isLead && (
