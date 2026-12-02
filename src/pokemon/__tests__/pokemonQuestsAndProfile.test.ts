@@ -192,4 +192,94 @@ describe('pokemonQuests & Career Profile', () => {
     const dup800 = applyPokemonActionPure(claim800.state, { type: 'claim_dex_milestone', threshold: 800 });
     expect(dup800.ok).toBe(false);
   });
+
+  it('runs multi-Pokémon Offline Mirror PvP with STRICT 0 ELO change, 5/day capped BP rewards, and PvP Season claim guards', () => {
+    const nowMs = Date.UTC(2026, 4, 20, 6, 0, 0);
+    let challenger = normalizeTrainerState(makeReadyTrainer('charmander'), nowMs);
+    challenger.pvpElo = 1350;
+    challenger.pvpWins = 4;
+    challenger.pvpLosses = 2;
+    challenger.party[0]!.level = 12;
+    challenger.party[0]!.atk = 80;
+    challenger.party[0]!.spa = 80;
+    challenger.party[0]!.spe = 90;
+    challenger.party[0]!.moves = [
+      { name: 'flamethrower', type: 'fire', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+    ];
+
+    // Opponent has 2 weak Lv.1 Pokémon to verify bossQueue progression + strict 0 ELO invariant
+    const oppBase = makeReadyTrainer('squirtle');
+    const oppMon1 = { ...oppBase.party[0]!, uid: 'opp-m1', level: 1, hp: 1, maxHp: 1, spd: 5, spe: 5 };
+    const oppMon2 = { ...oppBase.party[0]!, uid: 'opp-m2', name: 'pikachu', dexId: 25, types: ['electric'], level: 1, hp: 1, maxHp: 1, spd: 5, spe: 5 };
+
+    const started = applyPokemonActionPure(
+      challenger,
+      {
+        type: 'start_mirror_pvp',
+        targetOwnerId: 'opp-owner-1',
+        targetDisplayName: 'Rival Blue',
+        opponentParty: [oppMon1, oppMon2],
+      },
+      () => 0.1,
+      nowMs,
+    );
+    expect(started.ok).toBe(true);
+    expect(started.state.activeEncounter?.isMirrorPvp).toBe(true);
+    expect(started.state.activeEncounter?.bossPartyTotal).toBe(2);
+
+    // Throwing PokéBall at Mirror trainer's Pokémon must be blocked
+    const ballBlocked = applyPokemonActionPure(started.state, { type: 'pve_throw_ball', ballType: 'masterBall' }, () => 0.1, nowMs);
+    expect(ballBlocked.ok).toBe(false);
+
+    // KO #1 advances queue to oppMon2 cleanly
+    const ko1 = applyPokemonActionPure(started.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.1, nowMs);
+    expect(ko1.ok).toBe(true);
+    expect(ko1.state.activeEncounter?.isMirrorPvp).toBe(true);
+    expect(ko1.state.activeEncounter?.bossPartyIndex).toBe(2);
+
+    // KO #2 finishes match -> STRICT 0 ELO change, +2 BP within daily cap, +totalMirrorWins
+    const yenBefore = ko1.state.yen;
+    const bpBefore = ko1.state.battlePoints ?? 0;
+    const ko2 = applyPokemonActionPure(ko1.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.1, nowMs);
+    expect(ko2.ok).toBe(true);
+    expect(ko2.state.activeEncounter).toBeNull();
+    expect(ko2.state.pvpElo).toBe(1350);
+    expect(ko2.state.pvpWins).toBe(4);
+    expect(ko2.state.pvpLosses).toBe(2);
+    expect(ko2.state.battlePoints).toBe(bpBefore + 2);
+    expect(ko2.state.yen).toBeGreaterThanOrEqual(yenBefore + 3_000);
+    expect(ko2.state.careerStats?.totalMirrorWins).toBe(1);
+    expect(ko2.state.dailyMirrorRewardCount).toBe(1);
+
+    // Verify daily 5/day cap drops BP gain to 0 on 6th fight while preserving strict 0 ELO
+    challenger = { ...ko2.state, dailyMirrorRewardCount: 5 };
+    const start6 = applyPokemonActionPure(
+      challenger,
+      { type: 'start_mirror_pvp', targetOwnerId: 'opp-owner-2', opponentParty: [oppMon1] },
+      () => 0.1,
+      nowMs,
+    ).state;
+    const win6 = applyPokemonActionPure(start6, { type: 'pve_fight', moveIndex: 0 }, () => 0.1, nowMs).state;
+    expect(win6.battlePoints).toBe(challenger.battlePoints);
+    expect(win6.pvpElo).toBe(1350);
+
+    // Online PvP Season Reward requires >=3 Online PvP games and prevents double claim in same month
+    const noGames = makeReadyTrainer('bulbasaur');
+    noGames.pvpElo = 1500;
+    const deniedSeason = applyPokemonActionPure(noGames, { type: 'claim_pvp_season_reward' }, () => 0.5, nowMs);
+    expect(deniedSeason.ok).toBe(false);
+
+    challenger.pvpSeasonGames = 4;
+    challenger.pvpSeasonPeakElo = 1450; // Platinum -> Tera Prism + 35 BP + 80,000 Yen
+    const yenBeforeSeason = challenger.yen;
+    const bpBeforeSeason = challenger.battlePoints ?? 0;
+    const claimedSeason = applyPokemonActionPure(challenger, { type: 'claim_pvp_season_reward' }, () => 0.5, nowMs);
+    expect(claimedSeason.ok).toBe(true);
+    expect(claimedSeason.state.yen).toBe(yenBeforeSeason + 80_000);
+    expect(claimedSeason.state.battlePoints).toBe(bpBeforeSeason + 35);
+    expect(claimedSeason.state.bag.items?.['tera-prism']).toBe(1);
+
+    const dupSeason = applyPokemonActionPure(claimedSeason.state, { type: 'claim_pvp_season_reward' }, () => 0.5, nowMs);
+    expect(dupSeason.ok).toBe(false);
+  });
 });

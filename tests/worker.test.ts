@@ -5184,5 +5184,76 @@ describe('Stock Watchlist Collections API', () => {
       env,
     );
     expect(missingProfileRes.status).toBe(404);
+
+    // Online PvP Ranked Leaderboard & Global Leaderboard pokemonPvp tab
+    const pvpLbRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/pvp-leaderboard?guestId=climber-top'),
+      env,
+    );
+    expect(pvpLbRes.status).toBe(200);
+    const pvpLb = (await pvpLbRes.json()) as {
+      seasonKey: string;
+      entries: Array<{ username: string; pvpElo: number; tier: string }>;
+      yourRank: number | null;
+      yourElo: number;
+    };
+    expect(pvpLb.seasonKey).toMatch(/^\d{4}-\d{2}$/);
+    expect(pvpLb.entries[0]?.username).toBe('red_champ');
+    expect(pvpLb.entries[0]?.pvpElo).toBe(1840);
+    expect(pvpLb.yourRank).toBe(1);
+
+    const globalLb2 = (await (await handleRequest(new Request('https://averoverse.workers.dev/api/leaderboard'), env)).json()) as {
+      pokemonPvp?: Array<{ username: string; score: number }>;
+    };
+    expect(globalLb2.pokemonPvp?.[0]?.username).toBe('red_champ');
+    expect(globalLb2.pokemonPvp?.[0]?.score).toBe(1840);
+
+    // Offline Mirror opponents listing excludes caller and exposes valid squads
+    const mirrorListRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/mirror-opponents?guestId=climber-zero'),
+      env,
+    );
+    expect(mirrorListRes.status).toBe(200);
+    const mirrorJson = (await mirrorListRes.json()) as {
+      opponents: Array<{ ownerId: string; leadName: string }>;
+    };
+    expect(mirrorJson.opponents.some((o) => o.ownerId === 'climber-zero')).toBe(false);
+    expect(mirrorJson.opponents.some((o) => o.ownerId === 'climber-top')).toBe(true);
+
+    // Self-challenge blocked
+    const selfMirrorRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'climber-zero',
+          action: { type: 'start_mirror_pvp', targetOwnerId: 'climber-zero' },
+        }),
+      }),
+      env,
+    );
+    expect(selfMirrorRes.status).toBe(400);
+
+    // Server-authoritative Mirror battle creation loads target party from D1 & keeps ELO unchanged
+    const startMirrorRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/pokemon/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'climber-zero',
+          action: { type: 'start_mirror_pvp', targetOwnerId: 'climber-top' },
+        }),
+      }),
+      env,
+    );
+    expect(startMirrorRes.status).toBe(200);
+    const mirrorStarted = (await startMirrorRes.json()) as {
+      ok: boolean;
+      state: { pvpElo?: number; activeEncounter: { isMirrorPvp?: boolean; name: string } | null };
+    };
+    expect(mirrorStarted.ok).toBe(true);
+    expect(mirrorStarted.state.activeEncounter?.isMirrorPvp).toBe(true);
+    expect(mirrorStarted.state.activeEncounter?.name).toBe('charizard');
+    expect(mirrorStarted.state.pvpElo).toBe(1000);
   });
 });

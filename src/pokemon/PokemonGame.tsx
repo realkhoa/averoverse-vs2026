@@ -12,8 +12,10 @@ import type {
   PokemonArenaClientMessage,
   PokemonArenaServerEvent,
   PokemonBattleMove,
+  PokemonMirrorOpponent,
   PokemonOnlineTrainer,
   PokemonPublicProfile,
+  PokemonPvpLeaderboardSnapshot,
   PokemonPvpMatchSnapshot,
   PokemonPvpTurnAction,
   PokemonRarity,
@@ -25,13 +27,19 @@ import type {
 import {
   AUTH_CHANGED_EVENT,
   buildPokemonArenaWebSocketUrl,
+  fetchPokemonMirrorOpponents,
   fetchPokemonPublicProfile,
+  fetchPokemonPvpLeaderboard,
   fetchPokemonTowerLeaderboard,
   fetchPokemonTrainerState,
   postPokemonAction,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import {
+  PokemonMirrorArenaPanel,
+  PokemonPvpSeasonPanel,
+} from './PokemonMirrorAndRankedPanel';
 import {
   PokemonPublicProfileModal,
   PokemonQuestsPanel,
@@ -425,6 +433,10 @@ export function PokemonGame() {
   const [authRev, setAuthRev] = useState(0);
   const [towerLeaderboard, setTowerLeaderboard] = useState<PokemonTowerLeaderboardSnapshot | null>(null);
   const [towerLbLoading, setTowerLbLoading] = useState(false);
+  const [mirrorOpponents, setMirrorOpponents] = useState<PokemonMirrorOpponent[]>([]);
+  const [mirrorLoading, setMirrorLoading] = useState(false);
+  const [pvpLeaderboard, setPvpLeaderboard] = useState<PokemonPvpLeaderboardSnapshot | null>(null);
+  const [pvpLbLoading, setPvpLbLoading] = useState(false);
   const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
   const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
   const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
@@ -517,6 +529,24 @@ export function PokemonGame() {
     }
   }, [guestId]);
 
+  const loadMirrorAndPvpData = useCallback(async () => {
+    setMirrorLoading(true);
+    setPvpLbLoading(true);
+    try {
+      const [opps, lb] = await Promise.all([
+        fetchPokemonMirrorOpponents(guestId),
+        fetchPokemonPvpLeaderboard(guestId),
+      ]);
+      setMirrorOpponents(opps);
+      setPvpLeaderboard(lb);
+    } catch {
+      // Ignore transient fetches cleanly
+    } finally {
+      setMirrorLoading(false);
+      setPvpLbLoading(false);
+    }
+  }, [guestId]);
+
   useEffect(() => {
     void loadTrainer();
   }, [loadTrainer, authRev]);
@@ -526,7 +556,17 @@ export function PokemonGame() {
     if (tab === 'tower' || (trainer.battleTowerBest ?? 0) > 0) {
       void loadTowerLeaderboard();
     }
-  }, [hydrated, tab, trainer.battleTowerBest, trainer.battleTowerStreak, loadTowerLeaderboard]);
+    if (tab === 'pvp') {
+      void loadMirrorAndPvpData();
+    }
+  }, [
+    hydrated,
+    tab,
+    trainer.battleTowerBest,
+    trainer.battleTowerStreak,
+    loadTowerLeaderboard,
+    loadMirrorAndPvpData,
+  ]);
 
   useEffect(() => {
     const onAuth = () => setAuthRev((v) => v + 1);
@@ -762,7 +802,7 @@ export function PokemonGame() {
         const res = await postPokemonAction(guestId, action);
         setTrainer(res.state);
         setFeedback({ ok: res.ok, text: res.actionLog });
-        if (res.ok && action.type === 'start_battle_tower') {
+        if (res.ok && (action.type === 'start_battle_tower' || action.type === 'start_mirror_pvp')) {
           setTab('pve');
         }
       } catch (err) {
@@ -1704,12 +1744,19 @@ export function PokemonGame() {
                           <span className="mr-1.5 border border-base-300 bg-base-100 px-1 text-[9px] text-base-content/75">
                             Turn #{trainer.battleField?.battleTurn ?? 1}
                           </span>
-                          {trainer.activeEncounter.isTower
-                            ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
-                            : trainer.activeEncounter.isBoss
-                              ? `BOSS (${trainer.activeEncounter.bossTitle}): `
-                              : 'WILD: '}
+                          {trainer.activeEncounter.isMirrorPvp
+                            ? `🤖 MIRROR PVP (${trainer.activeEncounter.bossTitle ?? 'AI'} · NO ELO): `
+                            : trainer.activeEncounter.isTower
+                              ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
+                              : trainer.activeEncounter.isBoss
+                                ? `BOSS (${trainer.activeEncounter.bossTitle}): `
+                                : 'WILD: '}
                           {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                          {trainer.activeEncounter.isMirrorPvp && (
+                            <span className="ml-1 border border-error/70 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
+                              0 ELO
+                            </span>
+                          )}
                           {trainer.activeEncounter.isShiny && (
                             <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
                               ★ SHINY
@@ -1731,6 +1778,7 @@ export function PokemonGame() {
                           )}
                           {!trainer.activeEncounter.isBoss &&
                             !trainer.activeEncounter.isTower &&
+                            !trainer.activeEncounter.isMirrorPvp &&
                             trainer.activeEncounter.rarity &&
                             (trainer.activeEncounter.wildBoosted ||
                               isWildRarityBoosted(trainer.activeEncounter.rarity)) && (
@@ -1783,11 +1831,18 @@ export function PokemonGame() {
                         }
                         preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
                       />
-                      {(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower) &&
+                      {(trainer.activeEncounter.isBoss ||
+                        trainer.activeEncounter.isTower ||
+                        trainer.activeEncounter.isMirrorPvp) &&
                         (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
                         <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                           <span className="text-[9px] text-warning font-semibold">
-                            {trainer.activeEncounter.isTower ? 'Đội Tháp' : 'Đội Boss'} (
+                            {trainer.activeEncounter.isMirrorPvp
+                              ? 'Đội Mirror'
+                              : trainer.activeEncounter.isTower
+                                ? 'Đội Tháp'
+                                : 'Đội Boss'}{' '}
+                            (
                             {1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
                             {trainer.activeEncounter.bossPartyTotal} còn lại):
                           </span>
@@ -1913,7 +1968,11 @@ export function PokemonGame() {
                               busy ||
                               activeLead.hp <= 0 ||
                               trainer.bag.redBall <= 0 ||
-                              Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
                             }
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
                             title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('redBall').pct}%`}
@@ -1927,7 +1986,11 @@ export function PokemonGame() {
                               busy ||
                               activeLead.hp <= 0 ||
                               trainer.bag.greatBall <= 0 ||
-                              Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
                             }
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
                             title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('greatBall').pct}%`}
@@ -1941,7 +2004,11 @@ export function PokemonGame() {
                               busy ||
                               activeLead.hp <= 0 ||
                               trainer.bag.masterBall <= 0 ||
-                              Boolean(trainer.activeEncounter.isBoss || trainer.activeEncounter.isTower)
+                              Boolean(
+                                trainer.activeEncounter.isBoss ||
+                                  trainer.activeEncounter.isTower ||
+                                  trainer.activeEncounter.isMirrorPvp,
+                              )
                             }
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
                             className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
@@ -1959,7 +2026,11 @@ export function PokemonGame() {
                                   disabled={
                                     busy ||
                                     activeLead.hp <= 0 ||
-                                    Boolean(trainer.activeEncounter?.isBoss || trainer.activeEncounter?.isTower)
+                                    Boolean(
+                                      trainer.activeEncounter?.isBoss ||
+                                        trainer.activeEncounter?.isTower ||
+                                        trainer.activeEncounter?.isMirrorPvp,
+                                    )
                                   }
                                   onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
                                   title={`${BAG_ITEM_CATALOG[k]!.description} | Tỉ lệ bắt hiện tại: ~${est.pct}% (${est.reason ?? `×${est.mult}`})`}
@@ -2935,6 +3006,44 @@ export function PokemonGame() {
                     </div>
                   )}
                 </div>
+              )}
+              {trainer.activeEncounter?.isMirrorPvp && !pvpMatch && (
+                <div className="border border-warning bg-warning/15 px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-semibold text-warning">
+                    🤖 Đang có trận Offline Mirror PvP ({trainer.activeEncounter.bossTitle ?? 'AI'}) chưa đánh xong!
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('pve')}
+                    className="border border-warning bg-warning/20 px-2.5 py-0.5 font-semibold text-warning hover:bg-warning/30"
+                  >
+                    [⚔ Vào trận ngay]
+                  </button>
+                </div>
+              )}
+              {!pvpMatch && (
+                <>
+                  <PokemonMirrorArenaPanel
+                    trainer={trainer}
+                    opponents={mirrorOpponents}
+                    loading={mirrorLoading}
+                    busy={busy}
+                    onRefresh={() => void loadMirrorAndPvpData()}
+                    onChallengeMirror={(opp) =>
+                      void runAction({ type: 'start_mirror_pvp', targetOwnerId: opp.ownerId })
+                    }
+                    onOpenProfile={(id) => void openPublicProfile(id)}
+                  />
+                  <PokemonPvpSeasonPanel
+                    trainer={trainer}
+                    leaderboard={pvpLeaderboard}
+                    loading={pvpLbLoading}
+                    busy={busy}
+                    onRefresh={() => void loadMirrorAndPvpData()}
+                    onClaimSeasonReward={() => void runAction({ type: 'claim_pvp_season_reward' })}
+                    onOpenProfile={(id) => void openPublicProfile(id)}
+                  />
+                </>
               )}
             </div>
           ) : tab === 'party' ? (

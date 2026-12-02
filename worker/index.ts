@@ -96,8 +96,10 @@ import {
 } from '../src/restaurant/restaurantEngine';
 import {
   executePokemonAction,
+  getPokemonPvpLeaderboard,
   getPokemonTowerLeaderboard,
   getPublicTrainerProfile,
+  listMirrorOpponents,
   loadOrCreatePokemonTrainer,
 } from './pokemon';
 export { ChatRoomDO } from './chatRoom';
@@ -2154,6 +2156,18 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const player = await resolvePlayerIdentity(request, sessionSecret);
     const snapshot = await getPokemonTowerLeaderboard(env.DB, player.ownerId);
     return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/pvp-leaderboard' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const snapshot = await getPokemonPvpLeaderboard(env.DB, player.ownerId);
+    return jsonResponse(snapshot, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/mirror-opponents' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const opponents = await listMirrorOpponents(env.DB, player.ownerId);
+    return jsonResponse({ opponents }, 200, request);
   }
 
   if (url.pathname.startsWith('/api/pokemon/profile/') && request.method === 'GET') {

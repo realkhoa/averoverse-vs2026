@@ -245,7 +245,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
         )}
 
         {tab === 'rankings' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {/* Mutant Garden Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-success">
@@ -349,6 +349,32 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
                         )}
                       </div>
                       <span className="font-mono font-bold text-secondary">F{row.score}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Pokémon Online PvP ELO Top */}
+            <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
+              <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-error">
+                <Trophy className="h-3.5 w-3.5" /> ⚔ PvP Pokémon (Online ELO)
+              </div>
+              <div className="divide-y divide-base-300/60">
+                {(snapshot?.pokemonPvp ?? []).length === 0 ? (
+                  <div className="p-4 text-[11px] opacity-60">Chưa có trận PvP Ranked ELO nào.</div>
+                ) : (
+                  snapshot?.pokemonPvp?.map((row) => (
+                    <div key={`${row.username}-${row.rank}`} className="flex items-center justify-between px-3 py-2">
+                      <div>
+                        <span className="font-mono font-bold mr-1.5 text-error">#{row.rank}</span>
+                        <span className="font-semibold">{row.displayName}</span>
+                        <span className="ml-1 font-mono text-[10px] opacity-60">@{row.username}</span>
+                        {row.detail && (
+                          <div className="font-mono text-[10px] opacity-70">{row.detail}</div>
+                        )}
+                      </div>
+                      <span className="font-mono font-bold text-error">{row.score} ELO</span>
                     </div>
                   ))
                 )}

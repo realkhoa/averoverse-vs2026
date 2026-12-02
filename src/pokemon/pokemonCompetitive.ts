@@ -1428,3 +1428,107 @@ export function applyDamageWithSubstitute(params: {
   }
   return { absorbedBySubstitute: false, subBroken: false, logs };
 }
+
+/**
+ * @brief Daily reward cap for Offline Async PvP Mirror Arena victories (strictly 0 ELO change).
+ */
+export const MAX_DAILY_MIRROR_REWARDS = 5;
+
+/**
+ * @brief Minimum online Ranked PvP matches required within a season month to claim tier rewards.
+ */
+export const MIN_PVP_SEASON_GAMES = 3;
+
+/**
+ * @brief Computes the Vietnam-local (`UTC+7`) Ranked PvP Season month key `YYYY-MM` and remaining duration until reset.
+ * @param nowMs Epoch timestamp in milliseconds.
+ * @return `{ seasonKey, seasonEndsInMs }` object.
+ */
+export function getVnSeasonMonthInfo(nowMs: number = Date.now()): {
+  seasonKey: string;
+  seasonEndsInMs: number;
+} {
+  const vnOffsetMs = 7 * 60 * 60_000;
+  const vn = new Date(nowMs + vnOffsetMs);
+  const year = vn.getUTCFullYear();
+  const monthIdx = vn.getUTCMonth();
+  const seasonKey = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+  const nextMonthStartUtcMs = Date.UTC(year, monthIdx + 1, 1, 0, 0, 0) - vnOffsetMs;
+  return {
+    seasonKey,
+    seasonEndsInMs: Math.max(0, nextMonthStartUtcMs - nowMs),
+  };
+}
+
+/**
+ * @brief Resolves the monthly Ranked PvP Season reward package corresponding to a player's season peak ELO.
+ * @param peakElo Peak or current online PvP ELO score.
+ * @return Structured reward summary `{ tier, yen, bp, itemKey, itemQty, itemName }`.
+ */
+export function getPvpSeasonRewardBundle(peakElo = 1000): {
+  tier: string;
+  yen: number;
+  bp: number;
+  itemKey: string;
+  itemQty: number;
+  itemName: string;
+} {
+  if (peakElo >= 1800) {
+    return {
+      tier: 'Master',
+      yen: 250_000,
+      bp: 80,
+      itemKey: 'gold-bottle-cap',
+      itemQty: 1,
+      itemName: 'Gold Bottle Cap',
+    };
+  }
+  if (peakElo >= 1600) {
+    return {
+      tier: 'Diamond',
+      yen: 140_000,
+      bp: 50,
+      itemKey: 'masterBall',
+      itemQty: 1,
+      itemName: 'Master Ball',
+    };
+  }
+  if (peakElo >= 1400) {
+    return {
+      tier: 'Platinum',
+      yen: 80_000,
+      bp: 35,
+      itemKey: 'tera-prism',
+      itemQty: 1,
+      itemName: 'Tera Prism',
+    };
+  }
+  if (peakElo >= 1200) {
+    return {
+      tier: 'Gold',
+      yen: 45_000,
+      bp: 20,
+      itemKey: 'bottle-cap',
+      itemQty: 1,
+      itemName: 'Bottle Cap',
+    };
+  }
+  if (peakElo >= 1050) {
+    return {
+      tier: 'Silver',
+      yen: 25_000,
+      bp: 12,
+      itemKey: 'ultra-ball',
+      itemQty: 5,
+      itemName: 'Ultra Ball',
+    };
+  }
+  return {
+    tier: 'Bronze',
+    yen: 15_000,
+    bp: 8,
+    itemKey: 'rare-candy',
+    itemQty: 3,
+    itemName: 'Rare Candy',
+  };
+}

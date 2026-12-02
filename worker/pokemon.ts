@@ -5,7 +5,10 @@
 
 import type {
   PokemonActionPayload,
+  PokemonMirrorOpponent,
   PokemonPublicProfile,
+  PokemonPvpLeaderboardEntry,
+  PokemonPvpLeaderboardSnapshot,
   PokemonTowerGlobalDropEntry,
   PokemonTowerLeaderboardEntry,
   PokemonTowerLeaderboardSnapshot,
@@ -20,6 +23,8 @@ import {
   computePvpEloDelta,
   computeTrainerAchievements,
   createInitialTrainerState,
+  getPvpRankTier,
+  getVnSeasonMonthInfo,
   normalizeTrainerState,
   resolveMvpAndTopTypes,
 } from '../src/pokemon/pokemonEngine';
@@ -137,7 +142,52 @@ export async function executePokemonAction(
   action: PokemonActionPayload,
 ): Promise<{ ok: boolean; state: PokemonTrainerState; actionLog: string }> {
   const current = await loadOrCreatePokemonTrainer(db, ownerId, username, displayName);
-  const res = applyPokemonActionPure(current, action);
+  let hydratedAction = action;
+  if (action.type === 'start_mirror_pvp') {
+    const cleanTarget = action.targetOwnerId.trim();
+    if (!cleanTarget || cleanTarget === ownerId) {
+      return {
+        ok: false,
+        state: current,
+        actionLog: 'Không thể tự đấu Offline Mirror với chính mình!',
+      };
+    }
+    let oppRow = await db
+      .prepare(
+        'SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers WHERE owner_id = ?1 LIMIT 1',
+      )
+      .bind(cleanTarget)
+      .first<PokemonTrainerRow>();
+    if (!oppRow || oppRow.owner_id !== cleanTarget) {
+      const scan = await db
+        .prepare('SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers LIMIT 250')
+        .all<PokemonTrainerRow>();
+      oppRow =
+        (scan.results ?? []).find(
+          (r) => r.owner_id === cleanTarget || r.username.toLowerCase() === cleanTarget.toLowerCase(),
+        ) ?? null;
+    }
+    if (!oppRow) {
+      return { ok: false, state: current, actionLog: 'Không tìm thấy đối thủ Mirror này trên hệ thống.' };
+    }
+    let oppState: PokemonTrainerState;
+    try {
+      oppState = normalizeTrainerState(JSON.parse(oppRow.state_json) as PokemonTrainerState);
+    } catch {
+      return { ok: false, state: current, actionLog: 'Dữ liệu đội hình đối thủ không hợp lệ.' };
+    }
+    if (!oppState.starterChosen || oppState.party.length === 0) {
+      return { ok: false, state: current, actionLog: 'Đối thủ Mirror chưa có đội hình hợp lệ.' };
+    }
+    hydratedAction = {
+      type: 'start_mirror_pvp',
+      targetOwnerId: oppRow.owner_id,
+      targetDisplayName: oppRow.display_name || oppRow.username,
+      targetUsername: oppRow.username,
+      opponentParty: oppState.party.slice(0, 6),
+    };
+  }
+  const res = applyPokemonActionPure(current, hydratedAction);
   if (res.ok) {
     await savePokemonTrainer(db, ownerId, username, displayName, res.state);
   }
@@ -185,11 +235,17 @@ export async function recordPokemonPvpOutcome(
   }
 
   const eloRes = computePvpEloDelta(winState?.pvpElo ?? 1000, loseState?.pvpElo ?? 1000);
+  const { seasonKey } = getVnSeasonMonthInfo();
 
   if (winRow && winState) {
     winState.pvpWins = (winState.pvpWins ?? 0) + 1;
     winState.pvpElo = eloRes.winnerNext;
     winState.yen = (winState.yen ?? 0) + 1_000;
+    const prevSeasonGames = winState.pvpSeasonKey === seasonKey ? (winState.pvpSeasonGames ?? 0) : 0;
+    const prevPeak = winState.pvpSeasonKey === seasonKey ? (winState.pvpSeasonPeakElo ?? eloRes.winnerNext) : eloRes.winnerNext;
+    winState.pvpSeasonKey = seasonKey;
+    winState.pvpSeasonGames = prevSeasonGames + 1;
+    winState.pvpSeasonPeakElo = Math.max(prevPeak, eloRes.winnerNext);
     const leadWin = winState.party?.[winState.activePartyIndex ?? 0] ?? winState.party?.[0];
     winState.careerStats = applyCareerDelta(winState.careerStats, {
       pvpOnlineWins: 1,
@@ -208,6 +264,11 @@ export async function recordPokemonPvpOutcome(
   if (loseRow && loseState) {
     loseState.pvpLosses = (loseState.pvpLosses ?? 0) + 1;
     loseState.pvpElo = eloRes.loserNext;
+    const prevLoseGames = loseState.pvpSeasonKey === seasonKey ? (loseState.pvpSeasonGames ?? 0) : 0;
+    const prevLosePeak = loseState.pvpSeasonKey === seasonKey ? (loseState.pvpSeasonPeakElo ?? 1000) : 1000;
+    loseState.pvpSeasonKey = seasonKey;
+    loseState.pvpSeasonGames = prevLoseGames + 1;
+    loseState.pvpSeasonPeakElo = Math.max(prevLosePeak, eloRes.loserNext);
     loseState.careerStats = applyCareerDelta(loseState.careerStats, {
       pvpOnlineLosses: 1,
     });
@@ -425,5 +486,120 @@ export async function getPublicTrainerProfile(
       isShiny: mon.isShiny,
     })),
     achievements,
+  };
+}
+
+/**
+ * @brief Queries D1 `pokemon_trainers` for active trainer squads eligible for Offline Async PvP Mirror battles.
+ * @param db Cloudflare D1 database binding.
+ * @param callerOwnerId Requester ownerId excluded from opponent results.
+ * @return Up to 20 sorted `PokemonMirrorOpponent` records.
+ */
+export async function listMirrorOpponents(
+  db: D1Database,
+  callerOwnerId?: string,
+): Promise<PokemonMirrorOpponent[]> {
+  await ensurePokemonTable(db);
+  const { results } = await db
+    .prepare('SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers LIMIT 200')
+    .all<PokemonTrainerRow>();
+
+  const list: PokemonMirrorOpponent[] = [];
+  for (const row of results ?? []) {
+    if (callerOwnerId && row.owner_id === callerOwnerId) continue;
+    try {
+      const state = normalizeTrainerState(JSON.parse(row.state_json) as PokemonTrainerState);
+      if (!state.starterChosen || state.party.length === 0) continue;
+      const party = state.party.slice(0, 6);
+      const lead = party[state.activePartyIndex] ?? party[0]!;
+      const avgLevel = Math.max(
+        1,
+        Math.round(party.reduce((sum, m) => sum + (m.level || 1), 0) / party.length),
+      );
+      list.push({
+        ownerId: row.owner_id,
+        username: row.username,
+        displayName: row.display_name || row.username,
+        pvpElo: state.pvpElo ?? 1000,
+        battleTowerBest: state.battleTowerBest ?? 0,
+        partyCount: party.length,
+        avgLevel,
+        leadName: lead.name,
+        leadLevel: lead.level,
+        leadDexId: lead.dexId,
+        party,
+      });
+    } catch {
+      // Skip malformed rows cleanly
+    }
+  }
+
+  return list
+    .sort((a, b) => b.avgLevel - a.avgLevel || b.pvpElo - a.pvpElo || b.battleTowerBest - a.battleTowerBest)
+    .slice(0, 20);
+}
+
+/**
+ * @brief Queries D1 `pokemon_trainers` and ranks Online Ranked PvP duelists for the current `YYYY-MM` season.
+ * @param db Cloudflare D1 database binding.
+ * @param callerOwnerId Optional caller ownerId to compute personal rank (`yourRank`) and ELO.
+ * @return `PokemonPvpLeaderboardSnapshot` containing top 25 duelists and season countdown.
+ */
+export async function getPokemonPvpLeaderboard(
+  db: D1Database,
+  callerOwnerId?: string,
+): Promise<PokemonPvpLeaderboardSnapshot> {
+  await ensurePokemonTable(db);
+  const { results } = await db
+    .prepare('SELECT owner_id, username, display_name, state_json, updated_at FROM pokemon_trainers LIMIT 250')
+    .all<PokemonTrainerRow>();
+
+  const { seasonKey, seasonEndsInMs } = getVnSeasonMonthInfo();
+  let yourElo = 1000;
+  const rows: Array<Omit<PokemonPvpLeaderboardEntry, 'rank'>> = [];
+
+  for (const row of results ?? []) {
+    try {
+      const state = JSON.parse(row.state_json) as Partial<PokemonTrainerState>;
+      const elo = typeof state.pvpElo === 'number' ? state.pvpElo : 1000;
+      const wins = typeof state.pvpWins === 'number' ? state.pvpWins : 0;
+      const losses = typeof state.pvpLosses === 'number' ? state.pvpLosses : 0;
+      if (callerOwnerId && row.owner_id === callerOwnerId) {
+        yourElo = elo;
+      }
+      if (wins + losses === 0 && elo === 1000) continue;
+
+      const party = Array.isArray(state.party) ? state.party : [];
+      const activeIdx = typeof state.activePartyIndex === 'number' ? state.activePartyIndex : 0;
+      const lead = party[activeIdx] ?? party[0];
+      rows.push({
+        ownerId: row.owner_id,
+        username: row.username,
+        displayName: row.display_name || row.username,
+        pvpElo: elo,
+        tier: getPvpRankTier(elo).tier,
+        pvpWins: wins,
+        pvpLosses: losses,
+        battleTowerBest: typeof state.battleTowerBest === 'number' ? state.battleTowerBest : 0,
+        leadName: lead?.name ?? 'unknown',
+        leadLevel: lead?.level ?? 0,
+        updatedAt: row.updated_at ?? '',
+      });
+    } catch {
+      // Ignore corrupt rows
+    }
+  }
+
+  rows.sort((a, b) => b.pvpElo - a.pvpElo || b.pvpWins - a.pvpWins || b.battleTowerBest - a.battleTowerBest);
+  const yourIndex = callerOwnerId ? rows.findIndex((r) => r.ownerId === callerOwnerId) : -1;
+
+  return {
+    seasonKey,
+    entries: rows.slice(0, 25).map((item, idx) => ({ rank: idx + 1, ...item })),
+    totalPlayers: rows.length,
+    yourRank: yourIndex >= 0 ? yourIndex + 1 : null,
+    yourElo,
+    seasonEndsInMs,
+    generatedAt: new Date().toISOString(),
   };
 }

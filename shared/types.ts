@@ -736,13 +736,62 @@ export interface PokemonTowerLeaderboardSnapshot {
 }
 
 /**
- * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, Stock Paper Trading, and Pokémon Tower.
+ * @brief Offline Async PvP Mirror opponent summary returned by `GET /api/pokemon/mirror-opponents`.
+ */
+export interface PokemonMirrorOpponent {
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly pvpElo: number;
+  readonly battleTowerBest: number;
+  readonly partyCount: number;
+  readonly avgLevel: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly leadDexId: number;
+  readonly party: PokemonOwnedInstance[];
+}
+
+/**
+ * @brief Ranked PvP ELO entry returned by `GET /api/pokemon/pvp-leaderboard`.
+ */
+export interface PokemonPvpLeaderboardEntry {
+  readonly rank: number;
+  readonly ownerId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly pvpElo: number;
+  readonly tier: string;
+  readonly pvpWins: number;
+  readonly pvpLosses: number;
+  readonly battleTowerBest: number;
+  readonly leadName: string;
+  readonly leadLevel: number;
+  readonly updatedAt: string;
+}
+
+/**
+ * @brief Full Online PvP Season leaderboard snapshot returned by `GET /api/pokemon/pvp-leaderboard`.
+ */
+export interface PokemonPvpLeaderboardSnapshot {
+  readonly seasonKey: string;
+  readonly entries: PokemonPvpLeaderboardEntry[];
+  readonly totalPlayers: number;
+  readonly yourRank: number | null;
+  readonly yourElo: number;
+  readonly seasonEndsInMs: number;
+  readonly generatedAt: string;
+}
+
+/**
+ * @brief Aggregated server-wide rankings across Mutant Garden, Bistro, Stock Paper Trading, Pokémon Tower, and PvP ELO.
  */
 export interface LeaderboardSnapshot {
   readonly mutant: LeaderboardEntry[];
   readonly bistro: LeaderboardEntry[];
   readonly stock: LeaderboardEntry[];
   readonly pokemonTower?: LeaderboardEntry[];
+  readonly pokemonPvp?: LeaderboardEntry[];
   readonly generatedAt: string;
 }
 
@@ -1055,6 +1104,10 @@ export interface PokemonWildEncounter {
   bossPartyTotal?: number;
   isTower?: boolean;
   towerFloor?: number;
+  /** True when fighting an Offline Async PvP Mirror AI team (strictly 0 ELO change). */
+  isMirrorPvp?: boolean;
+  mirrorOwnerId?: string;
+  mirrorUsername?: string;
   nextEvolution?: {
     dexId: number;
     name: string;
@@ -1308,7 +1361,13 @@ export interface PokemonTrainerState {
   questBoard?: PokemonQuestBoardState;
   claimedDexMilestones?: number[];
   careerStats?: PokemonCareerStats;
+  dailyMirrorRewardDate?: string;
+  dailyMirrorRewardCount?: number;
   pvpElo?: number;
+  pvpSeasonKey?: string;
+  pvpSeasonGames?: number;
+  pvpSeasonPeakElo?: number;
+  lastClaimedPvpSeason?: string;
   logs: string[];
 }
 
@@ -1366,7 +1425,15 @@ export type PokemonActionPayload =
   | { type: 'hyper_train'; partyIndex: number; stat: keyof PokemonStatSpread | 'all' }
   | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number }
   | { type: 'claim_quest_reward'; questId: string }
-  | { type: 'claim_dex_milestone'; threshold: number };
+  | { type: 'claim_dex_milestone'; threshold: number }
+  | {
+      type: 'start_mirror_pvp';
+      targetOwnerId: string;
+      targetDisplayName?: string;
+      targetUsername?: string;
+      opponentParty?: PokemonOwnedInstance[];
+    }
+  | { type: 'claim_pvp_season_reward' };
 
 /**
  * @brief Online trainer summary displayed in the PvP Arena lobby.

@@ -44,9 +44,13 @@ import {
   getHeldItemSpDefMultiplier,
   getHeldItemSpeedMultiplier,
   getPvpRankTier,
+  getPvpSeasonRewardBundle,
   getScreenDamageMultiplier,
+  getVnSeasonMonthInfo,
   HYPER_TRAIN_ITEMS,
   isChoiceItem,
+  MAX_DAILY_MIRROR_REWARDS,
+  MIN_PVP_SEASON_GAMES,
   resolveVolatilePreMove,
   tickSideScreens,
   TOWER_FLOOR_BASE_YEN,
@@ -103,9 +107,13 @@ export {
   getBattleTowerFloorProfile,
   getEffectiveShinyRate,
   getPvpRankTier,
+  getPvpSeasonRewardBundle,
   getVnDateKey,
   getVnIsoWeekKey,
+  getVnSeasonMonthInfo,
   MAX_AUTO_CLIMB_FLOORS,
+  MAX_DAILY_MIRROR_REWARDS,
+  MIN_PVP_SEASON_GAMES,
   resolveMvpAndTopTypes,
   resolveTerastalModifiers,
   resolveVolatilePreMove,
@@ -1969,7 +1977,20 @@ export function normalizeTrainerState(
     questBoard: syncQuestBoard(state.questBoard, nowMs),
     claimedDexMilestones: Array.isArray(state.claimedDexMilestones) ? state.claimedDexMilestones : [],
     careerStats: applyCareerDelta(state.careerStats, {}),
+    dailyMirrorRewardDate: state.dailyMirrorRewardDate ?? getVnDateKey(nowMs),
+    dailyMirrorRewardCount: state.dailyMirrorRewardCount ?? 0,
     pvpElo: state.pvpElo ?? 1000,
+    ...(() => {
+      const curSeason = getVnSeasonMonthInfo(nowMs).seasonKey;
+      const curElo = state.pvpElo ?? 1000;
+      const sameSeason = state.pvpSeasonKey === curSeason;
+      return {
+        pvpSeasonKey: curSeason,
+        pvpSeasonGames: sameSeason ? (state.pvpSeasonGames ?? 0) : 0,
+        pvpSeasonPeakElo: sameSeason ? Math.max(curElo, state.pvpSeasonPeakElo ?? curElo) : curElo,
+        lastClaimedPvpSeason: state.lastClaimedPvpSeason,
+      };
+    })(),
     berryPlots: Array.from({ length: MAX_BERRY_PLOTS }, (_, slot) => {
       const existing = state.berryPlots?.find((p) => p.slot === slot);
       return existing ?? { slot, berryKey: null, plantedAtMs: 0, readyAtMs: 0, watered: false };
@@ -2429,6 +2450,68 @@ export function getEffectiveSpeed(
  * @param attackerAbility Optional attacker ability key.
  * @return Effective priority bracket integer.
  */
+/**
+ * @brief Converts an opponent trainer's real party into a full multi-Pokémon AI Mirror PvP encounter (strictly 0 ELO).
+ * @param opponentDisplayName Opponent display name shown in battle UI.
+ * @param opponentParty Up to 6 opponent Pokémon preserving moves, nature, ability, IVs, EVs, held items, and Tera Type.
+ * @param targetOwnerId Optional opponent owner ID.
+ * @param targetUsername Optional opponent handle.
+ * @return Lead `PokemonWildEncounter` carrying `bossQueue` teammates or null when opponent has no Pokémon.
+ */
+export function buildMirrorPvpEncounter(
+  opponentDisplayName: string,
+  opponentParty: PokemonOwnedInstance[],
+  targetOwnerId?: string,
+  targetUsername?: string,
+): PokemonWildEncounter | null {
+  const valid = opponentParty.filter((m) => m && m.level > 0).slice(0, 6);
+  if (valid.length === 0) return null;
+
+  const toMirrorMember = (mon: PokemonOwnedInstance, idx: number): PokemonWildEncounter => ({
+    uid: `mirror-${targetOwnerId ?? 'ai'}-${idx}-${mon.dexId}-${Date.now().toString(36)}`,
+    dexId: mon.dexId,
+    name: mon.nickname ? `${mon.nickname} (${mon.name})` : mon.name,
+    types: Array.isArray(mon.types) && mon.types.length > 0 ? [...mon.types] : ['normal'],
+    teraType: mon.teraType ?? mon.types?.[0] ?? 'normal',
+    rarity: mon.rarity,
+    nature: mon.nature,
+    ability: mon.ability,
+    heldItem: mon.heldItem,
+    ivs: mon.ivs ? { ...mon.ivs } : undefined,
+    isShiny: mon.isShiny,
+    level: mon.level,
+    hp: Math.max(1, mon.maxHp),
+    maxHp: Math.max(1, mon.maxHp),
+    atk: Math.max(1, mon.atk),
+    def: Math.max(1, mon.def),
+    spa: Math.max(1, mon.spa),
+    spd: Math.max(1, mon.spd),
+    spe: Math.max(1, mon.spe),
+    baseStats: { ...mon.baseStats },
+    moves:
+      Array.isArray(mon.moves) && mon.moves.length > 0
+        ? mon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }))
+        : [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+    catchRate: 0,
+    zoneId: 'mirror-arena',
+    isMirrorPvp: true,
+    isBoss: false,
+    isTower: false,
+    mirrorOwnerId: targetOwnerId,
+    mirrorUsername: targetUsername,
+    bossTitle: `Mirror: ${opponentDisplayName}`,
+    bossPartyIndex: idx + 1,
+    bossPartyTotal: valid.length,
+  });
+
+  const members = valid.map(toMirrorMember);
+  const [lead, ...rest] = members;
+  return {
+    ...lead!,
+    bossQueue: rest,
+  };
+}
+
 export function getMovePriority(move: PokemonBattleMove, attackerAbility?: string): number {
   const mech = MOVE_MECHANICS[move.name];
   let prio = mech?.priority ?? 0;
@@ -4085,11 +4168,22 @@ export function applyPokemonActionPure(
       const nextIdx = findNextEligiblePartyIndex(workingParty, params.levelCap, params.dispatched);
       if (nextIdx === -1) {
         params.logs.push(
-          params.enc.isTower
-            ? 'Toàn đội kiệt sức tại Battle Tower! Chuỗi thắng trở về 0.'
-            : 'Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.',
+          params.enc.isMirrorPvp
+            ? '🤖 Thua trận Offline Mirror Arena (0 ELO thay đổi)! Đội hình đã được hồi phục.'
+            : params.enc.isTower
+              ? 'Toàn đội kiệt sức tại Battle Tower! Chuỗi thắng trở về 0.'
+              : 'Toàn đội kiệt sức! Hãy về PokéCenter hồi máu.',
         );
         workingParty = workingParty.map(revertMegaEvolution);
+        if (params.enc.isMirrorPvp) {
+          workingParty = workingParty.map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+        }
         return {
           party: workingParty,
           activePartyIndex: params.currentPartyIndex,
@@ -4470,6 +4564,7 @@ export function applyPokemonActionPure(
       if (
         (nextEnc.isBoss ||
           nextEnc.isTower ||
+          nextEnc.isMirrorPvp ||
           nextEnc.wildBoosted ||
           isWildRarityBoosted(nextEnc.rarity)) &&
         aiPool.length > 1
@@ -4840,16 +4935,22 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
-        if ((nextEnc.isBoss || nextEnc.isTower) && Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
-          const splitExp = nextEnc.isTower
-            ? Math.max(
-                500,
-                Math.floor(((nextEnc.towerFloor ?? 1) * 1_500) / Math.max(2, nextEnc.bossPartyTotal ?? 2)),
-              )
-            : Math.max(
-                500,
-                Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
-              );
+        if (
+          (nextEnc.isBoss || nextEnc.isTower || nextEnc.isMirrorPvp) &&
+          Array.isArray(nextEnc.bossQueue) &&
+          nextEnc.bossQueue.length > 0
+        ) {
+          const splitExp = nextEnc.isMirrorPvp
+            ? Math.max(250, Math.round(nextEnc.level * 40))
+            : nextEnc.isTower
+              ? Math.max(
+                  500,
+                  Math.floor(((nextEnc.towerFloor ?? 1) * 1_500) / Math.max(2, nextEnc.bossPartyTotal ?? 2)),
+                )
+              : Math.max(
+                  500,
+                  Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
+                );
           const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
@@ -5057,6 +5158,7 @@ export function applyPokemonActionPure(
           logs.push(
             `🗼 [${clearTag}] BATTLE TOWER TẦNG #${floor}! +${bpGain} BP, +${rewardYen.toLocaleString('en-US')} ¥, +${gainedExp.toLocaleString('en-US')} EXP | 🎁 Nhặt được: ${lootSummaryText} (Chuỗi: ${nextStreak} | Kỷ lục: ${nextBest}) — Đội hình đã hồi phục!`,
           );
+          const towerLead = towerHealedParty[prev.activePartyIndex];
           const next: PokemonTrainerState = {
             ...prev,
             yen: prev.yen + rewardYen,
@@ -5068,10 +5170,85 @@ export function applyPokemonActionPure(
             party: towerHealedParty,
             activeEncounter: null,
             battleField: null,
+            questBoard: applyQuestIncrement(
+              prev.questBoard,
+              { pve_win: 1, tower_clear: 1, pvp_or_mirror: 1 },
+              nowMs,
+            ),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalPveWins: 1,
+              totalTowerClears: 1,
+              leadUid: towerLead?.uid,
+              leadTypes: towerLead?.types,
+              leadWinsDelta: 1,
+            }),
             pveWins: prev.pveWins + 1,
             logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
           };
           return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng Battle Tower!' };
+        }
+
+        if (nextEnc.isMirrorPvp) {
+          const todayKey = getVnDateKey(nowMs);
+          const mirrorCount = prev.dailyMirrorRewardDate === todayKey ? (prev.dailyMirrorRewardCount ?? 0) : 0;
+          const withinCap = mirrorCount < MAX_DAILY_MIRROR_REWARDS;
+          const totalOpps = Math.max(1, nextEnc.bossPartyTotal ?? 1);
+          const rewardYen = withinCap
+            ? Math.min(12_000, Math.max(3_000, Math.round(nextEnc.level * 90 + totalOpps * 500)))
+            : 500;
+          const rewardBp = withinCap ? 2 : 0;
+          const gainedExp = Math.max(400, Math.round(nextEnc.level * 65 * totalOpps));
+          const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
+
+          for (let i = 0; i < party.length; i += 1) {
+            const member = party[i];
+            if (!member) continue;
+            if (i !== prev.activePartyIndex && member.hp <= 0) continue;
+            const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
+            const lvl = grantExpAndLevelUp(member, amount, levelCap);
+            party[i] = lvl.mon;
+            if (lvl.log) logs.push(lvl.log);
+          }
+
+          const mirrorHealedParty = party.map(revertMegaEvolution).map((m) => ({
+            ...m,
+            hp: m.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          }));
+          const leadMirror = mirrorHealedParty[prev.activePartyIndex];
+          const nextCount = withinCap ? mirrorCount + 1 : mirrorCount;
+          const modeLabel = withinCap
+            ? `Thưởng ngày ${nextCount}/${MAX_DAILY_MIRROR_REWARDS}`
+            : `Practice (đủ ${MAX_DAILY_MIRROR_REWARDS}/${MAX_DAILY_MIRROR_REWARDS} lượt thưởng ngày)`;
+          logs.push(
+            `🤖 THẮNG OFFLINE MIRROR (${nextEnc.bossTitle ?? 'AI'} — 0 ELO)! [${modeLabel}]: +${rewardYen.toLocaleString('en-US')} ¥${rewardBp > 0 ? `, +${rewardBp} BP` : ''}, +${gainedExp} EXP — Đội hình đã hồi phục!`,
+          );
+
+          const next: PokemonTrainerState = {
+            ...prev,
+            yen: prev.yen + rewardYen,
+            battlePoints: (prev.battlePoints ?? 0) + rewardBp,
+            party: mirrorHealedParty,
+            activeEncounter: null,
+            battleField: null,
+            dailyMirrorRewardDate: todayKey,
+            dailyMirrorRewardCount: nextCount,
+            // Strict 0 ELO guarantee: never alter pvpElo, pvpWins, or pvpLosses
+            pvpElo: prev.pvpElo ?? 1000,
+            pvpWins: prev.pvpWins,
+            pvpLosses: prev.pvpLosses,
+            questBoard: applyQuestIncrement(prev.questBoard, { pvp_or_mirror: 3 }, nowMs),
+            careerStats: applyCareerDelta(prev.careerStats, {
+              totalMirrorWins: 1,
+              leadUid: leadMirror?.uid,
+              leadTypes: leadMirror?.types,
+              leadWinsDelta: 1,
+            }),
+            logs: [...logs.reverse(), ...prev.logs].slice(0, 30),
+          };
+          return { ok: true, state: next, actionLog: logs[0] ?? 'Thắng Offline Mirror Arena (0 ELO)!' };
         }
 
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
@@ -5272,8 +5449,8 @@ export function applyPokemonActionPure(
       if (!enc) {
         return { ok: false, state: prev, actionLog: 'Không có Pokémon hoang dã để bắt.' };
       }
-      if (enc.isBoss || enc.isTower) {
-        return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball trong World Boss hoặc Battle Tower!' };
+      if (enc.isBoss || enc.isTower || enc.isMirrorPvp) {
+        return { ok: false, state: prev, actionLog: 'Không thể dùng Poké Ball trong World Boss, Battle Tower hoặc Mirror PvP!' };
       }
       const levelCap = getTrainerLevelCap(prev);
       const dispatched = getDispatchedUidSet(prev);
@@ -7853,6 +8030,96 @@ export function applyPokemonActionPure(
             battlePoints: (prev.battlePoints ?? 0) + gainBp,
             bag: nextBag,
             claimedDexMilestones: [...claimedList, spec.threshold].sort((a, b) => a - b),
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'start_mirror_pvp': {
+      if (!prev.starterChosen || prev.party.length === 0) {
+        return { ok: false, state: prev, actionLog: 'Hãy chọn Starter Pokémon trước khi đấu Mirror Arena.' };
+      }
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu hiện tại trước khi khiêu chiến Mirror Arena.' };
+      }
+      const levelCap = getTrainerLevelCap(prev);
+      const dispatched = getDispatchedUidSet(prev);
+      const validIdx = prev.party.findIndex(
+        (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
+      );
+      if (validIdx === -1) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Không có Pokémon hợp lệ (<= Lv.${levelCap}, còn HP, không Dispatch) để đấu Mirror Arena!`,
+        };
+      }
+      const curLead = prev.party[prev.activePartyIndex];
+      const leadIdx =
+        curLead && curLead.hp > 0 && curLead.level <= levelCap && !dispatched.has(curLead.uid)
+          ? prev.activePartyIndex
+          : validIdx;
+      const oppName = action.targetDisplayName || action.targetUsername || action.targetOwnerId;
+      const mirrorEnc = buildMirrorPvpEncounter(
+        oppName,
+        action.opponentParty ?? [],
+        action.targetOwnerId,
+        action.targetUsername,
+      );
+      if (!mirrorEnc) {
+        return { ok: false, state: prev, actionLog: 'Đội hình Mirror đối thủ đang trống hoặc không hợp lệ.' };
+      }
+      const fieldInit = createBattleFieldForMatch(prev.party[leadIdx]!, mirrorEnc);
+      const log = `🤖 Bắt đầu Offline Mirror PvP gặp ${oppName} (${mirrorEnc.bossPartyTotal ?? 1} Pokémon — KHÔNG TÍNH ELO)!${fieldInit.entryLogs.length ? ` | ${fieldInit.entryLogs.join(' | ')}` : ''}`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            activePartyIndex: leadIdx,
+            activeEncounter: mirrorEnc,
+            battleField: fieldInit.field,
+          },
+          log,
+        ),
+        actionLog: log,
+      };
+    }
+
+    case 'claim_pvp_season_reward': {
+      const { seasonKey } = getVnSeasonMonthInfo(nowMs);
+      if (prev.lastClaimedPvpSeason === seasonKey) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Bạn đã nhận thưởng Ranked PvP mùa ${seasonKey} rồi!`,
+        };
+      }
+      const seasonGames = prev.pvpSeasonKey === seasonKey ? (prev.pvpSeasonGames ?? 0) : 0;
+      const lifetimeOnline = (prev.careerStats?.pvpOnlineWins ?? prev.pvpWins) + (prev.careerStats?.pvpOnlineLosses ?? prev.pvpLosses);
+      if (seasonGames < MIN_PVP_SEASON_GAMES && lifetimeOnline < MIN_PVP_SEASON_GAMES) {
+        return {
+          ok: false,
+          state: prev,
+          actionLog: `Cần đánh ít nhất ${MIN_PVP_SEASON_GAMES} trận PvP Online tính ELO trong mùa ${seasonKey} để nhận quà (hiện tại: ${seasonGames}/${MIN_PVP_SEASON_GAMES}).`,
+        };
+      }
+      const peakElo = Math.max(prev.pvpElo ?? 1000, prev.pvpSeasonPeakElo ?? 1000);
+      const bundle = getPvpSeasonRewardBundle(peakElo);
+      const nextBag = applyRewardItemToBag(prev.bag, bundle);
+      const log = `🏆 Nhận thưởng PvP Ranked Season ${seasonKey} [${bundle.tier} · Peak ${peakElo} ELO]: +${bundle.yen.toLocaleString('en-US')} ¥, +${bundle.bp} BP, +${bundle.itemQty}x ${bundle.itemName}!`;
+      return {
+        ok: true,
+        state: pushLogs(
+          {
+            ...prev,
+            yen: prev.yen + bundle.yen,
+            battlePoints: (prev.battlePoints ?? 0) + bundle.bp,
+            bag: nextBag,
+            pvpSeasonKey: seasonKey,
+            lastClaimedPvpSeason: seasonKey,
           },
           log,
         ),

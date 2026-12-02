@@ -1334,6 +1334,51 @@ export async function fetchPokemonPublicProfile(
 }
 
 /**
+ * @brief Lists opponent teams from D1 for Offline Async PvP Mirror battles (`GET /api/pokemon/mirror-opponents`).
+ * @param guestId Persistent guest ID when not signed in.
+ * @return List of `PokemonMirrorOpponent` squads (excluding caller).
+ */
+export async function fetchPokemonMirrorOpponents(
+  guestId: string,
+): Promise<import('../../shared/types').PokemonMirrorOpponent[]> {
+  const response = await fetch(
+    `/api/pokemon/mirror-opponents?guestId=${encodeURIComponent(guestId)}`,
+    {
+      headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+      cache: 'no-store',
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to fetch mirror opponents (${response.status})`);
+  }
+  const data = (await response.json()) as {
+    opponents?: import('../../shared/types').PokemonMirrorOpponent[];
+  };
+  return data.opponents ?? [];
+}
+
+/**
+ * @brief Fetches Ranked Online PvP ELO Season rankings from `GET /api/pokemon/pvp-leaderboard`.
+ * @param guestId Persistent guest ID when not signed in.
+ * @return Hydrated `PokemonPvpLeaderboardSnapshot`.
+ */
+export async function fetchPokemonPvpLeaderboard(
+  guestId: string,
+): Promise<import('../../shared/types').PokemonPvpLeaderboardSnapshot> {
+  const response = await fetch(
+    `/api/pokemon/pvp-leaderboard?guestId=${encodeURIComponent(guestId)}`,
+    {
+      headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+      cache: 'no-store',
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to fetch PvP leaderboard (${response.status})`);
+  }
+  return (await response.json()) as import('../../shared/types').PokemonPvpLeaderboardSnapshot;
+}
+
+/**
  * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
  * @param guestId Persistent guest ID when not signed in.
  * @param action Discriminated PokemonActionPayload.
