@@ -844,6 +844,25 @@ export interface PokemonWorldRaidOverview {
 }
 
 /**
+ * @brief Player-listed Pokémon escrow entry inside the authenticated P2P Pokémon Market (`pokemon_trade_listings`).
+ */
+export interface PokemonTradeListing {
+  readonly id: string;
+  readonly sellerId: string;
+  readonly sellerUsername: string;
+  readonly sellerDisplayName: string;
+  readonly pokemon: PokemonOwnedInstance;
+  readonly dexId: number;
+  readonly pokemonName: string;
+  readonly rarity: PokemonRarity;
+  readonly level: number;
+  readonly isShiny: boolean;
+  readonly priceYen: number;
+  readonly createdAtMs: number;
+  readonly status: 'open' | 'sold' | 'cancelled';
+}
+
+/**
  * @brief Player-listed seed offer inside the P2P Mutant Seed Exchange (D1).
  */
 export interface MutantMarketListing {

@@ -1459,6 +1459,150 @@ export async function postPokemonRaidClaim(
 }
 
 /**
+ * @brief Lists active P2P Pokémon Marketplace offers from `GET /api/pokemon/trade/listings`.
+ * @return Array of open `PokemonTradeListing` items.
+ */
+export async function fetchPokemonTradeListings(): Promise<
+  import('../../shared/types').PokemonTradeListing[]
+> {
+  const response = await fetch('/api/pokemon/trade/listings', {
+    headers: buildApiHeaders(),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Pokémon P2P listings (${response.status})`);
+  }
+  const data = (await response.json()) as {
+    listings?: import('../../shared/types').PokemonTradeListing[];
+  };
+  return data.listings ?? [];
+}
+
+/**
+ * @brief Lists an authenticated player's Box Pokémon onto the P2P Exchange (`POST /api/pokemon/trade/list`).
+ * @param guestId Persistent fallback guest ID.
+ * @param boxIndex Target index inside trainer's PC Box.
+ * @param priceYen Asking PokéYen price.
+ * @return Result containing `ok`, updated trainer, open listings, and log message.
+ */
+export async function postPokemonTradeList(
+  guestId: string,
+  boxIndex: number,
+  priceYen: number,
+): Promise<{
+  ok: boolean;
+  trainer?: import('../../shared/types').PokemonTrainerState;
+  listings?: import('../../shared/types').PokemonTradeListing[];
+  actionLog?: string;
+  error?: string;
+}> {
+  const response = await fetch('/api/pokemon/trade/list', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, boxIndex, priceYen }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer?: import('../../shared/types').PokemonTrainerState;
+    listings?: import('../../shared/types').PokemonTradeListing[];
+    actionLog?: string;
+    error?: string;
+  };
+}
+
+/**
+ * @brief Purchases an open P2P Pokémon listing (`POST /api/pokemon/trade/buy`).
+ * @param guestId Persistent fallback guest ID.
+ * @param listingId Target P2P trade listing ID.
+ * @return Result containing updated buyer state and listings.
+ */
+export async function postPokemonTradeBuy(
+  guestId: string,
+  listingId: string,
+): Promise<{
+  ok: boolean;
+  trainer?: import('../../shared/types').PokemonTrainerState;
+  listings?: import('../../shared/types').PokemonTradeListing[];
+  actionLog?: string;
+  error?: string;
+}> {
+  const response = await fetch('/api/pokemon/trade/buy', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, listingId }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer?: import('../../shared/types').PokemonTrainerState;
+    listings?: import('../../shared/types').PokemonTradeListing[];
+    actionLog?: string;
+    error?: string;
+  };
+}
+
+/**
+ * @brief Cancels the signed-in seller's open P2P listing (`POST /api/pokemon/trade/cancel`).
+ * @param guestId Persistent fallback guest ID.
+ * @param listingId Target P2P listing ID.
+ * @return Updated trainer state and listings.
+ */
+export async function postPokemonTradeCancel(
+  guestId: string,
+  listingId: string,
+): Promise<{
+  ok: boolean;
+  trainer?: import('../../shared/types').PokemonTrainerState;
+  listings?: import('../../shared/types').PokemonTradeListing[];
+  actionLog?: string;
+  error?: string;
+}> {
+  const response = await fetch('/api/pokemon/trade/cancel', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, listingId }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer?: import('../../shared/types').PokemonTrainerState;
+    listings?: import('../../shared/types').PokemonTradeListing[];
+    actionLog?: string;
+    error?: string;
+  };
+}
+
+/**
+ * @brief Trades a PC Box Pokémon through the global Wonder Trade pool (`POST /api/pokemon/trade/wonder`).
+ * @param guestId Persistent fallback guest ID.
+ * @param boxIndex Target index inside trainer's PC Box.
+ * @return Result containing updated trainer, received Pokémon, and partner name.
+ */
+export async function postPokemonWonderTrade(
+  guestId: string,
+  boxIndex: number,
+): Promise<{
+  ok: boolean;
+  trainer?: import('../../shared/types').PokemonTrainerState;
+  receivedPokemon?: import('../../shared/types').PokemonOwnedInstance | null;
+  partnerName?: string | null;
+  actionLog?: string;
+  error?: string;
+}> {
+  const response = await fetch('/api/pokemon/trade/wonder', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, boxIndex }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    trainer?: import('../../shared/types').PokemonTrainerState;
+    receivedPokemon?: import('../../shared/types').PokemonOwnedInstance | null;
+    partnerName?: string | null;
+    actionLog?: string;
+    error?: string;
+  };
+}
+
+/**
  * @brief Executes an authoritative Pokémon Trainer / PvE action on POST /api/pokemon/action.
  * @param guestId Persistent guest ID when not signed in.
  * @param action Discriminated PokemonActionPayload.

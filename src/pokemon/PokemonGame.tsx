@@ -14,6 +14,7 @@ import type {
   PokemonBattleMove,
   PokemonMirrorOpponent,
   PokemonOnlineTrainer,
+  PokemonOwnedInstance,
   PokemonPublicProfile,
   PokemonPvpLeaderboardSnapshot,
   PokemonPvpMatchSnapshot,
@@ -21,6 +22,7 @@ import type {
   PokemonRarity,
   PokemonStarterId,
   PokemonTowerLeaderboardSnapshot,
+  PokemonTradeListing,
   PokemonTrainerState,
   PokemonWildEncounter,
   PokemonWorldRaidOverview,
@@ -32,11 +34,17 @@ import {
   fetchPokemonPublicProfile,
   fetchPokemonPvpLeaderboard,
   fetchPokemonTowerLeaderboard,
+  fetchPokemonTradeListings,
   fetchPokemonTrainerState,
   fetchPokemonWorldRaid,
+  getStoredAuthToken,
   postPokemonAction,
   postPokemonRaidAttack,
   postPokemonRaidClaim,
+  postPokemonTradeBuy,
+  postPokemonTradeCancel,
+  postPokemonTradeList,
+  postPokemonWonderTrade,
 } from '../services/workerApi';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
@@ -45,6 +53,7 @@ import {
   PokemonPvpSeasonPanel,
 } from './PokemonMirrorAndRankedPanel';
 import { PokemonRaidPanel } from './PokemonRaidPanel';
+import { PokemonTradePanel } from './PokemonTradePanel';
 import {
   PokemonPublicProfileModal,
   PokemonQuestsPanel,
@@ -129,7 +138,7 @@ import {
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type GameTab = 'pve' | 'tower' | 'raid' | 'quests' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
+type GameTab = 'pve' | 'tower' | 'raid' | 'quests' | 'trade' | 'pvp' | 'party' | 'dispatch' | 'farm' | 'daycare' | 'bag' | 'mart';
 
 interface WildZoneSpec {
   id: string;
@@ -445,6 +454,12 @@ export function PokemonGame() {
   const [raidOverview, setRaidOverview] = useState<PokemonWorldRaidOverview | null>(null);
   const [raidLoading, setRaidLoading] = useState(false);
   const [lastRaidTurnLogs, setLastRaidTurnLogs] = useState<string[]>([]);
+  const [tradeListings, setTradeListings] = useState<PokemonTradeListing[]>([]);
+  const [tradeLoading, setTradeLoading] = useState(false);
+  const [lastWonderResult, setLastWonderResult] = useState<{
+    pokemon: PokemonOwnedInstance;
+    partnerName: string;
+  } | null>(null);
   const [expandedTowerOwnerId, setExpandedTowerOwnerId] = useState<string | null>(null);
   const [inspectedDex, setInspectedDex] = useState<{ dexId: number; nonce: number } | null>(null);
   const [selectedBoxUid, setSelectedBoxUid] = useState<string | null>(null);
@@ -567,6 +582,103 @@ export function PokemonGame() {
     }
   }, [guestId]);
 
+  const loadTradeListings = useCallback(async () => {
+    setTradeLoading(true);
+    try {
+      const list = await fetchPokemonTradeListings();
+      setTradeListings(list);
+    } catch {
+      // Ignore transient market fetch errors cleanly
+    } finally {
+      setTradeLoading(false);
+    }
+  }, []);
+
+  const handleTradeList = useCallback(
+    async (boxIndex: number, priceYen: number) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeList(guestId, boxIndex, priceYen);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể đăng bán Pokémon.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleTradeBuy = useCallback(
+    async (listingId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeBuy(guestId, listingId);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể mua Pokémon.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleTradeCancel = useCallback(
+    async (listingId: string) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonTradeCancel(guestId, listingId);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.listings) setTradeListings(res.listings);
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Không thể hủy đơn bán.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Chợ P2P.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
+  const handleWonderTrade = useCallback(
+    async (boxIndex: number) => {
+      setBusy(true);
+      try {
+        const res = await postPokemonWonderTrade(guestId, boxIndex);
+        if (res.trainer) setTrainer(normalizeTrainerState(res.trainer));
+        if (res.ok && res.receivedPokemon) {
+          setLastWonderResult({
+            pokemon: res.receivedPokemon,
+            partnerName: res.partnerName ?? 'Unknown Trainer',
+          });
+        }
+        setFeedback({ ok: res.ok, text: res.actionLog ?? res.error ?? 'Wonder Trade thất bại.' });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi kết nối Wonder Trade.',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [guestId],
+  );
+
   const handleRaidAttack = useCallback(
     async (partyIndices: number[]) => {
       setBusy(true);
@@ -623,6 +735,9 @@ export function PokemonGame() {
     if (tab === 'raid') {
       void loadRaidOverview();
     }
+    if (tab === 'trade') {
+      void loadTradeListings();
+    }
   }, [
     hydrated,
     tab,
@@ -631,6 +746,7 @@ export function PokemonGame() {
     loadTowerLeaderboard,
     loadMirrorAndPvpData,
     loadRaidOverview,
+    loadTradeListings,
   ]);
 
   useEffect(() => {
@@ -1161,6 +1277,7 @@ export function PokemonGame() {
                           : '🐉 Raid Boss',
                     },
                     { id: 'quests', label: claimableCount > 0 ? `📋 Quests (${claimableCount})` : '📋 Quests' },
+                    { id: 'trade', label: '🤝 Trade' },
                     { id: 'pvp', label: `PvP (${onlineTrainers.length})` },
                     { id: 'party', label: `Party (${trainer.party.length}/6)` },
                     { id: 'dispatch', label: `Dispatch (${trainer.dispatches?.length ?? 0}/${MAX_ACTIVE_DISPATCHES})` },
@@ -2710,6 +2827,22 @@ export function PokemonGame() {
               busy={busy}
               onClaimQuest={(questId) => void runAction({ type: 'claim_quest_reward', questId })}
               onClaimDexMilestone={(threshold) => void runAction({ type: 'claim_dex_milestone', threshold })}
+            />
+          ) : tab === 'trade' ? (
+            <PokemonTradePanel
+              trainer={trainer}
+              listings={tradeListings}
+              isAuthenticated={Boolean(authRev >= 0 && getStoredAuthToken())}
+              loading={tradeLoading}
+              busy={busy}
+              lastWonderResult={lastWonderResult}
+              onRefresh={() => void loadTradeListings()}
+              onListPokemon={(boxIdx, price) => void handleTradeList(boxIdx, price)}
+              onBuyListing={(id) => void handleTradeBuy(id)}
+              onCancelListing={(id) => void handleTradeCancel(id)}
+              onWonderTrade={(boxIdx) => void handleWonderTrade(boxIdx)}
+              onOpenProfile={(id) => void openPublicProfile(id)}
+              onInspectPokemon={inspectPokemonInDex}
             />
           ) : tab === 'pvp' ? (
             /* PvP Lobby & Real-time Arena */

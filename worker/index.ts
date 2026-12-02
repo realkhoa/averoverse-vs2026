@@ -107,6 +107,13 @@ import {
   claimWorldRaidReward,
   getWorldRaidOverview,
 } from './pokemonRaid';
+import {
+  buyPokemonTradeListing,
+  cancelPokemonTradeListing,
+  createPokemonTradeListing,
+  listOpenPokemonTrades,
+  wonderTradePokemon,
+} from './pokemonTrade';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -2274,6 +2281,145 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         actor: player.actor,
         category: 'pokemon',
         action: body.action.type.toUpperCase(),
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/listings' && request.method === 'GET') {
+    const listings = await listOpenPokemonTrades(env.DB);
+    return jsonResponse({ listings }, 200, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/list' && request.method === 'POST') {
+    let body: { guestId?: string; boxIndex?: number; priceYen?: number };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await createPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      Number(body.boxIndex ?? -1),
+      Number(body.priceYen ?? 0),
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_TRADE_LIST',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/buy' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await buyPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_TRADE_BUY',
+        detail: res.actionLog,
+        colo,
+      });
+    }
+    return jsonResponse(res, res.statusCode, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/cancel' && request.method === 'POST') {
+    let body: { guestId?: string; listingId?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.listingId) {
+      return jsonResponse({ error: 'Missing listingId.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Chợ Giao Dịch P2P chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await cancelPokemonTradeListing(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      body.listingId,
+    );
+    return jsonResponse(res, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/pokemon/trade/wonder' && request.method === 'POST') {
+    let body: { guestId?: string; boxIndex?: number };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    if (!player.isAuthenticated) {
+      return jsonResponse(
+        { error: 'Wonder Trade chỉ dành cho tài khoản đã đăng nhập (chặn Guest).' },
+        401,
+        request,
+      );
+    }
+    const res = await wonderTradePokemon(
+      env.DB,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      Number(body.boxIndex ?? -1),
+    );
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'pokemon',
+        action: 'POKEMON_WONDER_TRADE',
         detail: res.actionLog,
         colo,
       });
