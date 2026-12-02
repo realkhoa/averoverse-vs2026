@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../../shared/types';
 import { uploadDropboxFile } from '../services/workerApi';
+import { StealthMediaGate, UiIcon } from '../components/StealthPrimitives';
+import { StealthText, useStealthFormatter } from '../utils/stealthText';
 import { tryFastCanvasImageConvert, tryFastWebCodecsConvert } from '../converter/fastEngine';
 import {
   OUTPUT_FORMATS,
@@ -127,10 +129,10 @@ function triggerBrowserDownload(url: string, fileName: string): void {
  * @return Lucide icon JSX element.
  */
 function MediaKindIcon({ kind }: { readonly kind: MediaKind }) {
-  if (kind === 'video') return <FileVideo className="h-4 w-4 text-[#4fc1ff]" />;
-  if (kind === 'image') return <FileImage className="h-4 w-4 text-[#4ec9b0]" />;
-  if (kind === 'audio') return <FileAudio className="h-4 w-4 text-[#dcdcaa]" />;
-  return <SlidersHorizontal className="h-4 w-4 text-[#858585]" />;
+  if (kind === 'video') return <UiIcon icon={FileVideo} ascii="[VID]" className="h-4 w-4 text-[#4fc1ff]" />;
+  if (kind === 'image') return <UiIcon icon={FileImage} ascii="[IMG]" className="h-4 w-4 text-[#4ec9b0]" />;
+  if (kind === 'audio') return <UiIcon icon={FileAudio} ascii="[AUD]" className="h-4 w-4 text-[#dcdcaa]" />;
+  return <UiIcon icon={SlidersHorizontal} ascii="[DAT]" className="h-4 w-4 text-[#858585]" />;
 }
 
 /**
@@ -140,6 +142,7 @@ function MediaKindIcon({ kind }: { readonly kind: MediaKind }) {
  * @return Converter React JSX element.
  */
 export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {}) {
+  const fmtUi = useStealthFormatter();
   const isCrossOriginIsolated = typeof window !== 'undefined' && window.crossOriginIsolated === true;
   const hasWebCodecs = typeof VideoEncoder !== 'undefined';
 
@@ -651,11 +654,13 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
               outBlob = new Blob([bytes], {
                 type: spec?.mimeType ?? 'application/octet-stream',
               });
-              engineTag = streamCopy
-                ? '⚡ FFmpeg Remux Copy'
-                : isMultiThread
-                  ? '🧵 FFmpeg Multi-Thread'
-                  : `⚙️ FFmpeg (${speedPreset})`;
+              engineTag = fmtUi(
+                streamCopy
+                  ? '⚡ FFmpeg Remux Copy'
+                  : isMultiThread
+                    ? '🧵 FFmpeg Multi-Thread'
+                    : `⚙️ FFmpeg (${speedPreset})`,
+              );
             } finally {
               try {
                 await ffmpeg.deleteFile(safeInName);
@@ -756,28 +761,28 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2d2d30] bg-[#252526] px-5 py-3">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded bg-[#0e639c]/25 text-[#4fc1ff]">
-            <Zap className="h-5 w-5" />
+            <UiIcon icon={Zap} ascii="[CNV]" className="h-5 w-5" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-sm font-semibold text-white">Media Converter Turbo</h1>
               <span className="inline-flex items-center gap-1 rounded border border-[#4ec9b0]/40 bg-[#4ec9b0]/10 px-2 py-0.5 text-[10px] font-medium text-[#4ec9b0]">
-                <ShieldCheck className="h-3 w-3" />
-                100% Pure Frontend · Không upload Worker
+                <UiIcon icon={ShieldCheck} ascii="[LOC]" className="h-3 w-3" />
+                <StealthText text="100% Pure Frontend · Không upload Worker" />
               </span>
               {hasWebCodecs && (
                 <span className="inline-flex items-center gap-1 rounded border border-[#4fc1ff]/40 bg-[#4fc1ff]/10 px-2 py-0.5 text-[10px] font-medium text-[#4fc1ff]">
-                  🚀 WebCodecs GPU
+                  <StealthText text="🚀 WebCodecs GPU" />
                 </span>
               )}
               {isCrossOriginIsolated && (
                 <span className="inline-flex items-center gap-1 rounded border border-[#dcdcaa]/40 bg-[#dcdcaa]/10 px-2 py-0.5 text-[10px] font-medium text-[#dcdcaa]">
-                  🧵 Multi-Thread WASM
+                  <StealthText text="🧵 Multi-Thread WASM" />
                 </span>
               )}
             </div>
             <p className="mt-0.5 text-[11px] text-[#858585]">
-              Ảnh dùng Canvas Native (~20ms) · Video/Audio ưu tiên GPU WebCodecs · Fallback FFmpeg Multi-Thread cho format hiếm.
+              <StealthText text="Ảnh dùng Canvas Native (~20ms) · Video/Audio ưu tiên GPU WebCodecs · Fallback FFmpeg Multi-Thread cho format hiếm." />
             </p>
           </div>
         </div>
@@ -796,8 +801,8 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
             }`}
             title={engineNote}
           >
-            {engineState === 'loading' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{engineNote}</span>
+            {engineState === 'loading' && <UiIcon icon={Loader2} ascii="[...]" className="h-3.5 w-3.5 animate-spin" />}
+            <span>{fmtUi(engineNote)}</span>
           </span>
           {engineState !== 'ready' && (
             <button
@@ -819,7 +824,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                 : 'border-[#3e3e42] bg-[#1e1e1e] text-[#aaaaaa] hover:text-white'
             }`}
           >
-            <Terminal className="h-3.5 w-3.5" />
+            <UiIcon icon={Terminal} ascii="[>]" className="h-3.5 w-3.5" />
             Log ({logs.length})
           </button>
         </div>
@@ -861,12 +866,12 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
               }
             }}
           />
-          <FolderPlus className="mb-2 h-8 w-8 text-[#4fc1ff]" />
+          <UiIcon icon={FolderPlus} ascii="[+ FILES]" className="mb-2 h-8 w-8 text-[#4fc1ff]" />
           <p className="text-sm font-medium text-white">
             Kéo thả hoặc nhấn chọn Video / Ảnh / Audio (nhiều file cùng lúc)
           </p>
           <p className="mt-1 text-[11px] text-[#858585]">
-            PNG/JPG/WebP chạy ~20ms · MP4/MOV/WebM/MKV chạy GPU WebCodecs · AVI/FLV/GIF/MP3 tự động dùng FFmpeg Multi-Thread
+            <StealthText text="PNG/JPG/WebP chạy ~20ms · MP4/MOV/WebM/MKV chạy GPU WebCodecs · AVI/FLV/GIF/MP3 tự động dùng FFmpeg Multi-Thread" />
           </p>
         </div>
 
@@ -874,7 +879,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
         <div className="rounded-md border border-[#2d2d30] bg-[#252526] p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#9cdcfe]">
-              <Cpu className="h-3.5 w-3.5" />
+              <UiIcon icon={Cpu} ascii="[CFG]" className="h-3.5 w-3.5" />
               Cấu hình tăng tốc &amp; xuất file
             </div>
             <span className="text-[11px] text-[#858585]">
@@ -891,9 +896,9 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                 onChange={(e) => setAccelMode(e.target.value as AccelerationMode)}
                 className="rounded border border-[#3e3e42] bg-[#1e1e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#0e639c] focus:outline-none"
               >
-                <option value="turbo">⚡ Siêu tốc (GPU WebCodecs + Canvas + Ultrafast)</option>
-                <option value="copy">🚄 Remux / Stream Copy (-c copy, &lt;1s)</option>
-                <option value="ffmpeg-balanced">🎯 FFmpeg Nén kỹ (Ưu tiên dung lượng nhỏ)</option>
+                <option value="turbo">{fmtUi('⚡ Siêu tốc (GPU WebCodecs + Canvas + Ultrafast)')}</option>
+                <option value="copy">{fmtUi('🚄 Remux / Stream Copy (-c copy, <1s)')}</option>
+                <option value="ffmpeg-balanced">{fmtUi('🎯 FFmpeg Nén kỹ (Ưu tiên dung lượng nhỏ)')}</option>
               </select>
             </label>
 
@@ -906,21 +911,21 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                 className="rounded border border-[#3e3e42] bg-[#1e1e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#0e639c] focus:outline-none"
               >
                 <option value="auto">Tự động thông minh (Theo từng file)</option>
-                <optgroup label="🎬 Video">
+                <optgroup label={fmtUi('🎬 Video')}>
                   {videoFormats.map((fmt) => (
                     <option key={fmt.ext} value={fmt.ext}>
                       {fmt.label}
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="🖼️ Hình ảnh &amp; GIF">
+                <optgroup label={fmtUi('🖼️ Hình ảnh & GIF')}>
                   {imageFormats.map((fmt) => (
                     <option key={fmt.ext} value={fmt.ext}>
                       {fmt.label}
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="🎵 Tách Audio">
+                <optgroup label={fmtUi('🎵 Tách Audio')}>
                   {audioFormats.map((fmt) => (
                     <option key={fmt.ext} value={fmt.ext}>
                       {fmt.label}
@@ -990,8 +995,8 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                 onClick={() => setRotateDeg((d) => (((d + 90) % 360) as 0 | 90 | 180 | 270))}
                 className="inline-flex items-center justify-center gap-1.5 rounded border border-[#3e3e42] bg-[#1e1e1e] px-2.5 py-1.5 text-xs text-white hover:border-[#0e639c]"
               >
-                <RotateCw className="h-3.5 w-3.5 text-[#4fc1ff]" />
-                <span>{rotateDeg}°</span>
+                <UiIcon icon={RotateCw} ascii="[ROT]" className="h-3.5 w-3.5 text-[#4fc1ff]" />
+                <span><StealthText text={`${rotateDeg}°`} /></span>
               </button>
             </div>
 
@@ -1031,7 +1036,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                     : 'border-[#3e3e42] bg-[#1e1e1e] text-[#aaaaaa] hover:text-white'
                 }`}
               >
-                <VolumeX className="h-3.5 w-3.5" />
+                <UiIcon icon={VolumeX} ascii="[M]" className="h-3.5 w-3.5" />
                 <span>{muteAudio ? 'Mute' : 'Audio'}</span>
               </button>
             </div>
@@ -1047,7 +1052,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                   onClick={() => void runConversion()}
                   className="inline-flex items-center gap-1.5 rounded bg-[#0e639c] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1177bb] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Play className="h-3.5 w-3.5" />
+                  <UiIcon icon={Play} ascii="[>]" className="h-3.5 w-3.5" />
                   Chuyển đổi tất cả ({pendingCount})
                 </button>
               ) : (
@@ -1056,7 +1061,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                   onClick={handleStopQueue}
                   className="inline-flex items-center gap-1.5 rounded bg-[#a1260d] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#c53214]"
                 >
-                  <Square className="h-3.5 w-3.5" />
+                  <UiIcon icon={Square} ascii="[[]]" className="h-3.5 w-3.5" />
                   Dừng xử lý
                 </button>
               )}
@@ -1073,7 +1078,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                   }}
                   className="inline-flex items-center gap-1.5 rounded border border-[#4ec9b0]/50 bg-[#4ec9b0]/15 px-3 py-1.5 text-xs font-medium text-[#4ec9b0] hover:bg-[#4ec9b0]/25"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <UiIcon icon={Download} ascii="[DL]" className="h-3.5 w-3.5" />
                   Tải tất cả ({doneJobs.length})
                 </button>
               )}
@@ -1085,7 +1090,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                 onClick={clearFinishedAndPending}
                 className="inline-flex items-center gap-1 rounded border border-[#3e3e42] px-2.5 py-1.5 text-[11px] text-[#aaaaaa] hover:border-[#f14c4c]/60 hover:text-[#f14c4c]"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <UiIcon icon={Trash2} ascii="[DEL]" className="h-3.5 w-3.5" />
                 Xóa danh sách
               </button>
             )}
@@ -1140,7 +1145,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                           )}
                           {item.status === 'processing' && (
                             <span className="inline-flex items-center gap-1 text-[#4fc1ff]">
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <UiIcon icon={Loader2} ascii="[...]" className="h-3 w-3 animate-spin" />
                               Đang convert {item.progressPct}%
                             </span>
                           )}
@@ -1184,7 +1189,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                                 : 'border-[#3e3e42] bg-[#1e1e1e] text-[#cccccc] hover:text-white'
                             }`}
                           >
-                            <Eye className="h-3.5 w-3.5" />
+                            <UiIcon icon={Eye} ascii="[VEW]" className="h-3.5 w-3.5" />
                             Xem
                           </button>
                           <button
@@ -1192,7 +1197,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                             onClick={() => triggerBrowserDownload(item.outputUrl!, item.outputName!)}
                             className="inline-flex items-center gap-1 rounded bg-[#0e639c] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1177bb]"
                           >
-                            <Download className="h-3.5 w-3.5" />
+                            <UiIcon icon={Download} ascii="[DL]" className="h-3.5 w-3.5" />
                             Tải về
                           </button>
                           {item.dropboxUrl ? (
@@ -1203,7 +1208,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                               className="inline-flex items-center gap-1 rounded border border-[#4ec9b0]/60 bg-[#4ec9b0]/15 px-2.5 py-1 text-[11px] font-medium text-[#4ec9b0] hover:bg-[#4ec9b0]/25"
                               title="Link Cloudflare R2 đã copy (tự hủy sau 1h)"
                             >
-                              <Copy className="h-3.5 w-3.5" />
+                              <UiIcon icon={Copy} ascii="[CPY]" className="h-3.5 w-3.5" />
                               Link 1h
                             </a>
                           ) : (
@@ -1218,9 +1223,9 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                               }
                             >
                               {item.dropboxUploading ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <UiIcon icon={Loader2} ascii="[...]" className="h-3.5 w-3.5 animate-spin" />
                               ) : (
-                                <CloudUpload className="h-3.5 w-3.5" />
+                                <UiIcon icon={CloudUpload} ascii="[UP]" className="h-3.5 w-3.5" />
                               )}
                               {item.dropboxUploading ? 'Đang lưu...' : 'Lưu Dropbox 1h'}
                             </button>
@@ -1233,7 +1238,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                           onClick={() => void runConversion(item.id)}
                           className="inline-flex items-center gap-1 rounded border border-[#0e639c] bg-[#0e639c]/20 px-2.5 py-1 text-[11px] text-[#4fc1ff] hover:bg-[#0e639c]/35 disabled:opacity-40"
                         >
-                          <Play className="h-3 w-3" />
+                          <UiIcon icon={Play} ascii="[>]" className="h-3 w-3" />
                           Convert
                         </button>
                       )}
@@ -1245,7 +1250,7 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
                         className="rounded p-1 text-[#858585] hover:bg-[#3e3e42] hover:text-[#f14c4c] disabled:opacity-40"
                         title="Xóa file khỏi hàng đợi"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <UiIcon icon={Trash2} ascii="[DEL]" className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -1272,18 +1277,22 @@ export function Converter({ currentUser, onOpenAuthModal }: ConverterProps = {})
             </div>
             <div className="flex items-center justify-center rounded border border-[#2d2d30] bg-[#141414] p-3">
               {previewJob.outputKind === 'image' && (
-                <img
-                  src={previewJob.outputUrl}
-                  alt={previewJob.outputName}
-                  className="max-h-96 max-w-full rounded object-contain"
-                />
+                <StealthMediaGate label={`Output image preview: ${previewJob.outputName ?? 'image'}`}>
+                  <img
+                    src={previewJob.outputUrl}
+                    alt={previewJob.outputName}
+                    className="max-h-96 max-w-full rounded object-contain"
+                  />
+                </StealthMediaGate>
               )}
               {previewJob.outputKind === 'video' && (
-                <video
-                  src={previewJob.outputUrl}
-                  controls
-                  className="max-h-96 w-full max-w-3xl rounded"
-                />
+                <StealthMediaGate label={`Output video preview: ${previewJob.outputName ?? 'video'}`}>
+                  <video
+                    src={previewJob.outputUrl}
+                    controls
+                    className="max-h-96 w-full max-w-3xl rounded"
+                  />
+                </StealthMediaGate>
               )}
               {previewJob.outputKind === 'audio' && (
                 <audio src={previewJob.outputUrl} controls className="w-full max-w-md" />

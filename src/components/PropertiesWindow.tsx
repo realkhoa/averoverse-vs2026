@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ListFilter, ArrowDownAZ, Wrench, Pin, X } from 'lucide-react';
 import type { SolutionNode } from '../../shared/types';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/PropertiesWindow.tsx
@@ -30,10 +31,10 @@ export function PropertiesWindow({ selectedNode }: PropertiesWindowProps) {
         <span className="font-semibold">Properties</span>
         <div className="flex items-center gap-0.5 opacity-70">
           <button className="btn btn-ghost btn-xs h-4 w-4 p-0" title="Auto Hide">
-            <Pin className="h-2.5 w-2.5" />
+            <UiIcon icon={Pin} ascii="[*]" className="h-2.5 w-2.5" />
           </button>
           <button className="btn btn-ghost btn-xs h-4 w-4 p-0" title="Close">
-            <X className="h-2.5 w-2.5" />
+            <UiIcon icon={X} ascii="[x]" className="h-2.5 w-2.5" />
           </button>
         </div>
       </div>
@@ -44,21 +45,21 @@ export function PropertiesWindow({ selectedNode }: PropertiesWindowProps) {
           <span className="truncate font-medium">
             {selectedNode ? `${selectedNode.name}  ${selectedNode.kind} Properties` : 'No selection'}
           </span>
-          <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+          <UiIcon icon={ChevronDown} ascii="v" className="h-3 w-3 opacity-60 shrink-0" />
         </div>
       </div>
 
       {/* Categorized / Alphabetical Toolbar */}
       <div className="flex h-6 items-center gap-1 border-b border-base-300 bg-base-200/50 px-1.5">
         <button className="btn btn-ghost btn-xs h-5 w-5 p-0 bg-base-300/60 rounded-sm" title="Categorized">
-          <ListFilter className="h-3 w-3 text-primary" />
+          <UiIcon icon={ListFilter} ascii="[=]" className="h-3 w-3 text-primary" />
         </button>
         <button className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Alphabetical">
-          <ArrowDownAZ className="h-3 w-3 opacity-75" />
+          <UiIcon icon={ArrowDownAZ} ascii="[AZ]" className="h-3 w-3 opacity-75" />
         </button>
         <div className="h-3.5 w-px bg-base-300 mx-0.5" />
         <button className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Property Pages">
-          <Wrench className="h-3 w-3 opacity-75" />
+          <UiIcon icon={Wrench} ascii="[*]" className="h-3 w-3 opacity-75" />
         </button>
       </div>
 
@@ -73,7 +74,11 @@ export function PropertiesWindow({ selectedNode }: PropertiesWindowProps) {
               onClick={() => setCategoryOpen((v) => !v)}
               className="flex w-full items-center gap-1 border-b border-base-300/60 bg-base-200/70 px-1.5 py-0.5 text-left font-semibold"
             >
-              {categoryOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              {categoryOpen ? (
+                <UiIcon icon={ChevronDown} ascii="v" className="h-3 w-3" />
+              ) : (
+                <UiIcon icon={ChevronRight} ascii=">" className="h-3 w-3" />
+              )}
               <span>Misc</span>
             </button>
             {categoryOpen && (

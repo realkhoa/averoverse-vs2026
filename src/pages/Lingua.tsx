@@ -20,6 +20,8 @@ import type {
   LinguaCefrLevel,
 } from '../../shared/types';
 import { fetchLinguaArticle, fetchLinguaArticles } from '../services/workerApi';
+import { UiIcon } from '../components/StealthPrimitives';
+import { StealthText } from '../utils/stealthText';
 
 export const LINGUA_HOME_URL = 'https://lingua.com/home/';
 
@@ -250,7 +252,7 @@ export function Lingua() {
               className="btn btn-ghost btn-xs h-7 gap-1 px-2 text-[11px]"
               title="Làm mới danh sách bài viết từ Lingua.com"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${listLoading ? 'animate-spin' : ''}`} />
+              <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3.5 w-3.5 ${listLoading ? 'animate-spin' : ''}`} />
               <span>Tải lại</span>
             </button>
           </div>
@@ -258,7 +260,7 @@ export function Lingua() {
           <div className="flex-1 overflow-y-auto divide-y divide-base-300/60">
             {listLoading && articles.length === 0 ? (
               <div className="flex items-center justify-center gap-2 py-8 text-xs opacity-70">
-                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                <UiIcon icon={Loader2} ascii="[...]" className="h-4 w-4 animate-spin text-primary" />
                 <span>Đang tải bài viết B1+ từ Lingua...</span>
               </div>
             ) : listError ? (
@@ -296,12 +298,12 @@ export function Lingua() {
                         </span>
                         {item.isPopular && (
                           <span className="badge badge-xs badge-ghost gap-0.5 text-[10px]">
-                            <Sparkles className="h-2.5 w-2.5 text-warning" />
+                            <UiIcon icon={Sparkles} ascii="*" className="h-2.5 w-2.5 text-warning" />
                             Hot
                           </span>
                         )}
                       </div>
-                      {isDone && <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />}
+                      {isDone && <UiIcon icon={CheckCircle2} ascii="[OK]" className="h-3.5 w-3.5 text-success shrink-0" />}
                     </div>
                     <div className="text-xs font-semibold leading-snug line-clamp-1">{item.title}</div>
                     {item.subtitle && (
@@ -318,7 +320,7 @@ export function Lingua() {
         <section className="lg:col-span-8 flex flex-col min-h-80 lg:min-h-0 bg-base-100">
           {articleLoading ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs opacity-70">
-              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              <UiIcon icon={Loader2} ascii="[...]" className="h-5 w-5 animate-spin text-primary" />
               <span>Đang phân tích nội dung bài viết...</span>
             </div>
           ) : articleError ? (
@@ -375,7 +377,11 @@ export function Lingua() {
                       className={`btn btn-xs gap-1 ${isSpeaking ? 'btn-warning' : 'btn-outline'}`}
                       title="Đọc to bằng giọng trình duyệt (Web Speech TTS)"
                     >
-                      {isSpeaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                      {isSpeaking ? (
+                        <UiIcon icon={VolumeX} ascii="[M]" className="h-3.5 w-3.5" />
+                      ) : (
+                        <UiIcon icon={Volume2} ascii="[TTS]" className="h-3.5 w-3.5" />
+                      )}
                       <span>{isSpeaking ? 'Dừng đọc' : 'Đọc TTS'}</span>
                     </button>
 
@@ -384,7 +390,7 @@ export function Lingua() {
                       onClick={() => toggleReadMarker(article.slug)}
                       className={`btn btn-xs gap-1 ${isCurrentRead ? 'btn-success' : 'btn-ghost border border-base-300'}`}
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <UiIcon icon={CheckCircle2} ascii="[OK]" className="h-3.5 w-3.5" />
                       <span>{isCurrentRead ? 'Đã đọc' : 'Đánh dấu đọc'}</span>
                     </button>
 
@@ -395,7 +401,7 @@ export function Lingua() {
                       className="btn btn-ghost btn-xs gap-1 opacity-75 hover:opacity-100"
                       title="Mở trang gốc trên Lingua.com"
                     >
-                      <ExternalLink className="h-3 w-3" />
+                      <UiIcon icon={ExternalLink} ascii="[↗]" className="h-3 w-3" />
                       <span>Nguồn</span>
                     </a>
                   </div>
@@ -427,8 +433,8 @@ export function Lingua() {
                 <div className="mt-6 max-w-3xl border-t border-base-300 pt-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-xs font-semibold flex items-center gap-1.5">
-                      <HelpCircle className="h-4 w-4 text-accent" />
-                      <span>Câu hỏi đọc hiểu ({article.questions.length} câu — tự luyện)</span>
+                      <UiIcon icon={HelpCircle} ascii="[?]" className="h-4 w-4 text-accent" />
+                      <span><StealthText text={`Câu hỏi đọc hiểu (${article.questions.length} câu — tự luyện)`} /></span>
                     </h2>
                     <a
                       href={article.url}
@@ -436,7 +442,7 @@ export function Lingua() {
                       rel="noopener noreferrer"
                       className="text-[11px] text-primary hover:underline"
                     >
-                      Chấm điểm trực tiếp trên Lingua.com →
+                      <StealthText text="Chấm điểm trực tiếp trên Lingua.com →" />
                     </a>
                   </div>
 

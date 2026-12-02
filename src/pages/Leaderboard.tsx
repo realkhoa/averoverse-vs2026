@@ -6,7 +6,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle2, Coins, Flame, RefreshCw, ShoppingBag, Sparkles, Store, Trophy } from 'lucide-react';
 import type { AuthUser, LeaderboardSnapshot, MutantMarketListing } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
 import { SEEDS, SEED_NAMES_VI, type SeedId } from '../mutant/mutantCatalog';
+import { StealthText } from '../utils/stealthText';
 import {
   buyMutantMarketOffer,
   createMutantMarketOffer,
@@ -193,7 +195,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
         {/* Header Bar */}
         <div className="border border-base-300 bg-base-200/70 rounded-sm p-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-warning" />
+            <UiIcon icon={Trophy} ascii="[RNK]" className="h-5 w-5 text-warning" />
             <div>
               <h1 className="text-sm font-bold">AveroVerse Hall of Fame &amp; P2P Seed Market</h1>
               <p className="text-[11px] opacity-75">
@@ -209,21 +211,21 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
                 onClick={() => setTab('rankings')}
                 className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'rankings' ? 'btn-primary' : 'btn-ghost'}`}
               >
-                <Award className="h-3 w-3" /> Top Server
+                <UiIcon icon={Award} ascii="[TOP]" className="h-3 w-3" /> Top Server
               </button>
               <button
                 type="button"
                 onClick={() => setTab('market')}
                 className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'market' ? 'btn-primary' : 'btn-ghost'}`}
               >
-                <Store className="h-3 w-3" /> Chợ Hạt P2P ({listings.length})
+                <UiIcon icon={Store} ascii="[P2P]" className="h-3 w-3" /> Chợ Hạt P2P ({listings.length})
               </button>
               <button
                 type="button"
                 onClick={() => setTab('quests')}
                 className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'quests' ? 'btn-primary' : 'btn-ghost'}`}
               >
-                <Flame className="h-3 w-3" /> Nhiệm Vụ ({completedQuestIds.length}/{dailyQuests.length})
+                <UiIcon icon={Flame} ascii="[QST]" className="h-3 w-3" /> Nhiệm Vụ ({completedQuestIds.length}/{dailyQuests.length})
               </button>
             </div>
             <button
@@ -232,7 +234,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
               onClick={() => void refreshAll()}
               className="btn btn-xs btn-ghost border border-base-300 gap-1"
             >
-              <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+              <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
               <span>Làm mới</span>
             </button>
           </div>
@@ -249,7 +251,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
             {/* Mutant Garden Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-success">
-                <Sparkles className="h-3.5 w-3.5" /> Mutant Garden (P0–P5)
+                <UiIcon icon={Sparkles} ascii="[MUT]" className="h-3.5 w-3.5" /> Mutant Garden (P0–P5)
               </div>
               <div className="divide-y divide-base-300/60">
                 {(snapshot?.mutant ?? []).length === 0 ? (
@@ -277,7 +279,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
             {/* Bistro Garden Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-info">
-                <Coins className="h-3.5 w-3.5" /> Bistro Empire (Xu)
+                <UiIcon icon={Coins} ascii="[VND]" className="h-3.5 w-3.5" /> Bistro Empire (Xu)
               </div>
               <div className="divide-y divide-base-300/60">
                 {(snapshot?.bistro ?? []).length === 0 ? (
@@ -305,7 +307,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
             {/* Stock Paper Trading Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-primary">
-                <Trophy className="h-3.5 w-3.5" /> Chứng Khoán Paper Trade
+                <UiIcon icon={Trophy} ascii="[STK]" className="h-3.5 w-3.5" /> Chứng Khoán Paper Trade
               </div>
               <div className="divide-y divide-base-300/60">
                 {(snapshot?.stock ?? []).length === 0 ? (
@@ -332,7 +334,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
             {/* Pokémon Infinite Battle Tower Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-secondary">
-                <Award className="h-3.5 w-3.5" /> 🗼 Tháp Pokémon Vô Hạn
+                <UiIcon icon={Award} ascii="[TWR]" className="h-3.5 w-3.5" /> <StealthText text="🗼 Tháp Pokémon Vô Hạn" />
               </div>
               <div className="divide-y divide-base-300/60">
                 {(snapshot?.pokemonTower ?? []).length === 0 ? (
@@ -358,7 +360,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
             {/* Pokémon Online PvP ELO Top */}
             <div className="border border-base-300 bg-base-200/30 rounded-sm overflow-hidden">
               <div className="bg-base-200/70 border-b border-base-300 px-3 py-2 font-bold flex items-center gap-1.5 text-error">
-                <Trophy className="h-3.5 w-3.5" /> ⚔ PvP Pokémon (Online ELO)
+                <UiIcon icon={Trophy} ascii="[PVP]" className="h-3.5 w-3.5" /> <StealthText text="⚔ PvP Pokémon (Online ELO)" />
               </div>
               <div className="divide-y divide-base-300/60">
                 {(snapshot?.pokemonPvp ?? []).length === 0 ? (
@@ -433,7 +435,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
                 disabled={submitting}
                 className="btn btn-primary btn-xs h-7 gap-1"
               >
-                <ShoppingBag className="h-3.5 w-3.5" />
+                <UiIcon icon={ShoppingBag} ascii="[BUY]" className="h-3.5 w-3.5" />
                 {currentUser ? 'Đăng bán lên Sàn P2P' : 'Đăng nhập để bán'}
               </button>
             </form>
@@ -514,7 +516,7 @@ export function Leaderboard({ currentUser, onOpenAuthModal }: LeaderboardProps) 
                         onClick={() => toggleQuestComplete(q.id)}
                         className={`btn btn-xs gap-1 ${done ? 'btn-success' : 'btn-ghost border border-base-300'}`}
                       >
-                        <CheckCircle2 className="h-3 w-3" />
+                        <UiIcon icon={CheckCircle2} ascii="[OK]" className="h-3 w-3" />
                         {done ? 'Đã hoàn thành' : 'Đánh dấu xong'}
                       </button>
                     </div>

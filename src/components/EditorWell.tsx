@@ -14,6 +14,8 @@ import {
 import type { AuthUser, SolutionNode } from '../../shared/types';
 import type { IdeNotification } from './NotificationCenter';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
+import { useUiMode } from '../utils/uiMode';
+import { UiIcon } from './StealthPrimitives';
 
 const Chat = lazy(() => import('../pages/Chat').then((m) => ({ default: m.Chat })));
 const Garden = lazy(() => import('../pages/Garden').then((m) => ({ default: m.Garden })));
@@ -241,6 +243,7 @@ export function EditorWell({
   onOpenAuthModal,
   onNotify,
 }: EditorWellProps) {
+  const { isStealth } = useUiMode();
   const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set([4]));
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set());
   const [zoom, setZoom] = useState('100%');
@@ -313,9 +316,15 @@ export function EditorWell({
                   : 'border-transparent bg-base-200/60 text-base-content/70 hover:bg-base-300/60'
               }`}
             >
-              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-info" />
+              <UiIcon icon={FileCode2} ascii="[TS]" className="h-3.5 w-3.5 shrink-0 text-info" />
               <span className="truncate">{tab.name}</span>
-              {tab.dirty && <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" title="Unsaved changes" />}
+              {tab.dirty && (
+                isStealth ? (
+                  <span className="font-mono text-[10px] text-primary shrink-0" title="Unsaved changes">*</span>
+                ) : (
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" title="Unsaved changes" />
+                )
+              )}
               <button
                 type="button"
                 aria-label={`Pin ${tab.name}`}
@@ -327,7 +336,7 @@ export function EditorWell({
                   togglePin(tab.id);
                 }}
               >
-                <Pin className="h-2.5 w-2.5" />
+                <UiIcon icon={Pin} ascii={isPinned ? '[*]' : '[.]'} className="h-2.5 w-2.5" />
               </button>
               <button
                 type="button"
@@ -338,7 +347,7 @@ export function EditorWell({
                   onCloseTab(tab.id);
                 }}
               >
-                <X className="h-3 w-3" />
+                <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
               </button>
             </div>
           );
@@ -350,21 +359,21 @@ export function EditorWell({
         <div className="grid grid-cols-3 border-b border-base-300/80 bg-base-100 text-[11px] text-base-content/85">
           <div className="flex items-center justify-between border-r border-base-300/60 px-2.5 py-1 hover:bg-base-200/50 cursor-pointer">
             <span className="flex items-center gap-1.5 truncate">
-              <Boxes className="h-3 w-3 text-accent shrink-0" />
+              <UiIcon icon={Boxes} ascii="[PRJ]" className="h-3 w-3 text-accent shrink-0" />
               <span className="truncate">{navCtx.project}</span>
             </span>
-            <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+            <UiIcon icon={ChevronDown} ascii=">" className="h-3 w-3 opacity-60 shrink-0" />
           </div>
           <div className="flex items-center justify-between border-r border-base-300/60 px-2.5 py-1 hover:bg-base-200/50 cursor-pointer">
             <span className="flex items-center gap-1.5 truncate">
-              <Braces className="h-3 w-3 text-primary shrink-0" />
+              <UiIcon icon={Braces} ascii="{}" className="h-3 w-3 text-primary shrink-0" />
               <span className="truncate">{navCtx.scope}</span>
             </span>
-            <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+            <UiIcon icon={ChevronDown} ascii=">" className="h-3 w-3 opacity-60 shrink-0" />
           </div>
           <div className="flex items-center justify-between px-2.5 py-1 hover:bg-base-200/50 cursor-pointer">
             <span className="truncate font-mono text-[10px]">{navCtx.member}</span>
-            <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+            <UiIcon icon={ChevronDown} ascii="v" className="h-3 w-3 opacity-60 shrink-0" />
           </div>
         </div>
       )}
@@ -391,7 +400,7 @@ export function EditorWell({
                     viewMode === 'code' ? 'btn-primary' : 'btn-ghost'
                   }`}
                 >
-                  <Code2 className="h-3 w-3" />
+                  <UiIcon icon={Code2} className="h-3 w-3" decorative />
                   <span>Code</span>
                 </button>
                 <button
@@ -404,7 +413,7 @@ export function EditorWell({
                     viewMode === 'design' ? 'btn-primary' : 'btn-ghost'
                   }`}
                 >
-                  <Eye className="h-3 w-3" />
+                  <UiIcon icon={Eye} className="h-3 w-3" decorative />
                   <span>Design</span>
                 </button>
               </div>
@@ -505,7 +514,13 @@ export function EditorWell({
                       title={`Toggle Breakpoint at line ${ln}`}
                       className="flex h-6 w-5 items-center justify-center hover:bg-base-200/70"
                     >
-                      {hasBp && <span className="h-2.5 w-2.5 rounded-full bg-error ring-1 ring-white/40" />}
+                      {hasBp && (
+                        isStealth ? (
+                          <span className="font-mono text-[10px] font-bold text-error">*</span>
+                        ) : (
+                          <span className="h-2.5 w-2.5 rounded-full bg-error ring-1 ring-white/40" />
+                        )
+                      )}
                     </button>
                   );
                 })}
@@ -565,7 +580,7 @@ export function EditorWell({
           {/* Editor Bottom Zoom Strip */}
           <div className="flex h-5 items-center justify-between border-t border-base-300/60 bg-base-200/60 px-2 text-[10px] text-base-content/70">
             <div className="flex items-center gap-1.5">
-              <ZoomIn className="h-3 w-3 opacity-60" />
+              <UiIcon icon={ZoomIn} ascii="[ZOOM]" className="h-3 w-3 opacity-60" />
               <select
                 aria-label="Editor Zoom"
                 value={zoom}
@@ -585,7 +600,7 @@ export function EditorWell({
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <div className="rounded-box border border-base-300 bg-base-200/70 p-6 max-w-md space-y-2 shadow-sm">
             <div className="flex items-center justify-center gap-2 text-primary font-semibold">
-              <Sparkles className="h-5 w-5" />
+              <UiIcon icon={Sparkles} ascii="[VS]" className="h-5 w-5" />
               <span>Microsoft Visual Studio 2026</span>
             </div>
             <p className="text-xs text-base-content/75">

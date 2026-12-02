@@ -20,7 +20,10 @@ import {
 } from 'lucide-react';
 import wetThemeUrl from '../../music/Afternoon_at_the_Dock_Wet Theme.mp3';
 import dryThemeUrl from '../../music/Noon_at_the_Orchard_Dry Theme.mp3';
+import { UiIcon } from '../components/StealthPrimitives';
 import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
+import { StealthText } from '../utils/stealthText';
+import { useUiMode } from '../utils/uiMode';
 import {
   applyGardenActionPure,
   CHICKEN_SPECIES,
@@ -272,14 +275,40 @@ const ATTACHMENT_SVG_PATHS: Record<AttachmentKind, React.ReactNode> = {
   ),
 };
 
+const ATTACHMENT_ASCII_CODES: Record<AttachmentKind, string> = {
+  net: 'N',
+  sprinkler: 'S',
+  trellis: 'T',
+  drip_line: 'D',
+  mulch: 'M',
+  greenhouse: 'G',
+  wind_stake: 'W',
+  grow_light: 'L',
+  bee_box: 'B',
+  compost_bin: 'C',
+  pheromone_trap: 'P',
+  soil_sensor: 'I',
+};
+
 /**
- * @brief Renders a crisp Visual Studio-style icon badge for any plot attachment.
+ * @brief Renders a crisp Visual Studio-style icon badge (or pure ASCII tag in Stealth Mode) for any plot attachment.
  * @param kind AttachmentKind identifier.
  * @return Styled icon span element with descriptive tooltip from PLOT_ATTACHMENTS.
  */
 function AttachmentIcon({ kind }: { kind: AttachmentKind }) {
+  const { isStealth } = useUiMode();
   const spec = PLOT_ATTACHMENTS[kind];
   const colorClass = ATTACHMENT_BADGE_CLASSES[kind] ?? 'border-base-300 bg-base-200 text-base-content';
+  if (isStealth) {
+    return (
+      <span
+        title={`${spec.name}: ${spec.description}`}
+        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-0.5 font-mono text-[9px] leading-none ${colorClass}`}
+      >
+        [{ATTACHMENT_ASCII_CODES[kind] ?? '?'}]
+      </span>
+    );
+  }
   return (
     <span
       title={`${spec.name}: ${spec.description}`}
@@ -664,7 +693,7 @@ export function Garden() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1.5 font-semibold text-success">
-            <Sprout className="h-4 w-4" />
+            <UiIcon icon={Sprout} ascii="[GRD]" className="h-4 w-4" />
             <span>AveroVerse Garden</span>
           </span>
 
@@ -679,12 +708,12 @@ export function Garden() {
 
           <span className="flex items-center gap-1 text-[11px]">
             {state.season === 'rainy' ? (
-              <CloudRain className="h-3.5 w-3.5 text-info" />
+              <UiIcon icon={CloudRain} ascii="[RN]" className="h-3.5 w-3.5 text-info" />
             ) : (
-              <Sun className="h-3.5 w-3.5 text-warning" />
+              <UiIcon icon={Sun} ascii="[SUN]" className="h-3.5 w-3.5 text-warning" />
             )}
             <span>
-              Mùa {state.season === 'rainy' ? 'Mưa (+25%)' : 'Khô (-10%)'} ·{' '}
+              Mùa {state.season === 'rainy' ? 'Mưa (+25%)' : 'Khô (-10%)'} <StealthText text="·" />{' '}
               <strong className={state.weather === 'locust' ? 'text-error' : ''}>
                 {formatWeatherLabel(state.weather)}
               </strong>
@@ -692,9 +721,15 @@ export function Garden() {
           </span>
 
           <span className="flex items-center gap-1 text-[11px]">
-            <Droplets className="h-3.5 w-3.5 text-info" />
+            <UiIcon icon={Droplets} ascii="[H2O]" className="h-3.5 w-3.5 text-info" />
             <span>
-              {state.waterSource === 'well' ? 'Giếng (∞)' : `Nước sạch (${state.waterLevel}/${state.maxWater})`}
+              {state.waterSource === 'well' ? (
+                <>
+                  Giếng (<StealthText text="∞" />)
+                </>
+              ) : (
+                `Nước sạch (${state.waterLevel}/${state.maxWater})`
+              )}
             </span>
           </span>
         </div>
@@ -729,7 +764,7 @@ export function Garden() {
                 subTab === 'town' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <ShoppingBag className="h-3 w-3" />
+              <UiIcon icon={ShoppingBag} ascii="[SHP]" className="h-3 w-3" />
               <span>Thị trấn</span>
             </button>
             <button
@@ -739,7 +774,7 @@ export function Garden() {
                 subTab === 'shipping' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <Package className="h-3 w-3" />
+              <UiIcon icon={Package} ascii="[BIN]" className="h-3 w-3" />
               <span>Shipping Bin ({state.shippingBin.length})</span>
             </button>
             <button
@@ -752,7 +787,7 @@ export function Garden() {
                 subTab === 'neighbors' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <Users className="h-3 w-3" />
+              <UiIcon icon={Users} ascii="[NBR]" className="h-3 w-3" />
               <span>Hàng xóm ({neighbors.length})</span>
             </button>
           </div>
@@ -768,9 +803,9 @@ export function Garden() {
               }
             >
               {musicMuted || musicVolume <= 0 ? (
-                <VolumeX className="h-3 w-3 opacity-60" />
+                <UiIcon icon={VolumeX} ascii="[M]" className="h-3 w-3 opacity-60" />
               ) : (
-                <Volume2 className="h-3 w-3 text-info" />
+                <UiIcon icon={Volume2} ascii="[S]" className="h-3 w-3 text-info" />
               )}
             </button>
             <input
@@ -798,7 +833,7 @@ export function Garden() {
               className="btn btn-ghost btn-xs h-6 w-6 p-0"
               title="Reset Garden"
             >
-              <RotateCcw className="h-3 w-3 opacity-65" />
+              <UiIcon icon={RotateCcw} ascii="[RST]" className="h-3 w-3 opacity-65" />
             </button>
           )}
         </div>
@@ -808,9 +843,9 @@ export function Garden() {
       {isVisiting && visitingOwner && (
         <div className="flex items-center justify-between gap-2 border-b border-info/40 bg-info/15 px-3 py-1.5 text-xs">
           <span className="flex items-center gap-1.5 font-medium">
-            <Eye className="h-3.5 w-3.5 text-info" />
+            <UiIcon icon={Eye} ascii="[OBS]" className="h-3.5 w-3.5 text-info" />
             <span>
-              Đang ghé thăm vườn của <strong>{visitingOwner.displayName}</strong> (@{visitingOwner.username}) — Chế độ chỉ xem
+              Đang ghé thăm vườn của <strong>{visitingOwner.displayName}</strong> (@{visitingOwner.username}) <StealthText text="—" /> Chế độ chỉ xem
             </span>
           </span>
           <button
@@ -821,7 +856,7 @@ export function Garden() {
             }}
             className="btn btn-xs btn-primary h-5 min-h-0 gap-1 rounded-sm"
           >
-            <ArrowLeft className="h-3 w-3" />
+            <UiIcon icon={ArrowLeft} ascii="<-" className="h-3 w-3" />
             <span>Về vườn của mình</span>
           </button>
         </div>
@@ -835,7 +870,7 @@ export function Garden() {
           <div className="rounded-sm border border-base-300 bg-base-100 p-2 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider opacity-70">
               <span className="flex items-center gap-1">
-                <Wrench className="h-3 w-3" /> Starter Tools
+                <UiIcon icon={Wrench} ascii="[TLS]" className="h-3 w-3" /> Starter Tools
               </span>
               <button
                 type="button"
@@ -952,12 +987,12 @@ export function Garden() {
                       </div>
                       {selectedPlot.zone === 'perennial' && selectedPlot.cropId && state.hasBirds && (
                         <div className="flex items-center gap-1 text-success text-[11px] font-semibold">
-                          <Bird className="h-3.5 w-3.5" /> Đang có chim đậu (giúp ăn bớt sâu)
+                          <UiIcon icon={Bird} ascii="[BRD]" className="h-3.5 w-3.5" /> Đang có chim đậu (giúp ăn bớt sâu)
                         </div>
                       )}
                       {selectedPlot.hasPest && (
                         <div className="flex items-center gap-1 text-error text-[11px] font-semibold">
-                          <Bug className="h-3.5 w-3.5" /> Có sâu! Cần bắt sâu / xịt thuốc
+                          <UiIcon icon={Bug} ascii="[PST]" className="h-3.5 w-3.5" /> Có sâu! Cần bắt sâu / xịt thuốc
                         </div>
                       )}
                       {!spec.isPerennial && selectedPlot.wasPestBitten && (
@@ -982,7 +1017,7 @@ export function Garden() {
                         )}
                         {selectedPlot.zone === 'perennial' && selectedPlot.cropId && state.hasBirds && (
                         <div className="flex items-center gap-1 text-success text-[11px] font-semibold">
-                          <Bird className="h-3.5 w-3.5" /> Đang có chim đậu (giúp ăn bớt sâu)
+                          <UiIcon icon={Bird} ascii="[BRD]" className="h-3.5 w-3.5" /> Đang có chim đậu (giúp ăn bớt sâu)
                         </div>
                       )}
                       {selectedPlot.hasPest && (
@@ -1195,18 +1230,24 @@ export function Garden() {
                     return (
                       <div className="rounded-sm border border-sky-500/40 bg-sky-500/10 px-2 py-1.5 text-[10px] space-y-0.5 font-mono">
                         <div className="font-semibold text-sky-400">
-                          📡 Cảm biến IoT · Tốc độ: +{telem.growthPerCycle}/cycle
+                          <StealthText text={`📡 Cảm biến IoT · Tốc độ: +${telem.growthPerCycle}/cycle`} />
                         </div>
                         <div className="flex flex-wrap justify-between gap-1 opacity-90">
                           <span>
-                            {telem.cyclesToHarvest === 0
-                              ? '✅ Đủ độ chín thu hoạch'
-                              : `⏱ Còn ~${telem.cyclesToHarvest}c thu hoạch`}
-                            {telem.cyclesToSeed !== null
-                              ? telem.cyclesToSeed === 0
-                                ? ' · Đủ hạt'
-                                : ` · ${telem.cyclesToSeed}c lấy hạt`
-                              : ''}
+                            <StealthText
+                              text={
+                                telem.cyclesToHarvest === 0
+                                  ? '✅ Đủ độ chín thu hoạch'
+                                  : `⏱ Còn ~${telem.cyclesToHarvest}c thu hoạch`
+                              }
+                            />
+                            {telem.cyclesToSeed !== null ? (
+                              <StealthText
+                                text={telem.cyclesToSeed === 0 ? ' · Đủ hạt' : ` · ${telem.cyclesToSeed}c lấy hạt`}
+                              />
+                            ) : (
+                              ''
+                            )}
                           </span>
                           <span className="text-warning font-semibold">
                             ~{formatVnd(telem.estimatedValueVnd)}
@@ -1250,7 +1291,7 @@ export function Garden() {
                       >
                         <AttachmentIcon kind={att} />
                         <span>
-                          {spec.shortLabel} {installed ? '✓' : `(${count})`}
+                          {spec.shortLabel} {installed ? <StealthText text="✓" /> : `(${count})`}
                         </span>
                       </button>
                     );
@@ -1378,9 +1419,9 @@ export function Garden() {
                     className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm ${zoneTab === 'pond' ? 'btn-primary' : 'btn-ghost border border-base-300'}`}
                   >
                     {fishPond.status === 'locked' ? (
-                      <Lock className="h-3 w-3" />
+                      <UiIcon icon={Lock} ascii="[LOCK]" className="h-3 w-3" />
                     ) : (
-                      <Droplets className="h-3 w-3 text-info" />
+                      <UiIcon icon={Droplets} ascii="[H2O]" className="h-3 w-3 text-info" />
                     )}
                     <span>Hồ cá</span>
                     {(fishPond.status === 'building' || fishPond.status === 'pumping') && (
@@ -1396,9 +1437,9 @@ export function Garden() {
                     className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm ${zoneTab === 'coop' ? 'btn-primary' : 'btn-ghost border border-base-300'}`}
                   >
                     {chickenCoop.status === 'locked' ? (
-                      <Lock className="h-3 w-3" />
+                      <UiIcon icon={Lock} ascii="[LOCK]" className="h-3 w-3" />
                     ) : (
-                      <Bird className="h-3 w-3 text-warning" />
+                      <UiIcon icon={Bird} ascii="[CHK]" className="h-3 w-3 text-warning" />
                     )}
                     <span>Chuồng gà</span>
                     {chickenCoop.status === 'building' && (
@@ -1414,9 +1455,9 @@ export function Garden() {
                     className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm ${zoneTab === 'duck' ? 'btn-primary' : 'btn-ghost border border-base-300'}`}
                   >
                     {duckCoop.status === 'locked' ? (
-                      <Lock className="h-3 w-3" />
+                      <UiIcon icon={Lock} ascii="[LOCK]" className="h-3 w-3" />
                     ) : (
-                      <Droplets className="h-3 w-3 text-info" />
+                      <UiIcon icon={Droplets} ascii="[DCK]" className="h-3 w-3 text-info" />
                     )}
                     <span>Chuồng vịt</span>
                     {duckCoop.status === 'building' && (
@@ -1432,9 +1473,9 @@ export function Garden() {
                     className={`btn btn-xs h-6 min-h-0 gap-1 rounded-sm ${zoneTab === 'cow' ? 'btn-primary' : 'btn-ghost border border-base-300'}`}
                   >
                     {cowBarn.status === 'locked' ? (
-                      <Lock className="h-3 w-3" />
+                      <UiIcon icon={Lock} ascii="[LOCK]" className="h-3 w-3" />
                     ) : (
-                      <Wrench className="h-3 w-3 text-warning" />
+                      <UiIcon icon={Wrench} ascii="[COW]" className="h-3 w-3 text-warning" />
                     )}
                     <span>Chuồng bò {COW_BARN_AREA_M2}m²</span>
                     {cowBarn.status === 'building' && (
@@ -1489,14 +1530,14 @@ export function Garden() {
 
               {state.weather === 'locust' && (
                 <div className="flex items-center gap-2 rounded-sm border border-error/50 bg-error/15 px-2.5 py-1.5 text-[11px] text-error font-semibold">
-                  <Bug className="h-3.5 w-3.5 shrink-0" />
+                  <UiIcon icon={Bug} ascii="[BUG]" className="h-3.5 w-3.5 shrink-0" />
                   <span>Dịch châu chấu đang hoành hành! Các plot không căng lưới che đã bị ăn sạch.</span>
                 </div>
               )}
 
               {state.hasBirds && (
                 <div className="flex items-center gap-2 rounded-sm border border-success/40 bg-success/10 px-2.5 py-1 text-[11px]">
-                  <Bird className="h-3.5 w-3.5 text-success" />
+                  <UiIcon icon={Bird} ascii="[BRD]" className="h-3.5 w-3.5 text-success" />
                   <span>Vườn cây lâu năm đang thu hút chim ăn bớt sâu bệnh cho các plot!</span>
                 </div>
               )}
@@ -1505,7 +1546,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
                     <div className="flex items-center gap-2">
-                      <Wrench className="h-4 w-4 text-warning" />
+                      <UiIcon icon={Wrench} ascii="[COW]" className="h-4 w-4 text-warning" />
                       <div>
                         <div className="font-semibold text-xs">
                           Chuồng Bò {COW_BARN_AREA_M2} m² (Mái tôn 2 dốc · Khung thép · Nền bê tông 10 cm)
@@ -1767,7 +1808,7 @@ export function Garden() {
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 pb-1.5">
                                 <div>
                                   <div className="font-semibold text-xs text-warning">
-                                    🧀 Bể Ủ Phô Mai & Ép Bơ Sữa Bò ({COW_CHEESE_MILK_KG} kg Sữa tươi / mẻ)
+                                    <StealthText text={`🧀 Bể Ủ Phô Mai & Ép Bơ Sữa Bò (${COW_CHEESE_MILK_KG} kg Sữa tươi / mẻ)`} />
                                   </div>
                                   <div className="text-[10px] opacity-80">
                                     Sữa bò tươi sẵn dùng (Bin + Tủ lạnh Bistro): <strong>{availMilk} kg</strong> · Có thể thu sớm mốc Mozzarella (2c) hoặc ủ tiếp lên Cheddar (4c) / Lâu năm (7c).
@@ -1859,7 +1900,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
                     <div className="flex items-center gap-2">
-                      <Droplets className="h-4 w-4 text-info" />
+                      <UiIcon icon={Droplets} ascii="[DCK]" className="h-4 w-4 text-info" />
                       <div>
                         <div className="font-semibold text-xs">Khu vực Chuồng Vịt & Ấp Nở Vịt Con</div>
                         <div className="text-[10px] opacity-70">
@@ -2155,7 +2196,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
                     <div className="flex items-center gap-2">
-                      <Bird className="h-4 w-4 text-warning" />
+                      <UiIcon icon={Bird} ascii="[CHK]" className="h-4 w-4 text-warning" />
                       <div>
                         <div className="font-semibold text-xs">Khu vực Chuồng Gà & Ấp Nở Gà Con</div>
                         <div className="text-[10px] opacity-70">
@@ -2444,7 +2485,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2">
                     <div className="flex items-center gap-2">
-                      <Droplets className="h-4 w-4 text-info" />
+                      <UiIcon icon={Droplets} ascii="[DCK]" className="h-4 w-4 text-info" />
                       <div>
                         <div className="font-semibold text-xs">Khu vực Hồ Cá</div>
                         <div className="text-[10px] opacity-70">
@@ -2860,9 +2901,15 @@ export function Garden() {
                                         state.season,
                                         marketMultipliers[spec.id] ?? 1,
                                       );
-                                      return telem.cyclesToHarvest === 0
-                                        ? ' · 📡 Sẵn'
-                                        : ` · 📡 ${telem.cyclesToHarvest}c`;
+                                      return (
+                                        <StealthText
+                                          text={
+                                            telem.cyclesToHarvest === 0
+                                              ? ' · 📡 Sẵn'
+                                              : ` · 📡 ${telem.cyclesToHarvest}c`
+                                          }
+                                        />
+                                      );
                                     })()}
                                 </div>
                               </div>
@@ -2881,11 +2928,11 @@ export function Garden() {
                                 title="Chim đang đậu trên cây lâu năm (ăn bớt sâu)"
                                 className="inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-success/15 px-1 py-0.5 text-[9px] text-success"
                               >
-                                <Bird className="h-3 w-3" />
+                                <UiIcon icon={Bird} ascii="[BRD]" className="h-3 w-3" />
                                 <span>Chim</span>
                               </span>
                             )}
-                            {plot.hasPest && <Bug className="h-3 w-3 text-error" />}
+                            {plot.hasPest && <UiIcon icon={Bug} ascii="[!]" className="h-3 w-3 text-error" />}
                           </div>
                         </div>
                       </button>
@@ -2957,7 +3004,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/60 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <ShoppingBag className="h-4 w-4 text-primary" />
+                      <UiIcon icon={ShoppingBag} ascii="[SHP]" className="h-4 w-4 text-primary" />
                       <div>
                         <div className="font-semibold text-sm">Thị Trấn Nông Nghiệp AveroVerse</div>
                         <div className="text-[10px] opacity-70">
@@ -2972,8 +3019,14 @@ export function Garden() {
                         Vốn: {formatVnd(state.balanceVnd)}
                       </span>
                       <span className="badge badge-sm badge-ghost border border-base-300 gap-1">
-                        <Droplets className="h-3 w-3 text-info" />
-                        {state.waterSource === 'well' ? 'Giếng ∞' : `Nước ${state.waterLevel}/${state.maxWater}`}
+                        <UiIcon icon={Droplets} ascii="[H2O]" className="h-3 w-3 text-info" />
+                        {state.waterSource === 'well' ? (
+                          <>
+                            Giếng <StealthText text="∞" />
+                          </>
+                        ) : (
+                          `Nước ${state.waterLevel}/${state.maxWater}`
+                        )}
                       </span>
                     </div>
                   </div>
@@ -3150,7 +3203,7 @@ export function Garden() {
                 {townTab === 'nursery' && (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2 rounded-sm border border-success/40 bg-success/10 px-3 py-2 text-[11px]">
-                      <Bird className="h-4 w-4 text-success shrink-0" />
+                      <UiIcon icon={Bird} ascii="[BRD]" className="h-4 w-4 text-success shrink-0" />
                       <span>
                         Cây ăn quả trồng trên <strong>Bãi lâu năm (200m²)</strong>: có quả sẵn ngay khi trồng, không bị trừ 10% giá khi sâu cắn và thu hút chim tự nhiên giúp ăn sâu.
                       </span>
@@ -3404,9 +3457,9 @@ export function Garden() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-xs flex items-center gap-1.5">
                             {fishPond.status === 'locked' ? (
-                              <Lock className="h-3.5 w-3.5 text-warning" />
+                              <UiIcon icon={Lock} ascii="[LOCK]" className="h-3.5 w-3.5 text-warning" />
                             ) : (
-                              <Droplets className="h-3.5 w-3.5 text-info" />
+                              <UiIcon icon={Droplets} ascii="[H2O]" className="h-3.5 w-3.5 text-info" />
                             )}
                             <span>{fishPond.status === 'locked' ? 'Mở & Xây dựng Hồ cá' : 'Khu vực Hồ Cá'}</span>
                           </span>
@@ -3466,7 +3519,7 @@ export function Garden() {
                       <div className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-xs flex items-center gap-1.5">
-                            <Users className="h-3.5 w-3.5 text-primary" />
+                            <UiIcon icon={Users} ascii="[WRK]" className="h-3.5 w-3.5 text-primary" />
                             <span>Thuê Nhân viên làm vườn</span>
                           </span>
                           <span
@@ -3532,7 +3585,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/60 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Sprout className="h-4 w-4 text-success" />
+                      <UiIcon icon={Sprout} ascii="[WLD]" className="h-4 w-4 text-success" />
                       <div>
                         <div className="font-semibold text-sm">Thế Giới Tự Nhiên — Khám phá &amp; Thu thập</div>
                         <div className="text-[10px] opacity-75">
@@ -3766,7 +3819,7 @@ export function Garden() {
                 <div className="rounded-sm border border-base-300 bg-base-200/40 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
                     <div className="flex items-center gap-2 font-semibold text-xs">
-                      <Package className="h-4 w-4 text-primary" />
+                      <UiIcon icon={Package} ascii="[BAG]" className="h-4 w-4 text-primary" />
                       <span>
                         Kho Khám Phá ({worldState.bag.length} loại · Giá trị ~{formatVnd(totalBagValue)})
                       </span>
@@ -3837,8 +3890,8 @@ export function Garden() {
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-base-300 pb-2">
                 <div className="flex items-center gap-2 font-semibold">
-                  <Wind className="h-4 w-4 text-primary" />
-                  <span>Shipping Bin — Bán nông sản xoay vòng vốn</span>
+                  <UiIcon icon={Wind} ascii="[BIN]" className="h-4 w-4 text-primary" />
+                  <span>Shipping Bin <StealthText text="—" /> Bán nông sản xoay vòng vốn</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -3847,7 +3900,7 @@ export function Garden() {
                     onClick={() => void dispatchGardenAction({ type: 'transfer_to_fridge' })}
                     className="btn btn-xs btn-warning btn-outline h-6 min-h-0 rounded-sm"
                   >
-                    → Tủ lạnh Nhà hàng (0 đ)
+                    <StealthText text="→ Tủ lạnh Nhà hàng (0 đ)" />
                   </button>
                   <button
                     type="button"
@@ -3909,7 +3962,7 @@ export function Garden() {
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-base-300 pb-2">
                 <div className="flex items-center gap-2 font-semibold">
-                  <Users className="h-4 w-4 text-primary" />
+                  <UiIcon icon={Users} ascii="[NBR]" className="h-4 w-4 text-primary" />
                   <span>Ghé nhà hàng xóm (Dùng chung Server Cycle #{state.cycle})</span>
                 </div>
                 <button
@@ -3955,7 +4008,7 @@ export function Garden() {
                         }}
                         className="btn btn-xs btn-primary h-6 min-h-0 gap-1 rounded-sm"
                       >
-                        <Eye className="h-3 w-3" />
+                        <UiIcon icon={Eye} ascii="[OBS]" className="h-3 w-3" />
                         <span>Ghé thăm vườn</span>
                       </button>
                     </div>

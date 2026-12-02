@@ -17,6 +17,7 @@ import {
   RARITY_BADGE_CLASS,
 } from './pokemonEngine';
 import { formatDexId, formatPokemonName } from './pokedexData';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @brief Renders the Authenticated P2P Pokémon Market and Wonder Trade console tab.
@@ -52,6 +53,7 @@ export function PokemonTradePanel({
   onOpenProfile: (identifier: string) => void;
   onInspectPokemon: (dexId: number) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const dispatched = getDispatchedUidSet(trainer);
   const tradableBox = trainer.box
     .map((mon, boxIndex) => ({ mon, boxIndex }))
@@ -105,14 +107,14 @@ export function PokemonTradePanel({
     <div className="space-y-3 max-w-4xl">
       {!isAuthenticated && (
         <div className="border border-warning bg-warning/15 px-3 py-2 text-[10px] text-warning">
-          <strong>🔒 Chế độ Guest chỉ xem:</strong> Hãy <strong>Đăng nhập / Đăng ký tài khoản</strong> ở thanh trên cùng để mở khóa Chợ Giao Dịch P2P &amp; Wonder Trade (chống clone farm giữa nhiều tab Guest).
+          <strong>{fmtUi('🔒 Chế độ Guest chỉ xem:')}</strong> Hãy <strong>Đăng nhập / Đăng ký tài khoản</strong> ở thanh trên cùng để mở khóa Chợ Giao Dịch P2P &amp; Wonder Trade (chống clone farm giữa nhiều tab Guest).
         </div>
       )}
 
       {/* Wonder Trade Station */}
       <div className="border border-purple-400/50 bg-base-200/30 p-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
-          <span className="font-semibold text-purple-300">// 🎲 Wonder Trade Station (Đổi Ngẫu Nhiên Toàn Server)</span>
+          <span className="font-semibold text-purple-300">{fmtUi('// 🎲 Wonder Trade Station (Đổi Ngẫu Nhiên Toàn Server)')}</span>
           <span className="text-[9px] text-base-content/60">
             Đổi 1 Pokémon trong PC Box lấy ngẫu nhiên 1 Pokémon từ bể người chơi (hoặc quà Wonder Relay nếu bể đang trống)
           </span>
@@ -126,11 +128,11 @@ export function PokemonTradePanel({
             className="border border-base-300 bg-base-100 px-2 py-1 text-[10px] max-w-xs"
           >
             {tradableBox.length === 0 ? (
-              <option value={-1}>Không có Pokémon hợp lệ trong PC Box (mở khóa 🔒 nếu có)</option>
+              <option value={-1}>{fmtUi('Không có Pokémon hợp lệ trong PC Box (mở khóa 🔒 nếu có)')}</option>
             ) : (
               tradableBox.map(({ mon, boxIndex }) => (
                 <option key={mon.uid} value={boxIndex}>
-                  #{boxIndex + 1} {mon.isShiny ? '★ ' : ''}
+                  #{boxIndex + 1} {mon.isShiny ? fmtUi('★ ') : ''}
                   {formatPokemonName(mon.name)} Lv.{mon.level} (IV:{ivSum(mon)}/186)
                 </option>
               ))
@@ -142,28 +144,29 @@ export function PokemonTradePanel({
             onClick={() => onWonderTrade(safeWonderIdx)}
             className="border border-purple-400 bg-purple-500/20 px-3 py-1 font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
           >
-            [🎲 Gửi Wonder Trade Ngay]
+            {fmtUi('[🎲 Gửi Wonder Trade Ngay]')}
           </button>
         </div>
 
         {lastWonderResult && (
           <div className="border border-success/60 bg-success/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
             <span>
-              🎉 Vừa nhận từ <strong>{lastWonderResult.partnerName}</strong>:{' '}
+              {fmtUi('🎉 Vừa nhận từ')} <strong>{lastWonderResult.partnerName}</strong>:{' '}
               <strong className="text-success">
-                {lastWonderResult.pokemon.isShiny ? '★ SHINY ' : ''}
+                {lastWonderResult.pokemon.isShiny ? fmtUi('★ SHINY ') : ''}
                 {formatDexId(lastWonderResult.pokemon.dexId)} {formatPokemonName(lastWonderResult.pokemon.name)} Lv.
                 {lastWonderResult.pokemon.level}
               </strong>{' '}
-              ({formatNatureTag(lastWonderResult.pokemon.nature)} · IV {ivSum(lastWonderResult.pokemon)}/186 · 💎{' '}
-              {(lastWonderResult.pokemon.teraType ?? 'normal').toUpperCase()})
+              {fmtUi(
+                `(${formatNatureTag(lastWonderResult.pokemon.nature)} · IV ${ivSum(lastWonderResult.pokemon)}/186 · 💎 ${(lastWonderResult.pokemon.teraType ?? 'normal').toUpperCase()})`,
+              )}
             </span>
             <button
               type="button"
               onClick={() => onInspectPokemon(lastWonderResult.pokemon.dexId)}
               className="border border-info/50 bg-base-100 px-2 py-0.5 text-[9px] text-info"
             >
-              [📖 Xem Pokédex]
+              {fmtUi('[📖 Xem Pokédex]')}
             </button>
           </div>
         )}
@@ -172,8 +175,8 @@ export function PokemonTradePanel({
       {/* Create P2P Listing Form */}
       <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
         <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-info">// 🏪 Đăng Bán Pokémon Lên Chợ P2P (Từ PC Box)</span>
-          <span className="text-[9px] text-warning">Phí sàn chống lạm phát: 5% · Giữ nguyên Cooldown lai 3 ngày</span>
+          <span className="font-semibold text-info">{fmtUi('// 🏪 Đăng Bán Pokémon Lên Chợ P2P (Từ PC Box)')}</span>
+          <span className="text-[9px] text-warning">{fmtUi('Phí sàn chống lạm phát: 5% · Giữ nguyên Cooldown lai 3 ngày')}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[10px]">
@@ -184,11 +187,11 @@ export function PokemonTradePanel({
             className="border border-base-300 bg-base-100 px-2 py-1 text-[10px] max-w-xs"
           >
             {tradableBox.length === 0 ? (
-              <option value={-1}>PC Box trống hoặc đang khóa Favorite 🔒</option>
+              <option value={-1}>{fmtUi('PC Box trống hoặc đang khóa Favorite 🔒')}</option>
             ) : (
               tradableBox.map(({ mon, boxIndex }) => (
                 <option key={mon.uid} value={boxIndex}>
-                  #{boxIndex + 1} {mon.isShiny ? '★ ' : ''}
+                  #{boxIndex + 1} {mon.isShiny ? fmtUi('★ ') : ''}
                   {formatPokemonName(mon.name)} Lv.{mon.level} [{(mon.rarity ?? 'common').toUpperCase()} · IV:{ivSum(mon)}]
                 </option>
               ))
@@ -218,7 +221,7 @@ export function PokemonTradePanel({
             onClick={() => onListPokemon(safeSellIdx, sellPriceYen)}
             className="border border-info bg-info/20 px-3 py-1 font-semibold text-info hover:bg-info/30 disabled:opacity-40"
           >
-            [📤 Đăng Bán P2P]
+            {fmtUi('[📤 Đăng Bán P2P]')}
           </button>
         </div>
       </div>
@@ -227,8 +230,9 @@ export function PokemonTradePanel({
       <div className="border border-base-300 bg-base-200/30 p-3 space-y-2">
         <div className="border-b border-base-300 pb-1.5 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold">
-            // Sàn Giao Dịch P2P Pokémon ({filteredListings.length}/{listings.length} đang mở · Số dư: ¥
-            {trainer.yen.toLocaleString('en-US')})
+            {fmtUi(
+              `// Sàn Giao Dịch P2P Pokémon (${filteredListings.length}/${listings.length} đang mở · Số dư: ¥${trainer.yen.toLocaleString('en-US')})`,
+            )}
           </span>
           <button
             type="button"
@@ -236,7 +240,7 @@ export function PokemonTradePanel({
             onClick={onRefresh}
             className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
           >
-            {loading ? 'Đang tải...' : '[↻ Làm mới Sàn]'}
+            {loading ? 'Đang tải...' : fmtUi('[↻ Làm mới Sàn]')}
           </button>
         </div>
 
@@ -272,15 +276,15 @@ export function PokemonTradePanel({
             <option value="recent">Mới nhất</option>
             <option value="price_asc">Giá tăng dần</option>
             <option value="price_desc">Giá giảm dần</option>
-            <option value="iv_desc">Tổng IV ↓</option>
+            <option value="iv_desc">Tổng IV</option>
           </select>
           <label className="flex items-center gap-1 cursor-pointer">
             <input type="checkbox" checked={shinyOnly} onChange={(e) => setShinyOnly(e.target.checked)} />
-            <span>★ Shiny</span>
+            <span>{fmtUi('★ Shiny')}</span>
           </label>
           <label className="flex items-center gap-1 cursor-pointer">
             <input type="checkbox" checked={highIvOnly} onChange={(e) => setHighIvOnly(e.target.checked)} />
-            <span>📈 IV ≥ 150</span>
+            <span>{fmtUi('📈 IV ≥ 150')}</span>
           </label>
         </div>
 
@@ -311,7 +315,7 @@ export function PokemonTradePanel({
                       </span>
                       {mon.isShiny && (
                         <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                          ★ SHINY
+                          {fmtUi('★ SHINY')}
                         </span>
                       )}
                       <span
@@ -321,7 +325,7 @@ export function PokemonTradePanel({
                       </span>
                       {mon.teraType && (
                         <span className="border border-cyan-400/50 bg-cyan-500/10 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                          💎 {mon.teraType}
+                          {fmtUi(`💎 ${mon.teraType}`)}
                         </span>
                       )}
                     </div>
@@ -356,7 +360,7 @@ export function PokemonTradePanel({
                         title="Hủy bán nếu bạn là chủ đơn này"
                         className="border border-base-300 px-1.5 py-0.5 text-[9px] hover:border-warning disabled:opacity-40"
                       >
-                        [↩ Hủy (Chủ)]
+                        {fmtUi('[↩ Hủy (Chủ)]')}
                       </button>
                       <button
                         type="button"
@@ -364,7 +368,7 @@ export function PokemonTradePanel({
                         onClick={() => onBuyListing(item.id)}
                         className="border border-success bg-success/15 px-2.5 py-0.5 text-[9px] font-bold text-success hover:bg-success/25 disabled:opacity-40"
                       >
-                        [💰 Mua ¥{item.priceYen.toLocaleString('en-US')}]
+                        {fmtUi(`[💰 Mua ¥${item.priceYen.toLocaleString('en-US')}]`)}
                       </button>
                     </div>
                   </div>

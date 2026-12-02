@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatDexId, formatPokemonName } from './pokedexData';
+import { useUiMode } from '../utils/uiMode';
 
 /**
  * @brief Delay in milliseconds before revealing the real Pokémon artwork popover on hover.
@@ -316,6 +317,7 @@ export function PokemonAsciiAvatar({
     controllerRef.current?.leave();
   };
 
+  const { isStealth } = useUiMode();
   const activeImageUrl = candidates[candidateIndex];
   const displayName = formatPokemonName(name);
 
@@ -332,7 +334,12 @@ export function PokemonAsciiAvatar({
           style={{ top: pos.top, left: pos.left }}
           className="fixed z-50 pointer-events-none w-28 rounded-sm border border-base-300 bg-base-100/95 p-1.5 shadow-lg backdrop-blur-xs"
         >
-          {activeImageUrl ? (
+          {isStealth ? (
+            <div className="mx-auto flex h-12 w-full flex-col items-center justify-center border border-base-300/70 bg-base-200/70 font-mono text-[9px] text-base-content/80">
+              <span>[{formatDexId(dexId)}]</span>
+              <span className="truncate max-w-24 uppercase">{displayName}</span>
+            </div>
+          ) : activeImageUrl ? (
             <img
               src={activeImageUrl}
               alt={displayName}
@@ -348,7 +355,7 @@ export function PokemonAsciiAvatar({
           )}
           <div className="mt-1 truncate text-center text-[9px] font-medium text-base-content/80">
             {formatDexId(dexId)} {displayName}
-            {isShiny ? ' ★' : ''}
+            {isShiny ? (isStealth ? ' *' : ' ★') : ''}
           </div>
         </div>
       )}

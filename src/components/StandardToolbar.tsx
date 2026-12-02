@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Search,
 } from 'lucide-react';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/StandardToolbar.tsx
@@ -74,27 +75,27 @@ export function StandardToolbar({
       {/* Navigation & File Actions */}
       <div className="flex items-center gap-0.5">
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm" title="Navigate Backward (Ctrl+-)">
-          <ArrowLeft className="h-3.5 w-3.5 opacity-70" />
+          <UiIcon icon={ArrowLeft} ascii="[<-]" className="h-3.5 w-3.5 opacity-70" />
         </button>
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm" title="Navigate Forward (Ctrl+Shift+-)">
-          <ArrowRight className="h-3.5 w-3.5 opacity-70" />
+          <UiIcon icon={ArrowRight} ascii="[->]" className="h-3.5 w-3.5 opacity-70" />
         </button>
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm hidden sm:inline-flex" title="Open File (Ctrl+O)">
-          <FolderOpen className="h-3.5 w-3.5 text-warning/90" />
+          <UiIcon icon={FolderOpen} ascii="[O]" className="h-3.5 w-3.5 text-warning/90" />
         </button>
         <button
           className={`btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm ${hasDirtyFile ? 'text-primary' : ''}`}
           title="Save (Ctrl+S)"
           onClick={onSaveActive}
         >
-          <Save className="h-3.5 w-3.5" />
+          <UiIcon icon={Save} ascii="[S]" className="h-3.5 w-3.5" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm hidden sm:inline-flex"
           title="Save All (Ctrl+Shift+S)"
           onClick={onSaveActive}
         >
-          <SaveAll className="h-3.5 w-3.5 opacity-80" />
+          <UiIcon icon={SaveAll} ascii="[SA]" className="h-3.5 w-3.5 opacity-80" />
         </button>
       </div>
 
@@ -103,13 +104,13 @@ export function StandardToolbar({
       {/* Undo / Redo / Find */}
       <div className="hidden md:flex items-center gap-0.5">
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm" title="Undo (Ctrl+Z)">
-          <Undo2 className="h-3.5 w-3.5 opacity-70" />
+          <UiIcon icon={Undo2} ascii="[U]" className="h-3.5 w-3.5 opacity-70" />
         </button>
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm" title="Redo (Ctrl+Y)">
-          <Redo2 className="h-3.5 w-3.5 opacity-70" />
+          <UiIcon icon={Redo2} ascii="[R]" className="h-3.5 w-3.5 opacity-70" />
         </button>
         <button className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm" title="Find in Files (Ctrl+Shift+F)">
-          <Search className="h-3.5 w-3.5 opacity-70" />
+          <UiIcon icon={Search} ascii="[F]" className="h-3.5 w-3.5 opacity-70" />
         </button>
       </div>
 
@@ -155,14 +156,14 @@ export function StandardToolbar({
         >
           {isDebugging ? (
             <>
-              <Square className="h-3 w-3 fill-current" />
+              <UiIcon icon={Square} ascii="[#]" className="h-3 w-3 fill-current" />
               <span className="text-[11px]">Stop</span>
             </>
           ) : (
             <>
-              <Play className="h-3 w-3 fill-success text-success" />
+              <UiIcon icon={Play} ascii="[>]" className="h-3 w-3 fill-success text-success" />
               <span className="text-[11px]">AveroVerse.Worker</span>
-              <ChevronDown className="h-2.5 w-2.5 opacity-60" />
+              <UiIcon icon={ChevronDown} className="h-2.5 w-2.5 opacity-60" decorative />
             </>
           )}
         </button>
@@ -172,7 +173,7 @@ export function StandardToolbar({
           title="Start Without Debugging (Ctrl+F5)"
           onClick={() => onBuildAction('Build')}
         >
-          <Play className="h-3 w-3 text-success" />
+          <UiIcon icon={Play} ascii="[>]" className="h-3 w-3 text-success" />
         </button>
 
         <button
@@ -180,7 +181,7 @@ export function StandardToolbar({
           title="Hot Reload (Alt+F10)"
           onClick={() => onBuildAction('Build')}
         >
-          <Flame className="h-3.5 w-3.5" />
+          <UiIcon icon={Flame} ascii="[HR]" className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -191,14 +192,14 @@ export function StandardToolbar({
           disabled={!isDebugging}
           title="Step Into (F11)"
         >
-          <CornerDownRight className="h-3.5 w-3.5 text-info" />
+          <UiIcon icon={CornerDownRight} ascii="[v]" className="h-3.5 w-3.5 text-info" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-6 w-6 p-0 rounded-sm"
           disabled={!isDebugging}
           title="Step Over (F10)"
         >
-          <StepForward className="h-3.5 w-3.5 text-info" />
+          <UiIcon icon={StepForward} ascii="[>>]" className="h-3.5 w-3.5 text-info" />
         </button>
       </div>
 
@@ -212,7 +213,7 @@ export function StandardToolbar({
           onClick={() => onBuildAction('Build')}
           title="Build Solution (Ctrl+Shift+B)"
         >
-          <Hammer className={`h-3 w-3 ${isBuilding ? 'animate-spin text-primary' : 'text-info'}`} />
+          <UiIcon icon={Hammer} ascii="[BLD]" className={`h-3 w-3 ${isBuilding ? 'animate-spin text-primary' : 'text-info'}`} />
           <span className="hidden md:inline text-[11px] font-normal">
             {isBuilding ? 'Building...' : 'Build'}
           </span>
@@ -223,7 +224,7 @@ export function StandardToolbar({
           onClick={() => onBuildAction('Rebuild')}
           title="Rebuild Solution"
         >
-          <RotateCcw className="h-3 w-3 opacity-80" />
+          <UiIcon icon={RotateCcw} ascii="[RB]" className="h-3 w-3 opacity-80" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-6 gap-1 px-1.5 rounded-sm"
@@ -231,7 +232,7 @@ export function StandardToolbar({
           onClick={() => onBuildAction('Clean')}
           title="Clean Solution"
         >
-          <Trash2 className="h-3 w-3 opacity-80" />
+          <UiIcon icon={Trash2} ascii="[CLN]" className="h-3 w-3 opacity-80" />
         </button>
       </div>
     </div>

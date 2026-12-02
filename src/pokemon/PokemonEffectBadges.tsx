@@ -23,6 +23,7 @@ import {
   getStageMultiplier,
   MEGA_STONE_CATALOG,
 } from './pokemonEngine';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @brief Supported semantic color tones for effect badges.
@@ -587,16 +588,17 @@ export function PokemonEffectBadgeBar({
   badges: PokemonEffectBadge[];
   className?: string;
 }) {
+  const fmtUi = useStealthFormatter();
   if (badges.length === 0) return null;
   return (
     <div className={`flex flex-wrap items-center gap-1 ${className ?? ''}`.trim()}>
       {badges.map((b) => (
         <span
           key={b.id}
-          title={b.title}
+          title={fmtUi(b.title)}
           className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-[8px] font-semibold leading-none ${TONE_CLASSES[b.tone]}`}
         >
-          {b.label}
+          {fmtUi(b.label)}
         </span>
       ))}
     </div>
@@ -617,6 +619,7 @@ export function TeamEffectBadgeBar({
   badges: PokemonEffectBadge[];
   className?: string;
 }) {
+  const fmtUi = useStealthFormatter();
   if (badges.length === 0) return null;
   return (
     <div
@@ -626,10 +629,10 @@ export function TeamEffectBadgeBar({
       {badges.map((b) => (
         <span
           key={b.id}
-          title={b.title}
+          title={fmtUi(b.title)}
           className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-[8px] font-semibold leading-none ${TONE_CLASSES[b.tone]}`}
         >
-          {b.label}
+          {fmtUi(b.label)}
         </span>
       ))}
     </div>

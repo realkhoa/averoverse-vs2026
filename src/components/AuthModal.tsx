@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { X, ShieldCheck, UserPlus, LogIn, AlertCircle } from 'lucide-react';
 import type { AuthUser } from '../../shared/types';
 import { loginAccount, registerAccount } from '../services/workerApi';
+import { useStealthFormatter } from '../utils/stealthText';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/AuthModal.tsx
@@ -23,6 +25,7 @@ export interface AuthModalProps {
  * @return Modal JSX element or null when closed.
  */
 export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) {
+  const fmtUi = useStealthFormatter();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -74,8 +77,8 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
         {/* VS 2026 Dialog Title Bar */}
         <div className="flex h-9 items-center justify-between border-b border-base-300 bg-base-300/40 px-4">
           <div className="flex items-center gap-2 text-xs font-semibold">
-            <ShieldCheck className="h-4 w-4 text-primary" />
-            <span>AveroVerse Account · Cloudflare D1</span>
+            <UiIcon icon={ShieldCheck} ascii="[AUTH]" className="h-4 w-4 text-primary" />
+            <span>{fmtUi('AveroVerse Account · Cloudflare D1')}</span>
           </div>
           <button
             type="button"
@@ -83,7 +86,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
             onClick={onClose}
             aria-label="Close"
           >
-            <X className="h-3.5 w-3.5" />
+            <UiIcon icon={X} ascii="[x]" className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -99,7 +102,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
                 setError(null);
               }}
             >
-              <LogIn className="h-3.5 w-3.5" />
+              <UiIcon icon={LogIn} className="h-3.5 w-3.5" decorative />
               <span>Sign In</span>
             </button>
             <button
@@ -111,7 +114,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
                 setError(null);
               }}
             >
-              <UserPlus className="h-3.5 w-3.5" />
+              <UiIcon icon={UserPlus} className="h-3.5 w-3.5" decorative />
               <span>Create Account</span>
             </button>
           </div>
@@ -120,7 +123,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
         <form onSubmit={handleSubmit} className="p-5 space-y-3 text-xs">
           {error && (
             <div role="alert" className="alert alert-error py-2 text-xs">
-              <AlertCircle className="h-4 w-4 shrink-0" />
+              <UiIcon icon={AlertCircle} ascii="[ERR]" className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameSocketClientMessage, GameSocketServerEvent } from '../../shared/types';
+import { StealthText } from '../utils/stealthText';
 import {
   CROP_PATCHES_PER_TAB,
   CROPS_PER_TAB,
@@ -930,7 +931,7 @@ export function MutantGarden() {
                         {`Đất     : ${soilPct}% phì nhiêu | Thu hồi: +${selectedCropPlot.harvests} vụ\n`}
                         {`Sâu/Bệnh: ${selectedCropPlot.pest ? 'BỊ SÂU (-50% giá!)' : selectedCropPlot.diseasedAt ? 'NHIỄM BỆNH!' : 'An toàn'}\n`}
                         {`Đột biến: ${effs.length === 0 ? 'Chưa có' : effs.map((id) => `${EFFECT_NAMES_VI[id]}`).join(', ')}\n`}
-                        {`Hệ số   : x${mult.toFixed(1)} => ~${formatCompactCoins(estPrice)}c (1★)\n`}
+                        {`Hệ số   : x${mult.toFixed(1)} => ~${formatCompactCoins(estPrice)}c (`}<StealthText text="1★" />{`)\n`}
                         {`Cộng h. : ${syn.ids.length === 0 ? 'Không' : syn.ids.map((id) => SYNERGY_NAMES_VI[id]).join(' + ')}`}
                       </pre>
 
@@ -1638,7 +1639,7 @@ export function MutantGarden() {
                         return (
                         <tr key={`sm-${stack.item}-${stack.star}-${index}`} className="border-b border-base-300/40">
                           <td className="font-semibold">
-                            {itemNameVi(stack.item, state.hybrids)} {'★'.repeat(stack.star)}
+                            {itemNameVi(stack.item, state.hybrids)} <StealthText text={'★'.repeat(stack.star)} />
                             {stack.pest && <span className="ml-1 text-error">[Sâu]</span>}
                           </td>
                           <td className="text-[10px] text-secondary">
@@ -2084,7 +2085,7 @@ export function MutantGarden() {
                             {itemNameVi(stack.item, state.hybrids)}{' '}
                             {stack.pest && <span className="text-error">[Sâu -50%]</span>}
                           </td>
-                          <td className="text-warning">{'★'.repeat(stack.star)}</td>
+                          <td className="text-warning"><StealthText text={'★'.repeat(stack.star)} /></td>
                           <td className="text-[10px]">
                             {stack.effects.length === 0
                               ? '-'
@@ -2273,7 +2274,7 @@ export function MutantGarden() {
                 <div className="border border-base-300 bg-base-100 p-2 space-y-1">
                   <div className="font-bold text-info">[1] CHU KỲ NGÀY/ĐÊM, KHÁT &amp; SÂU BỆNH</div>
                   <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
-                    <li><strong>Chu kỳ 20 phút (4 pha)</strong>: Ngày (7p · 1.0x) → Chạng vạng (3p · 0.9x TG) → Đêm (7p · 1.15x TG) → Bình minh (3p · 0.85x TG). Chợ đổi sóng mỗi <strong>5 phút</strong>.</li>
+                    <li><strong>Chu kỳ 20 phút (4 pha)</strong>: <StealthText text="Ngày (7p · 1.0x) → Chạng vạng (3p · 0.9x TG) → Đêm (7p · 1.15x TG) → Bình minh (3p · 0.85x TG)." /> Chợ đổi sóng mỗi <strong>5 phút</strong>.</li>
                     <li><strong>Tưới nước &amp; Khát 24h</strong>: Gieo hạt xong phải tưới mới bắt đầu lớn (-15% TG &amp; +Ướt <code>~</code> x2). Quá <strong>24h</strong> chưa tưới sẽ chết héo.</li>
                     <li><strong>Sâu bệnh (chu kỳ 6 phút)</strong>: 4%/chu kỳ dính sâu (giảm -50% giá, chậm 1.5x mọc). Xịt thuốc 100c bảo vệ <strong>24h</strong>. 2 quả sâu ủ thành +1 Phân hữu cơ.</li>
                     <li><strong>Độ phì đất</strong>: Khởi đầu 100%, giảm -5%/vụ; cải tạo lại 10c mỗi 5%.</li>
@@ -2286,14 +2287,14 @@ export function MutantGarden() {
                     <li><strong>Quay 30s &amp; Cộng dồn 5x</strong>: Mỗi 30 giây sinh trưởng quay thêm tối đa 5 bản sao mỗi gen (VD: Kim Cương x9^5 = x59,049!).</li>
                     <li><strong>Quy luật Tỉ lệ nghịch</strong>: Tỉ lệ dính gen mới = <code>Base / (max(1, gen.mult) × max(1, cây.mult))</code> — gen càng đắt &amp; cây đã có nhiều tiền càng khó dính thêm.</li>
                     <li><strong>Cộng hưởng 3×3</strong>: [Bộ 3 thẳng hàng] -15% TG, +15% giá · [Kề Hoa] +25% giá &amp; +Thượng Hạng (x3) · [Đa Hệ 3+] +50% giá &amp; +Vàng (x5).</li>
-                    <li><strong>Giá bán ròng (trừ 10% thuế)</strong>: Giá gốc × Đột biến × Sao (1★=1x .. 5★=16x) × Tin chợ/Thời tiết × Prestige (+5%/cấp).</li>
+                    <li><strong>Giá bán ròng (trừ 10% thuế)</strong>: <StealthText text="Giá gốc × Đột biến × Sao (1★=1x .. 5★=16x) × Tin chợ/Thời tiết × Prestige (+5%/cấp)." /></li>
                   </ul>
                 </div>
 
                 <div className="border border-base-300 bg-base-100 p-2 space-y-1">
                   <div className="font-bold text-success">[3] MÁY TẠO HẠT, NHÀ KÍNH &amp; VƯỜN ƯƠM</div>
                   <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
-                    <li><strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày / giống lai) vào máy ở Tab 3 hoặc Tab 5 để ủ <strong>24h IRL</strong> (tối đa {SEED_MAKER_MAX_JOBS} khay song song) → thu <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ mutation</em> (kể cả lứa tái thu hoạch) &amp; làm sạch sâu.</li>
+                    <li><strong>Máy Tạo Hạt (Seed Maker)</strong>: Đưa 1 nông sản (ngắn ngày / giống lai) vào máy ở Tab 3 hoặc Tab 5 để ủ <strong>24h IRL</strong> (tối đa {SEED_MAKER_MAX_JOBS} khay song song) <StealthText text="→" /> thu <strong>+{SEED_MAKER_YIELD} hạt</strong> <em>giữ nguyên toàn bộ mutation</em> (kể cả lứa tái thu hoạch) &amp; làm sạch sâu.</li>
                     <li><strong>Nhà Kính (3 cấp: 27/54/81 ô)</strong>: Tự tưới 100%, chặn sâu bệnh &amp; đột biến xấu, luôn gắn <strong>+Thượng Hạng (H x3)</strong> khi thu hoạch.</li>
                     <li><strong>Vườn Ươm &amp; Ghép Gen</strong>: Lai 2–6 giống (50K × 3^(k-2)) tạo Siêu Lai/Thường/Cây Đểu; ghép 2 quả cùng loại tăng +1% tỷ lệ Siêu Lai (tối đa +20%).</li>
                   </ul>
@@ -2302,7 +2303,7 @@ export function MutantGarden() {
                 <div className="border border-base-300 bg-base-100 p-2 space-y-1">
                   <div className="font-bold text-warning">[4] PRESTIGE x10 &amp; KINH TẾ LIÊN SERVER</div>
                   <ul className="list-disc pl-4 space-y-0.5 text-base-content/85">
-                    <li><strong>Thang giá Prestige P1→P5</strong>: <strong>500M → 5B → 50B → 500B → 5T xu</strong> (bậc sau gấp 10x bậc trước).</li>
+                    <li><strong>Thang giá Prestige <StealthText text="P1→P5" /></strong>: <strong><StealthText text="500M → 5B → 50B → 500B → 5T xu" /></strong> (bậc sau gấp 10x bậc trước).</li>
                     <li><strong>Thưởng Prestige</strong>: +5% giá bán toàn vườn mỗi cấp (P5 = +25%) và mở khóa nhóm hạt Thần thoại siêu giá trị trong Chợ.</li>
                     <li><strong>Công cụ hiếm (Xoay vòng 5p)</strong>: Máy tưới (AutoWater), Chiết hạt (Reclaimer), Xẻng dời cây, Khóa bảo vệ (Favorite).</li>
                     <li><strong>Leaderboard &amp; Chợ Hạt P2P</strong>: Mở <code>Leaderboard.tsx</code> để đua Top server, làm Nhiệm vụ ngày &amp; mua bán hạt giống giữa người chơi.</li>

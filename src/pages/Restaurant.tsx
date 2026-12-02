@@ -18,6 +18,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { buildStealthAsciiBar, UiIcon } from '../components/StealthPrimitives';
+import { buildAsciiLineOrCandleGrid, sampleAsciiSeries } from '../utils/stealthChart';
+import { useStealthFormatter } from '../utils/stealthText';
+import { useUiMode } from '../utils/uiMode';
 import type {
   GameSocketServerEvent,
   GardenNeighborSummary,
@@ -98,6 +102,8 @@ function formatVnd(vnd: number): string {
  * @return Restaurant JSX element.
  */
 export function Restaurant() {
+  const { isStealth } = useUiMode();
+  const fmtUi = useStealthFormatter();
   const [gardenState, setGardenState] = useState<GardenState>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -395,20 +401,20 @@ export function Restaurant() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="flex items-center gap-1.5 font-semibold text-warning">
-            <UtensilsCrossed className="h-4 w-4" />
+            <UiIcon icon={UtensilsCrossed} ascii="[BST]" className="h-4 w-4" />
             <span>AveroVerse Bistro</span>
           </span>
           <span className="badge badge-sm badge-neutral font-mono text-warning font-bold">
             {formatVnd(activeState.balanceVnd)}
           </span>
           <span className="flex items-center gap-1 font-mono text-[11px]">
-            <Clock className="h-3 w-3 opacity-70" />
+            <UiIcon icon={Clock} ascii="[T]" className="h-3 w-3 opacity-70" />
             <span>Cycle #{activeState.cycle}</span>
             <span className="opacity-60">({countdownText})</span>
           </span>
           {isRushHourNow && (
             <span className="badge badge-sm badge-error animate-pulse font-mono font-bold">
-              🔥 RUSH HOUR (3p cuối)
+              {fmtUi('🔥 RUSH HOUR (3p cuối)')}
             </span>
           )}
           <button
@@ -417,8 +423,8 @@ export function Restaurant() {
             className="badge badge-sm badge-ghost border border-base-300 font-mono cursor-pointer hover:border-warning"
             title="Xem đánh giá & nhận xét từ khách hàng"
           >
-            <Star className="mr-1 h-3 w-3 text-warning" />
-            {restaurant.rating.toFixed(2)} · Lv.{restaurant.level}
+            <UiIcon icon={Star} ascii="*" className="mr-1 h-3 w-3 text-warning" />
+            {fmtUi(`${restaurant.rating.toFixed(2)} · Lv.${restaurant.level}`)}
           </button>
           <span className="badge badge-sm badge-ghost border border-base-300 font-mono">
             Doanh thu cycle: {formatVnd(restaurant.cycleRevenueVnd)}
@@ -430,7 +436,7 @@ export function Restaurant() {
               className="badge badge-sm badge-error gap-1 font-mono cursor-pointer"
               title="Có món trong thực đơn đang bán lỗ nếu nhập nguyên liệu từ Market"
             >
-              <AlertTriangle className="h-3 w-3" />
+              <UiIcon icon={AlertTriangle} ascii="[!]" className="h-3 w-3" />
               <span>Bán lỗ ({roiDashboard.lossMenuDishes.length})</span>
             </button>
           )}
@@ -439,7 +445,7 @@ export function Restaurant() {
               className="badge badge-sm badge-secondary gap-1 font-mono"
               title="Bình Hoa Tươi từ Flower Backyard: -25% tụt kiên nhẫn khách & +15% Tip"
             >
-              🌸 {restaurant.flowerDecorName ?? 'Hoa tươi'} ({restaurant.flowerDecorCyclesLeft}c)
+              {fmtUi(`🌸 ${restaurant.flowerDecorName ?? 'Hoa tươi'} (${restaurant.flowerDecorCyclesLeft}c)`)}
             </span>
           )}
         </div>
@@ -451,7 +457,11 @@ export function Restaurant() {
               onClick={() => setRunning((r) => !r)}
               className={`btn btn-xs h-6 min-h-0 gap-1 ${running ? 'btn-success' : 'btn-warning'}`}
             >
-              {running ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              {running ? (
+                <UiIcon icon={Pause} ascii="[||]" className="h-3 w-3" />
+              ) : (
+                <UiIcon icon={Play} ascii="[>]" className="h-3 w-3" />
+              )}
               <span>{running ? 'Đang mở (1x)' : 'Tạm dừng'}</span>
             </button>
           )}
@@ -464,9 +474,9 @@ export function Restaurant() {
               title={musicMuted ? 'Unmute restaurant theme' : 'Mute restaurant theme'}
             >
               {musicMuted || musicVolume <= 0 ? (
-                <VolumeX className="h-3 w-3 opacity-60" />
+                <UiIcon icon={VolumeX} ascii="[M]" className="h-3 w-3 opacity-60" />
               ) : (
-                <Volume2 className="h-3 w-3 text-warning" />
+                <UiIcon icon={Volume2} ascii="[S]" className="h-3 w-3 text-warning" />
               )}
             </button>
             <input
@@ -535,7 +545,7 @@ export function Restaurant() {
                 tab === t.id ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              {t.label}
+              {fmtUi(t.label)}
             </button>
           ))}
         </div>
@@ -548,7 +558,7 @@ export function Restaurant() {
             {cookableMenuCount === 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-error bg-error/10 px-3 py-2 text-error">
                 <div className="flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <UiIcon icon={AlertTriangle} ascii="[!]" className="h-4 w-4 shrink-0" />
                   <span className="text-[11px] font-medium">
                     Tủ lạnh đang hết nguyên liệu cho toàn bộ món trên Menu nên khách không thể gọi món!
                   </span>
@@ -607,8 +617,8 @@ export function Restaurant() {
               >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-primary">
-                    <Users className="h-3.5 w-3.5" />
-                    <span>Khách hàng & Bàn ({restaurant.tables.length})</span>
+                    <UiIcon icon={Users} ascii="[USR]" className="h-3.5 w-3.5" />
+                    <span>Khách hàng &amp; Bàn ({restaurant.tables.length})</span>
                   </span>
                   <span className="font-mono text-[10px] opacity-65">
                     {cookableMenuCount > 0
@@ -643,7 +653,7 @@ export function Restaurant() {
                         {tbl.customerName ? (
                           <>
                             <div className="text-[11px] font-medium">
-                              {tbl.customerName} · <span className="text-info">{ord?.dishName}</span>
+                              {tbl.customerName} {fmtUi('·')} <span className="text-info">{ord?.dishName}</span>
                             </div>
                             {tbl.status === 'waiting_order' && (
                               <progress
@@ -677,7 +687,7 @@ export function Restaurant() {
               >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-warning">
-                    <UtensilsCrossed className="h-3.5 w-3.5" />
+                    <UiIcon icon={UtensilsCrossed} ascii="[ORD]" className="h-3.5 w-3.5" />
                     <span>Order Trực tiếp ({restaurant.orders.length})</span>
                   </span>
                 </div>
@@ -735,8 +745,8 @@ export function Restaurant() {
               >
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-success">
-                    <ChefHat className="h-3.5 w-3.5" />
-                    <span>Đầu bếp ({chefs.length}) & Phục vụ ({waiters.length})</span>
+                    <UiIcon icon={ChefHat} ascii="[STF]" className="h-3.5 w-3.5" />
+                    <span>Đầu bếp ({chefs.length}) &amp; Phục vụ ({waiters.length})</span>
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -750,10 +760,10 @@ export function Restaurant() {
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold">
-                            {staff.avatar} {staff.name}
+                            {fmtUi(`${staff.avatar} ${staff.name}`)}
                           </span>
                           <span className="badge badge-xs badge-ghost font-mono">
-                            {staff.rarity} · {staff.stars}★ Lv.{staff.level}
+                            {fmtUi(`${staff.rarity} · ${staff.stars}★ Lv.${staff.level}`)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between font-mono text-[10px] opacity-80">
@@ -765,7 +775,7 @@ export function Restaurant() {
                             )}
                           </span>
                           <span>
-                            x{speedMult.toFixed(2)} · {formatVnd(tpl?.cycleSalaryVnd ?? 90_000)}/c
+                            {fmtUi(`x${speedMult.toFixed(2)} · ${formatVnd(tpl?.cycleSalaryVnd ?? 90_000)}/c`)}
                           </span>
                         </div>
                       </div>
@@ -780,7 +790,7 @@ export function Restaurant() {
               <div className="h-24 overflow-y-auto rounded-sm border border-base-300 bg-base-200/40 p-2 font-mono text-[10px] space-y-0.5">
                 {restaurant.logs.map((line, i) => (
                   <div key={i} className="opacity-85">
-                    {line}
+                    {fmtUi(line)}
                   </div>
                 ))}
               </div>
@@ -792,7 +802,7 @@ export function Restaurant() {
                     onClick={() => setTab('reviews')}
                     className="link link-hover text-[10px]"
                   >
-                    Xem tất cả →
+                    {fmtUi('Xem tất cả →')}
                   </button>
                 </div>
                 {(restaurant.reviews ?? []).length === 0 ? (
@@ -801,7 +811,7 @@ export function Restaurant() {
                   (restaurant.reviews ?? []).slice(0, 4).map((rev) => (
                     <div key={rev.id} className="flex items-center justify-between gap-2 border-b border-base-300/40 pb-0.5">
                       <span className="truncate">
-                        <strong className="text-warning">{'★'.repeat(rev.stars)}</strong>{' '}
+                        <strong className="text-warning">{fmtUi('★'.repeat(rev.stars))}</strong>{' '}
                         <span className="font-medium">{rev.customerName}:</span> {rev.comment}
                       </span>
                       {rev.tipVnd > 0 && (
@@ -821,7 +831,7 @@ export function Restaurant() {
             {roiDashboard.lossMenuDishes.length > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-error bg-error/10 p-2.5 text-error">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <UiIcon icon={AlertTriangle} ascii="[!]" className="h-4 w-4 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold">
                       Cảnh báo bán lỗ: {roiDashboard.lossMenuDishes.map((d) => d.name).join(', ')}
@@ -851,7 +861,7 @@ export function Restaurant() {
             ) : (
               <div className="flex items-center justify-between gap-2 rounded-sm border border-success/40 bg-success/10 p-2 text-success">
                 <span className="flex items-center gap-1.5 font-semibold">
-                  <TrendingUp className="h-4 w-4" />
+                  <UiIcon icon={TrendingUp} ascii="[OK]" className="h-4 w-4" />
                   <span>Tất cả món đang bán đều có biên lợi nhuận dương theo giá Market hiện tại.</span>
                 </span>
                 {roiDashboard.bestRoiDish && (
@@ -867,7 +877,7 @@ export function Restaurant() {
               <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
                 <div className="flex items-center justify-between text-[11px] opacity-75">
                   <span>Lãi ròng Cycle #{gardenState.cycle}</span>
-                  <BarChart3 className="h-3.5 w-3.5 text-primary" />
+                  <UiIcon icon={BarChart3} ascii="[ROI]" className="h-3.5 w-3.5 text-primary" />
                 </div>
                 <div
                   className={`font-mono text-base font-bold ${
@@ -885,11 +895,11 @@ export function Restaurant() {
 
               <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-1">
                 <div className="flex items-center justify-between text-[11px] opacity-75">
-                  <span>Tổng Lãi ròng & ROI Tích lũy</span>
+                  <span>Tổng Lãi ròng &amp; ROI Tích lũy</span>
                   {roiDashboard.summary.totalNetProfitVnd >= 0 ? (
-                    <TrendingUp className="h-3.5 w-3.5 text-success" />
+                    <UiIcon icon={TrendingUp} ascii="[+]" className="h-3.5 w-3.5 text-success" />
                   ) : (
-                    <TrendingDown className="h-3.5 w-3.5 text-error" />
+                    <UiIcon icon={TrendingDown} ascii="[-]" className="h-3.5 w-3.5 text-error" />
                   )}
                 </div>
                 <div
@@ -933,7 +943,7 @@ export function Restaurant() {
               <div className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold flex items-center gap-1.5">
-                    <TrendingUp className="h-3.5 w-3.5 text-primary" />
+                    <UiIcon icon={TrendingUp} ascii="[ROI]" className="h-3.5 w-3.5 text-primary" />
                     <span>Biểu đồ ROI % theo Cycle</span>
                   </span>
                   <span className="font-mono text-[10px] opacity-70">
@@ -965,8 +975,31 @@ export function Restaurant() {
                       ? selectedChartIdx
                       : cycleChartPoints.length - 1;
                   const activePt = cycleChartPoints[activeIdx];
+                  const sampledRoi = sampleAsciiSeries(cycleChartPoints, 20);
                   return (
                     <>
+                      {isStealth ? (
+                        <div className="font-mono text-[10px] leading-[1.2] text-base-content/90 overflow-x-auto space-y-1">
+                          <pre className="m-0 whitespace-pre">
+                            {buildAsciiLineOrCandleGrid({
+                              rows: 7,
+                              colStride: 2,
+                              referenceValue: 0,
+                              minBound: -20,
+                              maxBound: 40,
+                              formatTick: (val) => `${Math.round(val)}%`,
+                              points: sampledRoi.map((pt) => ({
+                                value: pt.roiPct,
+                                isPositive: pt.roiPct >= 0,
+                                isHighlighted: activePt ? pt.cycle === activePt.cycle : false,
+                              })),
+                            }).join('\n')}
+                          </pre>
+                          <div className="text-[9px] text-base-content/65">
+                            {sampledRoi.map((pt) => `C${pt.cycle}${pt.isLive ? '*' : ''}`).join(' ')} | * &gt;=0% | x &lt;0% | @ SEL
+                          </div>
+                        </div>
+                      ) : (
                       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44 select-none">
                         <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="currentColor" strokeOpacity="0.3" strokeDasharray="3 3" />
                         <text x={4} y={zeroY + 3} fontSize="10" fill="currentColor" opacity="0.65" className="font-mono">
@@ -1022,13 +1055,14 @@ export function Restaurant() {
                           );
                         })}
                       </svg>
+                      )}
                       {activePt && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-base-200/60 px-2 py-1 font-mono text-[10px]">
                           <span>
-                            Cycle #{activePt.cycle} {activePt.isLive ? '(Đang chạy)' : '(Đã chốt)'} · {activePt.servedCount} suất
+                            {fmtUi(`Cycle #${activePt.cycle} ${activePt.isLive ? '(Đang chạy)' : '(Đã chốt)'} · ${activePt.servedCount} suất`)}
                           </span>
                           <span className={activePt.roiPct >= 0 ? 'text-success font-bold' : 'text-error font-bold'}>
-                            ROI {activePt.roiPct >= 0 ? '+' : ''}{activePt.roiPct}% · Lãi ròng {activePt.netProfitVnd >= 0 ? '+' : ''}{formatVnd(activePt.netProfitVnd)}
+                            {fmtUi(`ROI ${activePt.roiPct >= 0 ? '+' : ''}${activePt.roiPct}% · Lãi ròng ${activePt.netProfitVnd >= 0 ? '+' : ''}${formatVnd(activePt.netProfitVnd)}`)}
                           </span>
                         </div>
                       )}
@@ -1041,7 +1075,7 @@ export function Restaurant() {
               <div className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold flex items-center gap-1.5">
-                    <BarChart3 className="h-3.5 w-3.5 text-warning" />
+                    <UiIcon icon={BarChart3} ascii="[PNL]" className="h-3.5 w-3.5 text-warning" />
                     <span>Doanh thu vs Chi phí theo Cycle</span>
                   </span>
                   <span className="flex items-center gap-2 font-mono text-[10px]">
@@ -1071,6 +1105,23 @@ export function Restaurant() {
                   const activePt = cycleChartPoints[activeIdx];
                   return (
                     <>
+                      {isStealth ? (
+                        <div className="font-mono text-[10px] leading-[1.25] text-base-content/90 overflow-x-auto space-y-0.5 max-h-44 overflow-y-auto">
+                          {cycleChartPoints.map((pt, idx) => {
+                            const costVal = pt.ingredientSpendVnd + pt.payrollVnd;
+                            const isSelected = idx === activeIdx;
+                            return (
+                              <div
+                                key={`ascii-pnl-${pt.cycle}`}
+                                onClick={() => setSelectedChartIdx(idx)}
+                                className={`cursor-pointer whitespace-pre px-1 ${isSelected ? 'bg-base-200 font-semibold' : ''}`}
+                              >
+                                {`C${String(pt.cycle).padEnd(3, ' ')}${pt.isLive ? '*' : ' '} REV[${buildStealthAsciiBar(pt.revenueVnd, maxVal, 10)}] ${String(Math.round(pt.revenueVnd / 1000)).padStart(4, ' ')}k | CST[${buildStealthAsciiBar(costVal, maxVal, 10)}] ${String(Math.round(costVal / 1000)).padStart(4, ' ')}k`}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
                       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44 select-none">
                         <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="currentColor" strokeOpacity="0.25" />
                         <text x={4} y={padT + 8} fontSize="9" fill="currentColor" opacity="0.6" className="font-mono">
@@ -1125,10 +1176,11 @@ export function Restaurant() {
                           );
                         })}
                       </svg>
+                      )}
                       {activePt && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-base-200/60 px-2 py-1 font-mono text-[10px]">
                           <span>Thu: <strong className="text-success">{formatVnd(activePt.revenueVnd)}</strong></span>
-                          <span>Market: <strong>{formatVnd(activePt.ingredientSpendVnd)}</strong> · Lương: <strong>{formatVnd(activePt.payrollVnd)}</strong></span>
+                          <span>{fmtUi(`Market: ${formatVnd(activePt.ingredientSpendVnd)} · Lương: ${formatVnd(activePt.payrollVnd)}`)}</span>
                         </div>
                       )}
                     </>
@@ -1252,11 +1304,11 @@ export function Restaurant() {
                   </div>
                   <div className="font-mono text-[10px] opacity-75 flex flex-wrap items-center justify-between gap-1">
                     <span>
-                      {dish.itemKind === 'food' ? `Bếp Tier ${dish.requiredTier}+` : `Quầy Nước Tier ${dish.requiredTier}+`} · Nấu {dish.cookSeconds}s
+                      {fmtUi(`${dish.itemKind === 'food' ? `Bếp Tier ${dish.requiredTier}+` : `Quầy Nước Tier ${dish.requiredTier}+`} · Nấu ${dish.cookSeconds}s`)}
                     </span>
                     {dishRoi && (
                       <span className={dishRoi.isSellingAtLoss ? 'text-error font-bold' : 'text-success'}>
-                        Vốn Mkt {formatVnd(dishRoi.marketIngredientCostVnd)} · ROI {dishRoi.roiPct >= 0 ? '+' : ''}{dishRoi.roiPct}%
+                        {fmtUi(`Vốn Mkt ${formatVnd(dishRoi.marketIngredientCostVnd)} · ROI ${dishRoi.roiPct >= 0 ? '+' : ''}${dishRoi.roiPct}%`)}
                       </span>
                     )}
                   </div>
@@ -1294,9 +1346,11 @@ export function Restaurant() {
                           onClick={() => void runBackendAction({ type: 'unlock_dish', dishId: dish.id })}
                           className="btn btn-xs btn-warning w-full h-6 min-h-0"
                         >
-                          {!tierOk
-                            ? `Cần ${dish.itemKind === 'food' ? 'Bếp' : 'Quầy Nước'} Tier ${dish.requiredTier}`
-                            : `Nghiên cứu mở món · ${formatVnd(dish.unlockCostVnd)}`}
+                          {fmtUi(
+                            !tierOk
+                              ? `Cần ${dish.itemKind === 'food' ? 'Bếp' : 'Quầy Nước'} Tier ${dish.requiredTier}`
+                              : `Nghiên cứu mở món · ${formatVnd(dish.unlockCostVnd)}`,
+                          )}
                         </button>
                       );
                     })()
@@ -1332,14 +1386,14 @@ export function Restaurant() {
             {fridgeUsed >= restaurant.fridgeCapacity && (
               <div className="rounded-sm border border-error/40 bg-error/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-error">
                 <span>
-                  ⚠️ Tủ lạnh đã đầy ({fridgeUsed}/{restaurant.fridgeCapacity} kg) — không thể nhập thêm hàng cho đến khi bán bớt hoặc nâng cấp sức chứa.
+                  {fmtUi(`⚠️ Tủ lạnh đã đầy (${fridgeUsed}/${restaurant.fridgeCapacity} kg) — không thể nhập thêm hàng cho đến khi bán bớt hoặc nâng cấp sức chứa.`)}
                 </span>
                 <button
                   type="button"
                   onClick={() => setTab('upgrades')}
                   className="btn btn-xs btn-error btn-outline h-6 min-h-0"
                 >
-                  Nâng cấp Tủ lạnh →
+                  {fmtUi('Nâng cấp Tủ lạnh →')}
                 </button>
               </div>
             )}
@@ -1348,7 +1402,7 @@ export function Restaurant() {
             <div className="rounded-sm border border-success/40 bg-success/5 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-1.5 font-semibold text-success">
-                  <Sprout className="h-4 w-4" />
+                  <UiIcon icon={Sprout} ascii="[FRM]" className="h-4 w-4" />
                   <span>Chuyển thẳng nguyên liệu từ Vườn (Shipping Bin) sang Tủ lạnh</span>
                 </div>
                 <div className="text-[10px] opacity-80">
@@ -1380,11 +1434,13 @@ export function Restaurant() {
             {/* Dynamic All-Cycle Baseline Summary */}
             <div className="rounded-sm border border-info/40 bg-info/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div>
-                <span className="font-semibold text-info">📊 Baseline Tủ lạnh (AVG toàn bộ cycle):</span>{' '}
+                <span className="font-semibold text-info">{fmtUi('📊 Baseline Tủ lạnh (AVG toàn bộ cycle):')}</span>{' '}
                 <span>
-                  {baselineSummary.settledCycles > 0 || baselineSummary.avgServedPerCycle > 0
-                    ? `Trung bình ${baselineSummary.avgServedPerCycle} món/cycle (qua ${Math.max(1, baselineSummary.settledCycles)} cycle) · Mục tiêu tự co giãn ×1.25 dự phòng Rush Hour`
-                    : 'Chưa có lịch sử cycle — dùng mức khởi điểm 10 suất/món, tự tăng theo AVG khi bán'}
+                  {fmtUi(
+                    baselineSummary.settledCycles > 0 || baselineSummary.avgServedPerCycle > 0
+                      ? `Trung bình ${baselineSummary.avgServedPerCycle} món/cycle (qua ${Math.max(1, baselineSummary.settledCycles)} cycle) · Mục tiêu tự co giãn ×1.25 dự phòng Rush Hour`
+                      : 'Chưa có lịch sử cycle — dùng mức khởi điểm 10 suất/món, tự tăng theo AVG khi bán',
+                  )}
                 </span>
               </div>
               <div className="font-mono text-[10px]">
@@ -1398,7 +1454,7 @@ export function Restaurant() {
                     onClick={() => setTab('upgrades')}
                     className="ml-2 link link-warning"
                   >
-                    Nâng cấp Tủ lạnh →
+                    {fmtUi('Nâng cấp Tủ lạnh →')}
                   </button>
                 )}
               </div>
@@ -1504,11 +1560,11 @@ export function Restaurant() {
             <div className="rounded-sm border border-warning/40 bg-warning/5 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-1.5 font-semibold text-warning">
-                  <Sparkles className="h-4 w-4" />
+                  <UiIcon icon={Sparkles} ascii="[GCH]" className="h-4 w-4" />
                   <span>Gacha Tuyển dụng Nhân sự (Bảo hiểm SSR: {restaurant.pityCounter}/{GACHA_PITY_LIMIT})</span>
                 </div>
                 <div className="text-[10px] opacity-80">
-                  Trùng nhân sự tự động tăng +1★ và +1 Level! Vé Gacha hiện có: <strong>{restaurant.gachaTickets}</strong>
+                  {fmtUi('Trùng nhân sự tự động tăng +1★ và +1 Level! Vé Gacha hiện có:')} <strong>{restaurant.gachaTickets}</strong>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -1553,10 +1609,10 @@ export function Restaurant() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-semibold">
-                        {member.avatar} {member.name}
+                        {fmtUi(`${member.avatar} ${member.name}`)}
                       </span>
                       <span className="badge badge-xs font-mono">
-                        {member.rarity} · {member.stars}★ Lv.{member.level}
+                        {fmtUi(`${member.rarity} · ${member.stars}★ Lv.${member.level}`)}
                       </span>
                     </div>
                     <div className="text-[10px] opacity-75">{tpl?.traitDesc}</div>
@@ -1585,7 +1641,7 @@ export function Restaurant() {
             {/* Quests */}
             <div className="rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2">
               <div className="flex items-center gap-1.5 font-semibold text-primary">
-                <Award className="h-4 w-4" />
+                <UiIcon icon={Award} ascii="[QST]" className="h-4 w-4" />
                 <span>Nhiệm vụ Nhà hàng</span>
               </div>
               <div className="space-y-2">
@@ -1597,7 +1653,7 @@ export function Restaurant() {
                     <div className="space-y-0.5">
                       <div className="font-semibold">{q.title}</div>
                       <div className="font-mono text-[10px] opacity-75">
-                        Tiến độ: {q.progress}/{q.target} · Thưởng: {formatVnd(q.rewardVnd)} + {q.rewardTickets} Vé
+                        {fmtUi(`Tiến độ: ${q.progress}/${q.target} · Thưởng: ${formatVnd(q.rewardVnd)} + ${q.rewardTickets} Vé`)}
                       </div>
                     </div>
                     <button
@@ -1616,7 +1672,7 @@ export function Restaurant() {
             {/* Facility Upgrades */}
             <div className="rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2">
               <div className="flex items-center gap-1.5 font-semibold text-warning">
-                <ShoppingBag className="h-4 w-4" />
+                <UiIcon icon={ShoppingBag} ascii="[UPG]" className="h-4 w-4" />
                 <span>Nâng cấp Cơ sở vật chất</span>
               </div>
               <div className="space-y-2">
@@ -1702,7 +1758,7 @@ export function Restaurant() {
                         const pct = allReviews.length > 0 ? Math.round((c.count / allReviews.length) * 100) : 0;
                         return (
                           <div key={c.stars} className="flex items-center gap-2 font-mono text-[10px]">
-                            <span className="w-10 text-warning">{c.stars} ★</span>
+                            <span className="w-10 text-warning">{fmtUi(`${c.stars} ★`)}</span>
                             <progress
                               className={`progress h-2 flex-1 ${c.stars >= 4 ? 'progress-success' : c.stars === 3 ? 'progress-warning' : 'progress-error'}`}
                               value={pct}
@@ -1728,7 +1784,7 @@ export function Restaurant() {
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-2">
                               <span className={`font-mono font-bold ${rev.stars >= 4 ? 'text-warning' : rev.stars === 3 ? 'text-info' : 'text-error'}`}>
-                                {'★'.repeat(rev.stars)}{'☆'.repeat(5 - rev.stars)}
+                                {fmtUi(`${'★'.repeat(rev.stars)}${'☆'.repeat(5 - rev.stars)}`)}
                               </span>
                               <span className="font-semibold">{rev.customerName}</span>
                               <span className="badge badge-xs badge-ghost">{rev.dishName}</span>
@@ -1756,11 +1812,11 @@ export function Restaurant() {
           <div className="space-y-3">
             <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 flex items-center justify-between">
               <span className="font-semibold flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-primary" />
+                <UiIcon icon={Users} ascii="[FRN]" className="h-4 w-4 text-primary" />
                 <span>Danh sách Nhà hàng Bạn bè ({neighbors.length})</span>
               </span>
               <span className="font-mono text-[10px] opacity-70">
-                Đồng bộ qua Cloudflare D1 (dùng chung cho cả 2D & 3D UI)
+                Đồng bộ qua Cloudflare D1 (dùng chung cho cả 2D &amp; 3D UI)
               </span>
             </div>
             {neighbors.length === 0 ? (
@@ -1777,11 +1833,11 @@ export function Restaurant() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold truncate">{n.displayName}</span>
                       <span className="badge badge-xs badge-ghost font-mono">
-                        Lv.{n.restaurantLevel ?? 1} · ⭐ {(n.restaurantRating ?? 4.5).toFixed(1)}
+                        {fmtUi(`Lv.${n.restaurantLevel ?? 1} · ⭐ ${(n.restaurantRating ?? 4.5).toFixed(1)}`)}
                       </span>
                     </div>
                     <div className="font-mono text-[10px] opacity-75">
-                      @{n.username} · Đã phục vụ {n.restaurantTotalServed ?? 0} lượt · {n.restaurantMenuCount ?? 2} món
+                      {fmtUi(`@${n.username} · Đã phục vụ ${n.restaurantTotalServed ?? 0} lượt · ${n.restaurantMenuCount ?? 2} món`)}
                     </div>
                     <button
                       type="button"

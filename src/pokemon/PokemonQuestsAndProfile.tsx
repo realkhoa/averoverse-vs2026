@@ -14,6 +14,7 @@ import {
 } from './pokemonEngine';
 import { formatDexId, formatPokemonName, getFallbackAsciiPortrait } from './pokedexData';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @brief Renders an ASCII progress bar for quest completion tracking.
@@ -44,6 +45,7 @@ export function PokemonQuestsPanel({
   onClaimQuest: (questId: string) => void;
   onClaimDexMilestone: (threshold: number) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const board = syncQuestBoard(trainer.questBoard);
   const dailyQuests = board.items.filter((q) => q.period === 'daily');
   const weeklyQuests = board.items.filter((q) => q.period === 'weekly');
@@ -65,7 +67,7 @@ export function PokemonQuestsPanel({
           {/* Daily Column */}
           <div className="space-y-1.5">
             <div className="text-[10px] font-semibold text-warning uppercase tracking-wider">
-              ☀️ Nhiệm vụ Hàng ngày ({dailyQuests.filter((q) => q.claimed).length}/{dailyQuests.length})
+              {fmtUi(`☀️ Nhiệm vụ Hàng ngày (${dailyQuests.filter((q) => q.claimed).length}/${dailyQuests.length})`)}
             </div>
             {dailyQuests.map((q) => {
               const ready = !q.claimed && q.progress >= q.target;
@@ -81,14 +83,14 @@ export function PokemonQuestsPanel({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold">{q.title}</span>
+                    <span className="font-semibold">{fmtUi(q.title)}</span>
                     <span className={ready ? 'text-success font-bold' : 'text-base-content/70'}>
                       {q.progress}/{q.target}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[9px]">
                     <span className="text-base-content/65">
-                      {renderQuestBar(q.progress, q.target)} · Thưởng:{' '}
+                      {fmtUi(renderQuestBar(q.progress, q.target))} · Thưởng:{' '}
                       {q.reward.yen ? `+¥${q.reward.yen.toLocaleString('en-US')}` : ''}
                       {q.reward.bp ? ` +${q.reward.bp} BP` : ''}
                       {q.reward.itemName ? ` +${q.reward.itemQty ?? 1}x ${q.reward.itemName}` : ''}
@@ -105,7 +107,7 @@ export function PokemonQuestsPanel({
                             : 'border-base-300 text-base-content/45'
                       } disabled:opacity-45`}
                     >
-                      {q.claimed ? '[✓ Đã nhận]' : ready ? '[🎁 Nhận quà]' : '[Đang làm]'}
+                      {q.claimed ? fmtUi('[✓ Đã nhận]') : ready ? fmtUi('[🎁 Nhận quà]') : '[Đang làm]'}
                     </button>
                   </div>
                 </div>
@@ -116,7 +118,7 @@ export function PokemonQuestsPanel({
           {/* Weekly Column */}
           <div className="space-y-1.5">
             <div className="text-[10px] font-semibold text-purple-300 uppercase tracking-wider">
-              🗓️ Nhiệm vụ Hàng tuần ({weeklyQuests.filter((q) => q.claimed).length}/{weeklyQuests.length})
+              {fmtUi(`🗓️ Nhiệm vụ Hàng tuần (${weeklyQuests.filter((q) => q.claimed).length}/${weeklyQuests.length})`)}
             </div>
             {weeklyQuests.map((q) => {
               const ready = !q.claimed && q.progress >= q.target;
@@ -132,14 +134,14 @@ export function PokemonQuestsPanel({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold">{q.title}</span>
+                    <span className="font-semibold">{fmtUi(q.title)}</span>
                     <span className={ready ? 'text-success font-bold' : 'text-base-content/70'}>
                       {q.progress}/{q.target}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[9px]">
                     <span className="text-base-content/65">
-                      {renderQuestBar(q.progress, q.target)} · Thưởng:{' '}
+                      {fmtUi(renderQuestBar(q.progress, q.target))} · Thưởng:{' '}
                       {q.reward.yen ? `+¥${q.reward.yen.toLocaleString('en-US')}` : ''}
                       {q.reward.bp ? ` +${q.reward.bp} BP` : ''}
                       {q.reward.itemName ? ` +${q.reward.itemQty ?? 1}x ${q.reward.itemName}` : ''}
@@ -156,7 +158,7 @@ export function PokemonQuestsPanel({
                             : 'border-base-300 text-base-content/45'
                       } disabled:opacity-45`}
                     >
-                      {q.claimed ? '[✓ Đã nhận]' : ready ? '[🎁 Nhận quà]' : '[Đang làm]'}
+                      {q.claimed ? fmtUi('[✓ Đã nhận]') : ready ? fmtUi('[🎁 Nhận quà]') : '[Đang làm]'}
                     </button>
                   </div>
                 </div>
@@ -214,7 +216,7 @@ export function PokemonQuestsPanel({
                         : 'border-base-300 text-base-content/45'
                   } disabled:opacity-45`}
                 >
-                  {isClaimed ? '✓ Đã nhận thưởng' : canClaim ? '🎁 Nhận mốc Pokédex' : `Cần thêm ${ms.threshold - caughtCount} loài`}
+                  {isClaimed ? fmtUi('✓ Đã nhận thưởng') : canClaim ? fmtUi('🎁 Nhận mốc Pokédex') : `Cần thêm ${ms.threshold - caughtCount} loài`}
                 </button>
               </div>
             );
@@ -239,6 +241,7 @@ export function PokemonTrainerProfileCard({
   defeatedBossSet: ReadonlySet<string>;
   onInspectPokemon?: (dexId: number) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const selfElo = trainer.pvpElo ?? 1000;
   const selfTier = getPvpRankTier(selfElo);
   const achievements = computeTrainerAchievements(trainer);
@@ -257,10 +260,10 @@ export function PokemonTrainerProfileCard({
             BP: {trainer.battlePoints ?? 0}
           </span>
           <span className="border border-info/50 bg-info/10 px-1.5 py-0 text-[9px] text-info">
-            🗼 Tower Best: {trainer.battleTowerBest ?? 0} (Streak: {trainer.battleTowerStreak ?? 0})
+            {fmtUi(`🗼 Tower Best: ${trainer.battleTowerBest ?? 0} (Streak: ${trainer.battleTowerStreak ?? 0})`)}
           </span>
           <span className="border border-base-300 px-1.5 py-0 text-[9px] text-base-content/75">
-            📖 Dex: {trainer.caughtDexIds.length}/1025
+            {fmtUi(`📖 Dex: ${trainer.caughtDexIds.length}/1025`)}
           </span>
         </div>
       </div>
@@ -285,7 +288,7 @@ export function PokemonTrainerProfileCard({
           <div>
             <span className="text-base-content/55">Bắt / Shiny:</span>{' '}
             <strong className="text-warning">
-              {stats.totalCaught ?? trainer.caughtDexIds.length} / ★{stats.totalShinyCaught ?? 0}
+              {stats.totalCaught ?? trainer.caughtDexIds.length} / {fmtUi(`★${stats.totalShinyCaught ?? 0}`)}
             </strong>
           </div>
           <div>
@@ -329,14 +332,14 @@ export function PokemonTrainerProfileCard({
                 preClassName="shrink-0 text-[6px] leading-[1.0] text-warning/80 overflow-hidden max-h-14"
               />
               <div className="min-w-0">
-                <div className="text-[8px] uppercase font-bold text-warning">★ MVP Ace Partner</div>
+                <div className="text-[8px] uppercase font-bold text-warning">{fmtUi('★ MVP Ace Partner')}</div>
                 <div className="font-semibold text-[10px] truncate">
                   {mvpMon.nickname
                     ? `${mvpMon.nickname} (${formatPokemonName(mvpMon.name)})`
                     : formatPokemonName(mvpMon.name)}
                 </div>
                 <div className="text-[9px] text-base-content/65">
-                  Lv.{mvpMon.level} · {mvpWins} trận thắng
+                  {fmtUi(`Lv.${mvpMon.level} · ${mvpWins} trận thắng`)}
                 </div>
               </div>
             </>
@@ -360,7 +363,7 @@ export function PokemonTrainerProfileCard({
                   : 'border-base-300 bg-base-200/40 text-base-content/45'
               }`}
             >
-              {earned ? '🏅' : '○'} W{bIdx + 1}: {b.bossName.split(' ')[0]}
+              {fmtUi(`${earned ? '🏅' : '○'} W${bIdx + 1}: ${b.bossName.split(' ')[0]}`)}
             </span>
           );
         })}
@@ -378,7 +381,7 @@ export function PokemonTrainerProfileCard({
                 : 'border-base-300 bg-base-200/40 text-base-content/50'
             }`}
           >
-            {ach.unlocked ? '✓' : '·'} {ach.title} ({ach.progress})
+            {fmtUi(`${ach.unlocked ? '✓' : '·'} ${ach.title} (${ach.progress})`)}
           </span>
         ))}
       </div>
@@ -402,6 +405,7 @@ export function PokemonPublicProfileModal({
   error: string | null;
   onClose: () => void;
 }) {
+  const fmtUi = useStealthFormatter();
   if (!loading && !profile && !error) return null;
 
   const tier = getPvpRankTier(profile?.pvpElo ?? 1000);
@@ -420,14 +424,14 @@ export function PokemonPublicProfileModal({
       <div className="w-full max-w-xl border border-info/70 bg-base-100 p-3 space-y-2.5 font-mono text-[11px] shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
           <span className="font-bold text-info">
-            🪪 Hồ Sơ Huấn Luyện Viên {profile ? `— ${profile.displayName} (@${profile.username})` : ''}
+            {fmtUi(`🪪 Hồ Sơ Huấn Luyện Viên ${profile ? `— ${profile.displayName} (@${profile.username})` : ''}`)}
           </span>
           <button
             type="button"
             onClick={onClose}
             className="border border-base-300 px-2 py-0.5 text-[10px] hover:border-error"
           >
-            Đóng [×]
+            Đóng [x]
           </button>
         </div>
 
@@ -444,13 +448,13 @@ export function PokemonPublicProfileModal({
                 PvP: {profile.pvpWins}W / {profile.pvpLosses}L
               </span>
               <span className="border border-purple-400/50 bg-purple-500/10 px-1.5 py-0.5 text-purple-300">
-                🗼 Tower Best: F#{profile.battleTowerBest}
+                {fmtUi(`🗼 Tower Best: F#${profile.battleTowerBest}`)}
               </span>
               <span className="border border-base-300 px-1.5 py-0.5">
-                📖 Pokédex: {profile.caughtDexCount}/1025
+                {fmtUi(`📖 Pokédex: ${profile.caughtDexCount}/1025`)}
               </span>
               <span className="border border-base-300 px-1.5 py-0.5">
-                🏅 World Badges: {profile.defeatedBossZones.length}/{WORLD_BOSSES.length}
+                {fmtUi(`🏅 World Badges: ${profile.defeatedBossZones.length}/${WORLD_BOSSES.length}`)}
               </span>
             </div>
 
@@ -471,7 +475,7 @@ export function PokemonPublicProfileModal({
                 Eggs Hatched: <strong>{profile.careerStats.totalEggsHatched ?? 0}</strong>
               </div>
               <div>
-                Shiny Caught: <strong className="text-warning">★ {profile.careerStats.totalShinyCaught ?? 0}</strong>
+                Shiny Caught: <strong className="text-warning">{fmtUi(`★ ${profile.careerStats.totalShinyCaught ?? 0}`)}</strong>
               </div>
               <div>
                 Sở trường:{' '}
@@ -482,7 +486,7 @@ export function PokemonPublicProfileModal({
             {profile.mvpPokemon && (
               <div className="border border-warning/60 bg-warning/10 px-2.5 py-1.5 flex items-center justify-between text-[10px]">
                 <span>
-                  ★ MVP Ace:{' '}
+                  {fmtUi('★ MVP Ace:')}{' '}
                   <strong>
                     {formatDexId(profile.mvpPokemon.dexId)}{' '}
                     {profile.mvpPokemon.nickname
@@ -503,14 +507,14 @@ export function PokemonPublicProfileModal({
                 {profile.partyPreview.map((mon) => (
                   <div key={mon.uid} className="border border-base-300 bg-base-200/25 p-1.5 text-[9px]">
                     <div className="font-semibold truncate">
-                      {mon.isShiny ? '★ ' : ''}
+                      {mon.isShiny ? fmtUi('★ ') : ''}
                       {mon.nickname
                         ? `${mon.nickname} (${formatPokemonName(mon.name)})`
                         : formatPokemonName(mon.name)}
                     </div>
                     <div className="text-base-content/65">
                       Lv.{mon.level} [{mon.types.join('/')}]
-                      {mon.teraType ? ` · 💎${mon.teraType.toUpperCase()}` : ''}
+                      {mon.teraType ? fmtUi(` · 💎${mon.teraType.toUpperCase()}`) : ''}
                     </div>
                   </div>
                 ))}

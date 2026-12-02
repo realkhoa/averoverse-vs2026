@@ -1,4 +1,6 @@
 import { Bell, X, AtSign, MessageSquare, Trash2 } from 'lucide-react';
+import { useStealthFormatter } from '../utils/stealthText';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/NotificationCenter.tsx
@@ -53,6 +55,7 @@ export function NotificationCenter({
   onClearAll,
   onOpenChat,
 }: NotificationCenterProps) {
+  const fmtUi = useStealthFormatter();
   return (
     <>
       {/* Bottom-Right Ephemeral Toasts */}
@@ -72,9 +75,9 @@ export function NotificationCenter({
               <div className="flex items-center justify-between gap-2 mb-1">
                 <div className="flex items-center gap-1.5 font-semibold text-[11px]">
                   {item.kind === 'mention' ? (
-                    <AtSign className="h-3.5 w-3.5 text-warning" />
+                    <UiIcon icon={AtSign} ascii="[@]" className="h-3.5 w-3.5 text-warning" />
                   ) : (
-                    <MessageSquare className="h-3.5 w-3.5 text-primary" />
+                    <UiIcon icon={MessageSquare} ascii="[MSG]" className="h-3.5 w-3.5 text-primary" />
                   )}
                   <span>{item.sender}</span>
                   <span className="font-normal opacity-60">in {item.source}</span>
@@ -88,10 +91,10 @@ export function NotificationCenter({
                   className="btn btn-ghost btn-xs h-4 w-4 p-0"
                   aria-label="Dismiss notification"
                 >
-                  <X className="h-3 w-3" />
+                  <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
                 </button>
               </div>
-              <p className="line-clamp-2 text-[11px] text-base-content/85">{item.message}</p>
+              <p className="line-clamp-2 text-[11px] text-base-content/85">{fmtUi(item.message)}</p>
             </div>
           ))}
         </div>
@@ -102,7 +105,7 @@ export function NotificationCenter({
         <div className="vs-animate-slide-up fixed bottom-7 right-2 z-50 flex max-h-96 w-80 flex-col rounded-sm border border-base-300 bg-base-200 shadow-2xl text-xs">
           <div className="flex h-7 items-center justify-between border-b border-base-300 bg-base-300/40 px-2.5">
             <span className="flex items-center gap-1.5 font-semibold text-[11px]">
-              <Bell className="h-3.5 w-3.5 text-primary" />
+              <UiIcon icon={Bell} ascii="[NTF]" className="h-3.5 w-3.5 text-primary" />
               <span>Notifications ({history.length})</span>
             </span>
             <div className="flex items-center gap-1">
@@ -113,7 +116,7 @@ export function NotificationCenter({
                   className="btn btn-ghost btn-xs h-5 px-1.5 text-[10px] gap-1"
                   title="Clear All"
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <UiIcon icon={Trash2} className="h-3 w-3" decorative />
                   <span>Clear</span>
                 </button>
               )}
@@ -123,7 +126,7 @@ export function NotificationCenter({
                 className="btn btn-ghost btn-xs h-5 w-5 p-0"
                 aria-label="Close notifications"
               >
-                <X className="h-3 w-3" />
+                <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
               </button>
             </div>
           </div>
@@ -146,7 +149,7 @@ export function NotificationCenter({
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-semibold flex items-center gap-1">
-                      {item.kind === 'mention' && <AtSign className="h-3 w-3 text-warning" />}
+                      {item.kind === 'mention' && <UiIcon icon={AtSign} ascii="[@]" className="h-3 w-3 text-warning" />}
                       {item.sender}
                       <span className="font-normal opacity-60">{item.source}</span>
                     </span>
@@ -158,7 +161,7 @@ export function NotificationCenter({
                       })}
                     </span>
                   </div>
-                  <div className="line-clamp-2 text-[11px] opacity-85">{item.message}</div>
+                  <div className="line-clamp-2 text-[11px] opacity-85">{fmtUi(item.message)}</div>
                 </button>
               ))
             )}

@@ -1,5 +1,6 @@
 import { Cloud, GitBranch, Package, Server, Wrench, CheckCircle2, X } from 'lucide-react';
 import type { WorkerHealthResponse } from '../../shared/types';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/LeftToolDock.tsx
@@ -56,10 +57,10 @@ export function LeftToolDock({
             type="button"
             onClick={onClose}
             className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm opacity-70 hover:opacity-100"
-            title="Ẩn bảng bên trái (mở lại ở thanh dọc bên trái)"
+            title="Hide Left Tool Dock"
             aria-label="Hide Left Tool Dock"
           >
-            <X className="h-3 w-3" />
+            <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
           </button>
         )}
       </div>
@@ -76,7 +77,7 @@ export function LeftToolDock({
                 key={item}
                 className="flex items-center gap-2 rounded-sm px-2 py-1 hover:bg-base-300/70 cursor-grab text-[11px]"
               >
-                <Wrench className="h-3 w-3 text-primary shrink-0" />
+                <UiIcon icon={Wrench} ascii="[-]" className="h-3 w-3 text-primary shrink-0" />
                 <span className="truncate">{item}</span>
               </div>
             ))}
@@ -88,7 +89,7 @@ export function LeftToolDock({
             <div className="rounded-box border border-base-300 bg-base-100 p-2.5 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold flex items-center gap-1.5">
-                  <Cloud className="h-3.5 w-3.5 text-info" />
+                  <UiIcon icon={Cloud} ascii="[NET]" className="h-3.5 w-3.5 text-info" />
                   Cloudflare Worker
                 </span>
                 <span className={`badge badge-xs ${workerHealth?.ok ? 'badge-success' : 'badge-warning'}`}>
@@ -108,11 +109,11 @@ export function LeftToolDock({
         {activeTab === 'git' && (
           <div className="space-y-2 text-[11px]">
             <div className="flex items-center gap-1.5 font-semibold">
-              <GitBranch className="h-3.5 w-3.5 text-primary" />
+              <UiIcon icon={GitBranch} ascii="[GIT]" className="h-3.5 w-3.5 text-primary" />
               <span>main</span>
             </div>
             <div className="rounded-box border border-base-300 bg-base-100 p-2 flex items-center gap-2">
-              <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
+              <UiIcon icon={CheckCircle2} ascii="[OK]" className="h-3.5 w-3.5 text-success shrink-0" />
               <span className="opacity-80">Working tree clean</span>
             </div>
           </div>
@@ -127,7 +128,7 @@ export function LeftToolDock({
           }`}
           onClick={() => onChangeTab('toolbox')}
         >
-          <Package className="h-3 w-3" />
+          <UiIcon icon={Package} className="h-3 w-3" decorative />
           <span>Toolbox</span>
         </button>
         <button
@@ -136,7 +137,7 @@ export function LeftToolDock({
           }`}
           onClick={() => onChangeTab('server')}
         >
-          <Server className="h-3 w-3" />
+          <UiIcon icon={Server} className="h-3 w-3" decorative />
           <span>Server</span>
         </button>
         <button
@@ -145,7 +146,7 @@ export function LeftToolDock({
           }`}
           onClick={() => onChangeTab('git')}
         >
-          <GitBranch className="h-3 w-3" />
+          <UiIcon icon={GitBranch} className="h-3 w-3" decorative />
           <span>Git</span>
         </button>
       </div>

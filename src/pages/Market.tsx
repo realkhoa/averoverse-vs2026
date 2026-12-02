@@ -10,7 +10,15 @@ import {
   ShoppingCart,
   TrendingUp,
 } from 'lucide-react';
+import { UiIcon } from '../components/StealthPrimitives';
 import { CYCLE_DURATION_MS } from '../garden/gardenEngine';
+import {
+  buildAsciiLineOrCandleGrid,
+  buildAsciiSignedBarRows,
+  sampleAsciiSeries,
+} from '../utils/stealthChart';
+import { StealthText } from '../utils/stealthText';
+import { useUiMode } from '../utils/uiMode';
 import {
   DEMAND_OFFSET_WEIGHT,
   MARKET_CEILING,
@@ -114,6 +122,7 @@ function MarketCandleChart({
   currentCycle: number;
   currentBaseline: number;
 }) {
+  const { isStealth } = useUiMode();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const candles = useMemo<MarketCycleCandle[]>(() => {
@@ -190,12 +199,11 @@ function MarketCandleChart({
       {/* Header OHLCV HUD matching StockChart */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200/60 px-2.5 py-1 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5 font-mono">
-          <CandlestickChart className="h-3.5 w-3.5 text-warning" />
+          <UiIcon icon={CandlestickChart} ascii="[MKT]" className="h-3.5 w-3.5 text-warning" />
           <span className="font-bold text-info">{item.itemName}</span>
           {hovered && (
             <span className="text-[10px] opacity-85">
-              C#{hovered.cycle} · O:{hovered.open.toLocaleString()} H:{hovered.high.toLocaleString()} L:
-              {hovered.low.toLocaleString()} C:{hovered.close.toLocaleString()} ·{' '}
+              <StealthText text={`C#${hovered.cycle} · O:${hovered.open.toLocaleString()} H:${hovered.high.toLocaleString()} L:${hovered.low.toLocaleString()} C:${hovered.close.toLocaleString()} · `} />
               <span
                 className={
                   hovered.imbalance > 0
@@ -216,12 +224,61 @@ function MarketCandleChart({
           )}
         </div>
         <span className="font-mono text-[10px] opacity-65">
-          <span className="text-success">▲ Dư mua</span> / <span className="text-error">▼ Dư bán</span>
+          {isStealth ? (
+            '^ BUY IMB / v SELL IMB'
+          ) : (
+            <>
+              <span className="text-success">▲ Dư mua</span> / <span className="text-error">▼ Dư bán</span>
+            </>
+          )}
         </span>
       </div>
 
-      {/* SVG Canvas */}
+      {/* Candlestick + Net Imbalance SVG / Pure ASCII Canvas */}
       <div className="relative w-full overflow-hidden">
+        {isStealth ? (
+          (() => {
+            const sampled = sampleAsciiSeries(candles, 32);
+            const gridLines = buildAsciiLineOrCandleGrid({
+              rows: 9,
+              colStride: 2,
+              referenceValue: item.basePriceVnd,
+              formatTick: (val) => `${Math.round(val / 1000)}k`,
+              points: sampled.map((c, idx) => ({
+                value: c.close,
+                open: c.open,
+                high: c.high,
+                low: c.low,
+                isPositive: c.close >= c.open,
+                isHighlighted: idx === sampled.length - 1,
+              })),
+            });
+            const imbRows = buildAsciiSignedBarRows(
+              sampled.map((c) => c.imbalance),
+              2,
+              2,
+            );
+            const tickPrefixW = Math.max(4, (gridLines[0]?.indexOf('|') ?? 5) - 1);
+            const padPrefix = ' '.repeat(tickPrefixW);
+            const axisLine = `${padPrefix} +-${'-'.repeat(sampled.length * 2)}`;
+            const firstC = sampled[0]?.cycle ?? 1;
+            const lastC = sampled[sampled.length - 1]?.cycle ?? firstC;
+            return (
+              <div className="p-2 font-mono text-[10px] leading-[1.15] text-base-content/90 overflow-x-auto space-y-1">
+                <pre className="m-0 whitespace-pre">
+                  {[
+                    ...gridLines,
+                    axisLine,
+                    ...imbRows.map((row, rIdx) => `${rIdx === 0 ? 'IMB'.padStart(tickPrefixW, ' ') : padPrefix} | ${row}`),
+                  ].join('\n')}
+                </pre>
+                <div className="text-[9px] text-base-content/65 border-t border-base-300/60 pt-1">
+                  C#{firstC} {'->'} C#{lastC} | # UP | v DN | - BASE ({formatVnd(item.basePriceVnd)}) | ^ BUY / v SELL IMB
+                </div>
+              </div>
+            );
+          })()
+        ) : (
         <svg viewBox={`0 0 ${width} ${height}`} className="h-64 w-full select-none">
           {/* Subtle IDE Profiler Gridlines */}
           {[0, 0.5, 1].map((ratio) => {
@@ -389,6 +446,7 @@ function MarketCandleChart({
             );
           })}
         </svg>
+        )}
       </div>
     </div>
   );
@@ -404,7 +462,7 @@ function MarketWikiView({ baselineQty }: { baselineQty: number }) {
     <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-base-100">
       <div className="rounded-sm border border-base-300 bg-base-200/50 p-3 space-y-1.5">
         <div className="flex items-center gap-2 text-sm font-semibold text-info">
-          <BookOpen className="h-4 w-4" />
+          <UiIcon icon={BookOpen} ascii="[DOC]" className="h-4 w-4" />
           <span>Wiki Cơ chế Điều chỉnh Giá Thị trường (AveroVerse Market)</span>
         </div>
         <p className="text-[11px] opacity-80 leading-relaxed">
@@ -507,9 +565,9 @@ function MarketWikiView({ baselineQty }: { baselineQty: number }) {
             </li>
             <li>
               <strong>Volume Dư mua / Dư bán:</strong> Trục <span className="font-mono">0</span> nằm giữa
-              khung volume. Cột <span className="text-success font-semibold">Xanh hướng lên (▲)</span> là{' '}
+              khung volume. Cột <span className="text-success font-semibold"><StealthText text="Xanh hướng lên (▲)" /></span> là{' '}
               <strong>Dư mua</strong> (<span className="font-mono">bought &gt; sold</span>), cột{' '}
-              <span className="text-error font-semibold">Đỏ hướng xuống (▼)</span> là{' '}
+              <span className="text-error font-semibold"><StealthText text="Đỏ hướng xuống (▼)" /></span> là{' '}
               <strong>Dư bán</strong> (<span className="font-mono">sold &gt; bought</span>).
             </li>
           </ul>
@@ -624,11 +682,11 @@ export function Market() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1.5 font-semibold text-info">
-            <TrendingUp className="h-4 w-4" />
+            <UiIcon icon={TrendingUp} ascii="[MKT]" className="h-4 w-4" />
             <span>AveroVerse Market</span>
           </span>
           <span className="badge badge-sm badge-neutral font-mono">
-            Cycle #{data?.cycle ?? 1} · {countdownText}
+            <StealthText text={`Cycle #${data?.cycle ?? 1} · ${countdownText}`} />
           </span>
           <span className="badge badge-sm badge-outline font-mono">
             Server Baseline: {(data?.baselineQty ?? 10).toFixed(1)}/món
@@ -647,8 +705,8 @@ export function Market() {
                 viewTab === 'board' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <CandlestickChart className="h-3 w-3" />
-              <span>Bảng giá & Nến</span>
+              <UiIcon icon={CandlestickChart} ascii="[CND]" className="h-3 w-3" />
+              <span>Bảng giá &amp; Nến</span>
             </button>
             <button
               type="button"
@@ -657,7 +715,7 @@ export function Market() {
                 viewTab === 'wiki' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <BookOpen className="h-3 w-3" />
+              <UiIcon icon={BookOpen} ascii="[DOC]" className="h-3 w-3" />
               <span>Wiki cơ chế giá</span>
             </button>
           </div>
@@ -667,7 +725,7 @@ export function Market() {
             className="btn btn-xs btn-ghost gap-1 h-6 min-h-0"
             disabled={loading}
           >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+            <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
             <span>Làm mới</span>
           </button>
         </div>
@@ -703,7 +761,7 @@ export function Market() {
         </div>
 
         <label className="input input-xs input-bordered flex items-center gap-1.5 h-6 min-h-0 w-56">
-          <Search className="h-3 w-3 opacity-60" />
+          <UiIcon icon={Search} ascii="[?]" className="h-3 w-3 opacity-60" />
           <input
             type="text"
             value={search}
@@ -771,9 +829,9 @@ export function Market() {
                         }`}
                       >
                         {pctDelta > 0 ? (
-                          <ArrowUpRight className="h-3 w-3" />
+                          <UiIcon icon={ArrowUpRight} ascii="+" className="h-3 w-3" />
                         ) : pctDelta < 0 ? (
-                          <ArrowDownRight className="h-3 w-3" />
+                          <UiIcon icon={ArrowDownRight} ascii="-" className="h-3 w-3" />
                         ) : null}
                         {pctDelta > 0 ? `+${pctDelta}%` : `${pctDelta}%`}
                       </span>
@@ -885,7 +943,7 @@ export function Market() {
 
                 {selectedItem.floorStreak > 0 && (
                   <div className="flex items-center gap-1.5 rounded-sm border border-warning/40 bg-warning/10 px-2 py-1 text-[10px] text-warning">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <UiIcon icon={AlertTriangle} ascii="[!]" className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       Đang kẹt sàn -30% liên tiếp {selectedItem.floorStreak}/
                       {MARKET_FLOOR_STREAK_THRESHOLD} cycle. Nếu vượt 5 cycle sẽ rớt sâu tới -70%!
@@ -905,7 +963,7 @@ export function Market() {
               <div className="rounded-sm border border-base-300 bg-base-200/40 p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-semibold">
-                    <ShoppingCart className="h-3.5 w-3.5 text-warning" />
+                    <UiIcon icon={ShoppingCart} ascii="[BUY]" className="h-3.5 w-3.5 text-warning" />
                     <span>Đặt mua nguyên liệu (Cầu Restaurant)</span>
                   </span>
                   <span className="font-mono text-[10px] opacity-75">

@@ -26,8 +26,10 @@ import type {
   ChatSocketEvent,
 } from '../../shared/types';
 import { createChatRoom, fetchChatRooms, fetchChatUsers, uploadDropboxFile } from '../services/workerApi';
+import { StealthMediaGate, UiIcon } from '../components/StealthPrimitives';
 import { playNotificationSound } from '../utils/sound';
 import type { IdeNotification } from '../components/NotificationCenter';
+import { StealthText } from '../utils/stealthText';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 
 /**
@@ -102,12 +104,14 @@ function renderMessageText(
             className="my-1 block max-w-xs overflow-hidden rounded-sm border border-base-300 bg-base-200 hover:border-primary"
             title="Open full image (1h R2 link)"
           >
-            <img
-              src={safeSrc}
-              alt="Pasted chat attachment"
-              loading="lazy"
-              className="max-h-56 w-auto object-contain"
-            />
+            <StealthMediaGate label="Chat attachment preview" compact>
+              <img
+                src={safeSrc}
+                alt="Pasted chat attachment"
+                loading="lazy"
+                className="max-h-56 w-auto object-contain"
+              />
+            </StealthMediaGate>
           </a>
         );
       }
@@ -478,7 +482,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
             className="btn btn-ghost btn-xs h-4 w-4 p-0 rounded-sm"
             title="Create New Room"
           >
-            <Plus className="h-3 w-3" />
+            <UiIcon icon={Plus} ascii="[+]" className="h-3 w-3" />
           </button>
         </div>
 
@@ -494,7 +498,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
             />
             {roomError && (
               <div className="flex items-center gap-1 text-[10px] text-error">
-                <AlertCircle className="h-3 w-3 shrink-0" />
+                <UiIcon icon={AlertCircle} ascii="[!]" className="h-3 w-3 shrink-0" />
                 <span className="truncate">{roomError}</span>
               </div>
             )}
@@ -531,7 +535,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                     : 'text-base-content/80 hover:bg-base-300/60'
                 }`}
               >
-                <Hash className="h-3 w-3 shrink-0 opacity-70" />
+                <UiIcon icon={Hash} ascii="#" className="h-3 w-3 shrink-0 opacity-70" />
                 <span className="truncate">{room.name}</span>
               </button>
             );
@@ -554,7 +558,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         {/* Channel Header */}
         <div className="flex h-7 shrink-0 items-center justify-between border-b border-base-300 bg-base-200/50 px-3">
           <div className="flex items-center gap-1.5 font-semibold text-xs">
-            <Hash className="h-3.5 w-3.5 text-primary" />
+            <UiIcon icon={Hash} ascii="#" className="h-3.5 w-3.5 text-primary" />
             <span>{activeRoom?.name ?? activeRoomId}</span>
           </div>
           <div className="flex items-center gap-2 text-[10px]">
@@ -569,7 +573,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                     : 'Enable browser desktop notifications'
                 }
               >
-                <BellRing className="h-3 w-3" />
+                <UiIcon icon={BellRing} ascii="[ALR]" className="h-3 w-3" />
                 <span className="hidden md:inline">
                   {desktopPerm === 'denied' ? 'Alerts Blocked' : 'Enable Alerts'}
                 </span>
@@ -582,9 +586,9 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               title={soundEnabled ? 'Sound On' : 'Sound Muted'}
             >
               {soundEnabled ? (
-                <Volume2 className="h-3 w-3 text-primary" />
+                <UiIcon icon={Volume2} ascii="[SND]" className="h-3 w-3 text-primary" />
               ) : (
-                <VolumeX className="h-3 w-3 opacity-60" />
+                <UiIcon icon={VolumeX} ascii="[MUT]" className="h-3 w-3 opacity-60" />
               )}
             </button>
             <span
@@ -596,7 +600,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                     : 'text-error'
               }`}
             >
-              <Radio className={`h-3 w-3 ${connState === 'connected' ? 'animate-pulse' : ''}`} />
+              <UiIcon icon={Radio} ascii="[WS]" className={`h-3 w-3 ${connState === 'connected' ? 'animate-pulse' : ''}`} />
               <span>
                 {connState === 'connected'
                   ? 'WebSocket Connected'
@@ -612,7 +616,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         {typeof Notification !== 'undefined' && desktopPerm === 'default' && !permBannerDismissed && (
           <div className="vs-animate-slide-up flex items-center justify-between gap-2 border-b border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px]">
             <div className="flex items-center gap-2 min-w-0">
-              <BellRing className="h-3.5 w-3.5 text-primary shrink-0" />
+              <UiIcon icon={BellRing} ascii="[!]" className="h-3.5 w-3.5 text-primary shrink-0" />
               <span className="truncate">
                 Allow desktop notifications so you don&apos;t miss new messages or <strong>@mentions</strong>.
               </span>
@@ -684,7 +688,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                         className="rounded-sm px-1 text-[11px] transition-transform duration-100 hover:scale-125 hover:bg-base-300"
                         title={`React with ${emoji}`}
                       >
-                        {emoji}
+                        <StealthText text={emoji} />
                       </button>
                     ))}
                     <div className="mx-0.5 h-3 w-px bg-base-300" />
@@ -702,7 +706,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                       className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[10px] hover:bg-base-300"
                       title="Reply to this message"
                     >
-                      <Reply className="h-3 w-3 text-primary" />
+                      <UiIcon icon={Reply} ascii="[RPL]" className="h-3 w-3 text-primary" />
                       <span>Reply</span>
                     </button>
                   </div>
@@ -714,7 +718,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                       onClick={() => jumpToMessage(msg.replyTo!.id)}
                       className="mb-1 flex w-full items-center gap-1.5 rounded-sm border-l-2 border-primary/70 bg-base-300/40 px-2 py-0.5 text-left text-[11px] transition-colors hover:bg-base-300/70"
                     >
-                      <Reply className="h-3 w-3 shrink-0 text-primary" />
+                      <UiIcon icon={Reply} ascii=">" className="h-3 w-3 shrink-0 text-primary" />
                       <span className="font-semibold text-primary shrink-0">@{msg.replyTo.username}</span>
                       <span className="truncate opacity-75">{msg.replyTo.text}</span>
                     </button>
@@ -768,7 +772,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                               : 'border-base-300 bg-transparent text-base-content/80 hover:border-base-content/30'
                           }`}
                         >
-                          <span>{emoji}</span>
+                          <span><StealthText text={emoji} /></span>
                           <span className="font-mono text-[10px]">{users.length}</span>
                         </button>
                       );
@@ -785,7 +789,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         {mentionCandidates.length > 0 && (
           <div className="vs-animate-pop absolute bottom-12 left-2 z-20 w-64 rounded-sm border border-base-300 bg-base-200 shadow-xl">
             <div className="flex items-center gap-1 border-b border-base-300 bg-base-300/40 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-75">
-              <AtSign className="h-3 w-3 text-primary" />
+              <UiIcon icon={AtSign} ascii="@" className="h-3 w-3 text-primary" />
               <span>Mention</span>
             </div>
             <div className="p-1 space-y-0.5">
@@ -818,7 +822,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         {replyingTo && (
           <div className="vs-animate-slide-up flex items-center justify-between gap-2 border-t border-base-300 bg-base-200/90 px-3 py-1 text-[11px]">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Reply className="h-3.5 w-3.5 text-primary shrink-0" />
+              <UiIcon icon={Reply} ascii=">" className="h-3.5 w-3.5 text-primary shrink-0" />
               <span className="font-semibold text-primary shrink-0">Replying to @{replyingTo.username}:</span>
               <span className="truncate opacity-75">{replyingTo.text}</span>
             </div>
@@ -828,7 +832,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               className="btn btn-ghost btn-xs h-4 w-4 p-0"
               title="Cancel Reply"
             >
-              <X className="h-3 w-3" />
+              <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
             </button>
           </div>
         )}
@@ -842,7 +846,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               onClick={() => setPasteNotice(null)}
               className="btn btn-ghost btn-xs h-4 w-4 p-0"
             >
-              <X className="h-3 w-3" />
+              <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
             </button>
           </div>
         )}
@@ -857,9 +861,9 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
             title="Ctrl+V ảnh chụp màn hình để upload R2 1h"
           >
             {uploadingImage ? (
-              <Loader2 className="h-3 w-3 animate-spin text-primary" />
+              <UiIcon icon={Loader2} ascii="[...]" className="h-3 w-3 animate-spin text-primary" />
             ) : (
-              <ImagePlus className="h-3 w-3" />
+              <UiIcon icon={ImagePlus} ascii="[IMG]" className="h-3 w-3" />
             )}
           </span>
           <input
@@ -931,7 +935,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
             disabled={connState !== 'connected' || uploadingImage || !draft.trim()}
             className="btn btn-primary btn-xs h-7 gap-1 rounded-sm px-2.5 transition-transform active:scale-95"
           >
-            <Send className="h-3 w-3" />
+            <UiIcon icon={Send} ascii="[>]" className="h-3 w-3" />
             <span>Send</span>
           </button>
         </form>
@@ -941,7 +945,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
       <aside className="hidden sm:flex w-44 shrink-0 flex-col border-l border-base-300 bg-base-200">
         <div className="flex h-6 items-center justify-between border-b border-base-300 bg-base-300/40 px-2 text-[10px] font-semibold uppercase tracking-wider text-base-content/80">
           <span className="flex items-center gap-1">
-            <Users className="h-3 w-3" />
+            <UiIcon icon={Users} ascii="[USR]" className="h-3 w-3" />
             Online ({onlineUsers.length})
           </span>
         </div>
@@ -971,11 +975,11 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                     <span className="truncate">{u.displayName}</span>
                     {u.isAuthenticated ? (
                       <span title="Verified D1 Account" className="inline-flex shrink-0">
-                        <ShieldCheck className="h-3 w-3 text-primary" />
+                        <UiIcon icon={ShieldCheck} ascii="[OK]" className="h-3 w-3 text-primary" />
                       </span>
                     ) : (
                       <span title="Guest" className="inline-flex shrink-0">
-                        <User className="h-3 w-3 opacity-50" />
+                        <UiIcon icon={User} ascii="[G]" className="h-3 w-3 opacity-50" />
                       </span>
                     )}
                   </div>

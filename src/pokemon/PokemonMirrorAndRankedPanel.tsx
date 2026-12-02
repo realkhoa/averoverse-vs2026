@@ -17,6 +17,7 @@ import {
   MIN_PVP_SEASON_GAMES,
 } from './pokemonEngine';
 import { formatPokemonName } from './pokedexData';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @brief Formats remaining milliseconds into `Xd Yh` countdown text.
@@ -52,6 +53,7 @@ export function PokemonPvpSeasonPanel({
   onClaimSeasonReward: () => void;
   onOpenProfile: (identifier: string) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const { seasonKey, seasonEndsInMs } = getVnSeasonMonthInfo();
   const seasonGames = trainer.pvpSeasonKey === seasonKey ? (trainer.pvpSeasonGames ?? 0) : 0;
   const lifetimeOnline =
@@ -68,8 +70,7 @@ export function PokemonPvpSeasonPanel({
     <div className="border border-info/50 bg-base-200/30 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
         <span className="font-semibold text-info">
-          🏆 Ranked PvP Season {leaderboard?.seasonKey ?? seasonKey} (Còn{' '}
-          {formatSeasonCountdown(leaderboard?.seasonEndsInMs ?? seasonEndsInMs)})
+          {fmtUi(`🏆 Ranked PvP Season ${leaderboard?.seasonKey ?? seasonKey} (Còn ${formatSeasonCountdown(leaderboard?.seasonEndsInMs ?? seasonEndsInMs)})`)}
         </span>
         <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
           <span className={`border px-1.5 py-0 font-bold ${tierInfo.badgeClass}`}>
@@ -81,7 +82,7 @@ export function PokemonPvpSeasonPanel({
             onClick={onRefresh}
             className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
           >
-            {loading ? 'Đang tải...' : '[↻ BXH ELO]'}
+            {loading ? 'Đang tải...' : fmtUi('[↻ BXH ELO]')}
           </button>
         </div>
       </div>
@@ -110,7 +111,7 @@ export function PokemonPvpSeasonPanel({
                 : 'border-base-300 text-base-content/50'
           } disabled:opacity-50`}
         >
-          {alreadyClaimed ? `[✓ Đã nhận mùa ${seasonKey}]` : '[🎁 Nhận Thưởng Season]'}
+          {alreadyClaimed ? fmtUi(`[✓ Đã nhận mùa ${seasonKey}]`) : fmtUi('[🎁 Nhận Thưởng Season]')}
         </button>
       </div>
 
@@ -141,7 +142,7 @@ export function PokemonPvpSeasonPanel({
                   onClick={() => onOpenProfile(row.username || row.ownerId)}
                   className="shrink-0 border border-info/50 bg-info/10 px-1.5 py-0 text-[9px] text-info hover:bg-info/20"
                 >
-                  [🪪 Hồ sơ]
+                  {fmtUi('[🪪 Hồ sơ]')}
                 </button>
               </div>
             );
@@ -174,6 +175,7 @@ export function PokemonMirrorArenaPanel({
   onChallengeMirror: (opp: PokemonMirrorOpponent) => void;
   onOpenProfile: (identifier: string) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const todayKey = getVnDateKey();
   const usedDaily = trainer.dailyMirrorRewardDate === todayKey ? (trainer.dailyMirrorRewardCount ?? 0) : 0;
 
@@ -181,7 +183,7 @@ export function PokemonMirrorArenaPanel({
     <div className="border border-warning/60 bg-base-200/30 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-warning">// 🤖 Offline Async PvP Mirror Arena</span>
+          <span className="font-semibold text-warning">{fmtUi('// 🤖 Offline Async PvP Mirror Arena')}</span>
           <span className="border border-error/70 bg-error/15 px-1.5 py-0 text-[9px] font-bold text-error uppercase">
             STRICT 0 ELO · PRACTICE
           </span>
@@ -192,13 +194,13 @@ export function PokemonMirrorArenaPanel({
           onClick={onRefresh}
           className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
         >
-          {loading ? 'Đang tải...' : '[↻ Quét đối thủ]'}
+          {loading ? 'Đang tải...' : fmtUi('[↻ Quét đối thủ]')}
         </button>
       </div>
 
       <div className="border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[10px] text-warning space-y-0.5">
         <div>
-          <strong>⚠️ Lưu ý công bằng:</strong> Đấu Offline Mirror dùng đội hình thật của người chơi khác do AI điều khiển —{' '}
+          <strong>{fmtUi('⚠️ Lưu ý công bằng:')}</strong> Đấu Offline Mirror dùng đội hình thật của người chơi khác do AI điều khiển —{' '}
           <strong>TUYỆT ĐỐI KHÔNG CỘNG HOẶC TRỪ ĐIỂM ELO PVP ONLINE</strong>.
         </div>
         <div className="text-base-content/75">
@@ -212,7 +214,7 @@ export function PokemonMirrorArenaPanel({
 
       {opponents.length === 0 ? (
         <div className="border border-base-300 bg-base-100 p-3 text-[10px] text-base-content/55">
-          // Chưa tìm thấy đội hình Trainer khác khả dụng. Hãy bấm [↻ Quét đối thủ] để làm mới.
+          {fmtUi('// Chưa tìm thấy đội hình Trainer khác khả dụng. Hãy bấm [↻ Quét đối thủ] để làm mới.')}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -242,7 +244,7 @@ export function PokemonMirrorArenaPanel({
                         key={m.uid}
                         className="border border-base-300 bg-base-200/50 px-1 py-0 text-base-content/80"
                       >
-                        {m.isShiny ? '★ ' : ''}
+                        {m.isShiny ? fmtUi('★ ') : ''}
                         {formatPokemonName(m.name)} Lv.{m.level}
                       </span>
                     ))}
@@ -255,7 +257,7 @@ export function PokemonMirrorArenaPanel({
                     onClick={() => onOpenProfile(opp.username || opp.ownerId)}
                     className="border border-base-300 bg-base-100 px-2 py-0.5 text-[9px] hover:border-info/60"
                   >
-                    [🪪 Hồ sơ]
+                    {fmtUi('[🪪 Hồ sơ]')}
                   </button>
                   <button
                     type="button"
@@ -268,7 +270,7 @@ export function PokemonMirrorArenaPanel({
                     }
                     className="border border-warning/70 bg-warning/15 px-2.5 py-0.5 text-[9px] font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
                   >
-                    [🤖 Đấu Mirror · 0 ELO]
+                    {fmtUi('[🤖 Đấu Mirror · 0 ELO]')}
                   </button>
                 </div>
               </div>

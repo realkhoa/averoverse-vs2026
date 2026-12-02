@@ -9,7 +9,9 @@ import {
   type StockTimeframe,
 } from '../../shared/types';
 import type { IdeNotification } from '../components/NotificationCenter';
+import { UiIcon } from '../components/StealthPrimitives';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
+import { StealthText } from '../utils/stealthText';
 import { getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
@@ -226,7 +228,7 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200/70 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-warning mr-1">
-            <Star className="h-3 w-3 fill-warning" />
+            <UiIcon icon={Star} ascii="[*]" className="h-3 w-3 fill-warning" />
             <span>Tracking</span>
           </span>
 
@@ -267,7 +269,7 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
                   className="opacity-0 group-hover:opacity-75 hover:!opacity-100"
                   title={`Remove ${sym}`}
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <UiIcon icon={X} ascii="[x]" className="h-2.5 w-2.5" />
                 </button>
               </div>
             );
@@ -282,7 +284,7 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
               className="input input-xs h-5 w-16 rounded-sm border-base-300 bg-base-100 text-[10px] uppercase"
             />
             <button type="submit" className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Add Favorite">
-              <Plus className="h-3 w-3" />
+              <UiIcon icon={Plus} ascii="[+]" className="h-3 w-3" />
             </button>
           </form>
         </div>
@@ -307,7 +309,7 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
             }`}
             title={`Nguồn: ${liveSource}`}
           >
-            {lastSyncedAt ? `${liveSource} · ${lastSyncedAt}` : liveSource}
+            <StealthText text={lastSyncedAt ? `${liveSource} · ${lastSyncedAt}` : liveSource} />
           </span>
           <button
             type="button"
@@ -330,7 +332,7 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
             disabled={refreshing}
             className="btn btn-ghost btn-xs h-5 min-h-0 gap-1 px-1.5 text-[10px] rounded-sm"
           >
-            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin text-primary' : ''}`} />
+            <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${refreshing ? 'animate-spin text-primary' : ''}`} />
             <span>Sync</span>
           </button>
         </div>
@@ -419,13 +421,13 @@ export function QuickAccess({ currentUser, onOpenAuthModal, onNotify }: QuickAcc
                 <div className="grid grid-cols-2 gap-2">
                   <div className="rounded-sm bg-success/10 px-2 py-1">
                     <div className="flex items-center gap-1 text-[10px] text-success">
-                      <ArrowUpRight className="h-3 w-3" /> NN Mua
+                      <UiIcon icon={ArrowUpRight} ascii="+" className="h-3 w-3" /> NN Mua
                     </div>
                     <div className="font-bold text-success">{activeQuote.foreignBuy.toLocaleString()}</div>
                   </div>
                   <div className="rounded-sm bg-error/10 px-2 py-1">
                     <div className="flex items-center gap-1 text-[10px] text-error">
-                      <ArrowDownRight className="h-3 w-3" /> NN Bán
+                      <UiIcon icon={ArrowDownRight} ascii="-" className="h-3 w-3" /> NN Bán
                     </div>
                     <div className="font-bold text-error">{activeQuote.foreignSell.toLocaleString()}</div>
                   </div>

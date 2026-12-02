@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { AlertCircle, AlertTriangle, Info, Terminal, FileText, RefreshCw, X } from 'lucide-react';
 import type { DiagnosticItem, ServerLogItem } from '../../shared/types';
+import { useStealthFormatter } from '../utils/stealthText';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/BottomToolDock.tsx
@@ -46,6 +48,7 @@ export function BottomToolDock({
   onRunConsoleCommand,
   onClose,
 }: BottomToolDockProps) {
+  const fmtUi = useStealthFormatter();
   const [commandInput, setCommandInput] = useState('');
   const [isRunningCmd, setIsRunningCmd] = useState(false);
   const [outputSource, setOutputSource] = useState<'server' | 'build'>('server');
@@ -82,7 +85,7 @@ export function BottomToolDock({
             }`}
             onClick={() => onChangeTab('errors')}
           >
-            <AlertCircle className="h-3 w-3 text-error" />
+            <UiIcon icon={AlertCircle} ascii="[ERR]" className="h-3 w-3 text-error" />
             <span>Error List</span>
             <span className="badge badge-xs badge-ghost">{diagnostics.length}</span>
           </button>
@@ -93,7 +96,7 @@ export function BottomToolDock({
             }`}
             onClick={() => onChangeTab('output')}
           >
-            <FileText className="h-3 w-3" />
+            <UiIcon icon={FileText} className="h-3 w-3" decorative />
             <span>Output</span>
           </button>
 
@@ -103,7 +106,7 @@ export function BottomToolDock({
             }`}
             onClick={() => onChangeTab('console')}
           >
-            <Terminal className="h-3 w-3 text-accent" />
+            <UiIcon icon={Terminal} ascii=">" className="h-3 w-3 text-accent" />
             <span>Package Manager Console</span>
           </button>
         </div>
@@ -128,7 +131,7 @@ export function BottomToolDock({
                   className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
                   title="Refresh global server logs"
                 >
-                  <RefreshCw className="h-3 w-3 opacity-75" />
+                  <UiIcon icon={RefreshCw} ascii="[~]" className="h-3 w-3 opacity-75" />
                 </button>
               )}
             </div>
@@ -137,13 +140,13 @@ export function BottomToolDock({
           {activeTab === 'errors' && (
             <div className="hidden sm:flex items-center gap-2 text-[10px]">
               <span className="flex items-center gap-1 text-error">
-                <AlertCircle className="h-3 w-3" /> {errorCount} Errors
+                <UiIcon icon={AlertCircle} ascii="[E]" className="h-3 w-3" /> {errorCount} Errors
               </span>
               <span className="flex items-center gap-1 text-warning">
-                <AlertTriangle className="h-3 w-3" /> {warningCount} Warnings
+                <UiIcon icon={AlertTriangle} ascii="[W]" className="h-3 w-3" /> {warningCount} Warnings
               </span>
               <span className="flex items-center gap-1 text-info">
-                <Info className="h-3 w-3" /> {messageCount} Messages
+                <UiIcon icon={Info} ascii="[I]" className="h-3 w-3" /> {messageCount} Messages
               </span>
             </div>
           )}
@@ -156,7 +159,7 @@ export function BottomToolDock({
               title="Hide Output / Bottom Panel (View -> Output)"
               aria-label="Hide Output panel"
             >
-              <X className="h-3 w-3" />
+              <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -187,12 +190,12 @@ export function BottomToolDock({
                 diagnostics.map((item) => (
                   <tr key={item.id} className="hover:bg-base-200/50 text-[11px]">
                     <td>
-                      {item.severity === 'error' && <AlertCircle className="h-3.5 w-3.5 text-error" />}
-                      {item.severity === 'warning' && <AlertTriangle className="h-3.5 w-3.5 text-warning" />}
-                      {item.severity === 'message' && <Info className="h-3.5 w-3.5 text-info" />}
+                      {item.severity === 'error' && <UiIcon icon={AlertCircle} ascii="[ERR]" className="h-3.5 w-3.5 text-error" />}
+                      {item.severity === 'warning' && <UiIcon icon={AlertTriangle} ascii="[WRN]" className="h-3.5 w-3.5 text-warning" />}
+                      {item.severity === 'message' && <UiIcon icon={Info} ascii="[INF]" className="h-3.5 w-3.5 text-info" />}
                     </td>
                     <td className="font-mono">{item.code}</td>
-                    <td>{item.description}</td>
+                    <td>{fmtUi(item.description)}</td>
                     <td className="opacity-80">{item.project}</td>
                     <td className="font-mono opacity-80">{item.file}</td>
                     <td className="font-mono">{item.line}</td>
@@ -236,14 +239,14 @@ export function BottomToolDock({
                     >
                       [{log.category}:{log.action}]
                     </span>
-                    <span className="text-base-content/90 break-words">{log.detail}</span>
+                    <span className="text-base-content/90 break-words">{fmtUi(log.detail)}</span>
                   </div>
                 ))
               )}
             </div>
           ) : (
             <pre className="p-2.5 font-mono text-[11px] leading-5 text-base-content/90 whitespace-pre-wrap select-text">
-              {outputLines.join('\n')}
+              {fmtUi(outputLines.join('\n'))}
             </pre>
           )
         )}
@@ -251,7 +254,7 @@ export function BottomToolDock({
         {activeTab === 'console' && (
           <div className="flex h-full flex-col justify-between p-2.5 font-mono text-[11px]">
             <div className="flex-1 overflow-y-auto whitespace-pre-wrap leading-5 text-base-content/90 select-text">
-              {consoleLines.join('\n')}
+              {fmtUi(consoleLines.join('\n'))}
             </div>
             <form onSubmit={handleSubmit} className="mt-1.5 flex items-center gap-1.5 border-t border-base-300 pt-1.5">
               <span className="font-bold text-primary">PM&gt;</span>

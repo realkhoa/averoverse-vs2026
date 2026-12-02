@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useUiMode } from '../utils/uiMode';
 import type { PlotZone } from './gardenEngine';
 
 /**
@@ -575,9 +576,29 @@ export function toSafeSvgDataUri(svgMarkup?: string | null): string | null {
 }
 
 /**
+ * @brief Converts a crop ID into a compact 3-character uppercase ASCII badge tag for Stealth Mode.
+ * @param cropId Internal crop identifier (e.g. `'tomato'`, `'water_spinach'`).
+ * @return Bracketed ASCII tag such as `'[TOM]'` or `'[WSP]'`.
+ */
+export function buildCropAsciiTag(cropId: string): string {
+  const parts = cropId
+    .trim()
+    .split(/[_\-\s]+/)
+    .filter(Boolean);
+  if (parts.length >= 3) {
+    return `[${parts.slice(0, 3).map((p) => p[0]!).join('').toUpperCase()}]`;
+  }
+  if (parts.length === 2) {
+    return `[${(parts[0]![0]! + parts[1]!.slice(0, 2)).toUpperCase()}]`;
+  }
+  const compact = (parts[0] ?? 'CRP').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return `[${(compact || 'CRP').slice(0, 3)}]`;
+}
+
+/**
  * @brief Displays a crisp custom SVG badge icon for a specific Garden crop, preferring DB R2 URL or DB SVG markup before falling back to built-in SVG art.
  * @param props Crop ID, optional D1 inline SVG markup, optional R2/HTTPS icon URL, zone tint, size ('sm' | 'md'), and tooltip title.
- * @return Styled icon badge element wrapping the crop's icon.
+ * @return Styled icon badge element wrapping the crop's icon (or pure ASCII tag in Stealth Mode).
  */
 export function CropIcon({
   cropId,
@@ -594,9 +615,24 @@ export function CropIcon({
   size?: 'sm' | 'md';
   title?: string;
 }) {
+  const { isStealth } = useUiMode();
   const boxSize = size === 'md' ? 'h-7 w-7' : 'h-5 w-5';
   const svgSize = size === 'md' ? 'h-5 w-5' : 'h-3.5 w-3.5';
   const resolvedSrc = toSafeIconUrl(iconUrl) ?? toSafeSvgDataUri(iconSvg);
+
+  if (isStealth) {
+    return (
+      <span
+        title={title}
+        aria-label={title ?? cropId}
+        className={`inline-flex shrink-0 items-center justify-center rounded-sm border px-1 font-mono leading-none ${
+          size === 'md' ? 'h-7 min-w-9 text-[10px]' : 'h-5 min-w-8 text-[9px]'
+        } ${resolveZoneBadgeClass(zone)}`}
+      >
+        {buildCropAsciiTag(cropId)}
+      </span>
+    );
+  }
 
   return (
     <span

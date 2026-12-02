@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PokemonOwnedInstance, PokemonRarity } from '../../shared/types';
+import { useStealthFormatter } from '../utils/stealthText';
 import { getQueryParam, setQueryParams } from '../utils/urlState';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
@@ -172,6 +173,7 @@ export function Pokedex({
   onClaimDexMilestone?: (threshold: number) => void;
   busy?: boolean;
 } = {}) {
+  const fmtUi = useStealthFormatter();
   const [livePinned, setLivePinned] = useState(true);
   const [directory, setDirectory] = useState<PokemonSummary[]>(STARTER_POKEDEX_LIST);
   const [directoryLoaded, setDirectoryLoaded] = useState(false);
@@ -500,7 +502,7 @@ export function Pokedex({
                   onClick={handleJumpToLive}
                   className="border border-warning/70 bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning hover:bg-warning/25"
                 >
-                  ← Quay lại Live ({formatPokemonName(liveTarget.name)})
+                  {fmtUi(`← Quay lại Live (${formatPokemonName(liveTarget.name)})`)}
                 </button>
               )}
             </>
@@ -525,7 +527,7 @@ export function Pokedex({
         {caughtDexIds && (
           <div className="w-full border-t border-base-300/70 pt-1 flex flex-wrap items-center justify-between gap-1.5 text-[9px]">
             <span className="text-info font-semibold">
-              📖 Pokédex Caught: {caughtDexIds.length}/1025
+              {fmtUi(`📖 Pokédex Caught: ${caughtDexIds.length}/1025`)}
             </span>
             <div className="flex flex-wrap items-center gap-1">
               {DEX_MILESTONES.map((ms) => {
@@ -547,7 +549,7 @@ export function Pokedex({
                           : 'border-base-300 text-base-content/45'
                     } disabled:opacity-60`}
                   >
-                    {claimed ? `✓ ${ms.threshold}` : canClaim ? `🎁 ${ms.threshold}` : ms.threshold}
+                    {fmtUi(claimed ? `✓ ${ms.threshold}` : canClaim ? `🎁 ${ms.threshold}` : String(ms.threshold))}
                   </button>
                 );
               })}
@@ -993,7 +995,7 @@ export function Pokedex({
                                   : 'text-base-content/30'
                           }`}
                         >
-                          {mult === 2 ? '2' : mult === 0.5 ? '½' : mult === 0 ? '0' : '·'}
+                          {fmtUi(mult === 2 ? '2' : mult === 0.5 ? '½' : mult === 0 ? '0' : '·')}
                         </td>
                       );
                     })}
@@ -1107,7 +1109,7 @@ export function Pokedex({
                     onClick={handleJumpToLive}
                     className="border border-warning/70 bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning"
                   >
-                    ← Quay lại Live ({formatPokemonName(liveTarget.name)})
+                    {fmtUi(`← Quay lại Live (${formatPokemonName(liveTarget.name)})`)}
                   </button>
                 )}
               </div>
@@ -1179,14 +1181,13 @@ export function Pokedex({
                         {bestPick ? (
                           <div className="border-t border-base-300/70 pt-1.5 space-y-1">
                             <div className="font-semibold text-info">
-                              ★ Gợi ý hợp nhất trong đội (#1): {bestPick.mon.name.toUpperCase()} (Lv.{bestPick.mon.level})
-                              {bestPick.bestMove
-                                ? ` — Dùng ${formatPokemonName(bestPick.bestMove.name)} [${bestPick.bestMove.type.toUpperCase()} x${bestPick.bestMoveMult}]`
-                                : ''}
-                              {' | '}
-                              {bestPick.faster ? 'Nhanh hơn ✓' : 'Chậm hơn'}
-                              {' | '}
-                              Chịu dmg: x{bestPick.incomingMaxMult}
+                              {fmtUi(
+                                `★ Gợi ý hợp nhất trong đội (#1): ${bestPick.mon.name.toUpperCase()} (Lv.${bestPick.mon.level})${
+                                  bestPick.bestMove
+                                    ? ` — Dùng ${formatPokemonName(bestPick.bestMove.name)} [${bestPick.bestMove.type.toUpperCase()} x${bestPick.bestMoveMult}]`
+                                    : ''
+                                } | ${bestPick.faster ? 'Nhanh hơn ✓' : 'Chậm hơn'} | Chịu dmg: x${bestPick.incomingMaxMult}`,
+                              )}
                             </div>
                             {ranked.length > 1 && (
                               <div className="text-base-content/70 flex flex-wrap gap-x-2 gap-y-0.5">
@@ -1317,7 +1318,7 @@ export function Pokedex({
                           <span className="w-8 text-base-content/60">{s.shortName}</span>
                           <span className="w-8 text-right font-semibold">{s.value}</span>
                           <span className="text-info/70 tracking-tighter">
-                            |{buildAsciiBar(s.value)}|
+                            |{fmtUi(buildAsciiBar(s.value))}|
                           </span>
                         </div>
                       ))}
@@ -1400,7 +1401,7 @@ export function Pokedex({
                                     </span>{' '}
                                     <span className="text-[9px] text-info">[{mv.type.toUpperCase()}]</span>
                                     <div className="text-[9px] text-base-content/60">
-                                      {mv.category.toUpperCase()} · PWR {mv.power ?? '—'} · ACC {mv.accuracy ?? '—'}% ({mv.learnNote})
+                                      {fmtUi(`${mv.category.toUpperCase()} · PWR ${mv.power ?? '—'} · ACC ${mv.accuracy ?? '—'}% (${mv.learnNote})`)}
                                     </div>
                                   </div>
                                   <span

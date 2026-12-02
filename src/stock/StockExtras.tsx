@@ -12,7 +12,9 @@ import type {
   StockQuote,
 } from '../../shared/types';
 import type { IdeNotification } from '../components/NotificationCenter';
+import { UiIcon } from '../components/StealthPrimitives';
 import { fetchStockPortfolio, submitPaperOrder } from '../services/workerApi';
+import { StealthText, useStealthFormatter } from '../utils/stealthText';
 import { getVnPriceColor } from './PriceBoard';
 
 export const STOCK_ALERTS_STORAGE_KEY = 'averoverse_stock_alerts_v1';
@@ -115,7 +117,7 @@ export function StockIndicesBar({ indices }: { indices: StockMarketIndex[] }) {
               {idx.changePct.toFixed(2)}%)
             </span>
             <span className="hidden md:inline text-[10px] opacity-65">
-              ↑{idx.advances} ↓{idx.declines} · {(idx.valueB || 0).toFixed(0)}tỷ
+              <StealthText text={`↑${idx.advances} ↓${idx.declines} · ${(idx.valueB || 0).toFixed(0)}tỷ`} />
             </span>
           </div>
         );
@@ -146,6 +148,7 @@ export function StockAlertsBar({
   quotes,
   onNotify,
 }: StockAlertsBarProps) {
+  const fmtUi = useStealthFormatter();
   const [rules, setRules] = useState<StockPriceAlertRule[]>(() => loadStockAlerts());
   const [openEditor, setOpenEditor] = useState(false);
   const [condition, setCondition] = useState<'above' | 'below'>('above');
@@ -215,7 +218,11 @@ export function StockAlertsBar({
             openEditor ? 'btn-warning' : 'btn-ghost border-base-300'
           }`}
         >
-          {activeCount > 0 ? <BellRing className="h-3 w-3 text-warning" /> : <Bell className="h-3 w-3 opacity-70" />}
+          {activeCount > 0 ? (
+            <UiIcon icon={BellRing} ascii="[!]" className="h-3 w-3 text-warning" />
+          ) : (
+            <UiIcon icon={Bell} ascii="[ALR]" className="h-3 w-3 opacity-70" />
+          )}
           <span>Cảnh báo giá ({activeCount})</span>
         </button>
 
@@ -229,12 +236,12 @@ export function StockAlertsBar({
             }`}
           >
             {r.condition === 'above' ? (
-              <TrendingUp className="h-2.5 w-2.5 text-success" />
+              <UiIcon icon={TrendingUp} ascii="^" className="h-2.5 w-2.5 text-success" />
             ) : (
-              <TrendingDown className="h-2.5 w-2.5 text-error" />
+              <UiIcon icon={TrendingDown} ascii="v" className="h-2.5 w-2.5 text-error" />
             )}
             <span>
-              {r.symbol} {r.condition === 'above' ? '≥' : '≤'} {r.targetPrice.toFixed(2)}
+              <StealthText text={`${r.symbol} ${r.condition === 'above' ? '≥' : '≤'} ${r.targetPrice.toFixed(2)}`} />
             </span>
             <button
               type="button"
@@ -242,7 +249,7 @@ export function StockAlertsBar({
               className="opacity-60 hover:opacity-100"
               title="Delete alert"
             >
-              <Trash2 className="h-2.5 w-2.5" />
+              <UiIcon icon={Trash2} ascii="[x]" className="h-2.5 w-2.5" />
             </button>
           </span>
         ))}
@@ -256,8 +263,8 @@ export function StockAlertsBar({
             onChange={(e) => setCondition(e.target.value === 'below' ? 'below' : 'above')}
             className="select select-xs h-5 min-h-0 rounded-sm border-base-300 bg-base-100 px-1 text-[10px]"
           >
-            <option value="above">≥ Vượt trên</option>
-            <option value="below">≤ Giảm dưới</option>
+            <option value="above">{fmtUi('≥ Vượt trên')}</option>
+            <option value="below">{fmtUi('≤ Giảm dưới')}</option>
           </select>
           <input
             type="number"
@@ -270,7 +277,7 @@ export function StockAlertsBar({
             required
           />
           <button type="submit" className="btn btn-warning btn-xs h-5 min-h-0 gap-1 rounded-sm px-2 text-[10px]">
-            <Plus className="h-2.5 w-2.5" /> Đặt
+            <UiIcon icon={Plus} ascii="[+]" className="h-2.5 w-2.5" /> Đặt
           </button>
         </form>
       )}
@@ -373,7 +380,7 @@ export function PaperTradePanel({
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-200/35 px-3 py-2 text-xs">
         <div className="flex items-center gap-2">
-          <Briefcase className="h-3.5 w-3.5 text-primary" />
+          <UiIcon icon={Briefcase} ascii="[PT]" className="h-3.5 w-3.5 text-primary" />
           <span>
             <strong>Paper Trading (100,000,000 VNĐ):</strong> Đăng nhập tài khoản để thực hành mua bán cổ phiếu theo giá VPS realtime và đua Top NAV.
           </span>
@@ -403,7 +410,7 @@ export function PaperTradePanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300/70 pb-1.5">
         <div className="flex flex-wrap items-center gap-3 font-mono">
           <span className="inline-flex items-center gap-1 font-sans font-semibold text-primary">
-            <Briefcase className="h-3.5 w-3.5" /> Paper Trade
+            <UiIcon icon={Briefcase} ascii="[PT]" className="h-3.5 w-3.5" /> Paper Trade
           </span>
           <span>
             Tiền mặt:{' '}

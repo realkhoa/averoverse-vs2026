@@ -22,6 +22,8 @@ import { NotificationCenter, type IdeNotification } from './components/Notificat
 import { QuickOpenModal } from './components/QuickOpenModal';
 import { getQueryParam, setQueryParams } from './utils/urlState';
 import { registerAveroWebMcpTools } from './utils/webmcp';
+import { useUiMode } from './utils/uiMode';
+import { formatTextForUiMode } from './utils/stealthText';
 
 const OPEN_TABS_STORAGE_KEY = 'averoverse_open_tabs_v1';
 
@@ -54,6 +56,8 @@ export function findNode(
  * @return Full-viewport IDE layout.
  */
 export default function App() {
+  const { uiMode, isStealth, toggleUiMode } = useUiMode();
+  const fmtUi = useCallback((text: string) => formatTextForUiMode(text, uiMode), [uiMode]);
   const [theme, setTheme] = useState<VsTheme>(() => {
     const val = getQueryParam('theme');
     return val === 'vs2026-dark' || val === 'vs2026-tinted' || val === 'vs2026-light'
@@ -269,11 +273,16 @@ export default function App() {
           setBottomTab('output');
           return true;
         });
+        return;
+      }
+      if (e.ctrlKey && e.altKey && lower === 'm') {
+        e.preventDefault();
+        toggleUiMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bottomTab]);
+  }, [bottomTab, toggleUiMode]);
 
   /**
    * @brief Pings /api/health and updates the Server Explorer & Status Bar.
@@ -657,8 +666,10 @@ export default function App() {
                     : 'text-base-content/75'
                 }`}
               >
-                <span className="text-sm">🍽️</span>
-                <span>Bistro ▾</span>
+                <span className={isStealth ? 'font-mono text-[10px]' : 'text-sm'}>
+                  {isStealth ? '[BST]' : '🍽️'}
+                </span>
+                <span>{isStealth ? 'Bistro' : 'Bistro ▾'}</span>
               </button>
               <ul
                 tabIndex={0}
@@ -697,7 +708,7 @@ export default function App() {
                         setActiveTabId(tabId);
                       }}
                     >
-                      {sub.label}
+                      {fmtUi(sub.label)}
                     </button>
                   </li>
                 ))}
@@ -706,12 +717,12 @@ export default function App() {
 
             {(
               [
-                { id: 'mutant', name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx', label: 'Garden', emoji: '🧬' },
-                { id: 'dropbox', name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx', label: 'Dropbox', emoji: '📦' },
-                { id: 'converter', name: 'Converter.tsx', path: 'src/pages/Converter.tsx', label: 'Convert', emoji: '🎞️' },
-                { id: 'chat', name: 'Chat.tsx', path: 'src/pages/Chat.tsx', label: 'Chat', emoji: '💬' },
-                { id: 'stock', name: 'Stock.tsx', path: 'src/pages/Stock.tsx', label: 'Stock', emoji: '📊' },
-                { id: 'lingua', name: 'Lingua.tsx', path: 'src/pages/Lingua.tsx', label: 'Lingua', emoji: '🌐' },
+                { id: 'mutant', name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx', label: 'Garden', emoji: '🧬', ascii: '[DNA]' },
+                { id: 'dropbox', name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx', label: 'Dropbox', emoji: '📦', ascii: '[BOX]' },
+                { id: 'converter', name: 'Converter.tsx', path: 'src/pages/Converter.tsx', label: 'Convert', emoji: '🎞️', ascii: '[CNV]' },
+                { id: 'chat', name: 'Chat.tsx', path: 'src/pages/Chat.tsx', label: 'Chat', emoji: '💬', ascii: '[MSG]' },
+                { id: 'stock', name: 'Stock.tsx', path: 'src/pages/Stock.tsx', label: 'Stock', emoji: '📊', ascii: '[STK]' },
+                { id: 'lingua', name: 'Lingua.tsx', path: 'src/pages/Lingua.tsx', label: 'Lingua', emoji: '🌐', ascii: '[WEB]' },
               ] as const
             ).map((item) => {
               const tabId = `nav-${item.id}`;
@@ -747,7 +758,9 @@ export default function App() {
                     isActive ? 'bg-primary/20 text-primary font-semibold' : 'text-base-content/75'
                   }`}
                 >
-                  <span className="text-sm">{item.emoji}</span>
+                  <span className={isStealth ? 'font-mono text-[10px]' : 'text-sm'}>
+                    {isStealth ? item.ascii : item.emoji}
+                  </span>
                   <span>{item.label}</span>
                 </button>
               );
@@ -871,6 +884,12 @@ export default function App() {
             label: bottomDockOpen ? 'View: Hide Output Panel' : 'View: Show Output Panel',
             detail: 'Ctrl+Alt+O',
             run: () => setBottomDockOpen((v) => !v),
+          },
+          {
+            id: 'toggle-stealth-ui',
+            label: isStealth ? 'View: Switch to Normal Mode (Rich UI)' : 'View: Switch to Stealth Mode (ASCII -50% Sat)',
+            detail: 'Ctrl+Alt+M',
+            run: toggleUiMode,
           },
           {
             id: 'theme-dark',

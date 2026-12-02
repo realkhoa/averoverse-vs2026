@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Braces, Check, Copy, Hash, KeyRound, Palette, Regex, RefreshCw, Wrench } from 'lucide-react';
+import { UiIcon } from '../components/StealthPrimitives';
 import { fetchSystemStatus, type SystemStatusResponse } from '../services/workerApi';
+import { useStealthFormatter } from '../utils/stealthText';
 
 type DevToolTab = 'json' | 'jwt' | 'encode' | 'regex' | 'system';
 
@@ -72,6 +74,7 @@ function sortJsonKeys(value: unknown): unknown {
  * @return DevTools JSX element.
  */
 export function DevTools() {
+  const fmtUi = useStealthFormatter();
   const [tab, setTab] = useState<DevToolTab>('json');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -239,9 +242,9 @@ export function DevTools() {
       <div className="max-w-5xl mx-auto space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300 bg-base-200/70 px-3 py-2 rounded-sm">
           <div className="flex items-center gap-2">
-            <Wrench className="h-4 w-4 text-primary" />
+            <UiIcon icon={Wrench} ascii="[DEV]" className="h-4 w-4 text-primary" />
             <span className="text-sm font-bold">DevTools Toolbox</span>
-            <span className="badge badge-xs badge-ghost font-mono">100% Local · Zero Server</span>
+            <span className="badge badge-xs badge-ghost font-mono">{fmtUi('100% Local · Zero Server')}</span>
           </div>
 
           <div className="join">
@@ -250,35 +253,35 @@ export function DevTools() {
               onClick={() => setTab('json')}
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'json' ? 'btn-primary' : 'btn-ghost'}`}
             >
-              <Braces className="h-3 w-3" /> JSON
+              <UiIcon icon={Braces} ascii="{}" className="h-3 w-3" /> JSON
             </button>
             <button
               type="button"
               onClick={() => setTab('jwt')}
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'jwt' ? 'btn-primary' : 'btn-ghost'}`}
             >
-              <KeyRound className="h-3 w-3" /> JWT
+              <UiIcon icon={KeyRound} ascii="[KEY]" className="h-3 w-3" /> JWT
             </button>
             <button
               type="button"
               onClick={() => setTab('encode')}
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'encode' ? 'btn-primary' : 'btn-ghost'}`}
             >
-              <Hash className="h-3 w-3" /> Base64 / SHA-256
+              <UiIcon icon={Hash} ascii="[#]" className="h-3 w-3" /> Base64 / SHA-256
             </button>
             <button
               type="button"
               onClick={() => setTab('regex')}
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'regex' ? 'btn-primary' : 'btn-ghost'}`}
             >
-              <Regex className="h-3 w-3" /> Regex
+              <UiIcon icon={Regex} ascii=".*" className="h-3 w-3" /> Regex
             </button>
             <button
               type="button"
               onClick={() => setTab('system')}
               className={`btn btn-xs h-6 min-h-0 join-item gap-1 ${tab === 'system' ? 'btn-primary' : 'btn-ghost'}`}
             >
-              <Activity className="h-3 w-3" /> Worker / D1
+              <UiIcon icon={Activity} ascii="[SYS]" className="h-3 w-3" /> Worker / D1
             </button>
           </div>
         </div>
@@ -301,7 +304,11 @@ export function DevTools() {
                   onClick={() => void copyText('json', jsonOutput)}
                   className="btn btn-ghost btn-xs ml-auto gap-1"
                 >
-                  {copiedKey === 'json' ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+                  {copiedKey === 'json' ? (
+                    <UiIcon icon={Check} ascii="[OK]" className="h-3 w-3 text-success" />
+                  ) : (
+                    <UiIcon icon={Copy} ascii="[CPY]" className="h-3 w-3" />
+                  )}
                   {copiedKey === 'json' ? 'Copied' : 'Copy Output'}
                 </button>
               )}
@@ -429,7 +436,7 @@ export function DevTools() {
 
             <div className="border-t border-base-300 pt-2.5 flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1 font-semibold">
-                <Palette className="h-3.5 w-3.5 text-primary" /> Color Inspector:
+                <UiIcon icon={Palette} ascii="[CLR]" className="h-3.5 w-3.5 text-primary" /> Color Inspector:
               </span>
               <input
                 type="color"
@@ -492,7 +499,7 @@ export function DevTools() {
           <div className="space-y-3 border border-base-300 bg-base-200/30 p-3 rounded-sm font-mono">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-xs flex items-center gap-2">
-                <Activity className="h-4 w-4 text-success" />
+                <UiIcon icon={Activity} ascii="[SYS]" className="h-4 w-4 text-success" />
                 <span>Cloudflare Worker &amp; D1 Monitor</span>
                 {sysStatus?.ok && <span className="badge badge-xs badge-success">ONLINE</span>}
               </div>
@@ -502,7 +509,7 @@ export function DevTools() {
                 onClick={() => void loadSystemStatus()}
                 className="btn btn-xs btn-primary gap-1"
               >
-                <RefreshCw className={`h-3 w-3 ${sysLoading ? 'animate-spin' : ''}`} /> Refresh
+                <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${sysLoading ? 'animate-spin' : ''}`} /> Refresh
               </button>
             </div>
 

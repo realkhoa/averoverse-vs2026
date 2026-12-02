@@ -6,7 +6,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Flame, MessageSquare, Newspaper, Send, ThumbsUp, TrendingUp, Users } from 'lucide-react';
 import type { AuthUser, StockCommentItem, StockFeedItem } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
 import { fetchStockComments, postStockComment } from '../services/workerApi';
+import { useStealthFormatter } from '../utils/stealthText';
 
 export interface CommunityFeedProps {
   /** Combined live feed items aggregated from real market APIs and RSS feeds. */
@@ -57,6 +59,7 @@ export function CommunityFeed({
   onOpenAuthModal,
   className = '',
 }: CommunityFeedProps) {
+  const fmtUi = useStealthFormatter();
   const [sourceTab, setSourceTab] = useState<FeedSourceFilter>('all');
   const [comments, setComments] = useState<StockCommentItem[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
@@ -137,7 +140,7 @@ export function CommunityFeed({
               sourceTab === 'community' ? 'bg-base-100 font-semibold text-secondary' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <Users className="h-3 w-3 text-secondary" />
+            <UiIcon icon={Users} ascii="[USR]" className="h-3 w-3 text-secondary" />
             <span>Cộng đồng ({comments.length})</span>
           </button>
           <button
@@ -147,7 +150,7 @@ export function CommunityFeed({
               sourceTab === 'simplize' ? 'bg-base-100 font-semibold text-primary' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <TrendingUp className="h-3 w-3 text-primary" />
+            <UiIcon icon={TrendingUp} ascii="[UP]" className="h-3 w-3 text-primary" />
             <span>Simplize</span>
           </button>
           <button
@@ -157,7 +160,7 @@ export function CommunityFeed({
               sourceTab === 'vietstock' ? 'bg-base-100 font-semibold text-success' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <Flame className="h-3 w-3 text-success" />
+            <UiIcon icon={Flame} ascii="[HOT]" className="h-3 w-3 text-success" />
             <span>Vietstock</span>
           </button>
           <button
@@ -167,7 +170,7 @@ export function CommunityFeed({
               sourceTab === 'cafef' ? 'bg-base-100 font-semibold text-warning' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <Newspaper className="h-3 w-3 text-warning" />
+            <UiIcon icon={Newspaper} ascii="[NWS]" className="h-3 w-3 text-warning" />
             <span>CafeF</span>
           </button>
           <button
@@ -177,19 +180,21 @@ export function CommunityFeed({
               sourceTab === 'vneconomy' ? 'bg-base-100 font-semibold text-info' : 'opacity-70 hover:opacity-100'
             }`}
           >
-            <MessageSquare className="h-3 w-3 text-info" />
+            <UiIcon icon={MessageSquare} ascii="[ECO]" className="h-3 w-3 text-info" />
             <span>VnEconomy</span>
           </button>
         </div>
 
         <span className={`font-mono text-[10px] ${isLiveFeed ? 'text-success' : 'opacity-70'}`}>
-          {sourceTab === 'community'
-            ? `● D1 DISCUSSION · ${symbol}`
-            : isLiveFeed
-              ? `● LIVE FILTER · ${symbol}`
-              : feeds.length === 0
-                ? `● LIVE FILTER · 0 tin khớp ${symbol}`
-                : 'Offline Fallback'}
+          {fmtUi(
+            sourceTab === 'community'
+              ? `● D1 DISCUSSION · ${symbol}`
+              : isLiveFeed
+                ? `● LIVE FILTER · ${symbol}`
+                : feeds.length === 0
+                  ? `● LIVE FILTER · 0 tin khớp ${symbol}`
+                  : 'Offline Fallback',
+          )}
         </span>
       </div>
 
@@ -235,7 +240,7 @@ export function CommunityFeed({
                 disabled={posting || !commentBody.trim()}
                 className="btn btn-secondary btn-xs h-6 min-h-0 gap-1 rounded-sm px-2.5 text-[10px]"
               >
-                <Send className="h-3 w-3" />
+                <UiIcon icon={Send} ascii="[>]" className="h-3 w-3" />
                 <span>Đăng</span>
               </button>
             ) : (
@@ -336,7 +341,7 @@ export function CommunityFeed({
                     </span>
                   </div>
                   <span className="font-mono text-[10px] opacity-60 shrink-0">
-                    {item.timeAgo ? `${item.timeAgo} · ${dateTimeText}` : dateTimeText}
+                    {fmtUi(item.timeAgo ? `${item.timeAgo} · ${dateTimeText}` : dateTimeText)}
                   </span>
                 </div>
 
@@ -348,7 +353,7 @@ export function CommunityFeed({
                     className="group inline-flex items-start gap-1 font-medium text-[12px] text-base-content hover:text-primary mb-0.5"
                   >
                     <span>{item.title}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0 mt-0.5 opacity-55 group-hover:opacity-100" />
+                    <UiIcon icon={ExternalLink} ascii="[↗]" className="h-3 w-3 shrink-0 mt-0.5 opacity-55 group-hover:opacity-100" />
                   </a>
                 ) : (
                   <div className="font-medium text-[12px] text-base-content mb-0.5">{item.title}</div>
@@ -359,10 +364,10 @@ export function CommunityFeed({
                 {(item.likes > 0 || item.replies > 0) && (
                   <div className="mt-1.5 flex items-center gap-3 text-[10px] opacity-60">
                     <span className="flex items-center gap-1">
-                      <ThumbsUp className="h-3 w-3" /> {item.likes}
+                      <UiIcon icon={ThumbsUp} ascii="[+1]" className="h-3 w-3" /> {item.likes}
                     </span>
                     <span className="flex items-center gap-1">
-                      <MessageSquare className="h-3 w-3" /> {item.replies} bình luận
+                      <UiIcon icon={MessageSquare} ascii="[CMT]" className="h-3 w-3" /> {item.replies} bình luận
                     </span>
                   </div>
                 )}

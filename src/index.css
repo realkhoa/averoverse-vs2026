@@ -75,6 +75,95 @@
   --radius-box: 0.375rem;
 }
 
+/*
+ * Global Stealth Mode styling (`data-ui-mode="stealth"`):
+ * 1) Halves semantic accent saturation in perceptual `oklab` space across all 3 VS 2026 themes.
+ * 2) Halves Chroma (`c * 0.5`) on Tailwind palette tokens (`oklch`) directly without filter ancestor stacking issues,
+ *    keeping every `position: fixed` modal/popover/toast intact while achieving exact uniform 50% desaturation.
+ */
+html[data-ui-mode="stealth"],
+html[data-ui-mode="stealth"] body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+html[data-ui-mode="stealth"] {
+  --radius-selector: 0.125rem;
+  --radius-field: 0.125rem;
+  --radius-box: 0.125rem;
+  --color-amber-50: oklch(98.7% 0.011 95.277);
+  --color-amber-400: oklch(82.8% 0.0945 84.429);
+  --color-amber-500: oklch(76.9% 0.094 70.08);
+  --color-amber-600: oklch(66.6% 0.0895 58.318);
+  --color-yellow-400: oklch(85.2% 0.0995 91.936);
+  --color-yellow-500: oklch(79.5% 0.092 86.047);
+  --color-lime-400: oklch(84.1% 0.119 128.85);
+  --color-lime-500: oklch(76.8% 0.1165 130.85);
+  --color-emerald-50: oklch(97.9% 0.0105 166.113);
+  --color-emerald-400: oklch(76.5% 0.0885 163.223);
+  --color-emerald-500: oklch(69.6% 0.085 162.48);
+  --color-emerald-600: oklch(59.6% 0.0725 163.225);
+  --color-emerald-700: oklch(50.8% 0.059 165.612);
+  --color-teal-400: oklch(77.7% 0.076 181.912);
+  --color-teal-500: oklch(70.4% 0.07 182.503);
+  --color-cyan-300: oklch(86.5% 0.0635 207.078);
+  --color-cyan-400: oklch(78.9% 0.077 211.53);
+  --color-cyan-500: oklch(71.5% 0.0715 215.221);
+  --color-cyan-600: oklch(60.9% 0.063 221.723);
+  --color-sky-400: oklch(74.6% 0.08 232.661);
+  --color-sky-500: oklch(68.5% 0.0845 237.323);
+  --color-purple-200: oklch(90.2% 0.0315 306.703);
+  --color-purple-300: oklch(82.7% 0.0595 306.383);
+  --color-purple-400: oklch(71.4% 0.1015 305.504);
+  --color-purple-500: oklch(62.7% 0.1325 303.9);
+  --color-fuchsia-400: oklch(74% 0.119 322.16);
+  --color-fuchsia-500: oklch(66.7% 0.1475 322.15);
+  --color-fuchsia-600: oklch(59.1% 0.1465 322.896);
+  --color-rose-50: oklch(96.9% 0.0075 12.422);
+  --color-rose-400: oklch(71.2% 0.097 13.428);
+  --color-rose-500: oklch(64.5% 0.123 16.439);
+  --color-rose-600: oklch(58.6% 0.1265 17.585);
+  --color-rose-700: oklch(51.4% 0.111 16.935);
+  --color-slate-300: oklch(86.9% 0.011 252.894);
+  --color-slate-400: oklch(70.4% 0.02 256.788);
+}
+
+html[data-ui-mode="stealth"][data-theme="vs2026-dark"],
+html[data-ui-mode="stealth"]:not([data-theme]) {
+  --color-primary: color-mix(in oklab, #8a5cf5 50%, #28282f);
+  --color-secondary: color-mix(in oklab, #5c2d91 50%, #28282f);
+  --color-accent: color-mix(in oklab, #4cc2ff 50%, #28282f);
+  --color-info: color-mix(in oklab, #4cc2ff 50%, #28282f);
+  --color-success: color-mix(in oklab, #4ec97b 50%, #28282f);
+  --color-warning: color-mix(in oklab, #f5b942 50%, #28282f);
+  --color-error: color-mix(in oklab, #f16a6a 50%, #28282f);
+}
+
+html[data-ui-mode="stealth"][data-theme="vs2026-tinted"] {
+  --color-primary: color-mix(in oklab, #a57cff 50%, #221c30);
+  --color-secondary: color-mix(in oklab, #68217a 50%, #221c30);
+  --color-accent: color-mix(in oklab, #62d2ff 50%, #221c30);
+  --color-info: color-mix(in oklab, #62d2ff 50%, #221c30);
+  --color-success: color-mix(in oklab, #57d188 50%, #221c30);
+  --color-warning: color-mix(in oklab, #f7c252 50%, #221c30);
+  --color-error: color-mix(in oklab, #ff7575 50%, #221c30);
+}
+
+html[data-ui-mode="stealth"][data-theme="vs2026-light"] {
+  --color-primary: color-mix(in oklab, #68217a 50%, #f3f3f7);
+  --color-secondary: color-mix(in oklab, #5c2d91 50%, #f3f3f7);
+  --color-accent: color-mix(in oklab, #0067c0 50%, #f3f3f7);
+  --color-info: color-mix(in oklab, #0078d4 50%, #f3f3f7);
+  --color-success: color-mix(in oklab, #107c10 50%, #f3f3f7);
+  --color-warning: color-mix(in oklab, #9d5d00 50%, #f3f3f7);
+  --color-error: color-mix(in oklab, #c42b1c 50%, #f3f3f7);
+}
+
+html[data-ui-mode="stealth"] img,
+html[data-ui-mode="stealth"] canvas,
+html[data-ui-mode="stealth"] video {
+  filter: saturate(0.5);
+}
+
 /* Visual Studio vertical auto-hide tool window tabs */
 .vs-vertical-tab {
   writing-mode: vertical-rl;

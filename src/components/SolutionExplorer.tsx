@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import type { SolutionNode } from '../../shared/types';
+import { useUiMode } from '../utils/uiMode';
+import { UiIcon } from './StealthPrimitives';
 
 /**
  * @file src/components/SolutionExplorer.tsx
@@ -47,22 +49,22 @@ export interface SolutionExplorerProps {
  */
 function NodeIcon({ node, isExpanded }: { node: SolutionNode; isExpanded: boolean }) {
   if (node.kind === 'solution') {
-    return <Layers className="h-3.5 w-3.5 shrink-0 text-primary" />;
+    return <UiIcon icon={Layers} ascii="[SLN]" className="h-3.5 w-3.5 shrink-0 text-primary" />;
   }
   if (node.kind === 'project') {
-    return <Boxes className="h-3.5 w-3.5 shrink-0 text-accent" />;
+    return <UiIcon icon={Boxes} ascii="[PRJ]" className="h-3.5 w-3.5 shrink-0 text-accent" />;
   }
   if (node.kind === 'folder') {
     return isExpanded ? (
-      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-warning" />
+      <UiIcon icon={FolderOpen} ascii="[DIR-]" className="h-3.5 w-3.5 shrink-0 text-warning" />
     ) : (
-      <Folder className="h-3.5 w-3.5 shrink-0 text-warning" />
+      <UiIcon icon={Folder} ascii="[DIR+]" className="h-3.5 w-3.5 shrink-0 text-warning" />
     );
   }
   if (node.language === 'json') {
-    return <FileJson className="h-3.5 w-3.5 shrink-0 text-warning" />;
+    return <UiIcon icon={FileJson} ascii="[JSN]" className="h-3.5 w-3.5 shrink-0 text-warning" />;
   }
-  return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-info" />;
+  return <UiIcon icon={FileCode2} ascii="[TS]" className="h-3.5 w-3.5 shrink-0 text-info" />;
 }
 
 /**
@@ -90,6 +92,7 @@ export function SolutionExplorer({
   onRefresh,
   onToggleCollapse,
 }: SolutionExplorerProps) {
+  const { isStealth } = useUiMode();
   const [filter, setFilter] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () =>
@@ -138,7 +141,7 @@ export function SolutionExplorer({
    * @param depth Nesting depth for indentation.
    * @return JSX element or null if filtered out.
    */
-  const renderNode = (node: SolutionNode, depth: number) => {
+  const renderNode = (node: SolutionNode, depth: number, isLast = true) => {
     if (!matchesFilter(node, normalizedFilter)) {
       return null;
     }
@@ -172,6 +175,11 @@ export function SolutionExplorer({
             }
           }}
         >
+          {isStealth && depth > 0 && (
+            <span aria-hidden="true" className="font-mono text-[10px] text-base-content/40 shrink-0">
+              {isLast ? "'-" : '|-'}
+            </span>
+          )}
           {hasChildren ? (
             <button
               type="button"
@@ -183,9 +191,9 @@ export function SolutionExplorer({
               aria-label={isExpanded ? 'Collapse' : 'Expand'}
             >
               {isExpanded ? (
-                <ChevronDown className="h-3 w-3 opacity-70" />
+                <UiIcon icon={ChevronDown} ascii="[-]" className="h-3 w-3 opacity-70" />
               ) : (
-                <ChevronRight className="h-3 w-3 opacity-70" />
+                <UiIcon icon={ChevronRight} ascii="[+]" className="h-3 w-3 opacity-70" />
               )}
             </button>
           ) : (
@@ -196,7 +204,9 @@ export function SolutionExplorer({
         </div>
 
         {hasChildren && isExpanded && (
-          <div>{node.children!.map((child) => renderNode(child, depth + 1))}</div>
+          <div>
+            {node.children!.map((child, idx, arr) => renderNode(child, depth + 1, idx === arr.length - 1))}
+          </div>
         )}
       </div>
     );
@@ -213,14 +223,14 @@ export function SolutionExplorer({
             title="Auto Hide"
             onClick={onToggleCollapse}
           >
-            <Pin className="h-2.5 w-2.5" />
+            <UiIcon icon={Pin} ascii="[*]" className="h-2.5 w-2.5" />
           </button>
           <button
             className="btn btn-ghost btn-xs h-4 w-4 p-0"
             title="Close"
             onClick={onToggleCollapse}
           >
-            <X className="h-2.5 w-2.5" />
+            <UiIcon icon={X} ascii="[x]" className="h-2.5 w-2.5" />
           </button>
         </div>
       </div>
@@ -232,40 +242,40 @@ export function SolutionExplorer({
           title="Home"
           onClick={() => root && onSelectNode(root)}
         >
-          <Home className="h-3 w-3 opacity-80" />
+          <UiIcon icon={Home} ascii="[H]" className="h-3 w-3 opacity-80" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
           title="Sync with Active Document"
         >
-          <ArrowLeftRight className="h-3 w-3 opacity-80" />
+          <UiIcon icon={ArrowLeftRight} ascii="[<>]" className="h-3 w-3 opacity-80" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
           title="Collapse All"
           onClick={collapseAll}
         >
-          <Minimize2 className="h-3 w-3 opacity-80" />
+          <UiIcon icon={Minimize2} ascii="[--]" className="h-3 w-3 opacity-80" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
           title="Show All Files"
         >
-          <Eye className="h-3 w-3 opacity-80" />
+          <UiIcon icon={Eye} ascii="[A]" className="h-3 w-3 opacity-80" />
         </button>
         <button
           className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm"
           title="Refresh Solution"
           onClick={onRefresh}
         >
-          <RefreshCw className="h-3 w-3 opacity-80" />
+          <UiIcon icon={RefreshCw} ascii="[~]" className="h-3 w-3 opacity-80" />
         </button>
       </div>
 
       {/* Solution Explorer Search */}
       <div className="border-b border-base-300 p-1.5">
         <label className="input input-xs h-6 w-full items-center gap-1.5 rounded-sm border-base-300 bg-base-100">
-          <Search className="h-3 w-3 opacity-50" />
+          <UiIcon icon={Search} ascii="[?]" className="h-3 w-3 opacity-50" />
           <input
             type="text"
             value={filter}

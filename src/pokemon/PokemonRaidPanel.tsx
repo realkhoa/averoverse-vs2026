@@ -8,6 +8,7 @@ import type { PokemonTrainerState, PokemonWorldRaidOverview } from '../../shared
 import { getDispatchedUidSet } from './pokemonEngine';
 import { formatPokemonName, getFallbackAsciiPortrait } from './pokedexData';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @brief Renders an ASCII HP progress bar scaled cleanly for multi-million Raid Boss HP pools.
@@ -60,6 +61,7 @@ export function PokemonRaidPanel({
   onClaimReward: (raidId: string) => void;
   onOpenProfile: (identifier: string) => void;
 }) {
+  const fmtUi = useStealthFormatter();
   const [selectedPartyIndices, setSelectedPartyIndices] = useState<number[]>([]);
   const dispatched = getDispatchedUidSet(trainer);
 
@@ -81,7 +83,7 @@ export function PokemonRaidPanel({
       <div className="border border-error/60 bg-base-200/30 p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-error">// 🐉 World Co-op Raid Boss (Server-Wide)</span>
+            <span className="font-semibold text-error">{fmtUi('// 🐉 World Co-op Raid Boss (Server-Wide)')}</span>
             <span className="border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] font-bold text-warning">
               Vé Raid hôm nay: {ticketsLeft}/{ticketsMax}
             </span>
@@ -92,7 +94,7 @@ export function PokemonRaidPanel({
             onClick={onRefresh}
             className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
           >
-            {loading ? 'Đang tải...' : '[↻ Làm mới Raid]'}
+            {loading ? 'Đang tải...' : fmtUi('[↻ Làm mới Raid]')}
           </button>
         </div>
 
@@ -117,7 +119,7 @@ export function PokemonRaidPanel({
                   [{boss.types.join('/')}]
                 </span>
                 <span className="border border-cyan-400/70 bg-cyan-500/15 px-1 py-0 font-bold text-cyan-300 uppercase">
-                  💎 TERA {boss.teraType}
+                  {fmtUi(`💎 TERA ${boss.teraType}`)}
                 </span>
               </div>
             </div>
@@ -128,11 +130,11 @@ export function PokemonRaidPanel({
                   HP Tổng Server: {boss.currentHp.toLocaleString('en-US')} / {boss.maxHp.toLocaleString('en-US')} (
                   {Math.ceil((boss.currentHp / Math.max(1, boss.maxHp)) * 100)}%)
                 </span>
-                <span className="text-base-content/65">⏱ Còn lại: {formatRaidRemaining(remainingMs)}</span>
+                <span className="text-base-content/65">{fmtUi(`⏱ Còn lại: ${formatRaidRemaining(remainingMs)}`)}</span>
               </div>
 
               <div className="text-[11px] font-mono text-error">
-                {buildRaidHpBar(boss.currentHp, boss.maxHp)}
+                {fmtUi(buildRaidHpBar(boss.currentHp, boss.maxHp))}
               </div>
 
               {overview.yourContribution ? (
@@ -169,7 +171,7 @@ export function PokemonRaidPanel({
                               : 'border-base-300 bg-base-200/40 hover:border-error/60'
                         }`}
                       >
-                        {checked ? '✓ ' : ''}
+                        {checked ? fmtUi('✓ ') : ''}
                         {formatPokemonName(mon.name)} Lv.{mon.level}
                       </button>
                     );
@@ -187,7 +189,7 @@ export function PokemonRaidPanel({
                   onClick={() => onAttack(selectedPartyIndices)}
                   className="border border-error bg-error/20 px-3 py-1 font-bold text-error hover:bg-error/30 disabled:opacity-40"
                 >
-                  [🐉 Tấn Công 5 Lượt (-1 Vé Raid · Còn {ticketsLeft})]
+                  {fmtUi(`[🐉 Tấn Công 5 Lượt (-1 Vé Raid · Còn ${ticketsLeft})]`)}
                 </button>
               </div>
             </div>
@@ -199,7 +201,7 @@ export function PokemonRaidPanel({
             <div className="text-base-content/55">// Diễn biến 5 lượt tấn công vừa rồi:</div>
             {lastTurnLogs.map((line, i) => (
               <div key={i} className="text-warning">
-                &gt; {line}
+                &gt; {fmtUi(line)}
               </div>
             ))}
           </div>
@@ -210,7 +212,7 @@ export function PokemonRaidPanel({
       {(overview?.claimableRaids?.length ?? 0) > 0 && (
         <div className="border border-warning bg-warning/10 p-3 space-y-2">
           <div className="font-semibold text-warning text-[11px]">
-            🎁 Thưởng World Raid đã hoàn tất ({overview!.claimableRaids.length} rương chờ nhận!)
+            {fmtUi(`🎁 Thưởng World Raid đã hoàn tất (${overview!.claimableRaids.length} rương chờ nhận!)`)}
           </div>
           <div className="space-y-1.5">
             {overview!.claimableRaids.map(({ raid, contribution }) => (
@@ -234,7 +236,7 @@ export function PokemonRaidPanel({
                   onClick={() => onClaimReward(raid.raidId)}
                   className="border border-warning bg-warning/20 px-2.5 py-1 font-bold text-warning hover:bg-warning/30 disabled:opacity-40"
                 >
-                  [🎁 Nhận Thưởng Raid]
+                  {fmtUi('[🎁 Nhận Thưởng Raid]')}
                 </button>
               </div>
             ))}
@@ -274,7 +276,7 @@ export function PokemonRaidPanel({
                     onClick={() => onOpenProfile(row.username || row.ownerId)}
                     className="border border-info/50 bg-info/10 px-1.5 py-0 text-[9px] text-info hover:bg-info/20"
                   >
-                    [🪪 Hồ sơ]
+                    {fmtUi('[🪪 Hồ sơ]')}
                   </button>
                 </div>
               </div>

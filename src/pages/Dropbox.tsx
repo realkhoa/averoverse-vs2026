@@ -15,7 +15,10 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUser, DropboxFileItem } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
 import { deleteDropboxFile, fetchDropboxFiles, uploadDropboxFile } from '../services/workerApi';
+import { StealthText } from '../utils/stealthText';
+import { useUiMode } from '../utils/uiMode';
 
 /**
  * @file src/pages/Dropbox.tsx
@@ -41,6 +44,31 @@ function buildQrSvgMarkup(payload: string): string {
     qr.addData(payload);
     qr.make();
     return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * @brief Generates a crisp monospace ASCII QR matrix for Stealth Mode without rendering `<svg>`.
+ * @param payload Share URL or text payload to encode into the QR matrix.
+ * @return Multi-line ASCII string using `##` dark modules and double spaces.
+ */
+function buildQrAsciiMatrix(payload: string): string {
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    const count = qr.getModuleCount();
+    const rows: string[] = [];
+    for (let r = 0; r < count; r += 1) {
+      let line = '';
+      for (let c = 0; c < count; c += 1) {
+        line += qr.isDark(r, c) ? '##' : '  ';
+      }
+      rows.push(line);
+    }
+    return rows.join('\n');
   } catch {
     return '';
   }
@@ -86,6 +114,7 @@ function sanitizePinInput(raw: string): string {
  * @return Dropbox React JSX element.
  */
 export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
+  const { isStealth } = useUiMode();
   const [files, setFiles] = useState<DropboxFileItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -272,10 +301,10 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
         <div className="border border-base-300 bg-base-200/70 rounded-sm p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <HardDrive className="h-5 w-5 text-primary" />
+              <UiIcon icon={HardDrive} ascii="[R2]" className="h-5 w-5 text-primary" />
               <h1 className="text-base font-bold">AveroVerse Temporary Dropbox (Cloudflare R2)</h1>
               <span className="badge badge-sm badge-warning font-mono gap-1">
-                <Clock className="h-3 w-3" /> TTL 1 tiếng tự xóa
+                <UiIcon icon={Clock} ascii="[T]" className="h-3 w-3" /> TTL 1 tiếng tự xóa
               </span>
             </div>
             <p className="text-xs text-base-content/75">
@@ -287,10 +316,10 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
           {currentUser && (
             <div className="flex items-center gap-2 text-xs font-mono">
               <span className="badge badge-outline badge-success gap-1">
-                <ShieldCheck className="h-3 w-3" /> @{currentUser.username}
+                <UiIcon icon={ShieldCheck} ascii="[USR]" className="h-3 w-3" /> @{currentUser.username}
               </span>
               <span className="badge badge-ghost">
-                {files.length} file · {formatFileSize(totalUsedBytes)}
+                <StealthText text={`${files.length} file · ${formatFileSize(totalUsedBytes)}`} />
               </span>
               <button
                 type="button"
@@ -298,7 +327,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                 disabled={loading}
                 className="btn btn-xs btn-ghost border border-base-300"
               >
-                <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} /> Làm mới
+                <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} /> Làm mới
               </button>
             </div>
           )}
@@ -317,7 +346,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
         {/* Strict Auth Gate */}
         {!currentUser ? (
           <div className="border border-warning/50 bg-warning/5 rounded-sm p-8 text-center space-y-3">
-            <Lock className="h-10 w-10 text-warning mx-auto" />
+            <UiIcon icon={Lock} ascii="[LOCK]" className="h-10 w-10 text-warning mx-auto" />
             <h2 className="text-sm font-bold">Yêu cầu đăng nhập để dùng Dropbox</h2>
             <p className="text-xs text-base-content/75 max-w-md mx-auto">
               Để bảo vệ dung lượng lưu trữ Cloudflare R2 và gắn quyền sở hữu từng file (tối đa 95 MB/file,
@@ -358,17 +387,17 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                 className="hidden"
                 onChange={(e) => void handleUploadFiles(e.target.files)}
               />
-              <FileUp className="h-8 w-8 text-primary mx-auto mb-2" />
+              <UiIcon icon={FileUp} ascii="[UPLOAD]" className="h-8 w-8 text-primary mx-auto mb-2" />
               <div className="text-sm font-medium mb-1">
                 Kéo thả file vào đây hoặc bấm để chọn từ máy tính
               </div>
               <div className="text-[11px] text-base-content/70 mb-3">
-                Giới hạn tối đa <strong>95 MB / file</strong> · Tự xóa sau <strong>60 phút</strong>
+                Giới hạn tối đa <strong>95 MB / file</strong> <StealthText text="·" /> Tự xóa sau <strong>60 phút</strong>
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
                 <label className="inline-flex items-center gap-1.5 rounded-sm border border-base-300 bg-base-100 px-2.5 py-1 text-[11px]">
-                  <KeyRound className="h-3.5 w-3.5 text-warning" />
+                  <UiIcon icon={KeyRound} ascii="[PIN]" className="h-3.5 w-3.5 text-warning" />
                   <span className="opacity-75">Mã PIN (tuỳ chọn 4–8 số):</span>
                   <input
                     type="password"
@@ -437,7 +466,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                                   className="badge badge-xs badge-warning badge-outline gap-0.5"
                                   title="Được bảo vệ bằng mã PIN"
                                 >
-                                  <Lock className="h-2.5 w-2.5" /> PIN
+                                  <UiIcon icon={Lock} ascii="[PIN]" className="h-2.5 w-2.5" /> PIN
                                 </span>
                               )}
                               <span className="truncate">{file.fileName}</span>
@@ -457,14 +486,14 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                                 onClick={() => void handleFileAction(file, 'download')}
                                 className="btn btn-xs btn-success btn-outline gap-1"
                               >
-                                <Download className="h-3 w-3" /> Tải
+                                <UiIcon icon={Download} ascii="[DL]" className="h-3 w-3" /> Tải
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleFileAction(file, 'copy')}
                                 className="btn btn-xs btn-info btn-outline gap-1"
                               >
-                                <Copy className="h-3 w-3" />
+                                <UiIcon icon={Copy} ascii="[CPY]" className="h-3 w-3" />
                                 {copiedId === file.id ? 'Đã chép!' : 'Link 1h'}
                               </button>
                               <button
@@ -473,7 +502,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                                 className="btn btn-xs btn-primary btn-outline gap-1"
                                 title="Tạo mã QR chia sẻ nhanh"
                               >
-                                <QrCode className="h-3 w-3" /> QR
+                                <UiIcon icon={QrCode} ascii="[QR]" className="h-3 w-3" /> QR
                               </button>
                               <button
                                 type="button"
@@ -481,7 +510,7 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
                                 className="btn btn-xs btn-error btn-outline gap-1"
                                 title="Xóa ngay"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                <UiIcon icon={Trash2} ascii="[DEL]" className="h-3 w-3" />
                               </button>
                             </div>
                           </td>
@@ -512,14 +541,14 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
           <div className="w-full max-w-xs rounded-sm border border-base-300 bg-base-100 p-4 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold flex items-center gap-1.5">
-                <Lock className="h-3.5 w-3.5 text-warning" /> Nhập PIN mở khóa file
+                <UiIcon icon={Lock} ascii="[PIN]" className="h-3.5 w-3.5 text-warning" /> Nhập PIN mở khóa file
               </h3>
               <button
                 type="button"
                 onClick={() => setPinPrompt(null)}
                 className="btn btn-ghost btn-xs h-5 w-5 p-0"
               >
-                <X className="h-3.5 w-3.5" />
+                <UiIcon icon={X} ascii="[x]" className="h-3.5 w-3.5" />
               </button>
             </div>
             <p className="text-[11px] opacity-75 truncate">{pinPrompt.file.fileName}</p>
@@ -565,22 +594,33 @@ export function Dropbox({ currentUser, onOpenAuthModal }: DropboxProps) {
           <div className="w-full max-w-sm rounded-sm border border-base-300 bg-base-100 p-4 shadow-xl space-y-3 text-xs">
             <div className="flex items-center justify-between border-b border-base-300 pb-2">
               <span className="font-bold flex items-center gap-1.5">
-                <QrCode className="h-4 w-4 text-primary" /> QR Share (Hết hạn sau 1h)
+                <UiIcon icon={QrCode} ascii="[QR]" className="h-4 w-4 text-primary" /> QR Share (Hết hạn sau 1h)
               </span>
               <button
                 type="button"
                 onClick={() => setQrModal(null)}
                 className="btn btn-ghost btn-xs h-5 w-5 p-0"
               >
-                <X className="h-3.5 w-3.5" />
+                <UiIcon icon={X} ascii="[x]" className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="font-mono text-[11px] font-semibold truncate">{qrModal.file.fileName}</div>
-            {qrSvg && (
-              <div
-                className="mx-auto w-48 h-48 rounded-sm border border-base-300 bg-white p-2"
-                dangerouslySetInnerHTML={{ __html: qrSvg }}
-              />
+            {isStealth ? (
+              (() => {
+                const asciiQr = buildQrAsciiMatrix(qrModal.url);
+                return asciiQr ? (
+                  <pre className="mx-auto max-w-full overflow-auto rounded-sm border border-base-300 bg-white p-2 font-mono text-[7px] leading-[1.0] text-black">
+                    {asciiQr}
+                  </pre>
+                ) : null;
+              })()
+            ) : (
+              qrSvg && (
+                <div
+                  className="mx-auto w-48 h-48 rounded-sm border border-base-300 bg-white p-2"
+                  dangerouslySetInnerHTML={{ __html: qrSvg }}
+                />
+              )
             )}
             {qrModal.file.hasPin && filePins[qrModal.file.id] && (
               <label className="flex items-center gap-2 cursor-pointer text-[11px]">

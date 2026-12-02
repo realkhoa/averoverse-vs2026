@@ -1,5 +1,7 @@
 import { Crown, Minimize2, LayoutGrid } from 'lucide-react';
 import type { StockQuote } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
+import { useStealthFormatter } from '../utils/stealthText';
 
 /**
  * @file src/stock/SectorTreemap.tsx
@@ -36,6 +38,7 @@ function getTileTone(q: StockQuote): string {
  * @return SectorTreemap JSX element.
  */
 export function SectorTreemap({ quotes, selectedSymbol, onSelectSymbol }: SectorTreemapProps) {
+  const fmtUi = useStealthFormatter();
   const grouped = new Map<string, StockQuote[]>();
   for (const q of quotes) {
     const list = grouped.get(q.sector) ?? [];
@@ -55,15 +58,15 @@ export function SectorTreemap({ quotes, selectedSymbol, onSelectSymbol }: Sector
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-200/60 px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-2 font-semibold">
-          <LayoutGrid className="h-3.5 w-3.5 text-primary" />
-          <span>Bản đồ Ô vuông theo Lĩnh vực (Vốn hóa To nhất → Nhỏ nhất)</span>
+          <UiIcon icon={LayoutGrid} ascii="[SEC]" className="h-3.5 w-3.5 text-primary" />
+          <span>{fmtUi('Bản đồ Ô vuông theo Lĩnh vực (Vốn hóa To nhất → Nhỏ nhất)')}</span>
         </div>
         <div className="flex items-center gap-3 text-[10px] opacity-80">
           <span className="flex items-center gap-1">
-            <Crown className="h-3 w-3 text-warning" /> To nhất ngành
+            <UiIcon icon={Crown} ascii="[MAX]" className="h-3 w-3 text-warning" /> To nhất ngành
           </span>
           <span className="flex items-center gap-1">
-            <Minimize2 className="h-3 w-3 text-info" /> Nhỏ nhất ngành
+            <UiIcon icon={Minimize2} ascii="[MIN]" className="h-3 w-3 text-info" /> Nhỏ nhất ngành
           </span>
         </div>
       </div>
@@ -115,7 +118,7 @@ export function SectorTreemap({ quotes, selectedSymbol, onSelectSymbol }: Sector
                             title="To nhất lĩnh vực"
                             className="inline-flex items-center gap-0.5 rounded-sm bg-black/30 px-1 py-0.5 text-[9px] font-semibold"
                           >
-                            <Crown className="h-2.5 w-2.5 text-warning" />
+                            <UiIcon icon={Crown} ascii="+" className="h-2.5 w-2.5 text-warning" />
                             <span>Max</span>
                           </span>
                         )}
@@ -124,7 +127,7 @@ export function SectorTreemap({ quotes, selectedSymbol, onSelectSymbol }: Sector
                             title="Nhỏ nhất lĩnh vực"
                             className="inline-flex items-center gap-0.5 rounded-sm bg-black/30 px-1 py-0.5 text-[9px] font-semibold"
                           >
-                            <Minimize2 className="h-2.5 w-2.5 text-info" />
+                            <UiIcon icon={Minimize2} ascii="-" className="h-2.5 w-2.5 text-info" />
                             <span>Min</span>
                           </span>
                         )}
@@ -134,7 +137,7 @@ export function SectorTreemap({ quotes, selectedSymbol, onSelectSymbol }: Sector
                         <div className="text-sm font-bold leading-tight">{q.price.toFixed(2)}</div>
                         <div className="text-[10px] opacity-90">
                           {q.changePct >= 0 ? '+' : ''}
-                          {q.changePct.toFixed(1)}% · {(q.marketCapB / 1000).toFixed(1)}k tỷ
+                          {fmtUi(`${q.changePct.toFixed(1)}% · ${(q.marketCapB / 1000).toFixed(1)}k tỷ`)}
                         </div>
                       </div>
                     </button>

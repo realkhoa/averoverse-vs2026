@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Command, FileCode2, Search, TrendingUp, X } from 'lucide-react';
 import type { SolutionNode } from '../../shared/types';
 import { DEFAULT_BOARD_SYMBOLS } from '../../shared/vpsParser';
+import { useStealthFormatter } from '../utils/stealthText';
+import { UiIcon } from './StealthPrimitives';
 
 export interface QuickOpenCommand {
   readonly id: string;
@@ -58,6 +60,7 @@ export function QuickOpenModal({
   onJumpStock,
   commands = [],
 }: QuickOpenModalProps) {
+  const fmtUi = useStealthFormatter();
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -157,7 +160,7 @@ export function QuickOpenModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-base-300 bg-base-100 px-3 py-2">
-          <Search className="h-4 w-4 text-primary shrink-0" />
+          <UiIcon icon={Search} ascii="[?]" className="h-4 w-4 text-primary shrink-0" />
           <input
             ref={inputRef}
             type="text"
@@ -182,7 +185,7 @@ export function QuickOpenModal({
             className="w-full bg-transparent text-xs text-base-content outline-none placeholder:opacity-50"
           />
           <button type="button" onClick={onClose} className="btn btn-ghost btn-xs h-5 w-5 p-0">
-            <X className="h-3.5 w-3.5" />
+            <UiIcon icon={X} ascii="[x]" className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -201,9 +204,9 @@ export function QuickOpenModal({
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  {item.kind === 'file' && <FileCode2 className="h-3.5 w-3.5 text-info shrink-0" />}
-                  {item.kind === 'stock' && <TrendingUp className="h-3.5 w-3.5 text-success shrink-0" />}
-                  {item.kind === 'cmd' && <Command className="h-3.5 w-3.5 text-warning shrink-0" />}
+                  {item.kind === 'file' && <UiIcon icon={FileCode2} ascii="[TS]" className="h-3.5 w-3.5 text-info shrink-0" />}
+                  {item.kind === 'stock' && <UiIcon icon={TrendingUp} ascii="[STK]" className="h-3.5 w-3.5 text-success shrink-0" />}
+                  {item.kind === 'cmd' && <UiIcon icon={Command} ascii="[CMD]" className="h-3.5 w-3.5 text-warning shrink-0" />}
                   <span className="font-medium truncate">{item.title}</span>
                 </div>
                 <span className="font-mono text-[10px] opacity-60 truncate">{item.subtitle}</span>
@@ -213,7 +216,7 @@ export function QuickOpenModal({
         </div>
 
         <div className="flex items-center justify-between border-t border-base-300 bg-base-200 px-3 py-1 text-[10px] opacity-60">
-          <span>↑↓ Di chuyển · Enter để mở · Esc để đóng</span>
+          <span>{fmtUi('↑↓ Di chuyển · Enter để mở · Esc để đóng')}</span>
           <span>Ctrl+P Quick Open</span>
         </div>
       </div>

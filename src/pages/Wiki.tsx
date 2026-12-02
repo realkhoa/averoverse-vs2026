@@ -32,6 +32,8 @@ import {
   TARGET_STOCK_PER_ACTIVE_INGREDIENT,
 } from '../restaurant/restaurantEngine';
 import { CropIcon } from '../garden/CropIcon';
+import { UiIcon } from '../components/StealthPrimitives';
+import { StealthText } from '../utils/stealthText';
 import {
   CHICKEN_MARKET_PRODUCTS,
   CHICKEN_SPECIES,
@@ -170,15 +172,15 @@ export function Wiki() {
     return map;
   }, [allCrops, allWorldItems, allFish]);
 
-  const chapters: Array<{ id: WikiChapter; label: string; icon: typeof BookOpen; badge?: string }> = [
-    { id: 'overview', label: 'Tổng quan & Thời tiết', icon: BookOpen },
-    { id: 'crops', label: 'Từ điển Cây trồng', icon: Sprout, badge: String(allCrops.length) },
-    { id: 'world', label: 'Thế giới & Tài nguyên', icon: Compass, badge: String(allWorldItems.length) },
-    { id: 'livestock', label: 'Hồ cá, Gà, Vịt & Bò', icon: Bird },
-    { id: 'worker', label: 'Nhân viên & 10 Bot', icon: Users },
-    { id: 'market', label: 'Thị trường (Market)', icon: TrendingUp },
-    { id: 'bistro', label: 'Nhà hàng Bistro', icon: UtensilsCrossed, badge: String(allDishes.length) },
-    { id: 'mutant', label: 'Mutant Garden (ASCII)', icon: Sparkles, badge: String(MUTANT_EFFECTS.length) },
+  const chapters: Array<{ id: WikiChapter; label: string; icon: typeof BookOpen; ascii: string; badge?: string }> = [
+    { id: 'overview', label: 'Tổng quan & Thời tiết', icon: BookOpen, ascii: '[OVR]' },
+    { id: 'crops', label: 'Từ điển Cây trồng', icon: Sprout, ascii: '[CRP]', badge: String(allCrops.length) },
+    { id: 'world', label: 'Thế giới & Tài nguyên', icon: Compass, ascii: '[WLD]', badge: String(allWorldItems.length) },
+    { id: 'livestock', label: 'Hồ cá, Gà, Vịt & Bò', icon: Bird, ascii: '[LVS]' },
+    { id: 'worker', label: 'Nhân viên & 10 Bot', icon: Users, ascii: '[WRK]' },
+    { id: 'market', label: 'Thị trường (Market)', icon: TrendingUp, ascii: '[MKT]' },
+    { id: 'bistro', label: 'Nhà hàng Bistro', icon: UtensilsCrossed, ascii: '[BST]', badge: String(allDishes.length) },
+    { id: 'mutant', label: 'Mutant Garden (ASCII)', icon: Sparkles, ascii: '[MUT]', badge: String(MUTANT_EFFECTS.length) },
   ];
 
   return (
@@ -186,15 +188,15 @@ export function Wiki() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 bg-base-200 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <BookOpen className="h-4 w-4 text-primary" />
-          <span className="font-semibold">AveroVerse Almanac & Wiki</span>
+          <UiIcon icon={BookOpen} ascii="[WIK]" className="h-4 w-4 text-primary" />
+          <span className="font-semibold">AveroVerse Almanac &amp; Wiki</span>
           <span className="badge badge-xs badge-success font-mono">{allCrops.length} Cây trồng</span>
           <span className="badge badge-xs badge-info font-mono">{allWorldItems.length} Thế giới</span>
-          <span className="badge badge-xs badge-warning font-mono">{allFish.length} Loài cá · Gà · Vịt · Bò</span>
+          <span className="badge badge-xs badge-warning font-mono"><StealthText text={`${allFish.length} Loài cá · Gà · Vịt · Bò`} /></span>
           <span className="badge badge-xs badge-error font-mono">{allDishes.length} Món Bistro</span>
         </div>
         <label className="input input-xs input-bordered flex items-center gap-1.5 h-6 min-h-0 w-full sm:w-60">
-          <Search className="h-3 w-3 opacity-60" />
+          <UiIcon icon={Search} ascii="[?]" className="h-3 w-3 opacity-60" />
           <input
             type="text"
             value={search}
@@ -210,7 +212,6 @@ export function Wiki() {
         {/* Chapter Sidebar (horizontal pills on mobile, vertical sidebar on md+) */}
         <aside className="w-full md:w-52 shrink-0 border-b md:border-b-0 md:border-r border-base-300 bg-base-200/40 p-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto">
           {chapters.map((ch) => {
-            const Icon = ch.icon;
             return (
               <button
                 key={ch.id}
@@ -223,7 +224,7 @@ export function Wiki() {
                 }`}
               >
                 <span className="flex items-center gap-1.5 truncate">
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <UiIcon icon={ch.icon} ascii={ch.ascii} className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{ch.label}</span>
                 </span>
                 {ch.badge && (
@@ -430,8 +431,8 @@ export function Wiki() {
               {/* Fish Pond */}
               <div className="rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2">
                 <div className="flex items-center gap-1.5 font-bold text-info text-xs">
-                  <Droplets className="h-4 w-4" />
-                  <span>Hồ cá ({INITIAL_FISH_CAGES} → {MAX_FISH_CAGES} lồng)</span>
+                  <UiIcon icon={Droplets} ascii="[H2O]" className="h-4 w-4" />
+                  <span><StealthText text={`Hồ cá (${INITIAL_FISH_CAGES} → ${MAX_FISH_CAGES} lồng)`} /></span>
                 </div>
                 <p className="text-[11px] opacity-85">
                   Xây hồ {formatVnd(SHOP_PRICES.fishPondUnlock)} ({FISH_POND_BUILD_CYCLES}c) → Xử lí{' '}
@@ -629,7 +630,7 @@ export function Wiki() {
                     <strong>Nhịp đơn, Rush Hour & Nhân sự</strong>: Khởi đầu với <strong>2 Đầu bếp + 2 Phục vụ</strong> làm việc song song (mở tối đa <strong>{MAX_TABLES} bàn</strong>, <strong>Menu không giới hạn số món</strong>). Giờ thường khách vào mỗi 4.5s–7.7s (2–3 bàn có khách liên tục); <strong>3 phút cuối mỗi cycle là Rush Hour</strong> tốc độ khách gấp <strong>2.4x</strong> và vào tối đa <strong>2 bàn/lượt</strong> để cả đội bếp & bàn hoạt động hết công suất.
                   </li>
                   <li>
-                    <strong>Đánh giá (Rating ⭐) & Tip</strong>: Đạt <strong>4.5⭐+</strong> khách tip <strong>+12%</strong>, dưới 4.5⭐ tip <strong>+5%</strong>. Khách đợi mất kiên nhẫn rời bàn sẽ bị <strong>-0.1 ⭐</strong> và để lại đánh giá 1★.
+                    <strong>Đánh giá (Rating <StealthText text="⭐" />) &amp; Tip</strong>: Đạt <strong><StealthText text="4.5⭐+" /></strong> khách tip <strong>+12%</strong>, dưới <StealthText text="4.5⭐" /> tip <strong>+5%</strong>. Khách đợi mất kiên nhẫn rời bàn sẽ bị <strong><StealthText text="-0.1 ⭐" /></strong> và để lại đánh giá <StealthText text="1★" />.
                   </li>
                   <li>
                     <strong>Dashboard ROI & Cảnh báo bán lỗ</strong>: Theo dõi biểu đồ ROI % và Doanh thu/Chi phí theo từng cycle, điểm hòa vốn quỹ lương, và cảnh báo đỏ nếu giá vốn Market vượt giá bán món.
@@ -694,7 +695,7 @@ export function Wiki() {
                     <tbody>
                       {STAFF_POOL.map((s) => (
                         <tr key={s.templateId} className="hover:bg-base-200/50">
-                          <td className="font-medium">{s.avatar} {s.name}</td>
+                          <td className="font-medium"><StealthText text={`${s.avatar} ${s.name}`} /></td>
                           <td className="font-mono text-[10px]">{s.role === 'chef' ? 'Đầu bếp' : 'Phục vụ'}</td>
                           <td><span className="badge badge-xs font-mono">{s.rarity}</span></td>
                           <td className="text-right font-mono">x{s.workSpeed.toFixed(2)}</td>
@@ -713,7 +714,7 @@ export function Wiki() {
             <div className="space-y-4">
               <div className="rounded-sm border border-base-300 bg-base-200/50 p-3 space-y-2">
                 <h2 className="text-sm font-bold text-primary flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4" /> Mutant Garden (ASCII Edition — cơ chế DynoFreeChat)
+                  <UiIcon icon={Sparkles} ascii="[MUT]" className="h-4 w-4" /> Mutant Garden (ASCII Edition <StealthText text="—" /> cơ chế DynoFreeChat)
                 </h2>
                 <ul className="list-disc pl-5 space-y-1 text-base-content/90">
                   <li>

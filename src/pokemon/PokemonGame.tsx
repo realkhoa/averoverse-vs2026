@@ -46,6 +46,7 @@ import {
   postPokemonTradeList,
   postPokemonWonderTrade,
 } from '../services/workerApi';
+import { useStealthFormatter } from '../utils/stealthText';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
 import {
@@ -400,6 +401,7 @@ function BattleSkillButton({
  * @return PokemonGame JSX element.
  */
 export function PokemonGame() {
+  const fmtUi = useStealthFormatter();
   const [guestId] = useState<string>(() => getOrCreateGuestId());
   const [trainer, setTrainer] = useState<PokemonTrainerState>(() => createInitialTrainerState());
   const [hydrated, setHydrated] = useState(false);
@@ -1306,7 +1308,7 @@ export function PokemonGame() {
                         : 'border-base-300 bg-base-100 text-base-content/70 hover:bg-base-300/40'
                     }`}
                   >
-                    {item.label}
+                    {fmtUi(item.label)}
                   </button>
                 ))}
               </div>
@@ -1317,7 +1319,7 @@ export function PokemonGame() {
               onClick={() => setShowPokedex((v) => !v)}
               className="border border-base-300 bg-base-100 px-2 py-0.5 whitespace-nowrap text-[10px] text-base-content/80 hover:bg-base-300/60"
             >
-              {showPokedex ? 'Hide Pokedex »' : '« Show Pokedex'}
+              {fmtUi(showPokedex ? 'Hide Pokedex »' : '« Show Pokedex')}
             </button>
           </div>
         </div>
@@ -1371,7 +1373,7 @@ export function PokemonGame() {
                 : 'border-error/40 bg-error/10 text-error'
             }`}
           >
-            <span>// {feedback.text}</span>
+            <span>// {fmtUi(feedback.text)}</span>
             <button type="button" onClick={() => setFeedback(null)} className="opacity-60 hover:opacity-100">
               [x]
             </button>
@@ -1475,7 +1477,7 @@ export function PokemonGame() {
                                   title={`World ${worldTier} Buff chỉ số hoang dã: ${worldAuraSummary}`}
                                   className="border border-error/50 bg-error/10 px-1 text-[9px] font-semibold text-error"
                                 >
-                                  ⚡ W{worldTier} Aura
+                                  {fmtUi(`⚡ W${worldTier} Aura`)}
                                 </span>
                               )}
                               {(z.rareBonusMult ?? 1) > 1 && (
@@ -1503,7 +1505,7 @@ export function PokemonGame() {
                                     : `Boss: ${boss.bossName} (${formatPokemonName(boss.pokemonName)} Lv.${boss.level})`}
                               </span>
                               <span className={bossDefeated ? 'text-success font-semibold' : 'text-warning'}>
-                                {bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`}
+                                {fmtUi(bossDefeated ? `[DEFEATED → Lv.${boss.unlocksCap}]` : `[Cap → Lv.${boss.unlocksCap}]`)}
                               </span>
                             </div>
                           )}
@@ -1576,8 +1578,9 @@ export function PokemonGame() {
                             }
                             className="border border-purple-400/70 bg-purple-500/15 px-3 py-1.5 font-semibold text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
                           >
-                            [4] 🗼 Tower F{nextFloor} (Lv.{towerPreview.enemyLevel} · +{expectedBp} BP
-                            {needsTicket ? ` · Vé:${ticketCount}` : ' · Tiếp'})
+                            {fmtUi(
+                              `[4] 🗼 Tower F${nextFloor} (Lv.${towerPreview.enemyLevel} · +${expectedBp} BP${needsTicket ? ` · Vé:${ticketCount}` : ' · Tiếp'})`,
+                            )}
                           </button>
                           {missingTicket && (
                             <button
@@ -1589,7 +1592,7 @@ export function PokemonGame() {
                               title={`Mua 1x Tower Ticket (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')}) — huề vốn tiền ở Tầng ${TOWER_TICKET_BREAK_EVEN_FLOOR}`}
                               className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
                             >
-                              [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                              {fmtUi(`[🎫 Mua Vé (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]`)}
                             </button>
                           )}
                         </>
@@ -1601,7 +1604,7 @@ export function PokemonGame() {
                       title="Xem chi tiết Tháp Vô Hạn & Bảng Xếp Hạng Leo Tháp"
                       className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/15"
                     >
-                      [🏆 BXH Tháp]
+                      {fmtUi('[🏆 BXH Tháp]')}
                     </button>
                     <button
                       type="button"
@@ -1628,13 +1631,13 @@ export function PokemonGame() {
                           : 'border-base-300 bg-base-100 text-base-content/70 hover:border-success/50'
                       }`}
                     >
-                      [🏥 Auto-Heal PvE: {trainer.qolSettings?.autoHealAfterPve ? 'ON' : 'OFF'}]
+                      {fmtUi(`[🏥 Auto-Heal PvE: ${trainer.qolSettings?.autoHealAfterPve ? 'ON' : 'OFF'}]`)}
                     </button>
                   </div>
 
                   <div className="border border-base-300/80 bg-base-100 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px]">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-info">📡 Poké Radar / Shiny Lure:</span>
+                      <span className="font-semibold text-info">{fmtUi('📡 Poké Radar / Shiny Lure:')}</span>
                       {trainer.activeRadar && trainer.activeRadar.remainingUses > 0 ? (
                         <span className="border border-success/60 bg-success/15 px-1.5 py-0.5 text-success font-semibold">
                           Đang khóa {formatDexId(trainer.activeRadar.dexId)}{' '}
@@ -1700,12 +1703,12 @@ export function PokemonGame() {
                     <div className="flex flex-wrap items-center gap-2 text-[10px]">
                       {trainer.hasShinyCharm && (
                         <span className="border border-purple-400/60 bg-purple-500/15 px-1.5 py-0.5 text-purple-300 font-semibold">
-                          🔮 Shiny Charm Active (3x Shiny)
+                          {fmtUi('🔮 Shiny Charm Active (3x Shiny)')}
                         </span>
                       )}
                       {(trainer.shinyChainCount ?? 0) > 0 && trainer.shinyChainDexId && (
                         <span className="border border-warning/60 bg-warning/10 px-1.5 py-0.5 text-warning font-semibold">
-                          ✨ Shiny Chain {formatDexId(trainer.shinyChainDexId)}: {trainer.shinyChainCount} liên tiếp
+                          {fmtUi(`✨ Shiny Chain ${formatDexId(trainer.shinyChainDexId)}: ${trainer.shinyChainCount} liên tiếp`)}
                         </span>
                       )}
                     </div>
@@ -1717,11 +1720,10 @@ export function PokemonGame() {
                       <div className="border border-purple-400/50 bg-purple-500/10 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
                         <div className="min-w-0">
                           <span className="font-semibold text-purple-300">
-                            🎁 Vừa nhặt tại Tháp F#{latestLoot.floor}:
+                            {fmtUi(`🎁 Vừa nhặt tại Tháp F#${latestLoot.floor}:`)}
                           </span>{' '}
                           <span className="text-base-content/85">
-                            +{latestLoot.bp} BP ·{' '}
-                            {latestLoot.items.map((it) => `${it.name} x${it.qty}`).join(', ')}
+                            {fmtUi(`+${latestLoot.bp} BP · ${latestLoot.items.map((it) => `${it.name} x${it.qty}`).join(', ')}`)}
                           </span>
                         </div>
                         <button
@@ -1764,7 +1766,7 @@ export function PokemonGame() {
                                     title={`Wild W${aura.worldTier} ${sp.rarity.toUpperCase()} Aura: HP ×${aura.hpMult} · STAT ×${aura.statMult} · SPE ×${aura.speMult}`}
                                     className="ml-1 inline-flex items-center rounded-sm border border-error/60 bg-error/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
                                   >
-                                    ⚡ W{aura.worldTier} ×{aura.hpMult}
+                                    {fmtUi(`⚡ W${aura.worldTier} ×${aura.hpMult}`)}
                                   </span>
                                 );
                               })()}
@@ -1797,9 +1799,11 @@ export function PokemonGame() {
                               : 'border-warning/60 bg-warning/10 text-warning'
                           }`}
                         >
-                          {activeLead.spe >= trainer.activeEncounter.spe
-                            ? `⚡ Đánh trước (SPE ${activeLead.spe} ≥ ${trainer.activeEncounter.spe})`
-                            : `🐢 Đánh sau (SPE ${activeLead.spe} < ${trainer.activeEncounter.spe})`}
+                          {fmtUi(
+                            activeLead.spe >= trainer.activeEncounter.spe
+                              ? `⚡ Đánh trước (SPE ${activeLead.spe} ≥ ${trainer.activeEncounter.spe})`
+                              : `🐢 Đánh sau (SPE ${activeLead.spe} < ${trainer.activeEncounter.spe})`,
+                          )}
                         </span>
                         <span className="text-base-content/60">
                           ATK:{activeLead.atk} DEF:{activeLead.def} SPA:{activeLead.spa} SPD:{activeLead.spd}
@@ -1863,12 +1867,12 @@ export function PokemonGame() {
                             Lv.{activeLead.level}
                             {activeLead.isShiny && (
                               <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                ★ SHINY
+                                {fmtUi('★ SHINY')}
                               </span>
                             )}
                             {trainer.battleField?.playerTerastallized && trainer.battleField.playerTeraType && (
                               <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                                💎 TERA {trainer.battleField.playerTeraType}
+                                {fmtUi(`💎 TERA ${trainer.battleField.playerTeraType}`)}
                               </span>
                             )}
                           </span>
@@ -1879,7 +1883,7 @@ export function PokemonGame() {
                               : activeLead.types.join('/')}
                             ]
                             {!trainer.battleField?.playerTerastallized && activeLead.teraType
-                              ? ` · 💎${activeLead.teraType.toUpperCase()}`
+                              ? fmtUi(` · 💎${activeLead.teraType.toUpperCase()}`)
                               : ''}
                           </span>
                         </div>
@@ -1893,7 +1897,7 @@ export function PokemonGame() {
                                   : 'text-error'
                             }
                           >
-                            {buildHpBar(activeLead.hp, activeLead.maxHp)}
+                            {fmtUi(buildHpBar(activeLead.hp, activeLead.maxHp))}
                           </span>{' '}
                           <span>
                             {activeLead.hp}/{activeLead.maxHp} HP
@@ -1930,8 +1934,8 @@ export function PokemonGame() {
                                   }`}
                                 >
                                   {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp}/{mon.maxHp})
-                                  {compactStatus ? ` ${compactStatus}` : ''}
-                                  {mon.isMega ? ' ⚡M' : ''}
+                                  {compactStatus ? ` ${fmtUi(compactStatus)}` : ''}
+                                  {mon.isMega ? fmtUi(' ⚡M') : ''}
                                 </button>
                               );
                             })}
@@ -1963,13 +1967,15 @@ export function PokemonGame() {
                           <span className="mr-1.5 border border-base-300 bg-base-100 px-1 text-[9px] text-base-content/75">
                             Turn #{trainer.battleField?.battleTurn ?? 1}
                           </span>
-                          {trainer.activeEncounter.isMirrorPvp
-                            ? `🤖 MIRROR PVP (${trainer.activeEncounter.bossTitle ?? 'AI'} · NO ELO): `
-                            : trainer.activeEncounter.isTower
-                              ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
-                              : trainer.activeEncounter.isBoss
-                                ? `BOSS (${trainer.activeEncounter.bossTitle}): `
-                                : 'WILD: '}
+                          {fmtUi(
+                            trainer.activeEncounter.isMirrorPvp
+                              ? `🤖 MIRROR PVP (${trainer.activeEncounter.bossTitle ?? 'AI'} · NO ELO): `
+                              : trainer.activeEncounter.isTower
+                                ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
+                                : trainer.activeEncounter.isBoss
+                                  ? `BOSS (${trainer.activeEncounter.bossTitle}): `
+                                  : 'WILD: ',
+                          )}
                           {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
                           {trainer.activeEncounter.isMirrorPvp && (
                             <span className="ml-1 border border-error/70 bg-error/15 px-1 text-[8px] font-bold text-error uppercase">
@@ -1978,12 +1984,12 @@ export function PokemonGame() {
                           )}
                           {trainer.activeEncounter.isShiny && (
                             <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                              ★ SHINY
+                              {fmtUi('★ SHINY')}
                             </span>
                           )}
                           {trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType && (
                             <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                              💎 TERA {trainer.battleField.enemyTeraType}
+                              {fmtUi(`💎 TERA ${trainer.battleField.enemyTeraType}`)}
                             </span>
                           )}
                         </span>
@@ -2010,7 +2016,7 @@ export function PokemonGame() {
                                   title={`Khí chất hoang dã W${aura.worldTier} ${trainer.activeEncounter.rarity.toUpperCase()} — SPE ×${aura.speMult}, AI thông minh & tăng chỉ số theo World`}
                                   className="inline-flex items-center rounded-sm border border-error/70 bg-error/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-error leading-none"
                                 >
-                                  ⚡ W{aura.worldTier} ×{aura.hpMult} HP / ×{aura.statMult} STAT
+                                  {fmtUi(`⚡ W${aura.worldTier} ×${aura.hpMult} HP / ×${aura.statMult} STAT`)}
                                 </span>
                               );
                             })()}
@@ -2036,7 +2042,7 @@ export function PokemonGame() {
                               : 'text-error'
                           }
                         >
-                          {buildHpBar(trainer.activeEncounter.hp, trainer.activeEncounter.maxHp)}
+                          {fmtUi(buildHpBar(trainer.activeEncounter.hp, trainer.activeEncounter.maxHp))}
                         </span>{' '}
                         <span>
                           {trainer.activeEncounter.hp}/{trainer.activeEncounter.maxHp} HP
@@ -2071,7 +2077,7 @@ export function PokemonGame() {
                             {trainer.activeEncounter.bossPartyTotal} còn lại):
                           </span>
                           <span className="border border-warning bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold text-warning">
-                            ● {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
+                            {fmtUi(`● ${formatPokemonName(trainer.activeEncounter.name)} Lv.${trainer.activeEncounter.level}`)}
                           </span>
                           {(trainer.activeEncounter.bossQueue ?? []).map((queued) => (
                             <span
@@ -2095,7 +2101,7 @@ export function PokemonGame() {
                           key={`${i}-${entry.slice(0, 12)}`}
                           className={i === 0 ? 'text-base-content font-semibold' : 'text-base-content/65'}
                         >
-                          &gt; {entry}
+                          &gt; {fmtUi(entry)}
                         </div>
                       ))}
                     </div>
@@ -2167,7 +2173,7 @@ export function PokemonGame() {
                                 }
                                 className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
                               >
-                                💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                                {fmtUi(`💎 TERASTAL (${teraLabel} · x${teraOrbCount})`)}
                               </button>
                             );
                           })()}
@@ -2181,7 +2187,7 @@ export function PokemonGame() {
                                 onClick={() => void runAction({ type: 'pve_mega_evolve' })}
                                 className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30 disabled:opacity-35"
                               >
-                                ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                                {fmtUi(`⚡ MEGA EVOLVE → ${megaSpec.megaName}`)}
                               </button>
                             );
                           })()}
@@ -2373,7 +2379,7 @@ export function PokemonGame() {
                 <div className="text-[10px] text-base-content/50 mb-1">// Console.Output</div>
                 <div className="space-y-0.5 text-[10px] text-base-content/80 max-h-32 overflow-y-auto">
                   {trainer.logs.slice(0, 12).map((line, i) => (
-                    <div key={i}>&gt; {line}</div>
+                    <div key={i}>&gt; {fmtUi(line)}</div>
                   ))}
                 </div>
               </div>
@@ -2407,7 +2413,7 @@ export function PokemonGame() {
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="border border-warning/60 bg-warning/15 px-2 py-0 text-[10px] font-semibold text-warning">
-                            🎫 Vé Tháp: {ticketCount}
+                            {fmtUi(`🎫 Vé Tháp: ${ticketCount}`)}
                           </span>
                           <span className="border border-purple-400/60 bg-purple-500/15 px-2 py-0 text-[10px] font-semibold text-purple-300">
                             BP: {trainer.battlePoints ?? 0} | Hạng:{' '}
@@ -2428,16 +2434,16 @@ export function PokemonGame() {
                         <div className="border border-base-300 bg-base-100 p-2">
                           <div className="text-base-content/55">Tầng kế tiếp</div>
                           <div className="text-sm font-bold text-purple-300">
-                            F{nextFloor} {nextProfile.isMajorBoss ? '👑 APEX' : nextProfile.isMilestoneBoss ? '⚔ BOSS' : `(Tier ${nextProfile.tier})`}
+                            {fmtUi(`F${nextFloor} ${nextProfile.isMajorBoss ? '👑 APEX' : nextProfile.isMilestoneBoss ? '⚔ BOSS' : `(Tier ${nextProfile.tier})`}`)}
                           </div>
                         </div>
                         <div className="border border-base-300 bg-base-100 p-2">
                           <div className="text-base-content/55">Độ khó F{nextFloor}</div>
                           <div className="font-semibold text-error">
-                            Lv.{nextProfile.enemyLevel} · {nextProfile.teamSize} Pokémon
+                            {fmtUi(`Lv.${nextProfile.enemyLevel} · ${nextProfile.teamSize} Pokémon`)}
                           </div>
                           <div className="text-[9px] text-base-content/60">
-                            HP x{nextProfile.hpMultiplier} · ATK x{nextProfile.statMultiplier} · SPE x{nextProfile.speedMultiplier}
+                            {fmtUi(`HP x${nextProfile.hpMultiplier} · ATK x${nextProfile.statMultiplier} · SPE x${nextProfile.speedMultiplier}`)}
                           </div>
                         </div>
                       </div>
@@ -2448,11 +2454,11 @@ export function PokemonGame() {
                             <span className="font-semibold text-success">Phần thưởng F{nextFloor}:</span>
                             {isNextFirstClear ? (
                               <span className="border border-success/60 bg-success/15 px-1.5 py-0 text-[9px] text-success font-semibold">
-                                ✨ Vượt lần đầu (Quà đầy đủ)
+                                {fmtUi('✨ Vượt lần đầu (Quà đầy đủ)')}
                               </span>
                             ) : (
                               <span className="border border-warning/60 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
-                                ↻ Tầng đã qua (Chỉ 1 BP · Giảm quà — qua F{personalBest} để mở quà mới)
+                                {fmtUi(`↻ Tầng đã qua (Chỉ 1 BP · Giảm quà — qua F${personalBest} để mở quà mới)`)}
                               </span>
                             )}
                           </div>
@@ -2462,7 +2468,7 @@ export function PokemonGame() {
                           {nextProfile.bonusDrop &&
                             (isNextFirstClear ? (
                               <span className="ml-1.5 border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold">
-                                🎁 Mốc thưởng: +1x {nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}
+                                {fmtUi(`🎁 Mốc thưởng: +1x ${nextProfile.bonusDrop === 'gold-bottle-cap' ? 'Gold Bottle Cap' : 'Bottle Cap'}`)}
                               </span>
                             ) : (
                               <span className="ml-1.5 text-[9px] text-base-content/55">
@@ -2483,7 +2489,7 @@ export function PokemonGame() {
                             title={`Mua 1x Tower Ticket bằng PokéYen (Số dư: ¥${trainer.yen.toLocaleString('en-US')})`}
                             className="border border-warning/70 bg-warning/15 px-2.5 py-1.5 font-semibold text-warning hover:bg-warning/25 disabled:opacity-40"
                           >
-                            [🎫 Mua Vé (¥{TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]
+                            {fmtUi(`[🎫 Mua Vé (¥${TOWER_TICKET_PRICE_YEN.toLocaleString('en-US')})]`)}
                           </button>
                           {trainer.activeEncounter ? (
                             <button
@@ -2491,7 +2497,7 @@ export function PokemonGame() {
                               onClick={() => setTab('pve')}
                               className="border border-warning bg-warning/20 px-3 py-1.5 font-semibold text-warning hover:bg-warning/30"
                             >
-                              [⚔ Tiếp tục trận đang đấu]
+                              {fmtUi('[⚔ Tiếp tục trận đang đấu]')}
                             </button>
                           ) : (
                             <>
@@ -2508,8 +2514,7 @@ export function PokemonGame() {
                                 }
                                 className="border border-purple-400 bg-purple-500/20 px-3 py-1.5 font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
                               >
-                                [⚔ Leo Tầng F{nextFloor}
-                                {needsTicket ? ` (1 Vé)` : ''}]
+                                {fmtUi(`[⚔ Leo Tầng F${nextFloor}${needsTicket ? ' (1 Vé)' : ''}]`)}
                               </button>
                               {(trainer.battleTowerBest ?? 0) >= nextFloor && (
                                 <div className="flex items-center gap-1 border border-info/50 bg-info/10 px-2 py-1">
@@ -2537,7 +2542,7 @@ export function PokemonGame() {
                                     )} tầng đã từng vượt (tối đa tới Kỷ lục F${trainer.battleTowerBest ?? 0}, 1 BP/tầng, dùng 1 Vé nếu từ F1)`}
                                     className="font-semibold text-info hover:underline disabled:opacity-40"
                                   >
-                                    [⚡ Auto-Climb]
+                                    {fmtUi('[⚡ Auto-Climb]')}
                                   </button>
                                 </div>
                               )}
@@ -2556,7 +2561,7 @@ export function PokemonGame() {
                             onClick={() => setTab('mart')}
                             className="border border-purple-400/50 bg-base-100 px-2.5 py-1.5 text-purple-300 hover:bg-purple-500/10"
                           >
-                            [🛒 BP Shop]
+                            {fmtUi('[🛒 BP Shop]')}
                           </button>
                         </div>
                       </div>
@@ -2585,7 +2590,7 @@ export function PokemonGame() {
                             >
                               <div className="min-w-0">
                                 <span className="font-bold text-purple-300">
-                                  {entry.floor % 10 === 0 ? '👑 ' : entry.floor % 5 === 0 ? '⚔ ' : ''}F#{entry.floor}
+                                  {fmtUi(`${entry.floor % 10 === 0 ? '👑 ' : entry.floor % 5 === 0 ? '⚔ ' : ''}F#${entry.floor}`)}
                                 </span>{' '}
                                 {entry.isFirstClear !== undefined && (
                                   <span
@@ -2595,7 +2600,7 @@ export function PokemonGame() {
                                         : 'border-base-300 bg-base-200/70 text-base-content/60'
                                     }`}
                                   >
-                                    {entry.isFirstClear ? '✨ 1st' : '↻ Re'}
+                                    {fmtUi(entry.isFirstClear ? '✨ 1st' : '↻ Re')}
                                   </span>
                                 )}
                                 <span className="text-[9px] text-base-content/50">
@@ -2606,7 +2611,7 @@ export function PokemonGame() {
                                   })}]
                                 </span>{' '}
                                 <span className="text-base-content/75">
-                                  +{entry.bp} BP · +{entry.yen.toLocaleString('en-US')} ¥ · +{entry.exp.toLocaleString('en-US')} EXP
+                                  {fmtUi(`+${entry.bp} BP · +${entry.yen.toLocaleString('en-US')} ¥ · +${entry.exp.toLocaleString('en-US')} EXP`)}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1">
@@ -2624,7 +2629,7 @@ export function PokemonGame() {
                                           : 'border-success/50 bg-success/10 text-success'
                                       }`}
                                     >
-                                      🎁 {it.name} x{it.qty}
+                                      {fmtUi(`🎁 ${it.name} x${it.qty}`)}
                                     </span>
                                   );
                                 })}
@@ -2647,7 +2652,7 @@ export function PokemonGame() {
                           onClick={() => void loadTowerLeaderboard()}
                           className="border border-base-300 bg-base-100 px-2 py-0.5 text-[10px] hover:bg-base-200 disabled:opacity-40"
                         >
-                          {towerLbLoading ? 'Đang tải...' : '[↻ Làm mới BXH]'}
+                          {fmtUi(towerLbLoading ? 'Đang tải...' : '[↻ Làm mới BXH]')}
                         </button>
                       </div>
 
@@ -2680,7 +2685,7 @@ export function PokemonGame() {
                               >
                                 <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <span className="w-7 text-center font-bold text-warning">{medal}</span>
+                                    <span className="w-7 text-center font-bold text-warning">{fmtUi(medal)}</span>
                                     <div className="min-w-0">
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <span className="font-semibold truncate">{entry.displayName}</span>
@@ -2693,7 +2698,7 @@ export function PokemonGame() {
                                           onClick={() => void openPublicProfile(entry.username || entry.ownerId)}
                                           className="border border-info/50 bg-info/10 px-1 py-0 text-[8px] text-info hover:bg-info/20"
                                         >
-                                          [🪪 Hồ sơ]
+                                          {fmtUi('[🪪 Hồ sơ]')}
                                         </button>
                                       </div>
                                       <div className="text-[9px] text-base-content/60">
@@ -2716,7 +2721,7 @@ export function PokemonGame() {
                                                     : 'border-success/50 bg-success/10 text-success'
                                                 }`}
                                               >
-                                                🎁 {it.name} x{it.qty}
+                                                {fmtUi(`🎁 ${it.name} x${it.qty}`)}
                                               </span>
                                             );
                                           })}
@@ -2735,7 +2740,7 @@ export function PokemonGame() {
                                         }
                                         className="border border-info/60 bg-info/10 px-2 py-0.5 text-[9px] text-info hover:bg-info/20"
                                       >
-                                        {isExpanded ? '[Ẩn đồ]' : `[🎁 Xem đồ (${climberLogs.length})]`}
+                                        {fmtUi(isExpanded ? '[Ẩn đồ]' : `[🎁 Xem đồ (${climberLogs.length})]`)}
                                       </button>
                                     )}
                                     <span className="border border-purple-400/70 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
@@ -2782,7 +2787,7 @@ export function PokemonGame() {
                                                     : 'border-success/50 bg-success/10 text-success'
                                                 }`}
                                               >
-                                                🎁 {it.name} x{it.qty}
+                                                {fmtUi(`🎁 ${it.name} x${it.qty}`)}
                                               </span>
                                             );
                                           })}
@@ -2800,7 +2805,7 @@ export function PokemonGame() {
                       {(towerLeaderboard?.globalRecentDrops?.length ?? 0) > 0 && (
                         <div className="border border-base-300 bg-base-100 p-2.5 space-y-1.5">
                           <div className="text-[10px] font-semibold text-warning">
-                            📡 Đồ vừa nhặt trên toàn server ({towerLeaderboard!.globalRecentDrops!.length} lượt gần nhất):
+                            {fmtUi(`📡 Đồ vừa nhặt trên toàn server (${towerLeaderboard!.globalRecentDrops!.length} lượt gần nhất):`)}
                           </div>
                           <div className="divide-y divide-base-300/40 max-h-40 overflow-y-auto text-[9px]">
                             {towerLeaderboard!.globalRecentDrops!.map((drop, dIdx) => (
@@ -2905,10 +2910,12 @@ export function PokemonGame() {
                     <div className="space-y-3">
                       <div className="border border-base-300 bg-base-200/35 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold">
-                          // PvP Arena — Turn #{pvpMatch.turn}{' '}
-                          {pvpMatch.status === 'active'
-                            ? `| ⏱ ${remainingSec}s | ${isYourTurn ? 'LƯỢT CỦA BẠN' : `CHỜ ${pvpMatch.opponent.displayName}`}`
-                            : '(FINISHED)'}
+                          // PvP Arena - Turn #{pvpMatch.turn}{' '}
+                          {fmtUi(
+                            pvpMatch.status === 'active'
+                              ? `| ⏱ ${remainingSec}s | ${isYourTurn ? 'LƯỢT CỦA BẠN' : `CHỜ ${pvpMatch.opponent.displayName}`}`
+                              : '(FINISHED)',
+                          )}
                         </span>
                         {pvpMatch.status === 'finished' ? (
                           <button
@@ -2978,12 +2985,12 @@ export function PokemonGame() {
                               {yourMon?.level ?? 0}
                               {yourMon?.isShiny && (
                                 <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                  ★ SHINY
+                                  {fmtUi('★ SHINY')}
                                 </span>
                               )}
                               {pvpMatch.youTerastallized && pvpMatch.youTeraType && (
                                 <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                                  💎 TERA {pvpMatch.youTeraType}
+                                  {fmtUi(`💎 TERA ${pvpMatch.youTeraType}`)}
                                 </span>
                               )}
                             </span>
@@ -2992,7 +2999,7 @@ export function PokemonGame() {
                           {yourMon && (
                             <>
                               <div className="text-[11px]">
-                                <span className="text-success">{buildHpBar(yourMon.hp, yourMon.maxHp)}</span>{' '}
+                                <span className="text-success">{fmtUi(buildHpBar(yourMon.hp, yourMon.maxHp))}</span>{' '}
                                 {yourMon.hp}/{yourMon.maxHp}
                               </div>
                               <PokemonAsciiAvatar
@@ -3025,8 +3032,8 @@ export function PokemonGame() {
                                     }`}
                                   >
                                     {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                    {compactStatus ? ` ${compactStatus}` : ''}
-                                    {mon.isMega ? ' ⚡M' : ''}
+                                    {compactStatus ? ` ${fmtUi(compactStatus)}` : ''}
+                                    {mon.isMega ? fmtUi(' ⚡M') : ''}
                                   </button>
                                 );
                               })}
@@ -3065,12 +3072,12 @@ export function PokemonGame() {
                               {oppMon?.level ?? 0}
                               {oppMon?.isShiny && (
                                 <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                  ★ SHINY
+                                  {fmtUi('★ SHINY')}
                                 </span>
                               )}
                               {pvpMatch.oppTerastallized && pvpMatch.oppTeraType && (
                                 <span className="ml-1 border border-cyan-400 bg-cyan-500/20 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                                  💎 TERA {pvpMatch.oppTeraType}
+                                  {fmtUi(`💎 TERA ${pvpMatch.oppTeraType}`)}
                                 </span>
                               )}
                             </span>
@@ -3081,7 +3088,7 @@ export function PokemonGame() {
                           {oppMon && (
                             <>
                               <div className="text-[11px]">
-                                <span className="text-warning">{buildHpBar(oppMon.hp, oppMon.maxHp)}</span>{' '}
+                                <span className="text-warning">{fmtUi(buildHpBar(oppMon.hp, oppMon.maxHp))}</span>{' '}
                                 {oppMon.hp}/{oppMon.maxHp}
                               </div>
                               <PokemonAsciiAvatar
@@ -3116,8 +3123,8 @@ export function PokemonGame() {
                                     }`}
                                   >
                                     {formatPokemonName(mon.name)} Lv.{mon.level} ({mon.hp > 0 ? `${mon.hp}/${mon.maxHp}` : 'KO'})
-                                    {compactStatus ? ` ${compactStatus}` : ''}
-                                    {mon.isMega ? ' ⚡M' : ''}
+                                    {compactStatus ? ` ${fmtUi(compactStatus)}` : ''}
+                                    {mon.isMega ? fmtUi(' ⚡M') : ''}
                                   </span>
                                 );
                               })}
@@ -3161,7 +3168,7 @@ export function PokemonGame() {
                                       }
                                       className="border border-cyan-400/80 bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-300 font-bold hover:bg-cyan-500/30 disabled:opacity-35"
                                     >
-                                      💎 TERASTAL ({teraLabel} · x{teraOrbCount})
+                                      {fmtUi(`💎 TERASTAL (${teraLabel} · x${teraOrbCount})`)}
                                     </button>
                                   );
                                 })()}
@@ -3174,7 +3181,7 @@ export function PokemonGame() {
                                       onClick={() => handleSubmitPvpTurn({ type: 'mega_evolve' })}
                                       className="border border-warning bg-warning/20 px-2 py-0.5 text-[10px] text-warning font-bold hover:bg-warning/30"
                                     >
-                                      ⚡ MEGA EVOLVE → {megaSpec.megaName}
+                                      {fmtUi(`⚡ MEGA EVOLVE → ${megaSpec.megaName}`)}
                                     </button>
                                   );
                                 })()}
@@ -3200,7 +3207,7 @@ export function PokemonGame() {
                         <div className="text-[10px] text-base-content/50 mb-1">// PvP Duel Log</div>
                         <div className="space-y-0.5 text-[10px] max-h-36 overflow-y-auto">
                           {pvpMatch.logs.map((line, i) => (
-                            <div key={i}>&gt; {line}</div>
+                            <div key={i}>&gt; {fmtUi(line)}</div>
                           ))}
                         </div>
                       </div>
@@ -3255,7 +3262,7 @@ export function PokemonGame() {
                                 onClick={() => void openPublicProfile(t.username || t.ownerId)}
                                 className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px] hover:border-info/60"
                               >
-                                [🪪 Hồ sơ]
+                                {fmtUi('[🪪 Hồ sơ]')}
                               </button>
                               <button
                                 type="button"
@@ -3279,14 +3286,14 @@ export function PokemonGame() {
               {trainer.activeEncounter?.isMirrorPvp && !pvpMatch && (
                 <div className="border border-warning bg-warning/15 px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
                   <span className="font-semibold text-warning">
-                    🤖 Đang có trận Offline Mirror PvP ({trainer.activeEncounter.bossTitle ?? 'AI'}) chưa đánh xong!
+                    {fmtUi(`🤖 Đang có trận Offline Mirror PvP (${trainer.activeEncounter.bossTitle ?? 'AI'}) chưa đánh xong!`)}
                   </span>
                   <button
                     type="button"
                     onClick={() => setTab('pve')}
                     className="border border-warning bg-warning/20 px-2.5 py-0.5 font-semibold text-warning hover:bg-warning/30"
                   >
-                    [⚔ Vào trận ngay]
+                    {fmtUi('[⚔ Vào trận ngay]')}
                   </button>
                 </div>
               )}
@@ -3425,7 +3432,7 @@ export function PokemonGame() {
                       </>
                     ) : (
                       <span>
-                        Mẹo: Click thẻ Pokémon để chọn &amp; xem Pokédex; bấm ↑/↓, &quot;Đổi ↔ #N&quot; hoặc &quot;Swap&quot; ở PC để xếp đội hình
+                        {fmtUi('Mẹo: Click thẻ Pokémon để chọn & xem Pokédex; bấm ↑/↓, "Đổi ↔ #N" hoặc "Swap" ở PC để xếp đội hình')}
                       </span>
                     )}
                   </div>
@@ -3510,11 +3517,11 @@ export function PokemonGame() {
                               title={`Tera Type: ${(mon.teraType ?? mon.types[0] ?? 'normal').toUpperCase()}`}
                               className="border border-cyan-400/60 bg-cyan-500/10 px-1 text-[8px] font-bold text-cyan-300 uppercase"
                             >
-                              💎 {mon.teraType ?? mon.types[0] ?? 'normal'}
+                              {fmtUi(`💎 ${mon.teraType ?? mon.types[0] ?? 'normal'}`)}
                             </span>
                             {mon.isShiny && (
                               <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                ★ SHINY
+                                {fmtUi('★ SHINY')}
                               </span>
                             )}
                             {isLead && (
@@ -3536,7 +3543,7 @@ export function PokemonGame() {
                               title="Đưa lên trước"
                               className="border border-base-300 bg-base-100 px-1 py-0 text-[10px] disabled:opacity-30"
                             >
-                              ↑
+                              {fmtUi('↑')}
                             </button>
                             <button
                               type="button"
@@ -3545,7 +3552,7 @@ export function PokemonGame() {
                               title="Đưa xuống sau"
                               className="border border-base-300 bg-base-100 px-1 py-0 text-[10px] disabled:opacity-30"
                             >
-                              ↓
+                              {fmtUi('↓')}
                             </button>
                             {swapPartySlot !== null && !isSwapSource && (
                               <button
@@ -3558,7 +3565,7 @@ export function PokemonGame() {
                                 }}
                                 className="border border-warning/70 bg-warning/15 px-1.5 py-0 text-[10px] text-warning font-semibold"
                               >
-                                Đổi ↔ #{swapPartySlot + 1}
+                                {fmtUi(`Đổi ↔ #${swapPartySlot + 1}`)}
                               </button>
                             )}
                             {!isLead && (
@@ -3588,7 +3595,7 @@ export function PokemonGame() {
                                   : 'border-base-300 text-base-content/60 hover:border-warning/50'
                               }`}
                             >
-                              {mon.isFavorite ? '🔒' : '🔓'}
+                              {fmtUi(mon.isFavorite ? '🔒' : '🔓')}
                             </button>
                             <button
                               type="button"
@@ -3615,7 +3622,7 @@ export function PokemonGame() {
                               title="Đặt hoặc xóa biệt danh (tối đa 18 ký tự)"
                               className="border border-base-300 bg-base-100 px-1.5 py-0 text-[10px] hover:border-info/60"
                             >
-                              ✏️
+                              {fmtUi('✏️')}
                             </button>
                             <button
                               type="button"
@@ -3633,7 +3640,7 @@ export function PokemonGame() {
                                   : 'border-base-300 text-base-content/70 hover:border-success/60'
                               }`}
                             >
-                              ⚖
+                              {fmtUi('⚖')}
                             </button>
                           </div>
                         </div>
@@ -3754,7 +3761,7 @@ export function PokemonGame() {
                                   }
                                   className="border border-purple-400/60 bg-purple-500/15 px-1.5 py-0 text-[9px] text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
                                 >
-                                  Bottle Cap (x{trainer.bag.items?.['bottle-cap'] ?? 0}) → 31
+                                  {fmtUi(`Bottle Cap (x${trainer.bag.items?.['bottle-cap'] ?? 0}) → 31`)}
                                 </button>
                               </>
                             )}
@@ -3771,7 +3778,7 @@ export function PokemonGame() {
                                 }
                                 className="border border-warning/70 bg-warning/15 px-1.5 py-0 text-[9px] text-warning font-semibold hover:bg-warning/25 disabled:opacity-40"
                               >
-                                Gold Cap (x{trainer.bag.items?.['gold-bottle-cap'] ?? 0}) All→31
+                                {fmtUi(`Gold Cap (x${trainer.bag.items?.['gold-bottle-cap'] ?? 0}) All→31`)}
                               </button>
                             )}
                           </div>
@@ -3796,7 +3803,7 @@ export function PokemonGame() {
                                     onClick={() => setTeraPickerIdx(teraPickerIdx === idx ? null : idx)}
                                     className="border border-cyan-400/60 bg-cyan-500/15 px-1.5 py-0 text-[9px] text-cyan-300 font-semibold hover:bg-cyan-500/25 disabled:opacity-40"
                                   >
-                                    💎 Đổi Tera (x{trainer.bag.items?.['tera-prism'] ?? 0})
+                                    {fmtUi(`💎 Đổi Tera (x${trainer.bag.items?.['tera-prism'] ?? 0})`)}
                                   </button>
                                   {teraPickerIdx === idx && (
                                     <select
@@ -3832,7 +3839,7 @@ export function PokemonGame() {
                                   title="Dùng 1x Fresh-Start Mochi tẩy toàn bộ 510 EV về 0"
                                   className="border border-error/60 bg-error/15 px-1.5 py-0 text-[9px] text-error font-semibold hover:bg-error/25 disabled:opacity-40"
                                 >
-                                  🧪 Tẩy EV Mochi (x{trainer.bag.items?.['fresh-start-mochi'] ?? 0})
+                                  {fmtUi(`🧪 Tẩy EV Mochi (x${trainer.bag.items?.['fresh-start-mochi'] ?? 0})`)}
                                 </button>
                               )}
                               {ownedEvBerries.map(([bk, statKey]) => (
@@ -4017,9 +4024,11 @@ export function PokemonGame() {
                                         : 'border-warning/50 bg-warning/5 text-warning/80'
                                     }`}
                                   >
-                                    {canEvolve
-                                      ? `✨ Tiến hóa → ${formatPokemonName(br.name)}`
-                                      : `→ ${formatPokemonName(br.name)} (Lv.${br.minLevel})`}
+                                    {fmtUi(
+                                      canEvolve
+                                        ? `✨ Tiến hóa → ${formatPokemonName(br.name)}`
+                                        : `→ ${formatPokemonName(br.name)} (Lv.${br.minLevel})`,
+                                    )}
                                   </button>
                                 );
                               })}
@@ -4046,14 +4055,14 @@ export function PokemonGame() {
                     <div className="border border-success/60 bg-base-100 p-2.5 space-y-2 text-[10px]">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1">
                         <span className="font-semibold text-success">
-                          ⚖ So sánh Chỉ số &amp; DPS ({selectedCompare.length}/2 đã chọn — bấm nút ⚖ ở Party hoặc PC Box)
+                          {fmtUi(`⚖ So sánh Chỉ số & DPS (${selectedCompare.length}/2 đã chọn — bấm nút ⚖ ở Party hoặc PC Box)`)}
                         </span>
                         <button
                           type="button"
                           onClick={() => setCompareUids([])}
                           className="border border-base-300 px-1.5 py-0 text-[9px] hover:border-error/60"
                         >
-                          Đóng [×]
+                          {fmtUi('Đóng [×]')}
                         </button>
                       </div>
                       {!summaryB || !monB ? (
@@ -4101,8 +4110,9 @@ export function PokemonGame() {
                                 <td className="py-0.5 pr-2">{summaryA.bst} / {summaryA.ivTotal} / {summaryA.evTotal}</td>
                                 <td className="py-0.5 pr-2">{summaryB.bst} / {summaryB.ivTotal} / {summaryB.evTotal}</td>
                                 <td className="text-base-content/70">
-                                  DPS: {summaryA.estimatedDpsPower} vs {summaryB.estimatedDpsPower} | 💎{' '}
-                                  {summaryA.teraType.toUpperCase()} vs {summaryB.teraType.toUpperCase()}
+                                  {fmtUi(
+                                    `DPS: ${summaryA.estimatedDpsPower} vs ${summaryB.estimatedDpsPower} | 💎 ${summaryA.teraType.toUpperCase()} vs ${summaryB.teraType.toUpperCase()}`,
+                                  )}
                                 </td>
                               </tr>
                             </tbody>
@@ -4152,16 +4162,16 @@ export function PokemonGame() {
                       className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
                     >
                       <option value="all">All</option>
-                      <option value="usable">Usable (≤ Lv.{levelCap})</option>
+                      <option value="usable">{fmtUi(`Usable (≤ Lv.${levelCap})`)}</option>
                       <option value="locked">Locked (&gt; Lv.{levelCap})</option>
-                      <option value="shiny">★ Shiny</option>
-                      <option value="favorite">🔒 Favorite</option>
-                      <option value="legendary">⭐ Legendary / Mythical</option>
-                      <option value="high_iv">📈 IV ≥ 150</option>
-                      <option value="perfect_6iv">💯 6×31 IV (186)</option>
-                      <option value="breed_ready">🥚 Sẵn sàng Lai</option>
-                      <option value="max_ev">⚡ Max EV (510)</option>
-                      <option value="evolvable">✨ Có thể tiến hóa</option>
+                      <option value="shiny">{fmtUi('★ Shiny')}</option>
+                      <option value="favorite">{fmtUi('🔒 Favorite')}</option>
+                      <option value="legendary">{fmtUi('⭐ Legendary / Mythical')}</option>
+                      <option value="high_iv">{fmtUi('📈 IV ≥ 150')}</option>
+                      <option value="perfect_6iv">{fmtUi('💯 6×31 IV (186)')}</option>
+                      <option value="breed_ready">{fmtUi('🥚 Sẵn sàng Lai')}</option>
+                      <option value="max_ev">{fmtUi('⚡ Max EV (510)')}</option>
+                      <option value="evolvable">{fmtUi('✨ Có thể tiến hóa')}</option>
                     </select>
                     <select
                       aria-label="Filter PC Type"
@@ -4195,12 +4205,12 @@ export function PokemonGame() {
                       className="border border-base-300 bg-base-100 px-1.5 py-0.5 text-[10px]"
                     >
                       <option value="recent">Mới nhất</option>
-                      <option value="level_desc">Level ↓</option>
-                      <option value="level_asc">Level ↑</option>
-                      <option value="rarity_desc">Rarity ↓</option>
-                      <option value="bst_desc">BST ↓</option>
-                      <option value="iv_desc">Tổng IV ↓</option>
-                      <option value="spe_desc">Tốc độ SPE ↓</option>
+                      <option value="level_desc">{fmtUi('Level ↓')}</option>
+                      <option value="level_asc">{fmtUi('Level ↑')}</option>
+                      <option value="rarity_desc">{fmtUi('Rarity ↓')}</option>
+                      <option value="bst_desc">{fmtUi('BST ↓')}</option>
+                      <option value="iv_desc">{fmtUi('Tổng IV ↓')}</option>
+                      <option value="spe_desc">{fmtUi('Tốc độ SPE ↓')}</option>
                       <option value="dex">Dex #</option>
                     </select>
                   </div>
@@ -4329,17 +4339,17 @@ export function PokemonGame() {
                                 </span>
                                 {mon.teraType && (
                                   <span className="border border-cyan-400/50 bg-cyan-500/10 px-1 text-[8px] font-bold text-cyan-300 uppercase">
-                                    💎 {mon.teraType}
+                                    {fmtUi(`💎 ${mon.teraType}`)}
                                   </span>
                                 )}
                                 {mon.isShiny && (
                                   <span className="border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                    ★ SHINY
+                                    {fmtUi('★ SHINY')}
                                   </span>
                                 )}
                                 {mon.isFavorite && (
                                   <span className="border border-warning/70 bg-warning/15 px-1 text-[8px] font-bold text-warning">
-                                    🔒 FAV LOCK
+                                    {fmtUi('🔒 FAV LOCK')}
                                   </span>
                                 )}
                                 {mon.rarity && (
@@ -4376,7 +4386,7 @@ export function PokemonGame() {
                                     : 'border-base-300 text-base-content/70 hover:border-success/60'
                                 }`}
                               >
-                                ⚖
+                                {fmtUi('⚖')}
                               </button>
                               <button
                                 type="button"
@@ -4395,7 +4405,7 @@ export function PokemonGame() {
                                     : 'border-base-300 text-base-content/60 hover:border-warning/50'
                                 }`}
                               >
-                                {mon.isFavorite ? '🔒' : '🔓'}
+                                {fmtUi(mon.isFavorite ? '🔒' : '🔓')}
                               </button>
                               <button
                                 type="button"
@@ -4421,7 +4431,7 @@ export function PokemonGame() {
                                 }
                                 className="border border-info/50 bg-info/10 px-1.5 py-0.5 text-[10px] text-info disabled:opacity-35"
                               >
-                                {targetSlot !== null ? `Swap → #${targetSlot + 1}` : '+ To Party'}
+                                {fmtUi(targetSlot !== null ? `Swap → #${targetSlot + 1}` : '+ To Party')}
                               </button>
                               <button
                                 type="button"
@@ -4454,7 +4464,7 @@ export function PokemonGame() {
                     // Dispatch Center ({trainer.dispatches?.length ?? 0}/{MAX_ACTIVE_DISPATCHES} slots)
                   </span>
                   <span className="text-[10px] text-warning">
-                    ⚠ Pokémon đang Dispatch KHÔNG thể đi PvE &amp; PvP cho tới khi hoàn tất!
+                    {fmtUi('⚠ Pokémon đang Dispatch KHÔNG thể đi PvE & PvP cho tới khi hoàn tất!')}
                   </span>
                 </div>
 
@@ -4668,7 +4678,7 @@ export function PokemonGame() {
                             ) : (
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] text-base-content/65">
-                                  {plot.watered ? '💧 Đã tưới (+1 sản lượng)' : 'Chưa tưới nước'}
+                                  {fmtUi(plot.watered ? '💧 Đã tưới (+1 sản lượng)' : 'Chưa tưới nước')}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   {!ready && !plot.watered && (
@@ -4678,7 +4688,7 @@ export function PokemonGame() {
                                       onClick={() => void runAction({ type: 'water_berry', slot: plot.slot })}
                                       className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
                                     >
-                                      💧 Tưới (-40% time)
+                                      {fmtUi('💧 Tưới (-40% time)')}
                                     </button>
                                   )}
                                   {ready && (
@@ -4791,7 +4801,7 @@ export function PokemonGame() {
                           }
                           className="border border-warning/70 bg-warning/15 px-3 py-1 font-semibold text-warning disabled:opacity-35"
                         >
-                          🥚 Đặt Trứng (Breed)
+                          {fmtUi('🥚 Đặt Trứng (Breed)')}
                         </button>
                       </div>
                       {safeParentA === safeParentB ? (
@@ -4843,10 +4853,10 @@ export function PokemonGame() {
                           >
                             <div>
                               <div className="font-semibold">
-                                🥚 Trứng {formatPokemonName(egg.speciesName)}
+                                {fmtUi(`🥚 Trứng ${formatPokemonName(egg.speciesName)}`)}
                                 {egg.isShiny && (
                                   <span className="ml-1 border border-warning bg-warning/20 px-1 text-[8px] font-bold text-warning">
-                                    ★ SHINY
+                                    {fmtUi('★ SHINY')}
                                   </span>
                                 )}
                               </div>
@@ -4879,14 +4889,16 @@ export function PokemonGame() {
                                   onClick={() => void runAction({ type: 'hatch_egg', eggId: egg.id })}
                                   className="border border-success bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success/25 disabled:opacity-35"
                                 >
-                                  {dailyLimitReached
-                                    ? `Đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} hôm nay`
-                                    : alreadyHatchedToday
-                                      ? 'Đã nở (1/loài/ngày)'
-                                      : `🐣 Ấp nở! (¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})`}
+                                  {fmtUi(
+                                    dailyLimitReached
+                                      ? `Đủ ${MAX_DAILY_EGG_HATCHES}/${MAX_DAILY_EGG_HATCHES} hôm nay`
+                                      : alreadyHatchedToday
+                                        ? 'Đã nở (1/loài/ngày)'
+                                        : `🐣 Ấp nở! (¥${EGG_HATCH_COST_YEN.toLocaleString('en-US')})`,
+                                  )}
                                 </button>
                               ) : (
-                                <span className="text-warning font-semibold">⏱ {Math.ceil(remMs / 1000)}s</span>
+                                <span className="text-warning font-semibold">{fmtUi(`⏱ ${Math.ceil(remMs / 1000)}s`)}</span>
                               )}
                               <button
                                 type="button"
@@ -4895,7 +4907,7 @@ export function PokemonGame() {
                                 onClick={() => void runAction({ type: 'discard_egg', eggId: egg.id })}
                                 className="border border-error/50 bg-error/10 px-2 py-1 text-error hover:bg-error/20 disabled:opacity-35"
                               >
-                                🗑️ Bỏ
+                                {fmtUi('🗑️ Bỏ')}
                               </button>
                             </div>
                           </div>
@@ -5030,11 +5042,13 @@ export function PokemonGame() {
                                         : 'text-error'
                                   }`}
                                 >
-                                  {alreadyKnowsTm
-                                    ? '[Đã học]'
-                                    : isTmCompatible
-                                      ? '[Học được ✓]'
-                                      : '[Không tương thích]'}
+                                  {fmtUi(
+                                    alreadyKnowsTm
+                                      ? '[Đã học]'
+                                      : isTmCompatible
+                                        ? '[Học được ✓]'
+                                        : '[Không tương thích]',
+                                  )}
                                 </span>
                               )}
                               <div className="text-[10px] text-base-content/65">{spec.description}</div>

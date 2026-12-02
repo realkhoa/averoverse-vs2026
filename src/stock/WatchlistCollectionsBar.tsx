@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { StockWatchlistCollection } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
 import type { WatchlistSyncStatus } from './useStockCollections';
 
 export interface WatchlistCollectionsBarProps {
@@ -80,7 +81,7 @@ export function WatchlistCollectionsBar({
     <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-base-300 bg-base-200/50 px-3 py-1 text-[11px]">
       <div className="flex flex-wrap items-center gap-1">
         <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-primary mr-1">
-          <FolderHeart className="h-3.5 w-3.5" />
+          <UiIcon icon={FolderHeart} ascii="[COL]" className="h-3.5 w-3.5" />
           <span>Bộ sưu tập</span>
         </span>
 
@@ -98,7 +99,7 @@ export function WatchlistCollectionsBar({
                   className="input input-xs h-5 w-28 rounded-sm border-primary bg-base-100 text-[10px]"
                 />
                 <button type="submit" className="btn btn-primary btn-xs h-5 w-5 p-0" title="Lưu tên">
-                  <Check className="h-3 w-3" />
+                  <UiIcon icon={Check} ascii="[OK]" className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
@@ -106,7 +107,7 @@ export function WatchlistCollectionsBar({
                   className="btn btn-ghost btn-xs h-5 w-5 p-0"
                   title="Hủy"
                 >
-                  <X className="h-3 w-3" />
+                  <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
                 </button>
               </form>
             );
@@ -150,7 +151,7 @@ export function WatchlistCollectionsBar({
               }}
               className="btn btn-ghost btn-xs h-5 w-5 p-0"
             >
-              <X className="h-3 w-3" />
+              <UiIcon icon={X} ascii="[x]" className="h-3 w-3" />
             </button>
           </form>
         ) : (
@@ -160,7 +161,7 @@ export function WatchlistCollectionsBar({
             className="btn btn-ghost btn-xs h-5 min-h-0 gap-1 px-1.5 text-[10px] border border-dashed border-base-300 hover:border-primary"
             title="Tạo bộ sưu tập mới"
           >
-            <FolderPlus className="h-3 w-3 text-primary" />
+            <UiIcon icon={FolderPlus} ascii="[+]" className="h-3 w-3 text-primary" />
             <span>+ Bộ sưu tập</span>
           </button>
         )}
@@ -176,7 +177,7 @@ export function WatchlistCollectionsBar({
               className="btn btn-ghost btn-xs h-5 w-5 p-0 opacity-65 hover:opacity-100"
               title={`Đổi tên "${activeCol.name}"`}
             >
-              <Pencil className="h-2.5 w-2.5" />
+              <UiIcon icon={Pencil} ascii="[E]" className="h-2.5 w-2.5" />
             </button>
             {collections.length > 1 && (
               <button
@@ -185,7 +186,7 @@ export function WatchlistCollectionsBar({
                 className="btn btn-ghost btn-xs h-5 w-5 p-0 opacity-65 hover:text-error hover:opacity-100"
                 title={`Xóa "${activeCol.name}"`}
               >
-                <Trash2 className="h-2.5 w-2.5" />
+                <UiIcon icon={Trash2} ascii="[DEL]" className="h-2.5 w-2.5" />
               </button>
             )}
           </div>
@@ -201,17 +202,17 @@ export function WatchlistCollectionsBar({
             className="btn btn-ghost btn-xs h-5 min-h-0 gap-1 px-1.5 text-[10px] text-warning hover:bg-warning/10"
             title="Đăng nhập tài khoản để tự động lưu bộ sưu tập mã trên máy chủ D1"
           >
-            <CloudOff className="h-3 w-3" />
+            <UiIcon icon={CloudOff} ascii="[OFF]" className="h-3 w-3" />
             <span>Đăng nhập để đồng bộ</span>
           </button>
         ) : syncStatus === 'loading' || syncStatus === 'saving' ? (
           <span className="inline-flex items-center gap-1 rounded-sm border border-info/30 px-1.5 py-0.5 text-[10px] text-info">
-            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+            <UiIcon icon={Loader2} ascii="[...]" className="h-2.5 w-2.5 animate-spin" />
             <span>{syncStatus === 'loading' ? 'Đang tải D1...' : 'Đang lưu D1...'}</span>
           </span>
         ) : syncStatus === 'error' ? (
           <span className="inline-flex items-center gap-1 rounded-sm border border-error/40 px-1.5 py-0.5 text-[10px] text-error">
-            <CloudOff className="h-2.5 w-2.5" />
+            <UiIcon icon={CloudOff} ascii="[ERR]" className="h-2.5 w-2.5" />
             <span>Lỗi lưu D1</span>
           </span>
         ) : (
@@ -219,7 +220,7 @@ export function WatchlistCollectionsBar({
             className="inline-flex items-center gap-1 rounded-sm border border-success/30 px-1.5 py-0.5 text-[10px] text-success"
             title="Bộ sưu tập mã đã đồng bộ theo tài khoản trên Cloudflare D1"
           >
-            <Cloud className="h-2.5 w-2.5" />
+            <UiIcon icon={Cloud} ascii="[D1]" className="h-2.5 w-2.5" />
             <span>Đã lưu tài khoản</span>
           </span>
         )}

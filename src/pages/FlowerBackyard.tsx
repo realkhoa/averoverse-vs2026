@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Droplets, Flower2, RefreshCw, ShoppingBag, Sparkles, UtensilsCrossed } from 'lucide-react';
 import type { GardenActionPayload, GardenWorldInfo, GameSocketClientMessage, GameSocketServerEvent } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
+import { useStealthFormatter } from '../utils/stealthText';
 import {
   applyGardenActionPure,
   CYCLE_DURATION_MS,
@@ -58,6 +60,7 @@ function getOrCreateGuestId(): string {
  * @return FlowerBackyard JSX element.
  */
 export function FlowerBackyard() {
+  const fmtUi = useStealthFormatter();
   const [guestId] = useState<string>(() => getOrCreateGuestId());
   const [state, setState] = useState<GardenState>(() => createInitialGardenState());
   const [world, setWorld] = useState<GardenWorldInfo | null>(null);
@@ -189,7 +192,7 @@ export function FlowerBackyard() {
         {/* Header Bar */}
         <div className="border border-base-300 bg-base-200/70 p-3 rounded-sm flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Flower2 className="h-5 w-5 text-secondary" />
+            <UiIcon icon={Flower2} ascii="[FLW]" className="h-5 w-5 text-secondary" />
             <div>
               <div className="font-bold text-sm flex items-center gap-2">
                 <span>Flower Backyard &amp; Apiary</span>
@@ -198,7 +201,7 @@ export function FlowerBackyard() {
                 </span>
               </div>
               <div className="text-[11px] opacity-75">
-                Trồng hoa · Nuôi ong lấy mật · Thụ phấn Vườn Cây Ăn Quả &amp; Cắm hoa/Nguyên liệu Bistro
+                {fmtUi('Trồng hoa · Nuôi ong lấy mật · Thụ phấn Vườn Cây Ăn Quả & Cắm hoa/Nguyên liệu Bistro')}
               </div>
             </div>
           </div>
@@ -208,7 +211,7 @@ export function FlowerBackyard() {
               Ví: <span className="font-bold text-success ml-1">{state.balanceVnd.toLocaleString()}đ</span>
             </div>
             <div className="badge badge-sm badge-outline font-mono">
-              <Droplets className="h-3 w-3 mr-1 text-info" />
+              <UiIcon icon={Droplets} ascii="[H2O]" className="h-3 w-3 mr-1 text-info" />
               Nước: {state.waterLevel}/{state.maxWater}
             </div>
             <div className="badge badge-sm badge-outline font-mono">
@@ -220,7 +223,7 @@ export function FlowerBackyard() {
               className="btn btn-xs btn-ghost gap-1"
               disabled={busy}
             >
-              <RefreshCw className="h-3 w-3" /> Đồng bộ
+              <UiIcon icon={RefreshCw} ascii="[~]" className="h-3 w-3" /> Đồng bộ
             </button>
           </div>
         </div>
@@ -234,8 +237,8 @@ export function FlowerBackyard() {
                 : 'border-error/40 bg-error/10 text-error'
             }`}
           >
-            <Sparkles className="h-4 w-4 shrink-0" />
-            <span className="font-medium">{statusLog}</span>
+            <UiIcon icon={Sparkles} ascii="[!]" className="h-4 w-4 shrink-0" />
+            <span className="font-medium">{fmtUi(statusLog)}</span>
           </div>
 
           <div className="border border-primary/30 bg-primary/5 px-3 py-2 rounded-sm flex items-center justify-between gap-2">
@@ -252,12 +255,15 @@ export function FlowerBackyard() {
           <div className="border border-secondary/30 bg-secondary/5 px-3 py-2 rounded-sm flex items-center justify-between gap-2">
             <div>
               <div className="font-bold text-secondary flex items-center gap-1">
-                <UtensilsCrossed className="h-3.5 w-3.5" /> Bình Hoa Tươi Bistro &amp; Nhân Viên
+                <UiIcon icon={UtensilsCrossed} ascii="[BST]" className="h-3.5 w-3.5" /> Bình Hoa Tươi Bistro &amp; Nhân Viên
               </div>
               <div className="text-[11px] opacity-80">
-                {bistroDecorCycles > 0
-                  ? `${bistroDecorName ?? 'Hoa tươi'} · còn ${bistroDecorCycles}c`
-                  : 'Chưa cắm hoa'} · NV:{' '}
+                {fmtUi(
+                  bistroDecorCycles > 0
+                    ? `${bistroDecorName ?? 'Hoa tươi'} · còn ${bistroDecorCycles}c`
+                    : 'Chưa cắm hoa',
+                )}{' '}
+                | NV:{' '}
                 {state.farmWorker?.hired
                   ? `Đang làm (${state.farmWorker.tasks.plant ? 'Tự trồng hoa & chăm ong' : 'Chỉ tưới/thu hoa & thu mật'})`
                   : 'Chưa thuê (thuê ở Garden.tsx)'}
@@ -365,7 +371,7 @@ export function FlowerBackyard() {
                                   ? 'Nở rộ!'
                                   : `${plot.stage}/${spec.growCycles} cycle`}
                             </span>
-                            <span>{plot.watered ? '💧 Đã tưới' : `Khô ${plot.dryCycles}/3`}</span>
+                            <span>{fmtUi(plot.watered ? '💧 Đã tưới' : `Khô ${plot.dryCycles}/3`)}</span>
                           </div>
                           <div className="flex gap-1 pt-0.5">
                             {!plot.dead && !plot.watered && !ready && (
@@ -440,7 +446,7 @@ export function FlowerBackyard() {
                     return (
                       <div key={hive.id} className="border border-base-300 bg-base-100 p-2.5 rounded-sm space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold">🐝 Thùng #{hive.index}</span>
+                          <span className="font-bold">{fmtUi(`🐝 Thùng #${hive.index}`)}</span>
                           <span className="badge badge-xs badge-warning">Lv.{hive.level}</span>
                         </div>
                         {!hive.hasColony ? (
@@ -518,11 +524,11 @@ export function FlowerBackyard() {
                         className="text-left flex-1"
                       >
                         <div className="font-semibold">
-                          {spec.emoji} {spec.name}{' '}
+                          {fmtUi(`${spec.emoji} ${spec.name}`)}{' '}
                           <span className="text-[10px] opacity-70">({ownedSeeds} hạt)</span>
                         </div>
                         <div className="text-[10px] opacity-70">
-                          {spec.growCycles} cycle · +{spec.nectarPerCycle} mật · {spec.packetPriceVnd.toLocaleString()}đ/{spec.packetSize} hạt
+                          {fmtUi(`${spec.growCycles} cycle · +${spec.nectarPerCycle} mật · ${spec.packetPriceVnd.toLocaleString()}đ/${spec.packetSize} hạt`)}
                         </div>
                       </button>
                       <button
@@ -555,7 +561,7 @@ export function FlowerBackyard() {
                       className="border border-base-300 bg-base-100 px-2 py-1.5 rounded-sm flex items-center justify-between gap-2"
                     >
                       <span>
-                        {spec.emoji} {spec.name} <strong>x{qty}</strong>
+                        {fmtUi(`${spec.emoji} ${spec.name}`)} <strong>x{qty}</strong>
                       </span>
                       <button
                         type="button"
@@ -582,7 +588,7 @@ export function FlowerBackyard() {
                       className="border border-base-300 bg-base-100 px-2 py-1.5 rounded-sm flex items-center justify-between gap-2"
                     >
                       <span>
-                        🍯 {meta.name} <strong>x{qty} {meta.unitLabel}</strong>
+                        {fmtUi(`🍯 ${meta.name}`)} <strong>x{qty} {meta.unitLabel}</strong>
                       </span>
                       <span className="text-[10px] opacity-70">{meta.unitPriceVnd.toLocaleString()}đ</span>
                     </div>

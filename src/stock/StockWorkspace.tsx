@@ -9,7 +9,9 @@ import {
   type StockTimeframe,
 } from '../../shared/types';
 import type { IdeNotification } from '../components/NotificationCenter';
+import { UiIcon } from '../components/StealthPrimitives';
 import { fetchStockBoard, inspectStock } from '../services/workerApi';
+import { StealthText } from '../utils/stealthText';
 import { PriceBoard, getVnPriceColor } from './PriceBoard';
 import { StockChart } from './StockChart';
 import { CommunityFeed } from './CommunityFeed';
@@ -221,11 +223,11 @@ export function StockWorkspace({
       {/* Top Bar: Soi mã cụ thể + Fixed Watchlist Tracking */}
       <div className="flex flex-wrap items-center justify-between gap-2 border border-base-300 bg-base-200/70 px-2.5 py-1.5 rounded-sm">
         <div className="flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-primary" />
+          <UiIcon icon={TrendingUp} ascii="[STK]" className="h-4 w-4 text-primary" />
           <span className="font-semibold">AveroVerse Stock</span>
           <form onSubmit={handleInspectSubmit} className="flex items-center gap-1 ml-1">
             <label className="input input-xs h-6 w-36 items-center gap-1 rounded-sm border-base-300 bg-base-100">
-              <Search className="h-3 w-3 opacity-60" />
+              <UiIcon icon={Search} ascii="[?]" className="h-3 w-3 opacity-60" />
               <input
                 type="text"
                 value={searchInput}
@@ -249,7 +251,7 @@ export function StockWorkspace({
                 subView === 'overview' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <Table2 className="h-3 w-3" />
+              <UiIcon icon={Table2} ascii="[TBL]" className="h-3 w-3" />
               <span>Bảng giá</span>
             </button>
             <button
@@ -259,7 +261,7 @@ export function StockWorkspace({
                 subView === 'chart' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <TrendingUp className="h-3 w-3" />
+              <UiIcon icon={TrendingUp} ascii="[CHT]" className="h-3 w-3" />
               <span>Chart</span>
             </button>
             <button
@@ -278,7 +280,7 @@ export function StockWorkspace({
                 subView === 'treemap' ? 'btn-primary' : 'btn-ghost'
               }`}
             >
-              <LayoutGrid className="h-3 w-3" />
+              <UiIcon icon={LayoutGrid} ascii="[SEC]" className="h-3 w-3" />
               <span>Ô vuông Ngành</span>
             </button>
           </div>
@@ -301,7 +303,7 @@ export function StockWorkspace({
             }`}
             title={`Nguồn: ${liveSource}`}
           >
-            {lastSyncedAt ? `${liveSource} · ${lastSyncedAt}` : liveSource}
+            <StealthText text={lastSyncedAt ? `${liveSource} · ${lastSyncedAt}` : liveSource} />
           </span>
           <button
             type="button"
@@ -309,7 +311,7 @@ export function StockWorkspace({
             className="btn btn-ghost btn-xs h-6 min-h-0 gap-1 rounded-sm px-2 text-[11px]"
             disabled={refreshing}
           >
-            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin text-primary' : ''}`} />
+            <UiIcon icon={RefreshCw} ascii="[~]" className={`h-3 w-3 ${refreshing ? 'animate-spin text-primary' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
@@ -332,7 +334,7 @@ export function StockWorkspace({
         />
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5">
           <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-75 mr-1">
-            <Star className="h-3 w-3 fill-warning text-warning" />
+            <UiIcon icon={Star} ascii="[*]" className="h-3 w-3 fill-warning text-warning" />
             Tracking:
           </span>
           {watchlist.map((sym) => {
@@ -367,7 +369,7 @@ export function StockWorkspace({
                   className="opacity-0 group-hover:opacity-70 hover:!opacity-100"
                   title={`Unpin ${sym}`}
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <UiIcon icon={X} ascii="[x]" className="h-2.5 w-2.5" />
                 </button>
               </div>
             );
@@ -381,7 +383,7 @@ export function StockWorkspace({
               className="input input-xs h-5 w-16 rounded-sm border-base-300 bg-base-100 text-[10px] uppercase"
             />
             <button type="submit" className="btn btn-ghost btn-xs h-5 w-5 p-0 rounded-sm" title="Thêm mã vào bộ sưu tập">
-              <Plus className="h-3 w-3" />
+              <UiIcon icon={Plus} ascii="[+]" className="h-3 w-3" />
             </button>
           </form>
         </div>
@@ -391,7 +393,7 @@ export function StockWorkspace({
       {inspectedQuote && (
         <div className="rounded-sm border border-base-300 bg-base-200/35 p-2 space-y-1.5">
           <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-70">
-            <span>Thông số kỹ thuật &amp; Cơ bản · {inspectedQuote.name}</span>
+            <span><StealthText text={`Thông số kỹ thuật & Cơ bản · ${inspectedQuote.name}`} /></span>
             <span className="font-mono">
               Biên độ: {inspectedQuote.floorPrice.toFixed(2)} – {inspectedQuote.ceilPrice.toFixed(2)}
             </span>
@@ -438,15 +440,15 @@ export function StockWorkspace({
               </div>
             </div>
             <div>
-              <div className="text-[10px] opacity-60">P/E · P/B</div>
+              <div className="text-[10px] opacity-60"><StealthText text="P/E · P/B" /></div>
               <div>
-                {inspectedQuote.pe}x · {inspectedQuote.pb}x
+                <StealthText text={`${inspectedQuote.pe}x · ${inspectedQuote.pb}x`} />
               </div>
             </div>
             <div>
-              <div className="text-[10px] opacity-60">EPS · ROE</div>
+              <div className="text-[10px] opacity-60"><StealthText text="EPS · ROE" /></div>
               <div>
-                {inspectedQuote.eps.toLocaleString()} · {inspectedQuote.roe}%
+                <StealthText text={`${inspectedQuote.eps.toLocaleString()} · ${inspectedQuote.roe}%`} />
               </div>
             </div>
             <div>

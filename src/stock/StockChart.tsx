@@ -6,6 +6,9 @@
 import { useState } from 'react';
 import { CandlestickChart, EyeOff } from 'lucide-react';
 import { STOCK_TIMEFRAMES, type StockCandle, type StockTimeframe } from '../../shared/types';
+import { buildStealthAsciiBar, UiIcon } from '../components/StealthPrimitives';
+import { buildAsciiLineOrCandleGrid, buildAsciiVolumeRows, sampleAsciiSeries } from '../utils/stealthChart';
+import { useUiMode } from '../utils/uiMode';
 
 export interface StockChartProps {
   /** Ticker symbol shown in the chart header. */
@@ -143,6 +146,7 @@ export function StockChart({
   isRealtime = false,
   lastSyncedAt,
 }: StockChartProps) {
+  const { isStealth } = useUiMode();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [mode, setMode] = useState<'stealth' | 'candle'>('stealth');
   const [showMa20, setShowMa20] = useState(false);
@@ -307,12 +311,12 @@ export function StockChart({
           >
             {mode === 'stealth' ? (
               <>
-                <EyeOff className="h-3 w-3 text-primary" />
+                <UiIcon icon={EyeOff} ascii="[ASC]" className="h-3 w-3 text-primary" />
                 <span>Stealth</span>
               </>
             ) : (
               <>
-                <CandlestickChart className="h-3 w-3 text-warning" />
+                <UiIcon icon={CandlestickChart} ascii="[CND]" className="h-3 w-3 text-warning" />
                 <span>Candle</span>
               </>
             )}
@@ -335,8 +339,64 @@ export function StockChart({
         </div>
       </div>
 
-      {/* SVG Canvas */}
+      {/* Canvas: Pure ASCII grid in Stealth Mode, SVG chart in Normal Mode */}
       <div className="relative w-full overflow-hidden">
+        {isStealth ? (
+          (() => {
+            const indexedCandles = candles.map((c, idx) => ({ candle: c, ma20: ma20Series[idx] ?? null, idx }));
+            const sampled = sampleAsciiSeries(indexedCandles, 52);
+            const gridLines = buildAsciiLineOrCandleGrid({
+              rows: 10,
+              colStride: 1,
+              formatTick: (val) => val.toFixed(1),
+              overlay: showMa20 ? sampled.map((s) => s.ma20) : undefined,
+              points: sampled.map(({ candle: c, idx }) => ({
+                value: c.close,
+                open: mode === 'candle' ? c.open : undefined,
+                high: mode === 'candle' ? c.high : undefined,
+                low: mode === 'candle' ? c.low : undefined,
+                isPositive: c.close >= c.open,
+                isHighlighted: idx === (hoverIdx ?? candles.length - 1),
+              })),
+            });
+            const volLines = buildAsciiVolumeRows(
+              sampled.map((s) => s.candle.volume),
+              3,
+              1,
+              sampled.map((s) => s.candle.close >= s.candle.open),
+            );
+            const padPrefix = ' '.repeat(Math.max(4, (gridLines[0]?.indexOf('|') ?? 5) - 1));
+            const firstT = sampled[0]?.candle.time ?? '';
+            const lastT = sampled[sampled.length - 1]?.candle.time ?? '';
+            const axisLine = `${padPrefix} +-${'-'.repeat(sampled.length)}`;
+            return (
+              <div className="p-2 font-mono text-[10px] leading-[1.15] text-base-content/90 overflow-x-auto space-y-1">
+                <pre className="m-0 whitespace-pre">
+                  {[
+                    ...gridLines,
+                    axisLine,
+                    ...volLines.map((row, rIdx) => `${rIdx === 0 ? 'VOL'.padStart(padPrefix.length, ' ') : padPrefix} | ${row}`),
+                  ].join('\n')}
+                </pre>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-base-content/65 border-t border-base-300/60 pt-1">
+                  <span>
+                    {firstT} {'->'} {lastT} |{' '}
+                    {mode === 'candle' ? '# UP | v DN | | WICK' : '* CLOSE | x DN'}{' '}
+                    {showMa20 ? '| . MA20 ' : ''}
+                    {showBb && bbSeries.length > 0 ? '| [BB20 ON] ' : ''}
+                    | VOL (+ UP / : DN)
+                  </span>
+                  {showRsi && (
+                    <span>
+                      RSI(14) [{buildStealthAsciiBar(latestRsi ?? 0, 100, 12)}]{' '}
+                      {latestRsi !== null ? latestRsi.toFixed(1) : '--'} (30/70)
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()
+        ) : (
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className={`${showRsi ? (mode === 'stealth' ? 'h-52' : 'h-72') : mode === 'stealth' ? 'h-40' : 'h-56'} w-full select-none`}
@@ -641,6 +701,7 @@ export function StockChart({
             </g>
           )}
         </svg>
+        )}
       </div>
     </div>
   );

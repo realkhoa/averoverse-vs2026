@@ -1,5 +1,6 @@
 import { Star } from 'lucide-react';
 import type { StockQuote } from '../../shared/types';
+import { UiIcon } from '../components/StealthPrimitives';
 
 /**
  * @file src/stock/PriceBoard.tsx
@@ -91,7 +92,9 @@ export function PriceBoard({
                       title={isTracked ? 'Remove from Tracking' : 'Pin to Tracking'}
                       className="inline-flex items-center justify-center"
                     >
-                      <Star
+                      <UiIcon
+                        icon={Star}
+                        ascii={isTracked ? '[*]' : '[ ]'}
                         className={`h-3 w-3 ${
                           isTracked ? 'fill-warning text-warning' : 'opacity-35 hover:opacity-80'
                         }`}
