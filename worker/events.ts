@@ -71,7 +71,7 @@ interface EventPlayerIdentity {
   isAuthenticated: boolean;
 }
 
-const DEFAULT_EVENT_ADMINS = new Set(['realkhoa', 'admin']);
+const EVENT_ADMIN_USERNAME = 'realkhoa';
 
 const VALID_REPEAT_CYCLES = new Set<CommunityEventRepeatCycle>([
   'once',
@@ -108,25 +108,14 @@ const VALID_METRICS = new Set<CommunityEventQuestMetric>([
  * @brief Determines whether the authenticated user holds admin rights to create, edit, or delete D1 Events.
  * @param username Account handle without leading `@`.
  * @param isAuthenticated Whether session cookie/Bearer token verified cleanly.
- * @param adminUsernamesEnv Optional comma-separated list from `env.EVENT_ADMIN_USERNAMES`.
- * @return True if authorized as an Event Admin.
+ * @return True only if the authenticated user is `realkhoa`.
  */
 export function isEventAdmin(
   username: string,
   isAuthenticated: boolean,
-  adminUsernamesEnv?: string,
 ): boolean {
   if (!isAuthenticated) return false;
-  const normalized = username.trim().toLowerCase();
-  if (!normalized) return false;
-  if (adminUsernamesEnv && adminUsernamesEnv.trim()) {
-    const allowed = adminUsernamesEnv
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    return allowed.includes(normalized);
-  }
-  return DEFAULT_EVENT_ADMINS.has(normalized);
+  return username.trim().toLowerCase() === EVENT_ADMIN_USERNAME;
 }
 
 /**

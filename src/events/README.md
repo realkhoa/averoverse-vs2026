@@ -6,7 +6,7 @@ The `Events` module adds a live, Cloudflare D1-backed **Events & Quests** tab (`
 ## 2. Prerequisites & Dependencies
 - **Runtime:** React 19, DaisyUI 5, TypeScript 5.x, Cloudflare Worker + D1 SQLite binding (`env.DB`), Vitest 3.x.
 - **Zero Migrations Policy:** `worker/events.ts` automatically creates idempotent tables (`community_events`, `community_event_claims`) via `CREATE TABLE IF NOT EXISTS` on first access without modifying `migrations/`.
-- **Admin Authorization:** Controlled by `isEventAdmin()` in `worker/events.ts`, checking authenticated sessions against `env.EVENT_ADMIN_USERNAMES` (defaulting to `realkhoa,admin`).
+- **Admin Authorization:** Controlled by `isEventAdmin()` in `worker/events.ts`, strictly restricted to the authenticated `realkhoa` account.
 
 ## 3. API Routes & D1 Schema Reference
 - **HTTP Endpoints (`worker/index.ts`):**

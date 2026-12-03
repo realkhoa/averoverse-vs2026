@@ -158,8 +158,6 @@ export interface Env {
   ENVIRONMENT?: string;
   /** IDE version metadata. */
   IDE_VERSION?: string;
-  /** Optional comma-separated usernames granted Event DB Admin rights (default: realkhoa,admin). */
-  EVENT_ADMIN_USERNAMES?: string;
 }
 
 const INITIAL_DIAGNOSTICS: DiagnosticItem[] = [
@@ -2290,7 +2288,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (url.pathname === '/api/events' && request.method === 'GET') {
     const player = await resolvePlayerIdentity(request, sessionSecret);
-    const admin = isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES);
+    const admin = isEventAdmin(player.username, player.isAuthenticated);
     const overview = await getCommunityEventsOverview(env.DB, player, admin);
     return jsonResponse(overview, 200, request);
   }
@@ -2306,7 +2304,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       return jsonResponse({ error: 'Missing eventId or claimKey.' }, 400, request);
     }
     const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
-    const admin = isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES);
+    const admin = isEventAdmin(player.username, player.isAuthenticated);
     const res = await claimCommunityEventReward(env.DB, player, body.eventId, body.claimKey, admin);
     if (res.ok) {
       await recordServerLog(env.DB, {
@@ -2330,8 +2328,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (url.pathname === '/api/events/admin/save' && request.method === 'POST') {
     const player = await resolvePlayerIdentity(request, sessionSecret);
-    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
-      return jsonResponse({ error: 'Yêu cầu tài khoản Admin Event để chỉnh sửa Database Event.' }, 403, request);
+    if (!isEventAdmin(player.username, player.isAuthenticated)) {
+      return jsonResponse({ error: 'Chỉ tài khoản realkhoa mới có quyền tạo/chỉnh sửa Event.' }, 403, request);
     }
     let body: import('../shared/eventTypes').CommunityEventAdminSaveRequest;
     try {
@@ -2356,8 +2354,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (url.pathname === '/api/events/admin/toggle' && request.method === 'POST') {
     const player = await resolvePlayerIdentity(request, sessionSecret);
-    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
-      return jsonResponse({ error: 'Forbidden: Admin access required.' }, 403, request);
+    if (!isEventAdmin(player.username, player.isAuthenticated)) {
+      return jsonResponse({ error: 'Forbidden: Only realkhoa can manage events.' }, 403, request);
     }
     let body: { eventId?: string; enabled?: boolean };
     try {
@@ -2378,8 +2376,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (url.pathname.startsWith('/api/events/admin/') && request.method === 'DELETE') {
     const player = await resolvePlayerIdentity(request, sessionSecret);
-    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
-      return jsonResponse({ error: 'Forbidden: Admin access required.' }, 403, request);
+    if (!isEventAdmin(player.username, player.isAuthenticated)) {
+      return jsonResponse({ error: 'Forbidden: Only realkhoa can manage events.' }, 403, request);
     }
     const eventId = decodeURIComponent(url.pathname.slice('/api/events/admin/'.length)).trim();
     if (!eventId) {

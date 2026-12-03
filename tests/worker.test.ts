@@ -7739,7 +7739,70 @@ describe('Community Events Module (D1 Events & Quests)', () => {
     );
     expect(unauthAdmin.status).toBe(403);
 
-    // Register realkhoa (default Event Admin)
+    // Authenticated non-realkhoa account (including 'admin') is also blocked
+    const regOther = await handleRequest(
+      new Request('https://example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          email: 'other@averoverse.test',
+          password: 'Password123!',
+          displayName: 'Other User',
+        }),
+      }),
+      env,
+    );
+    expect(regOther.status).toBe(201);
+    const otherData = (await regOther.json()) as { token: string };
+    const otherHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${otherData.token}`,
+    };
+
+    const otherOverviewRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events', { headers: otherHeaders }),
+      env,
+    );
+    expect(otherOverviewRes.status).toBe(200);
+    const otherOverview = (await otherOverviewRes.json()) as CommunityEventsOverviewResponse;
+    expect(otherOverview.isAdmin).toBe(false);
+
+    const otherSaveRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/save', {
+        method: 'POST',
+        headers: otherHeaders,
+        body: JSON.stringify({
+          title: 'Other Admin Event',
+          description: 'Blocked',
+          category: 'gift',
+          directReward: { pokemonYen: 1000 },
+        }),
+      }),
+      env,
+    );
+    expect(otherSaveRes.status).toBe(403);
+
+    const otherToggleRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/toggle', {
+        method: 'POST',
+        headers: otherHeaders,
+        body: JSON.stringify({ eventId: 'newbie-welcome-pack', enabled: false }),
+      }),
+      env,
+    );
+    expect(otherToggleRes.status).toBe(403);
+
+    const otherDelRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/newbie-welcome-pack', {
+        method: 'DELETE',
+        headers: otherHeaders,
+      }),
+      env,
+    );
+    expect(otherDelRes.status).toBe(403);
+
+    // Register realkhoa (strict Event Admin)
     const regAdmin = await handleRequest(
       new Request('https://example.workers.dev/api/auth/register', {
         method: 'POST',
