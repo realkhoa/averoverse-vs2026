@@ -40,12 +40,15 @@ import { elFloatingIcon, type OverlayConfig, type WorldOverlayManager } from './
 
 interface StaffActorRecord {
   id: string;
+  role: 'chef' | 'waiter';
   root: THREE.Group;
   bodySlot: THREE.Group;
   traySlot: THREE.Group;
   pathLine: THREE.Line | null;
   lastPathSig: string;
-  visualSig: string;
+  bodySig: string;
+  activeDishId: string | null;
+  activeTrayDishId: string;
   currentYaw: number;
   cancelGlb?: () => void;
   cancelDishGlb?: () => void;
@@ -137,9 +140,16 @@ export class AgentsAndFxLayer {
     this.showDebugPaths = showDebugPaths;
     this.buildMode = buildMode;
 
-    const layoutSig = layout.items
+    const itemsSig = layout.items
       .map((it) => `${it.uid}:${it.assetId}:${it.gx},${it.gz}:${it.rotation}:${it.tableNumber ?? ''}`)
       .join('|');
+    const wallsSig = layout.walls
+      ? Object.keys(layout.walls)
+          .sort()
+          .map((k) => `${k}=${layout.walls![k]}`)
+          .join(',')
+      : '';
+    const layoutSig = `${itemsSig}#${wallsSig}`;
     if (!this.sim) {
       this.sim = new BistroAgentSimulator(layout);
       this.lastLayoutSig = layoutSig;
@@ -238,6 +248,29 @@ export class AgentsAndFxLayer {
     }
   }
 
+  private syncStaffTray(rec: StaffActorRecord, dishId: string): void {
+    if (rec.activeTrayDishId === dishId) return;
+    rec.activeTrayDishId = dishId;
+    rec.cancelDishGlb?.();
+    clearChildSubtrees(rec.traySlot);
+    if (dishId) {
+      const dishSpec = getDishVisualSpec(dishId);
+      rec.traySlot.add(
+        makeMesh(
+          getCylinderGeom(0.24, 0.22, 0.03, 12),
+          getStandardMat({ color: '#cbd5e1', metalness: 0.5, roughness: 0.25 }),
+          { castShadow: true },
+        ),
+      );
+      const dishHolder = new THREE.Group();
+      dishHolder.position.set(0, 0.02, 0);
+      rec.traySlot.add(dishHolder);
+      rec.cancelDishGlb = mountAssetSlotIntoGroup(dishHolder, dishSpec.archetype, () =>
+        createDishGroup(dishSpec),
+      );
+    }
+  }
+
   private upsertStaffActor(
     member: RestaurantStaffMember,
     activeDishId: string | null,
@@ -246,7 +279,6 @@ export class AgentsAndFxLayer {
   ): void {
     const assetId = (member.templateId || (member.role === 'chef' ? 'chef_n_minh' : 'waiter_n_an')) as StaffAssetId;
     const bodySig = `${assetId}:${member.role}:${member.rarity}:${member.unpaid ? 1 : 0}`;
-    const traySig = orderMode === 'carry' && activeDishId ? activeDishId : '';
 
     let rec = this.staffActors.get(member.id);
     if (!rec) {
@@ -260,12 +292,15 @@ export class AgentsAndFxLayer {
 
       rec = {
         id: member.id,
+        role: member.role,
         root,
         bodySlot,
         traySlot,
         pathLine: null,
         lastPathSig: '',
-        visualSig: '',
+        bodySig: '',
+        activeDishId,
+        activeTrayDishId: '',
         currentYaw: 0,
         orderMode,
         progress01,
@@ -274,43 +309,33 @@ export class AgentsAndFxLayer {
       this.staffActors.set(member.id, rec);
     }
 
+    rec.role = member.role;
     rec.orderMode = orderMode;
+    rec.activeDishId = activeDishId;
     rec.progress01 = progress01;
     rec.unpaid = member.unpaid;
     if (!this.buildMode) {
       this.staffHitRoots.push(rec.root);
     }
 
-    if (rec.visualSig !== `${bodySig}|${traySig}`) {
-      const prevBodySig = rec.visualSig.split('|')[0];
-      rec.visualSig = `${bodySig}|${traySig}`;
-      if (prevBodySig !== bodySig) {
-        rec.cancelGlb?.();
-        clearChildSubtrees(rec.bodySlot);
-        rec.cancelGlb = mountAssetSlotIntoGroup(rec.bodySlot, assetId, () =>
-          createStaffAvatarGroup(member.role, member.rarity, member.unpaid),
-        );
-      }
-
-      rec.cancelDishGlb?.();
-      clearChildSubtrees(rec.traySlot);
-      if (traySig) {
-        const dishSpec = getDishVisualSpec(traySig);
-        rec.traySlot.add(
-          makeMesh(
-            getCylinderGeom(0.24, 0.22, 0.03, 12),
-            getStandardMat({ color: '#cbd5e1', metalness: 0.5, roughness: 0.25 }),
-            { castShadow: true },
-          ),
-        );
-        const dishHolder = new THREE.Group();
-        dishHolder.position.set(0, 0.02, 0);
-        rec.traySlot.add(dishHolder);
-        rec.cancelDishGlb = mountAssetSlotIntoGroup(dishHolder, dishSpec.archetype, () =>
-          createDishGroup(dishSpec),
-        );
-      }
+    if (rec.bodySig !== bodySig) {
+      rec.bodySig = bodySig;
+      rec.cancelGlb?.();
+      clearChildSubtrees(rec.bodySlot);
+      rec.cancelGlb = mountAssetSlotIntoGroup(rec.bodySlot, assetId, () =>
+        createStaffAvatarGroup(member.role, member.rarity, member.unpaid),
+      );
     }
+
+    const simAgent = this.sim?.getAgent(`staff:${member.id}`);
+    const shouldShowTray =
+      activeDishId &&
+      (simAgent
+        ? (member.role === 'chef' && simAgent.state === 'TO_PASS') ||
+          (member.role === 'waiter' &&
+            (simAgent.state === 'TO_TABLE' || simAgent.state === 'SERVING'))
+        : orderMode === 'carry');
+    this.syncStaffTray(rec, shouldShowTray ? activeDishId : '');
   }
 
   tick(elapsedSec: number, delta: number): void {
@@ -318,11 +343,10 @@ export class AgentsAndFxLayer {
     if (!sim) return;
 
     sim.step(delta, this.staffInputs, this.orderInputs, this.dirtyTableInputs);
-    const agents = sim.getAgents();
 
-    // 1. Update Staff transforms at 60 FPS
+    // 1. Update Staff transforms at 60 FPS using O(1) agent lookup
     for (const rec of this.staffActors.values()) {
-      const agent = agents.find((a) => a.id === `staff:${rec.id}`);
+      const agent = sim.getAgent(`staff:${rec.id}`);
       if (!agent) continue;
 
       if (agent.state === 'TO_CLEAN' || agent.state === 'CLEANING') {
@@ -330,6 +354,14 @@ export class AgentsAndFxLayer {
       } else if (agent.state === 'TO_TABLE' || agent.state === 'SERVING') {
         rec.orderMode = 'carry';
       }
+
+      const trayDish =
+        rec.activeDishId &&
+        ((rec.role === 'chef' && agent.state === 'TO_PASS') ||
+          (rec.role === 'waiter' && (agent.state === 'TO_TABLE' || agent.state === 'SERVING')))
+          ? rec.activeDishId
+          : '';
+      this.syncStaffTray(rec, trayDish);
 
       let bobY = 0;
       if (agent.state === 'COOKING' || agent.state === 'SERVING' || agent.state === 'CLEANING') {
@@ -375,7 +407,7 @@ export class AgentsAndFxLayer {
     }
 
     // 2. Sync & Update Customers at 60 FPS
-    const custAgents = agents.filter((a) => a.kind === 'CUSTOMER');
+    const custAgents = sim.getAgents().filter((a) => a.kind === 'CUSTOMER');
     const seenCust = new Set<string>();
     this.customerHitRoots.length = 0;
 
@@ -540,34 +572,33 @@ export class AgentsAndFxLayer {
       overlays.removeByPrefix('fx:');
     } else {
       const fxConfigs: OverlayConfig[] = floatingFx.map((fx) => {
-        const badgeStyle =
+        const textColor =
           fx.kind === 'money'
-            ? 'bg-[#2e7d52] text-white border-emerald-200'
+            ? '#4ade80'
             : fx.kind === 'angry_leave'
-              ? 'bg-[#c23b2b] text-amber-50 border-red-200'
+              ? '#f87171'
               : fx.kind === 'level_up'
-                ? 'bg-[#e79c24] text-[#2a1504] border-yellow-100'
-                : 'bg-[#3d2417] text-yellow-300 border-amber-300/70';
+                ? '#fde047'
+                : '#fef08a';
+        const fontSizePx = fx.kind === 'level_up' ? 16 : fx.kind === 'money' ? 15 : 13;
         return {
           key: `fx:${fx.id}`,
           worldPos: fx.position,
           distanceFactor: 13,
           zIndexRange: [12, 1],
-          contentSig: `fx:${fx.id}:${fx.label}:${fx.subLabel ?? ''}`,
+          contentSig: `fx:${fx.id}:${fx.label}`,
           renderContent: (el) => {
             el.innerHTML = '';
-            const card = document.createElement('div');
-            card.className = `rounded-full border-2 px-2.5 py-0.5 text-[11px] font-extrabold shadow-lg whitespace-nowrap animate-bounce ${badgeStyle}`;
-            const main = document.createElement('div');
-            main.textContent = fx.label;
-            card.appendChild(main);
-            if (fx.subLabel) {
-              const sub = document.createElement('div');
-              sub.className = 'text-[9px] text-emerald-100 text-center';
-              sub.textContent = fx.subLabel;
-              card.appendChild(sub);
-            }
-            el.appendChild(card);
+            const label = document.createElement('div');
+            label.className = 'bistro-fx-float font-num font-black whitespace-nowrap select-none';
+            label.style.color = textColor;
+            label.style.fontSize = `${fontSizePx}px`;
+            label.style.lineHeight = '1.1';
+            label.style.animationDuration = `${fx.durationMs}ms`;
+            label.style.textShadow =
+              '0 2px 4px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.65)';
+            label.textContent = fx.label;
+            el.appendChild(label);
           },
         };
       });

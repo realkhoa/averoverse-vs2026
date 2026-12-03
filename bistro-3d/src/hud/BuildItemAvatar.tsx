@@ -18,17 +18,17 @@ function ThumbnailImgOrPlaceholder({ thumbUrl, alt }: { thumbUrl: string | null;
         src={thumbUrl}
         alt={alt}
         draggable={false}
-        className="h-14 w-14 object-contain drop-shadow-md select-none pointer-events-none"
+        className="h-11 w-11 object-contain drop-shadow-md select-none pointer-events-none"
       />
     );
   }
   return (
     <div
-      className="flex h-12 w-12 items-center justify-center rounded-lg border border-dashed opacity-55"
+      className="flex h-10 w-10 items-center justify-center rounded-lg border border-dashed opacity-55"
       style={{ borderColor: 'var(--paper-line)', color: 'var(--ink-muted)' }}
       aria-hidden="true"
     >
-      <Box className="h-5 w-5 animate-pulse" />
+      <Box className="h-4 w-4 animate-pulse" />
     </div>
   );
 }

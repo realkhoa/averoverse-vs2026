@@ -11,7 +11,7 @@ import {
   setRestaurantOperatingStatus,
   stepRestaurantSimulation,
   toggleMenuDish,
-  toggleStaffShift,
+  toggleStaffShiftWithResult,
   type RestaurantState,
   type StaffGachaPullEntry,
 } from '@averoverse-restaurant';
@@ -264,8 +264,8 @@ export function applyOptimisticRestaurantAction(
       return { nextRest, ok: nextRest !== rest };
     }
     case 'toggle_shift': {
-      const nextRest = toggleStaffShift(rest, action.staffId);
-      return { nextRest, ok: nextRest !== rest };
+      const res = toggleStaffShiftWithResult(rest, action.staffId);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
     }
     case 'set_daily_special': {
       const res = setRestaurantDailySpecial(rest, action.dishId);

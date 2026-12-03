@@ -14,9 +14,9 @@ import { UpgradesQuestsPanel } from './panels/UpgradesQuestsPanel';
  */
 
 const TITLES: Record<Exclude<BistroDrawerTab, null>, { icon: string; title: string }> = {
-  fridge: { icon: '🧊', title: 'Kho Lạnh & Chợ Đầu Mối Market' },
-  menu: { icon: '📜', title: 'Thực Đơn Nhà Hàng (La Carte)' },
-  gacha: { icon: '👨‍🍳', title: 'Đội Ngũ Bếp & Gacha Chiêu Mộ' },
+  fridge: { icon: '🧊', title: 'Kho Lạnh & Chợ Nguyên Liệu' },
+  menu: { icon: '📜', title: 'Thực Đơn Nhà Hàng' },
+  gacha: { icon: '👨‍🍳', title: 'Đội Ngũ & Chiêu Mộ' },
   upgrades: { icon: '🛠️', title: 'Bảng Ghim Nhiệm Vụ & Xây Dựng' },
   roi: { icon: '📒', title: 'Sổ Kế Toán Thu Chi & ROI' },
   social: { icon: '⭐', title: 'Sổ Lưu Bút & Phố Ẩm Thực' },

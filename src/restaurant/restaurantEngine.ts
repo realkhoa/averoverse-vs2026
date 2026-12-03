@@ -31,6 +31,9 @@ import {
   createDefaultBistroLayout,
   deriveDefaultOwnedAssetsFromLayout,
   evaluateRestaurantReadiness,
+  getAccessibleStoveSlotCount,
+  getRotatedFootprint,
+  isInBounds,
   normalizeBistroLayout,
   validateBistroLayout,
 } from './bistroSpatialEngine';
@@ -903,6 +906,42 @@ function reconcileStaffOrderLocks(
   }
 }
 
+/**
+ * Returns the maximum number of Chefs assignable to active kitchen duty based on
+ * unobstructed stove front tiles (`1 tile = 1 workSlot`).
+ */
+export function getChefSlotCapacity(
+  state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
+): number {
+  const layout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  return getAccessibleStoveSlotCount(layout);
+}
+
+/**
+ * Benches any excess active chefs if stove slot capacity shrank (e.g. removed or blocked a stove).
+ */
+function reconcileChefSlotsForCapacity(
+  roster: RestaurantStaffMember[],
+  chefSlotLimit: number,
+): void {
+  const limit = Math.max(0, Math.floor(chefSlotLimit));
+  let activeChefs = 0;
+  for (const member of roster) {
+    if (member.role !== 'chef' || !member.assigned) continue;
+    if (activeChefs < limit) {
+      activeChefs += 1;
+    } else {
+      member.assigned = false;
+      member.busyOrderId = null;
+    }
+  }
+}
+
 interface CachedSpatialContext {
   readiness: RestaurantReadinessReport;
   ambience: AmbienceBreakdown;
@@ -1085,7 +1124,9 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     raw.tables ?? base.tables,
     raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
   ).map((t) => ({ ...t }));
+  const chefSlotLimit = getAccessibleStoveSlotCount(normalizedLayout, readiness.validation.grid);
   const cleanedRoster = roster.map((s) => ({ ...s }));
+  reconcileChefSlotsForCapacity(cleanedRoster, chefSlotLimit);
   const cleanedOrders = (raw.orders ?? base.orders).map((o) => ({ ...o }));
   reconcileStaffOrderLocks(cleanedRoster, cleanedOrders, syncedTables);
 
@@ -1440,6 +1481,7 @@ export function pullStaffGacha(
 
   let pity = state.pityCounter;
   const roster = state.staffRoster.map((s) => ({ ...s }));
+  const chefSlotLimit = getChefSlotCapacity(state);
   const pulledNames: string[] = [];
   const pulledResults: StaffGachaPullEntry[] = [];
 
@@ -1480,6 +1522,7 @@ export function pullStaffGacha(
       });
     } else {
       const sameRoleActive = roster.filter((m) => m.role === tpl.role && m.assigned).length;
+      const roleLimit = tpl.role === 'chef' ? chefSlotLimit : MAX_STAFF_PER_ROLE;
       roster.push({
         id: `staff-${Date.now()}-${i}-${Math.floor(rng() * 1000)}`,
         templateId: tpl.templateId,
@@ -1489,7 +1532,7 @@ export function pullStaffGacha(
         avatar: tpl.avatar,
         level: 1,
         stars: 1,
-        assigned: sameRoleActive < MAX_STAFF_PER_ROLE,
+        assigned: sameRoleActive < roleLimit,
         unpaid: false,
         busyOrderId: null,
       });
@@ -1527,24 +1570,56 @@ export function pullStaffGacha(
 }
 
 /**
- * @brief Toggles whether a staff member is assigned to active Restaurant shift (respecting max 4 per role).
- * @param state Current RestaurantState.
- * @param staffId Target staff member ID.
- * @return Updated RestaurantState.
+ * @brief Toggles whether a staff member is assigned to active Restaurant shift,
+ *        enforcing physical stove slot count for Chefs (`1 chef = 1 stove slot`)
+ *        and `MAX_STAFF_PER_ROLE` for Waiters.
  */
-export function toggleStaffShift(state: RestaurantState, staffId: string): RestaurantState {
+export function toggleStaffShiftWithResult(
+  state: RestaurantState,
+  staffId: string,
+): { state: RestaurantState; ok: boolean; error?: string } {
   const target = state.staffRoster.find((s) => s.id === staffId);
-  if (!target) return state;
+  if (!target) {
+    return { state, ok: false, error: 'Không tìm thấy nhân sự.' };
+  }
   if (!target.assigned) {
     const activeCount = state.staffRoster.filter((s) => s.role === target.role && s.assigned).length;
-    if (activeCount >= MAX_STAFF_PER_ROLE) return state;
+    if (target.role === 'chef') {
+      const chefSlotLimit = getChefSlotCapacity(state);
+      if (activeCount >= chefSlotLimit) {
+        return {
+          state,
+          ok: false,
+          error:
+            chefSlotLimit === 0
+              ? 'Chưa có slot Bếp! Hãy đặt Bếp Nấu trong Xưởng Xây Dựng 3D.'
+              : `Hết slot bếp (${activeCount}/${chefSlotLimit})! Hãy nâng cấp hoặc đặt thêm Bếp để xếp thêm đầu bếp.`,
+        };
+      }
+    } else if (activeCount >= MAX_STAFF_PER_ROLE) {
+      return {
+        state,
+        ok: false,
+        error: `Đã đạt tối đa ${MAX_STAFF_PER_ROLE} nhân viên phục vụ trực ca.`,
+      };
+    }
   }
   return {
-    ...state,
-    staffRoster: state.staffRoster.map((s) =>
-      s.id === staffId ? { ...s, assigned: !s.assigned, busyOrderId: null } : s,
-    ),
+    ok: true,
+    state: {
+      ...state,
+      staffRoster: state.staffRoster.map((s) =>
+        s.id === staffId ? { ...s, assigned: !s.assigned, busyOrderId: null } : s,
+      ),
+    },
   };
+}
+
+/**
+ * @brief Backward-compatible wrapper toggling staff shift assignment.
+ */
+export function toggleStaffShift(state: RestaurantState, staffId: string): RestaurantState {
+  return toggleStaffShiftWithResult(state, staffId).state;
 }
 
 /**
@@ -1623,16 +1698,37 @@ export function upgradeRestaurantFacility(
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
     const nextTier = state.stoveTier + 1;
     const nextAssetId = nextTier === 2 ? 'stove_t2' : 'stove_t3';
+    const nextSpec = BUILD_ASSET_BY_ID[nextAssetId]!;
     let replaced = false;
     const nextItems = curLayout.items.map((it) => {
       if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'stove') {
         replaced = true;
-        return { ...it, assetId: nextAssetId };
+        const fp = getRotatedFootprint(nextSpec.width, nextSpec.depth, it.rotation);
+        const clampedGx = Math.max(0, Math.min(14 - fp.w, it.gx));
+        const clampedGz = Math.max(0, Math.min(11 - fp.d, it.gz));
+        return { ...it, assetId: nextAssetId, gx: clampedGx, gz: clampedGz };
       }
       return it;
     });
     if (!replaced) {
       nextItems.push({ uid: `upg_stove_${Date.now()}`, assetId: nextAssetId, gx: 0, gz: 0, rotation: 0 });
+    }
+    // Prevent wider stove upgrade (3x1 / 4x1) from colliding with drinkBar sitting too close at gx=3..4
+    const upgStove = nextItems.find((it) => it.assetId === nextAssetId);
+    const barItem = nextItems.find((it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'drinkBar');
+    if (upgStove && barItem) {
+      const sSpec = BUILD_ASSET_BY_ID[upgStove.assetId]!;
+      const bSpec = BUILD_ASSET_BY_ID[barItem.assetId]!;
+      const sFp = getRotatedFootprint(sSpec.width, sSpec.depth, upgStove.rotation);
+      const bFp = getRotatedFootprint(bSpec.width, bSpec.depth, barItem.rotation);
+      const overlaps =
+        barItem.gx < upgStove.gx + sFp.w &&
+        barItem.gx + bFp.w > upgStove.gx &&
+        barItem.gz < upgStove.gz + sFp.d &&
+        barItem.gz + bFp.d > upgStove.gz;
+      if (overlaps && isInBounds(upgStove.gx + sFp.w + 1, barItem.gz, bFp.w, bFp.d)) {
+        barItem.gx = upgStove.gx + sFp.w + 1;
+      }
     }
     ownedAssets[nextAssetId] = (ownedAssets[nextAssetId] ?? 0) + 1;
     return {
@@ -1653,16 +1749,20 @@ export function upgradeRestaurantFacility(
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
     const nextTier = state.drinkBarTier + 1;
     const nextAssetId = nextTier === 2 ? 'drink_bar_t2' : 'drink_bar_t3';
+    const nextSpec = BUILD_ASSET_BY_ID[nextAssetId]!;
     let replaced = false;
     const nextItems = curLayout.items.map((it) => {
       if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'drinkBar') {
         replaced = true;
-        return { ...it, assetId: nextAssetId };
+        const fp = getRotatedFootprint(nextSpec.width, nextSpec.depth, it.rotation);
+        const clampedGx = Math.max(0, Math.min(14 - fp.w, it.gx));
+        const clampedGz = Math.max(0, Math.min(11 - fp.d, it.gz));
+        return { ...it, assetId: nextAssetId, gx: clampedGx, gz: clampedGz };
       }
       return it;
     });
     if (!replaced) {
-      nextItems.push({ uid: `upg_bar_${Date.now()}`, assetId: nextAssetId, gx: 3, gz: 0, rotation: 0 });
+      nextItems.push({ uid: `upg_bar_${Date.now()}`, assetId: nextAssetId, gx: 5, gz: 0, rotation: 0 });
     }
     ownedAssets[nextAssetId] = (ownedAssets[nextAssetId] ?? 0) + 1;
     return {
@@ -2114,8 +2214,21 @@ export function stepRestaurantSimulation(
     }
   }
 
-  // 3. Assign idle waiters (sorted by priority & urgency) to ready orders & advance serving
+  // 3. Assign fastest idle waiters (sorted by priority & urgency) to ready orders & advance serving
   const activeWaiters = roster.filter((s) => s.role === 'waiter' && s.assigned);
+  const pickFastestIdleWaiter = (): RestaurantStaffMember | undefined => {
+    let best: RestaurantStaffMember | undefined;
+    let bestSpeed = -1;
+    for (const w of activeWaiters) {
+      if (w.busyOrderId) continue;
+      const sp = computeStaffWorkSpeed(w);
+      if (sp > bestSpeed) {
+        best = w;
+        bestSpeed = sp;
+      }
+    }
+    return best;
+  };
   const startedServingThisTick = new Set<string>();
   const readyOrders = orders
     .filter((o) => o.status === 'ready')
@@ -2126,7 +2239,7 @@ export function stepRestaurantSimulation(
     });
 
   for (const ord of readyOrders) {
-    const idleWaiter = activeWaiters.find((w) => !w.busyOrderId);
+    const idleWaiter = pickFastestIdleWaiter();
     if (!idleWaiter) break;
     idleWaiter.busyOrderId = ord.id;
     ord.waiterId = idleWaiter.id;
@@ -2170,14 +2283,17 @@ export function stepRestaurantSimulation(
     }
   }
 
-  for (const tbl of tables) {
-    if (tbl.status !== 'dirty') continue;
+  const dirtyTablesSorted = tables
+    .filter((t) => t.status === 'dirty')
+    .sort((a, b) => (a.dirtyRemainingSec ?? baseDirtyCleanSec) - (b.dirtyRemainingSec ?? baseDirtyCleanSec));
+
+  for (const tbl of dirtyTablesSorted) {
     const assignedWaiter = tbl.cleaningWaiterId
       ? activeWaiters.find((w) => w.id === tbl.cleaningWaiterId)
       : undefined;
     if (!assignedWaiter) {
       tbl.cleaningWaiterId = null;
-      const idleWaiter = activeWaiters.find((w) => !w.busyOrderId);
+      const idleWaiter = pickFastestIdleWaiter();
       if (idleWaiter) {
         tbl.cleaningWaiterId = idleWaiter.id;
         idleWaiter.busyOrderId = `clean:${tbl.id}`;
@@ -3251,6 +3367,12 @@ export function saveRestaurantLayout(
   const nextOperatingStatus: 'OPEN' | 'CLOSED' = !readiness.canOpen
     ? 'CLOSED'
     : state.operatingStatus ?? 'OPEN';
+  const chefSlotLimit = getAccessibleStoveSlotCount(normalized, readiness.validation.grid);
+  const syncedTables = syncTableSlotsToCount(state.tables, cap.tableCount);
+  const syncedRoster = state.staffRoster.map((s) => ({ ...s }));
+  const syncedOrders = state.orders.map((o) => ({ ...o }));
+  reconcileChefSlotsForCapacity(syncedRoster, chefSlotLimit);
+  reconcileStaffOrderLocks(syncedRoster, syncedOrders, syncedTables);
 
   return {
     state: {
@@ -3261,13 +3383,15 @@ export function saveRestaurantLayout(
       stoveTier: cap.stoveTier,
       drinkBarTier: cap.drinkBarTier,
       fridgeCapacity: cap.fridgeCapacityKg,
-      tables: syncTableSlotsToCount(state.tables, cap.tableCount),
+      tables: syncedTables,
+      orders: syncedOrders,
+      staffRoster: syncedRoster,
       operatingStatus: nextOperatingStatus,
       ambienceScore: ambience.score,
       logs: [
         nextOperatingStatus === 'CLOSED' && !readiness.canOpen
           ? `Đã lưu sơ đồ tạm đóng (còn thiếu ${readiness.hardMissingCount} mục để mở cửa).`
-          : `Đã lưu sơ đồ Bistro (${ambience.score}/100 Ambience · ${cap.tableCount} bàn · ${cap.fridgeCount} tủ lạnh ∞).`,
+          : `Đã lưu sơ đồ Bistro (${ambience.score}/100 Ambience · ${cap.tableCount} bàn · ${cap.stoveSlots} slot bếp).`,
         ...state.logs,
       ].slice(0, 25),
     },

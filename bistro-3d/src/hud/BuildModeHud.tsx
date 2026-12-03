@@ -19,8 +19,10 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Coins,
   Eye,
   Package,
@@ -79,15 +81,19 @@ const BUILD_TABS: Array<{ id: ShopHudTab; label: string }> = [
   { id: 'seating', label: 'Bàn & Ghế' },
   { id: 'structure', label: 'Vách & Sàn' },
   { id: 'decor', label: 'Decor' },
-  { id: 'surfaces', label: 'Gạch & Giấy Tường' },
+  { id: 'surfaces', label: 'Gạch & Tường' },
   { id: 'inventory', label: 'Kho' },
 ];
 
-function computeClampedAnchor(el: HTMLElement): { centerX: number; topY: number } {
+function computeClampedAnchor(
+  el: HTMLElement,
+  dockEl: HTMLElement | null,
+): { centerX: number; topY: number } {
   const rect = el.getBoundingClientRect();
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-  const centerX = Math.max(144, Math.min(vw - 144, rect.left + rect.width / 2));
-  return { centerX, topY: rect.top };
+  const centerX = Math.max(136, Math.min(vw - 136, rect.left + rect.width / 2));
+  const dockTop = dockEl ? dockEl.getBoundingClientRect().top : rect.top;
+  return { centerX, topY: Math.min(rect.top, dockTop) };
 }
 
 function cardHighlightStyle(selected: boolean): CSSProperties {
@@ -115,6 +121,8 @@ export function BuildModeHud() {
 
   const [tab, setTab] = useState<ShopHudTab>('kitchen');
   const [hoveredTooltip, setHoveredTooltip] = useState<HoveredShopTooltip | null>(null);
+  const [readinessOpen, setReadinessOpen] = useState(false);
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [scrollBounds, setScrollBounds] = useState({ left: false, right: false });
 
@@ -261,74 +269,119 @@ export function BuildModeHud() {
         ]
       : null;
 
+  const hasReadinessAlert =
+    !readiness.canOpen || !readiness.validation.valid || ambience.smokePenaltyPoints > 0;
+  const showReadinessExpanded = hasReadinessAlert || readinessOpen;
+
   return (
     <>
       <BuildThumbnailStudio activeTab={tab} />
-      {/* Top-Right Compact Readiness Checklist Card (positioned below TopTelemetryBar without overlap) */}
-      <aside className="pointer-events-auto fixed right-3 top-16 z-30 hidden md:block w-64 folio-shell rounded-2xl p-1">
-        <div className="folio-page rounded-xl p-2.5 space-y-1.5 text-[11px]">
-          <div className="flex items-center justify-between border-b pb-1" style={{ borderColor: 'var(--paper-line)' }}>
-            <span className="font-display font-extrabold">
-              {readiness.canOpen ? '✅ Đủ điều kiện Mở cửa' : '📋 Điều kiện Mở cửa'}
-            </span>
-            <span
-              className="font-num text-[10px] font-bold"
-              style={{ color: readiness.canOpen ? 'var(--herb)' : 'var(--wax)' }}
-            >
-              {readiness.canOpen ? 'READY' : `Thiếu ${readiness.hardMissingCount}`}
-            </span>
-          </div>
-          <div className="space-y-1 max-h-44 overflow-y-auto pr-0.5">
-            {readiness.checks.map((chk) => (
-              <div key={chk.id} className="flex items-start gap-1.5 leading-tight">
-                {chk.passed ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--herb)' }} />
-                ) : chk.required ? (
-                  <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--wax)' }} />
-                ) : (
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--gold-deep)' }} />
-                )}
-                <div className="min-w-0">
-                  <div className="font-bold truncate" style={{ color: 'var(--ink-main)' }}>
-                    {chk.label}
-                  </div>
-                  <div className="text-[10px] truncate" style={{ color: 'var(--ink-muted)' }}>
-                    {chk.detail}
-                  </div>
+      {/* Top-Right Compact Readiness Checklist: collapsed pill when READY, auto-expanded on issues */}
+      <aside className="pointer-events-auto fixed right-3 top-14 z-30 hidden sm:block">
+        {!showReadinessExpanded ? (
+          <button
+            type="button"
+            onClick={() => setReadinessOpen(true)}
+            className="flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-[11px] font-extrabold shadow-lg transition hover:brightness-110 active:scale-95"
+            style={{
+              background: 'var(--hud-pill-bg)',
+              color: 'var(--hud-pill-text)',
+              borderColor: 'var(--herb)',
+            }}
+            title="Xem chi tiết điều kiện Mở cửa"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#4ade80' }} />
+            <span className="whitespace-nowrap">Đủ điều kiện</span>
+            <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+          </button>
+        ) : (
+          <div className="w-60 folio-shell rounded-2xl p-1">
+            <div className="folio-page rounded-xl p-2 space-y-1.5 text-[11px]">
+              <div
+                className="flex items-center justify-between gap-1 border-b pb-1"
+                style={{ borderColor: 'var(--paper-line)' }}
+              >
+                <span className="font-display font-extrabold truncate">
+                  {readiness.canOpen ? '✅ Đủ điều kiện' : '📋 Điều kiện Mở cửa'}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span
+                    className="font-num text-[10px] font-bold"
+                    style={{ color: readiness.canOpen ? 'var(--herb)' : 'var(--wax)' }}
+                  >
+                    {readiness.canOpen ? 'READY' : `Thiếu ${readiness.hardMissingCount}`}
+                  </span>
+                  {!hasReadinessAlert && (
+                    <button
+                      type="button"
+                      onClick={() => setReadinessOpen(false)}
+                      aria-label="Thu gọn điều kiện mở cửa"
+                      className="rounded p-0.5 transition hover:bg-black/10"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
-          {ambience.smokePenaltyPoints > 0 && (
-            <div
-              className="rounded-lg border px-2 py-1 text-[10px] font-bold"
-              style={{ borderColor: 'var(--wax)', background: 'var(--wax-soft)', color: 'var(--wax)' }}
-            >
-              💨 Ám mùi bếp (-{ambience.smokePenaltyPoints} Amb): Hãy tách bếp xa bàn hoặc đặt Hút mùi / Vách lửng!
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                {readiness.checks.map((chk) => (
+                  <div key={chk.id} className="flex items-start gap-1.5 leading-tight">
+                    {chk.passed ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--herb)' }} />
+                    ) : chk.required ? (
+                      <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--wax)' }} />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--gold-deep)' }} />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-bold truncate" style={{ color: 'var(--ink-main)' }}>
+                        {chk.label}
+                      </div>
+                      <div className="text-[10px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                        {chk.detail}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {ambience.smokePenaltyPoints > 0 && (
+                <div
+                  className="rounded-lg border px-2 py-1 text-[10px] font-bold"
+                  style={{ borderColor: 'var(--wax)', background: 'var(--wax-soft)', color: 'var(--wax)' }}
+                >
+                  💨 Ám mùi bếp (-{ambience.smokePenaltyPoints} Amb): Tách bếp xa bàn hoặc đặt Hút mùi / Vách lửng!
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </aside>
 
       {/* Bottom Construction Dock */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 p-2.5 sm:p-3.5 safe-bottom">
-        {/* Action Pill Strip */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 max-w-5xl">
+      <div
+        ref={dockRef}
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-1.5 p-2 sm:p-2.5 safe-bottom"
+      >
+        {/* Single-Row Action Pill Strip */}
+        <div className="pointer-events-auto no-scrollbar flex flex-nowrap items-center justify-center gap-1.5 max-w-full overflow-x-auto px-1">
           <div
-            className="flex items-center gap-2 rounded-2xl border-2 px-3 py-1.5 text-xs font-extrabold shadow-lg"
+            className="flex items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap shrink-0"
             style={{
               background: 'var(--hud-pill-bg)',
               color: 'var(--hud-pill-text)',
               borderColor: 'var(--gold)',
             }}
+            title={`${ambience.score}/100 (${ambience.tierName}) · ${readiness.capacities.tableCount} bàn · ${readiness.capacities.fridgeCount} tủ (∞) · ${readiness.capacities.stoveSlots} slot bếp · Bảo trì ${formatVnd(ambience.upkeepPerCycleVnd)}/c`}
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-            <span className="font-num">
-              {ambience.score}/100 ({ambience.tierName})
+            <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+            <span className="font-num">{ambience.score}/100</span>
+            <span className="opacity-45">·</span>
+            <span className="font-num opacity-90 text-[10.5px]">
+              {readiness.capacities.tableCount} bàn · {readiness.capacities.stoveSlots} bếp
             </span>
-            <span className="opacity-75 font-num text-[10px]">
-              {readiness.capacities.tableCount} bàn · {readiness.capacities.fridgeCount} tủ (∞) ·{' '}
-              {readiness.capacities.stoveSlots} slot bếp · Bảo trì {formatVnd(ambience.upkeepPerCycleVnd)}/c
+            <span className="hidden lg:inline opacity-75 font-num text-[10px]">
+              · Bảo trì {formatVnd(ambience.upkeepPerCycleVnd)}/c
             </span>
           </div>
 
@@ -336,19 +389,19 @@ export function BuildModeHud() {
             <button
               type="button"
               onClick={storeSelectedItem}
-              className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold text-white"
+              className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white whitespace-nowrap shrink-0"
               style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
-              title="Phím tắt X: Cất vào kho"
+              title={`Phím tắt X: Cất ${selectedPlacedSpec.name} vào kho`}
             >
-              <Archive className="h-3.5 w-3.5" />
-              <span>Cất kho ({selectedPlacedSpec.name.split('(')[0].trim()})</span>
+              <Archive className="h-3.5 w-3.5 shrink-0" />
+              <span>Cất kho</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={cycleWallViewMode}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
+            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
             style={{
               background: 'var(--paper-card)',
               color: 'var(--ink-main)',
@@ -356,14 +409,14 @@ export function BuildModeHud() {
             }}
             title="Chế độ hiển thị tường ngăn (Tự động cắt góc / Tường cao / Hạ thấp)"
           >
-            <Eye className="h-3.5 w-3.5" style={{ color: 'var(--gold-deep)' }} />
+            <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--gold-deep)' }} />
             <span>
               Tường:{' '}
               {wallViewMode === 'cutaway'
                 ? 'Cắt góc'
                 : wallViewMode === 'full'
-                  ? 'Đầy đủ'
-                  : 'Hạ thấp'}
+                  ? 'Cao'
+                  : 'Thấp'}
             </span>
           </button>
 
@@ -371,14 +424,14 @@ export function BuildModeHud() {
             type="button"
             disabled={actionBusy || !readiness.validation.valid}
             onClick={() => void saveDraftLayoutToServer()}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-3 py-1.5 text-[11px] font-extrabold text-white disabled:opacity-40"
+            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-40 whitespace-nowrap shrink-0"
             style={{
               background: 'var(--herb)',
               borderColor: 'var(--wood-border)',
             }}
             title="Lưu bố cục hiện tại (giữ nguyên trạng thái Đóng/Mở của quán)"
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save className="h-3.5 w-3.5 shrink-0" />
             <span>Lưu</span>
           </button>
 
@@ -388,14 +441,14 @@ export function BuildModeHud() {
               setHoveredTooltip(null);
               exitBuildMode();
             }}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
+            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
             style={{
               background: 'var(--wood-dark)',
               color: '#fff',
               borderColor: 'var(--hud-pill-border)',
             }}
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5 shrink-0" />
             <span>Đóng</span>
           </button>
         </div>
@@ -403,22 +456,22 @@ export function BuildModeHud() {
         {/* BFS Collision Errors */}
         {!readiness.validation.valid && (
           <div
-            className="pointer-events-auto flex items-center gap-2 rounded-xl border-2 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg"
+            className="pointer-events-auto flex items-center gap-2 rounded-xl border-2 px-3 py-1 text-[11px] font-bold text-white shadow-lg"
             style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
           >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{readiness.validation.errors[0]}</span>
           </div>
         )}
 
         {/* Unified Construction Catalog Strip */}
-        <div className="pointer-events-auto folio-shell w-full max-w-5xl rounded-2xl p-1.5">
-          <div className="folio-page rounded-xl p-2 space-y-2">
+        <div className="pointer-events-auto folio-shell w-full max-w-5xl rounded-2xl p-1">
+          <div className="folio-page rounded-xl p-1.5 space-y-1.5">
             <div
-              className="flex flex-wrap items-center justify-between gap-2 border-b pb-1.5"
+              className="flex items-center justify-between gap-2 border-b pb-1"
               style={{ borderColor: 'var(--paper-line)' }}
             >
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto">
                 {BUILD_TABS.map((t) => {
                   const isInv = t.id === 'inventory';
                   return (
@@ -429,7 +482,7 @@ export function BuildModeHud() {
                         setHoveredTooltip(null);
                         setTab(t.id);
                       }}
-                      className="flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold"
+                      className="flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
                       style={{
                         background:
                           tab === t.id
@@ -446,7 +499,7 @@ export function BuildModeHud() {
                         borderColor: 'var(--paper-line)',
                       }}
                     >
-                      {isInv && <Package className="h-3 w-3" />}
+                      {isInv && <Package className="h-3 w-3 shrink-0" />}
                       <span>
                         {t.label}
                         {isInv && warehouseTotalCount > 0 ? ` (${warehouseTotalCount})` : ''}
@@ -455,22 +508,22 @@ export function BuildModeHud() {
                   );
                 })}
               </div>
-              <div className="text-[10px] font-bold" style={{ color: 'var(--ink-muted)' }}>
+              <div className="hidden xl:block shrink-0 text-[10px] font-bold" style={{ color: 'var(--ink-muted)' }}>
                 {selectedBuildTarget
-                  ? 'Chạm sàn/tường để đặt · Ấn R xoay · Esc/nút phải để hủy chọn'
+                  ? 'Chạm để đặt · R xoay · Esc hủy'
                   : tab === 'inventory'
-                    ? 'Chạm thẻ để đặt từ kho (0đ) · Hoặc bấm Bán để hoàn 65%'
-                    : 'Chạm thẻ để chọn mua & đặt trực tiếp · Hover xem thông số'}
+                    ? 'Đặt từ kho (0đ) · Bán hoàn 65%'
+                    : 'Chạm chọn đặt · Hover xem thông số'}
               </div>
             </div>
 
-            <div className="flex items-stretch gap-1.5">
+            <div className="flex items-stretch gap-1">
               <button
                 type="button"
                 disabled={!scrollBounds.left}
-                onClick={() => scrollStripBy(-340)}
+                onClick={() => scrollStripBy(-300)}
                 aria-label="Cuộn danh sách sang trái"
-                className="flex w-7 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
+                className="flex w-6 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
                 style={{
                   background: 'var(--paper-card)',
                   color: 'var(--ink-main)',
@@ -493,7 +546,7 @@ export function BuildModeHud() {
                     e.currentTarget.scrollLeft += delta;
                   }
                 }}
-                className="no-scrollbar flex flex-1 items-stretch gap-2 overflow-x-auto px-1 py-1 touch-pan-x"
+                className="no-scrollbar flex flex-1 items-stretch gap-1.5 overflow-x-auto px-0.5 py-0.5 touch-pan-x"
               >
               {tab === 'structure' &&
                 WALL_EDGE_CATALOG.map((wall) => {
@@ -519,7 +572,7 @@ export function BuildModeHud() {
                         })
                       }
                       onMouseEnter={(e) => {
-                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget, dockRef.current);
                         setHoveredTooltip({
                           kind: 'wall_edge',
                           wall,
@@ -535,11 +588,11 @@ export function BuildModeHud() {
                           curr?.kind === 'wall_edge' && curr.wall.id === wall.id ? null : curr,
                         )
                       }
-                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      className="paper-card w-[138px] h-[132px] shrink-0 rounded-xl p-1.5 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
                       style={cardHighlightStyle(isSelectedEdge)}
                     >
                       <div
-                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        className="relative flex h-14 w-full shrink-0 items-center justify-center rounded-lg border"
                         style={{
                           background: 'rgba(120, 53, 15, 0.08)',
                           borderColor: 'var(--paper-line)',
@@ -553,40 +606,40 @@ export function BuildModeHud() {
                             color: '#0e7490',
                           }}
                         >
-                          Mép ô 1m
+                          Mép 1m
                         </span>
                         {isSelectedEdge && (
                           <span
-                            className="absolute right-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            className="absolute right-1 top-1 rounded px-1 py-0.5 text-[8px] font-extrabold shadow"
                             style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
                           >
-                            Đang vẽ
+                            Vẽ
                           </span>
                         )}
                       </div>
 
                       <div
-                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        className="font-display text-[11px] font-extrabold leading-[13px] line-clamp-2 h-[26px] overflow-hidden"
                         style={{ color: 'var(--ink-main)' }}
                       >
                         {wall.name}
                       </div>
 
                       <div
-                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        className="flex h-7 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-1.5"
                         style={{
                           background: 'var(--paper-bg)',
                           borderColor: 'var(--paper-line)',
                         }}
                       >
                         <span
-                          className="font-num text-[11px] font-extrabold truncate"
+                          className="font-num text-[10.5px] font-extrabold truncate"
                           style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
                         >
                           {formatVnd(wall.priceVnd)}
                         </span>
                         <span
-                          className="font-num text-[10px] font-bold shrink-0"
+                          className="font-num text-[9.5px] font-bold shrink-0"
                           style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
                         >
                           SL {avail}
@@ -621,7 +674,7 @@ export function BuildModeHud() {
                         })
                       }
                       onMouseEnter={(e) => {
-                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget, dockRef.current);
                         setHoveredTooltip({
                           kind: 'asset',
                           item,
@@ -637,12 +690,12 @@ export function BuildModeHud() {
                           curr?.kind === 'asset' && curr.item.id === item.id ? null : curr,
                         )
                       }
-                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      className="paper-card w-[138px] h-[132px] shrink-0 rounded-xl p-1.5 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
                       style={cardHighlightStyle(isSelectedBuy)}
                     >
                       {/* 1. Avatar 3D model */}
                       <div
-                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        className="relative flex h-14 w-full shrink-0 items-center justify-center rounded-lg border"
                         style={{
                           background: 'rgba(120, 53, 15, 0.08)',
                           borderColor: 'var(--paper-line)',
@@ -651,7 +704,7 @@ export function BuildModeHud() {
                         <BuildItemAvatar item={item} />
                         {isSelectedBuy && (
                           <span
-                            className="absolute left-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            className="absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-extrabold shadow"
                             style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
                           >
                             Đang đặt
@@ -661,7 +714,7 @@ export function BuildModeHud() {
 
                       {/* 2. Tên sản phẩm */}
                       <div
-                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        className="font-display text-[11px] font-extrabold leading-[13px] line-clamp-2 h-[26px] overflow-hidden"
                         style={{ color: 'var(--ink-main)' }}
                       >
                         {item.name}
@@ -669,20 +722,20 @@ export function BuildModeHud() {
 
                       {/* 3. Giá & Số lượng */}
                       <div
-                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        className="flex h-7 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-1.5"
                         style={{
                           background: 'var(--paper-bg)',
                           borderColor: 'var(--paper-line)',
                         }}
                       >
                         <span
-                          className="font-num text-[11px] font-extrabold truncate"
+                          className="font-num text-[10.5px] font-extrabold truncate"
                           style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
                         >
                           {formatVnd(item.priceVnd)}
                         </span>
                         <span
-                          className="font-num text-[10px] font-bold shrink-0"
+                          className="font-num text-[9.5px] font-bold shrink-0"
                           style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
                         >
                           SL {avail}
@@ -717,7 +770,7 @@ export function BuildModeHud() {
                         })
                       }
                       onMouseEnter={(e) => {
-                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget, dockRef.current);
                         setHoveredTooltip({
                           kind: 'surface',
                           surf,
@@ -733,12 +786,12 @@ export function BuildModeHud() {
                           curr?.kind === 'surface' && curr.surf.id === surf.id ? null : curr,
                         )
                       }
-                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      className="paper-card w-[138px] h-[132px] shrink-0 rounded-xl p-1.5 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
                       style={cardHighlightStyle(isSelectedBuy)}
                     >
                       {/* 1. Real 3D Tile / Wallpaper Panel Avatar */}
                       <div
-                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        className="relative flex h-14 w-full shrink-0 items-center justify-center rounded-lg border"
                         style={{
                           background: 'rgba(120, 53, 15, 0.08)',
                           borderColor: 'var(--paper-line)',
@@ -752,21 +805,21 @@ export function BuildModeHud() {
                             color: isWall ? 'var(--wine)' : 'var(--ceramic)',
                           }}
                         >
-                          {isWall ? 'Giấy tường' : 'Viên 1×1'}
+                          {isWall ? 'Tường' : 'Ô 1×1'}
                         </span>
                         {isSelectedBuy && (
                           <span
-                            className="absolute right-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            className="absolute right-1 top-1 rounded px-1 py-0.5 text-[8px] font-extrabold shadow"
                             style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
                           >
-                            Đang đặt
+                            Đặt
                           </span>
                         )}
                       </div>
 
                       {/* 2. Tên */}
                       <div
-                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        className="font-display text-[11px] font-extrabold leading-[13px] line-clamp-2 h-[26px] overflow-hidden"
                         style={{ color: 'var(--ink-main)' }}
                       >
                         {surf.name}
@@ -774,20 +827,20 @@ export function BuildModeHud() {
 
                       {/* 3. Giá & Số lượng */}
                       <div
-                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        className="flex h-7 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-1.5"
                         style={{
                           background: 'var(--paper-bg)',
                           borderColor: 'var(--paper-line)',
                         }}
                       >
                         <span
-                          className="font-num text-[11px] font-extrabold truncate"
+                          className="font-num text-[10.5px] font-extrabold truncate"
                           style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
                         >
                           {formatVnd(surf.priceVnd)}
                         </span>
                         <span
-                          className="font-num text-[10px] font-bold shrink-0"
+                          className="font-num text-[9.5px] font-bold shrink-0"
                           style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
                         >
                           SL {avail}
@@ -800,7 +853,7 @@ export function BuildModeHud() {
               {tab === 'inventory' &&
                 (warehouseEntries.length === 0 ? (
                   <div
-                    className="flex h-[176px] w-full items-center justify-center text-xs font-bold"
+                    className="flex h-[132px] w-full items-center justify-center text-xs font-bold"
                     style={{ color: 'var(--ink-muted)' }}
                   >
                     Kho đang trống · Dùng “Cất kho” (phím X) trên vật thể để cất vào đây hoặc bán hoàn 65%.
@@ -844,7 +897,7 @@ export function BuildModeHud() {
                       <div
                         key={`inv-${id}`}
                         onMouseEnter={(e) => {
-                          const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                          const { centerX, topY } = computeClampedAnchor(e.currentTarget, dockRef.current);
                           if (entry.kind === 'asset') {
                             setHoveredTooltip({
                               kind: 'asset',
@@ -887,7 +940,7 @@ export function BuildModeHud() {
                               : curr,
                           )
                         }
-                        className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between transition hover:brightness-[1.03]"
+                        className="paper-card w-[138px] h-[132px] shrink-0 rounded-xl p-1.5 flex flex-col justify-between gap-1 transition hover:brightness-[1.03]"
                         style={cardHighlightStyle(isSelectedWarehouse)}
                       >
                         {/* Click card region to place directly from warehouse (0đ, no Đặt button needed) */}
@@ -902,10 +955,10 @@ export function BuildModeHud() {
                                   : { kind: 'wall_edge', wallAssetId: id, mode: 'warehouse' },
                             )
                           }
-                          className="flex flex-1 flex-col justify-between text-left cursor-pointer"
+                          className="flex flex-1 flex-col justify-between gap-1 text-left cursor-pointer min-h-0"
                         >
                           <div
-                            className="relative flex h-16 w-full shrink-0 items-center justify-center rounded-lg border"
+                            className="relative flex h-12 w-full shrink-0 items-center justify-center rounded-lg border"
                             style={{
                               background: 'rgba(120, 53, 15, 0.08)',
                               borderColor: 'var(--paper-line)',
@@ -919,7 +972,7 @@ export function BuildModeHud() {
                               <WallEdgeItemAvatar wall={entry.wall} />
                             )}
                             <span
-                              className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow"
+                              className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.2 text-[9px] font-extrabold text-white shadow"
                               style={{ background: 'var(--ceramic)' }}
                             >
                               ×{entry.avail}
@@ -927,25 +980,10 @@ export function BuildModeHud() {
                           </div>
 
                           <div
-                            className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                            className="font-display text-[11px] font-extrabold leading-[13px] line-clamp-1 overflow-hidden"
                             style={{ color: 'var(--ink-main)' }}
                           >
                             {name}
-                          </div>
-
-                          <div className="flex h-4 items-center justify-between gap-1">
-                            <span
-                              className="font-num text-[10px] font-bold"
-                              style={{ color: 'var(--herb)' }}
-                            >
-                              Hoàn +{formatVnd(resalePrice)}
-                            </span>
-                            <span
-                              className="font-num text-[10px] font-bold"
-                              style={{ color: 'var(--ink-muted)' }}
-                            >
-                              Kho {entry.avail}
-                            </span>
                           </div>
                         </button>
 
@@ -957,11 +995,11 @@ export function BuildModeHud() {
                             e.stopPropagation();
                             void dispatchRestaurantAction({ type: 'sell_asset', assetId: id });
                           }}
-                          className="flex h-7 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold text-white disabled:opacity-40"
+                          className="flex h-6 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold text-white disabled:opacity-40"
                           style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
                         >
-                          <Coins className="h-3 w-3" />
-                          <span>Bán +{formatVnd(resalePrice)}</span>
+                          <Coins className="h-3 w-3 shrink-0" />
+                          <span className="truncate">Bán +{formatVnd(resalePrice)}</span>
                         </button>
                       </div>
                     );
@@ -972,9 +1010,9 @@ export function BuildModeHud() {
               <button
                 type="button"
                 disabled={!scrollBounds.right}
-                onClick={() => scrollStripBy(340)}
+                onClick={() => scrollStripBy(300)}
                 aria-label="Cuộn danh sách sang phải"
-                className="flex w-7 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
+                className="flex w-6 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-25 hover:brightness-105 active:scale-95"
                 style={{
                   background: 'var(--paper-card)',
                   color: 'var(--ink-main)',
@@ -988,16 +1026,16 @@ export function BuildModeHud() {
         </div>
       </div>
 
-      {/* Hover Product Detail Tooltip (positioned above overflow-x strip so it never clips) */}
+      {/* Hover Product Detail Tooltip (anchored cleanly above the entire bottom dock) */}
       {hoveredTooltip && (
         <div
-          className="pointer-events-none fixed z-40 w-64 -translate-x-1/2 rounded-xl border-2 p-2.5 shadow-2xl space-y-1.5"
+          className="pointer-events-none fixed z-40 w-60 -translate-x-1/2 rounded-xl border-2 p-2 shadow-2xl space-y-1"
           style={{
             left: hoveredTooltip.centerX,
             bottom:
               (typeof window !== 'undefined' ? window.innerHeight : 800) -
               hoveredTooltip.topY +
-              10,
+              8,
             background: 'var(--hud-pill-bg)',
             color: 'var(--hud-pill-text)',
             borderColor: 'var(--gold)',

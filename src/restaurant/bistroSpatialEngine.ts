@@ -201,9 +201,9 @@ export const STATION_SPECS: Record<StationId, StationSpec> = {
     id: 'drinkBar',
     name: 'Quầy Pha Chế',
     zone: 'kitchen',
-    width: 2,
+    width: 1,
     depth: 1,
-    defaultPos: { gx: 3, gz: 0 },
+    defaultPos: { gx: 5, gz: 0 },
     defaultRotation: 0,
   },
   fridge: {
@@ -289,13 +289,13 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     tab: 'kitchen',
     zone: 'kitchen',
     category: 'kitchenEquip',
-    width: 2,
+    width: 3,
     depth: 1,
     walkable: false,
     priceVnd: 2_200_000,
     ambiencePoints: 6,
     assetId: 'stove_tier_2',
-    description: 'Mở khóa món Tier 2, 3 slot nấu song song & +12% tốc độ nấu.',
+    description: 'Bếp công nghiệp 3×1m (3 slot bếp / tối đa 3 đầu bếp), mở khóa món Tier 2 & +12% tốc độ nấu.',
     maxStackSuggested: 2,
     tier: 2,
     workSlots: 3,
@@ -308,13 +308,13 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     tab: 'kitchen',
     zone: 'kitchen',
     category: 'kitchenEquip',
-    width: 2,
+    width: 4,
     depth: 1,
     walkable: false,
     priceVnd: 5_500_000,
     ambiencePoints: 9,
     assetId: 'stove_tier_3',
-    description: 'Mở khóa toàn bộ món Tier 3, 4 slot nấu song song & +25% tốc độ nấu.',
+    description: 'Bếp Fine-Dining 4×1m (4 slot bếp / tối đa 4 đầu bếp), mở khóa món Tier 3 & +25% tốc độ nấu.',
     maxStackSuggested: 2,
     tier: 3,
     workSlots: 4,
@@ -327,13 +327,13 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     tab: 'kitchen',
     zone: 'kitchen',
     category: 'kitchenEquip',
-    width: 2,
+    width: 1,
     depth: 1,
     walkable: false,
     priceVnd: 480_000,
     ambiencePoints: 3,
     assetId: 'drink_bar_tier_1',
-    description: 'Pha chế đồ uống Tier 1 (1 slot pha chế). Cần có khi Menu bật đồ uống.',
+    description: 'Quầy pha chế gọn 1×1m (1 slot pha chế). Cần có khi Menu bật đồ uống.',
     maxStackSuggested: 2,
     tier: 1,
     workSlots: 1,
@@ -352,7 +352,7 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 1_600_000,
     ambiencePoints: 5,
     assetId: 'drink_bar_tier_2',
-    description: 'Mở khóa đồ uống Tier 2, 2 slot pha chế & +12% tốc độ.',
+    description: 'Quầy pha chế 2×1m: mở khóa đồ uống Tier 2, 2 slot pha chế & +12% tốc độ.',
     maxStackSuggested: 2,
     tier: 2,
     workSlots: 2,
@@ -365,13 +365,13 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     tab: 'kitchen',
     zone: 'kitchen',
     category: 'kitchenEquip',
-    width: 2,
+    width: 3,
     depth: 1,
     walkable: false,
     priceVnd: 4_200_000,
     ambiencePoints: 8,
     assetId: 'drink_bar_tier_3',
-    description: 'Mở khóa toàn bộ đồ uống Tier 3, 3 slot pha chế & +25% tốc độ.',
+    description: 'Quầy Bar rượu vang 3×1m: mở khóa đồ uống Tier 3, 3 slot pha chế & +25% tốc độ.',
     maxStackSuggested: 2,
     tier: 3,
     workSlots: 3,
@@ -1223,7 +1223,7 @@ export function createDefaultBistroLayout(
 
   const items: PlacedBuildItem[] = [
     { uid: 'init_stove_1', assetId: stoveId, gx: 0, gz: 0, rotation: 0 },
-    { uid: 'init_bar_1', assetId: barId, gx: 3, gz: 0, rotation: 0 },
+    { uid: 'init_bar_1', assetId: barId, gx: 5, gz: 0, rotation: 0 },
     { uid: 'init_fridge_1', assetId: fridgeIds[0], gx: 0, gz: 3, rotation: 0 },
     ...(fridgeIds[1]
       ? [{ uid: 'init_fridge_2', assetId: fridgeIds[1], gx: 2, gz: 3, rotation: 0 as GridRotation }]
@@ -1556,6 +1556,23 @@ export function normalizeBistroLayout(
 
   addStationOrFallback('stove', stoveAssetForTier(hints.stoveTier ?? 1));
   addStationOrFallback('drinkBar', drinkBarAssetForTier(hints.drinkBarTier ?? 1));
+  // Ensure legacy drinkBar migrated from gx=3 doesn't collide with wider T2/T3 stove at gx=0
+  const migStove = items.find((it) => it.uid === 'mig_stove_1');
+  const migBar = items.find((it) => it.uid === 'mig_drinkBar_1');
+  if (migStove && migBar) {
+    const sSpec = BUILD_ASSET_BY_ID[migStove.assetId];
+    const bSpec = BUILD_ASSET_BY_ID[migBar.assetId];
+    const sFp = sSpec ? getRotatedFootprint(sSpec.width, sSpec.depth, migStove.rotation) : { w: 2, d: 1 };
+    const bFp = bSpec ? getRotatedFootprint(bSpec.width, bSpec.depth, migBar.rotation) : { w: 1, d: 1 };
+    const overlapsStove =
+      migBar.gx < migStove.gx + sFp.w &&
+      migBar.gx + bFp.w > migStove.gx &&
+      migBar.gz < migStove.gz + sFp.d &&
+      migBar.gz + bFp.d > migStove.gz;
+    if (overlapsStove) {
+      migBar.gx = Math.min(BISTRO_GRID_WIDTH - bFp.w, migStove.gx + sFp.w + 1);
+    }
+  }
   const fridgeIds = fridgeAssetsForCapacity(hints.fridgeCapacity ?? 60);
   addStationOrFallback('fridge', fridgeIds[0]);
   if (fridgeIds[1]) {
@@ -2539,6 +2556,28 @@ export function deriveFacilityCapacities(rawLayout: BistroLayoutState): DerivedF
   };
 }
 
+/**
+ * Computes how many accessible stove cooking slots are actually usable on the floorplan
+ * (each placed stove contributes at most `workSlots ?? width` capped by unobstructed front tiles).
+ * Directly enforces "1 stove front slot = 1 assignable Chef".
+ */
+export function getAccessibleStoveSlotCount(
+  rawLayout: BistroLayoutState,
+  precomputedGrid?: ColliderGrid
+): number {
+  const layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+  const grid = precomputedGrid ?? buildColliderGrid(layout);
+  let slots = 0;
+  for (const item of layout.items) {
+    const spec = BUILD_ASSET_BY_ID[item.assetId];
+    if (!spec || spec.role !== 'stove') continue;
+    const cap = spec.workSlots ?? spec.width;
+    const openFrontTiles = grid.itemInteractTiles[item.uid]?.length ?? 0;
+    slots += Math.min(cap, openFrontTiles);
+  }
+  return slots;
+}
+
 export interface LayoutValidationResult {
   valid: boolean;
   errors: string[];
@@ -3282,12 +3321,17 @@ export interface SimulatedAgent {
   seatWorldPos?: WorldPoint | null;
   seatFacingRad?: number;
   leaveElapsedSec?: number;
+  /** Tracks whether a Waiter has physically picked up the current order at Pass Counter before walking to table. */
+  pickedUpOrderId?: string | null;
 }
+
+const MAX_SIM_PATH_CACHE = 256;
 
 export class BistroAgentSimulator {
   private layout: BistroLayoutState;
   private grid: ColliderGrid;
   private agents = new Map<string, SimulatedAgent>();
+  private pathCache = new Map<string, GridCoord[]>();
 
   constructor(rawLayout: BistroLayoutState) {
     this.layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
@@ -3297,6 +3341,7 @@ export class BistroAgentSimulator {
   public setLayout(rawLayout: BistroLayoutState): void {
     this.layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
     this.grid = buildColliderGrid(this.layout);
+    this.pathCache.clear();
     for (const agent of this.agents.values()) {
       agent.path = [];
       agent.pathCursor = 0;
@@ -3325,6 +3370,10 @@ export class BistroAgentSimulator {
 
   public getAgents(): SimulatedAgent[] {
     return Array.from(this.agents.values());
+  }
+
+  public getAgent(id: string): SimulatedAgent | undefined {
+    return this.agents.get(id);
   }
 
   private findNearestWalkable(origin: GridCoord): GridCoord {
@@ -3367,12 +3416,60 @@ export class BistroAgentSimulator {
     return best;
   }
 
-  /** Picks interact tiles for a specific multi-unit instance (distributing multiple chefs across multiple stoves!) */
-  private getUnitInteractTiles(role: BuildAssetRole, unitIdx: number): GridCoord[] {
+  private pickPreferredOrNearestInteractTile(
+    from: GridCoord,
+    preferred: GridCoord | null,
+    candidates: GridCoord[],
+    claimedTiles?: Set<string>
+  ): GridCoord | null {
+    if (preferred) {
+      const pKey = `${preferred.gx},${preferred.gz}`;
+      if (!claimedTiles || !claimedTiles.has(pKey)) {
+        if (claimedTiles) claimedTiles.add(pKey);
+        return preferred;
+      }
+    }
+    return this.pickNearestInteractTile(from, candidates, claimedTiles);
+  }
+
+  /** Returns all interact tiles across placed items of `role` in placement order, 1 tile per physical slot. */
+  private getAllRoleFrontSlots(role: BuildAssetRole): GridCoord[] {
+    const out: GridCoord[] = [];
+    for (const item of this.layout.items) {
+      if (BUILD_ASSET_BY_ID[item.assetId]?.role !== role) continue;
+      for (const tile of this.grid.itemInteractTiles[item.uid] ?? []) {
+        out.push(tile);
+      }
+    }
+    return out.length > 0 ? out : this.grid.roleInteractTiles[role] ?? [];
+  }
+
+  /** Picks interact tiles for a specific multi-unit instance or slot index (spreading chefs 1-to-1 across stove slots!). */
+  private getUnitInteractTiles(role: BuildAssetRole, staffIdx: number): GridCoord[] {
+    if (role === 'stove' || role === 'drinkBar') {
+      const allSlots = this.getAllRoleFrontSlots(role);
+      if (allSlots.length === 0) return [];
+      const assigned = allSlots[staffIdx % allSlots.length];
+      return [assigned, ...allSlots.filter((t) => t.gx !== assigned.gx || t.gz !== assigned.gz)];
+    }
     const units = this.layout.items.filter((it) => BUILD_ASSET_BY_ID[it.assetId]?.role === role);
     if (units.length === 0) return this.grid.roleInteractTiles[role] ?? [];
-    const chosen = units[unitIdx % units.length];
+    const chosen = units[staffIdx % units.length];
     return this.grid.itemInteractTiles[chosen.uid] ?? this.grid.roleInteractTiles[role] ?? [];
+  }
+
+  private getCachedPath(start: GridCoord, target: GridCoord): GridCoord[] {
+    if (start.gx === target.gx && start.gz === target.gz) return [target];
+    const cacheKey = `${start.gx},${start.gz}->${target.gx},${target.gz}`;
+    const hit = this.pathCache.get(cacheKey);
+    if (hit) return hit;
+    const computed = findPathAStar(this.grid, start, target);
+    if (this.pathCache.size >= MAX_SIM_PATH_CACHE) {
+      const oldest = this.pathCache.keys().next().value;
+      if (oldest !== undefined) this.pathCache.delete(oldest);
+    }
+    this.pathCache.set(cacheKey, computed);
+    return computed;
   }
 
   private setTarget(agent: SimulatedAgent, target: GridCoord | null): void {
@@ -3381,7 +3478,12 @@ export class BistroAgentSimulator {
       agent.pathCursor = 0;
       return;
     }
-    const start = this.findNearestWalkable(worldToGrid(agent.x, agent.z));
+    const targetWorld = gridToWorldCenter(target.gx, target.gz);
+    if (Math.hypot(agent.x - targetWorld.x, agent.z - targetWorld.z) < 0.2) {
+      agent.path = [];
+      agent.pathCursor = 0;
+      return;
+    }
     const currentLast = agent.path[agent.path.length - 1];
     if (
       currentLast &&
@@ -3392,7 +3494,8 @@ export class BistroAgentSimulator {
     ) {
       return;
     }
-    const path = findPathAStar(this.grid, start, target);
+    const start = this.findNearestWalkable(worldToGrid(agent.x, agent.z));
+    const path = this.getCachedPath(start, target);
     agent.path = path;
     agent.pathCursor = path.length > 1 ? 1 : 0;
   }
@@ -3598,8 +3701,8 @@ export class BistroAgentSimulator {
 
   private getDefaultHomeTile(role: SimStaffMemberInput['role'], idx: number): GridCoord {
     if (role === 'CHEF') {
-      const stoveTiles = this.getUnitInteractTiles('stove', idx);
-      if (stoveTiles.length > 0) return stoveTiles[idx % stoveTiles.length];
+      const stoveSlots = this.getAllRoleFrontSlots('stove');
+      if (stoveSlots.length > 0) return stoveSlots[idx % stoveSlots.length];
     }
     if (role === 'HOST') {
       const regTiles = this.grid.roleInteractTiles.register;
@@ -3671,8 +3774,9 @@ export class BistroAgentSimulator {
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
         const stoveTiles = this.getUnitInteractTiles('stove', staffIdx);
+        const preferred = stoveTiles[0] ?? null;
         const home =
-          this.pickNearestInteractTile(curGrid, stoveTiles, claimedStationTiles) ??
+          this.pickPreferredOrNearestInteractTile(curGrid, preferred, stoveTiles, claimedStationTiles) ??
           this.getDefaultHomeTile('CHEF', staffIdx);
         this.faceInteractTileIfArrived(agent, home, this.grid.roleTileFacing.stove);
         this.setTarget(agent, home);
@@ -3698,7 +3802,13 @@ export class BistroAgentSimulator {
         const stationRole: BuildAssetRole =
           activeCook.station === 'drinkBar' ? 'drinkBar' : 'stove';
         const stationTiles = this.getUnitInteractTiles(stationRole, staffIdx);
-        const target = this.pickNearestInteractTile(curGrid, stationTiles, claimedStationTiles);
+        const preferred = stationTiles[0] ?? null;
+        const target = this.pickPreferredOrNearestInteractTile(
+          curGrid,
+          preferred,
+          stationTiles,
+          claimedStationTiles
+        );
         if (target) {
           const wc = gridToWorldCenter(target.gx, target.gz);
           const atStation = Math.hypot(agent.x - wc.x, agent.z - wc.z) < 0.35;
@@ -3745,6 +3855,7 @@ export class BistroAgentSimulator {
         );
 
       if (!readyOrder) {
+        agent.pickedUpOrderId = null;
         const dirtyTarget =
           dirtyTables.find(
             (d) => d.cleaningWaiterId === staff.id && !claimedDirtyTables.has(d.tableNumber)
@@ -3780,8 +3891,9 @@ export class BistroAgentSimulator {
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
         const passTiles = this.getPassWaiterTiles();
+        const preferred = passTiles.length > 0 ? passTiles[staffIdx % passTiles.length] : null;
         const home =
-          this.pickNearestInteractTile(curGrid, passTiles, claimedStationTiles) ??
+          this.pickPreferredOrNearestInteractTile(curGrid, preferred, passTiles, claimedStationTiles) ??
           this.getDefaultHomeTile('WAITER', staffIdx);
         this.faceInteractTileIfArrived(
           agent,
@@ -3804,7 +3916,14 @@ export class BistroAgentSimulator {
       const passWorld = passTarget ? gridToWorldCenter(passTarget.gx, passTarget.gz) : null;
       const distToPass = passWorld ? Math.hypot(agent.x - passWorld.x, agent.z - passWorld.z) : 0;
 
-      if (ratio < 0.12 && passTarget && distToPass > 1.1) {
+      // Require waiter to physically visit Pass Counter first unless already nearby or order is near completion
+      if (agent.pickedUpOrderId !== readyOrder.id) {
+        if (!passTarget || distToPass <= 0.65 || (ratio < 0.15 && distToPass <= 1.15) || ratio >= 0.72) {
+          agent.pickedUpOrderId = readyOrder.id;
+        }
+      }
+
+      if (agent.pickedUpOrderId !== readyOrder.id && passTarget) {
         claimedStationTiles.add(`${passTarget.gx},${passTarget.gz}`);
         agent.state = 'TO_PASS';
         agent.carryingDishName = null;
@@ -3875,11 +3994,28 @@ export class BistroAgentSimulator {
           const nx = dx / dist;
           const nz = dz / dist;
           const tryMove = (ag: SimulatedAgent, px: number, pz: number) => {
-            const g = worldToGrid(ag.x + px, ag.z + pz);
-            if (this.grid.cells[g.gz][g.gx] !== 'SOLID') {
-              ag.x += px;
-              ag.z += pz;
+            const nxWorld = ag.x + px;
+            const nzWorld = ag.z + pz;
+            const oldG = worldToGrid(ag.x, ag.z);
+            const g = worldToGrid(nxWorld, nzWorld);
+            if (this.grid.cells[g.gz][g.gx] === 'SOLID') return;
+            if (
+              (oldG.gx !== g.gx || oldG.gz !== g.gz) &&
+              hasBlockingWallBetween(this.grid.blockedEdges, oldG.gx, oldG.gz, g.gx, g.gz)
+            ) {
+              return;
             }
+            if (this.grid.blockedEdges.size > 0) {
+              const u = nxWorld + BISTRO_GRID_WIDTH / 2 - g.gx;
+              const v = nzWorld + BISTRO_GRID_HEIGHT / 2 - g.gz;
+              const pad = 0.16;
+              if (u < pad && this.grid.blockedEdges.has(`v:${g.gx},${g.gz}`)) return;
+              if (u > 1 - pad && this.grid.blockedEdges.has(`v:${g.gx + 1},${g.gz}`)) return;
+              if (v < pad && this.grid.blockedEdges.has(`h:${g.gx},${g.gz}`)) return;
+              if (v > 1 - pad && this.grid.blockedEdges.has(`h:${g.gx},${g.gz + 1}`)) return;
+            }
+            ag.x = nxWorld;
+            ag.z = nzWorld;
           };
           tryMove(a, -nx * push, -nz * push);
           tryMove(b, nx * push, nz * push);

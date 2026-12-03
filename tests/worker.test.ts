@@ -201,6 +201,7 @@ import {
   buyRestaurantSurface,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  getChefSlotCapacity,
   getDishMasteryInfo,
   getFridgeUsedCount,
   getRestaurantAmbienceOverview,
@@ -219,8 +220,10 @@ import {
   simulateRestaurantDuration,
   stepRestaurantSimulation,
   toggleMenuDish,
+  toggleStaffShiftWithResult,
 } from '../src/restaurant/restaurantEngine';
 import {
+  BUILD_ASSET_BY_ID,
   BistroAgentSimulator,
   buildColliderGrid,
   computeBistroAmbience,
@@ -8086,6 +8089,228 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     const sold = sellRestaurantAsset(cleared.state, balance, 'edge_wall_solid');
     expect(sold.error).toBeUndefined();
     expect(sold.nextBalanceVnd).toBe(balance + Math.round(12_000 * 0.65));
+  });
+
+  it('matches stove & drinkBar physical tile widths to workSlots, enforces chef shift slot caps, and spreads idle chefs 1-per-slot', () => {
+    // 1. Physical footprint width === workSlots across every stove & drinkBar tier
+    expect(BUILD_ASSET_BY_ID.stove_t1.width).toBe(2);
+    expect(BUILD_ASSET_BY_ID.stove_t1.workSlots).toBe(2);
+    expect(BUILD_ASSET_BY_ID.stove_t2.width).toBe(3);
+    expect(BUILD_ASSET_BY_ID.stove_t2.workSlots).toBe(3);
+    expect(BUILD_ASSET_BY_ID.stove_t3.width).toBe(4);
+    expect(BUILD_ASSET_BY_ID.stove_t3.workSlots).toBe(4);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t1.width).toBe(1);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t1.workSlots).toBe(1);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t2.width).toBe(2);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t2.workSlots).toBe(2);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t3.width).toBe(3);
+    expect(BUILD_ASSET_BY_ID.drink_bar_t3.workSlots).toBe(3);
+
+    // 2. Chef assignment cap strictly follows accessible stove slots (2 slots on starter T1 stove)
+    const rest = createInitialRestaurantState();
+    expect(getChefSlotCapacity(rest)).toBe(2);
+    const withThirdChef = {
+      ...rest,
+      staffRoster: [
+        ...rest.staffRoster,
+        {
+          id: 'chef-3',
+          templateId: 'chef_sr_kai',
+          name: 'Đầu Bếp Kai',
+          role: 'chef' as const,
+          rarity: 'SR' as const,
+          avatar: '👩‍🍳',
+          level: 1,
+          stars: 1,
+          assigned: false,
+          unpaid: false,
+          busyOrderId: null,
+        },
+        {
+          id: 'chef-4',
+          templateId: 'chef_ssr_lumiere',
+          name: 'Siêu Đầu Bếp Lumière',
+          role: 'chef' as const,
+          rarity: 'SSR' as const,
+          avatar: '👑',
+          level: 1,
+          stars: 1,
+          assigned: false,
+          unpaid: false,
+          busyOrderId: null,
+        },
+      ],
+    };
+
+    const blockedAssign = toggleStaffShiftWithResult(withThirdChef, 'chef-3');
+    expect(blockedAssign.ok).toBe(false);
+    expect(blockedAssign.error).toContain('Hết slot bếp');
+    expect(blockedAssign.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(false);
+
+    // Upgrading to stove_t2 (3x1 = 3 slots) unlocks the 3rd chef slot (still blocks 4th!)
+    const boughtT2 = buyRestaurantAsset(withThirdChef, 5_000_000, 'stove_t2');
+    const savedT2 = saveRestaurantLayout(boughtT2.state, {
+      ...boughtT2.state.layout!,
+      items: boughtT2.state.layout!.items.map((it) =>
+        it.assetId === 'stove_t1' ? { ...it, assetId: 'stove_t2' } : it,
+      ),
+    });
+    expect(savedT2.valid).toBe(true);
+    expect(getChefSlotCapacity(savedT2.state)).toBe(3);
+
+    const okThird = toggleStaffShiftWithResult(savedT2.state, 'chef-3');
+    expect(okThird.ok).toBe(true);
+    expect(okThird.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(true);
+
+    const blockedFourth = toggleStaffShiftWithResult(okThird.state, 'chef-4');
+    expect(blockedFourth.ok).toBe(false);
+
+    // 3. Downgrading back to 1-slot capacity (e.g. placing a wall/blocking part of stove or removing stove)
+    // automatically benches excess assigned chefs on save
+    const backToT1 = saveRestaurantLayout(okThird.state, {
+      ...okThird.state.layout!,
+      items: okThird.state.layout!.items.map((it) =>
+        it.assetId === 'stove_t2' ? { ...it, assetId: 'stove_t1' } : it,
+      ),
+    });
+    expect(backToT1.valid).toBe(true);
+    expect(getChefSlotCapacity(backToT1.state)).toBe(2);
+    expect(backToT1.state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length).toBe(2);
+
+    // 4. Simulator stations 3 assigned chefs 1-to-1 across the 3x1 stove's 3 front tiles (gx = 0, 1, 2)
+    const sim = new BistroAgentSimulator(savedT2.state.layout!);
+    const threeChefs = [
+      { id: 'c1', name: 'A', role: 'CHEF' as const, workSpeed: 1 },
+      { id: 'c2', name: 'B', role: 'CHEF' as const, workSpeed: 1 },
+      { id: 'c3', name: 'C', role: 'CHEF' as const, workSpeed: 1 },
+    ];
+    for (let i = 0; i < 15; i++) {
+      sim.step(0.15, threeChefs, []);
+    }
+    const chefXs = threeChefs
+      .map((c) => worldToGrid(sim.getAgents().find((a) => a.id === `staff:${c.id}`)!.x, 0).gx)
+      .sort((a, b) => a - b);
+    expect(chefXs).toEqual([0, 1, 2]);
+  });
+
+  it('upgrades Staff AI: fastest waiter selection, wall-safe separation steering, sticky chef slots, waiter pass pickup, and O(1) agent lookup', () => {
+    // 1. Fastest idle waiter (SSR) is chosen over slower starter N waiter for serving & cleaning
+    const base = createInitialRestaurantState();
+    const fastRoster = [
+      ...base.staffRoster,
+      {
+        id: 'waiter-ssr-fast',
+        templateId: 'waiter_ssr_charles',
+        name: 'Quản Gia Charles',
+        role: 'waiter' as const,
+        rarity: 'SSR' as const,
+        avatar: '🤵',
+        level: 5,
+        stars: 3,
+        assigned: true,
+        unpaid: false,
+        busyOrderId: null,
+      },
+    ];
+    const readyState = {
+      ...base,
+      staffRoster: fastRoster,
+      tables: base.tables.map((t, idx) =>
+        idx === 0
+          ? { ...t, status: 'waiting_order' as const, customerName: 'Khách A', activeOrderId: 'ord-fast-1', patiencePct: 80 }
+          : idx === 1
+            ? { ...t, status: 'dirty' as const, dirtyRemainingSec: 3.2, cleaningWaiterId: null }
+            : t,
+      ),
+      orders: [
+        {
+          id: 'ord-fast-1',
+          tableId: base.tables[0].id,
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          priceVnd: 120_000,
+          status: 'ready' as const,
+          cookProgressSec: 5,
+          cookDurationSec: 5,
+          serveProgressSec: 0,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const tick1 = stepRestaurantSimulation(readyState, 0.25, 1_000_000, false, () => 0.5);
+    const assignedOrder = tick1.state.orders.find((o) => o.id === 'ord-fast-1');
+    expect(assignedOrder?.status).toBe('serving');
+    expect(assignedOrder?.waiterId).toBe('waiter-ssr-fast');
+    // Second fastest waiter (R Linh over N An) picks up the dirty table!
+    expect(tick1.state.tables[1].cleaningWaiterId).toBe('staff-init-waiter-2');
+
+    // 2. Separation steering does NOT push agents across a blocking interior edge wall
+    const walledLayout = {
+      ...createDefaultBistroLayout(4),
+      walls: {
+        'v:5,5': 'edge_wall_solid',
+      },
+    };
+    const simWall = new BistroAgentSimulator(walledLayout);
+    const twoStaff = [
+      { id: 'w1', name: 'A', role: 'WAITER' as const, workSpeed: 1 },
+      { id: 'w2', name: 'B', role: 'WAITER' as const, workSpeed: 1 },
+    ];
+    simWall.step(0.05, twoStaff, []);
+    const ag1 = simWall.getAgent('staff:w1')!;
+    const ag2 = simWall.getAgent('staff:w2')!;
+    expect(ag1).toBeDefined();
+    // Place them on opposite sides of vertical wall v:5,5 (x = -2.0) very close together
+    ag1.x = -2.18;
+    ag1.z = 0.0;
+    ag2.x = -1.82;
+    ag2.z = 0.0;
+    ag1.path = [];
+    ag2.path = [];
+    for (let i = 0; i < 20; i++) {
+      // Directly exercise separation by stepping with idle agents near the wall
+      (simWall as unknown as { applySeparationSteering: (dt: number) => void }).applySeparationSteering(0.1);
+    }
+    expect(ag1.x).toBeLessThan(-2.0);
+    expect(ag2.x).toBeGreaterThan(-2.0);
+
+    // 3. Waiter far from Pass visits Pass Counter first (TO_PASS) before carrying dish to table (TO_TABLE)
+    const simServe = new BistroAgentSimulator(createDefaultBistroLayout(4));
+    const waiterOnly = [{ id: 'w-pick', name: 'An', role: 'WAITER' as const, workSpeed: 1.2 }];
+    simServe.step(0.05, waiterOnly, []);
+    const wAgent = simServe.getAgent('staff:w-pick')!;
+    // Move waiter far away at table (11, 8)
+    wAgent.x = 4.5;
+    wAgent.z = 3.0;
+    const serveOrder = [
+      {
+        id: 'ord-pickup-check',
+        customerName: 'Khách',
+        dishId: 'pho_bo',
+        dishName: 'Phở Bò',
+        station: 'stove' as const,
+        tableNumber: 1,
+        status: 'READY_TO_SERVE' as const,
+        assignedStaffId: 'w-pick',
+        cookProgressSec: 5,
+        cookDurationSec: 5,
+        serveProgressSec: 0.8, // > 0.12 ratio so old logic would skip Pass!
+        serveDurationSec: 3.5,
+      },
+    ];
+    simServe.step(0.1, waiterOnly, serveOrder);
+    expect(wAgent.state).toBe('TO_PASS');
+    expect(wAgent.carryingDishName).toBeNull();
+    // Advance until waiter reaches Pass Counter and picks up dish
+    for (let i = 0; i < 60; i++) {
+      simServe.step(0.12, waiterOnly, serveOrder);
+      if (wAgent.pickedUpOrderId === 'ord-pickup-check') break;
+    }
+    expect(wAgent.pickedUpOrderId).toBe('ord-pickup-check');
+    expect(['TO_TABLE', 'SERVING']).toContain(wAgent.state);
+    expect(wAgent.carryingDishName).toBe('Phở Bò');
   });
 });
 

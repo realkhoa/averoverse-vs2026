@@ -432,7 +432,7 @@ export class BuildController3D {
     const barGeom = getBoxGeom(0.46, 0.012, 0.065);
     const initMat = getBasicMat({ color: '#22d3ee', transparent: true, opacity: 0.28, depthWrite: false });
     const initBarMat = getBasicMat({ color: '#22d3ee', transparent: true, opacity: 0.92, depthWrite: false });
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       const slotGrp = new THREE.Group();
       const pad = new THREE.Mesh(padGeom, initMat);
       pad.position.set(0, 0.036, 0);
