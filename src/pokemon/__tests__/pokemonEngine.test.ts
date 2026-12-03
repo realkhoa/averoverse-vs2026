@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { PokemonWildEncounter } from '../../../shared/types';
+import type { PokemonTrainerState, PokemonWildEncounter } from '../../../shared/types';
 import {
   ABILITY_KEYS,
   ALL_SHOP_ITEM_KEYS,
@@ -14,6 +14,7 @@ import {
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   BREED_PARENT_COOLDOWN_MS,
+  buildWorldBossEncounter,
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
@@ -33,6 +34,7 @@ import {
   MAX_DAILY_EGG_HATCHES,
   MAX_POKEMON_LEVEL,
   MEGA_STONE_KEYS,
+  MYTHICAL_DEX_IDS,
   NATURE_KEYS,
   normalizeTrainerState,
   pickWeightedWildIds,
@@ -1896,5 +1898,298 @@ describe('pokemonEngine', () => {
     const baseRareHits = countRarePicks(1.0);
     const boostedRareHits = countRarePicks(1.6);
     expect(boostedRareHits).toBeGreaterThan(baseRareHits);
+  });
+
+  it('fields full Mythical teams with boosted difficulty and exploitable gaps on Worlds 11-12', () => {
+    const abyssBoss = getWorldBoss('distortion-abyss')!;
+    const zenithBoss = getWorldBoss('astral-nexus')!;
+    expect(abyssBoss).toBeDefined();
+    expect(zenithBoss).toBeDefined();
+
+    for (const boss of [abyssBoss, zenithBoss]) {
+      expect(boss.rarity).toBe('mythical');
+      expect(MYTHICAL_DEX_IDS.has(boss.dexId)).toBe(true);
+      expect(boss.team && boss.team.length).toBeGreaterThanOrEqual(4);
+      for (const member of boss.team ?? []) {
+        expect(member.rarity).toBe('mythical');
+        expect(MYTHICAL_DEX_IDS.has(member.dexId)).toBe(true);
+        expect(member.heldItem).toBeTruthy();
+      }
+    }
+
+    const galarEnc = buildWorldBossEncounter('galar-summit')!;
+    const abyssEnc = buildWorldBossEncounter('distortion-abyss')!;
+    const zenithEnc = buildWorldBossEncounter('astral-nexus')!;
+    expect(abyssEnc.rarity).toBe('mythical');
+    expect(zenithEnc.rarity).toBe('mythical');
+    expect(abyssEnc.maxHp).toBeGreaterThan(galarEnc.maxHp);
+    expect(zenithEnc.maxHp).toBeGreaterThan(abyssEnc.maxHp);
+    expect(zenithEnc.heldItem).toBeTruthy();
+    expect((abyssEnc.bossQueue ?? []).every((m) => m.rarity === 'mythical' && MYTHICAL_DEX_IDS.has(m.dexId))).toBe(true);
+    expect((zenithEnc.bossQueue ?? []).every((m) => m.rarity === 'mythical' && MYTHICAL_DEX_IDS.has(m.dexId))).toBe(true);
+
+    // Verify a well-built Lv.250 party exploiting 2x/4x type gaps can still defeat Distortion Abyss (cap 250 -> 275)
+    const starterState = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const baseMon = starterState.party[0]!;
+    const ivs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+    const makeChamp = (
+      uid: string,
+      dexId: number,
+      name: string,
+      types: string[],
+      baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+      heldItem: string,
+      moves: typeof baseMon.moves,
+    ) => {
+      const evs = { hp: 100, atk: 120, def: 80, spa: 120, spd: 80, spe: 100 };
+      const scaled = computeScaledStats(baseStats, 250, 'hardy', ivs, evs);
+      return {
+        ...baseMon,
+        uid,
+        dexId,
+        name,
+        types,
+        level: 250,
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+        ivs,
+        evs,
+        heldItem,
+        baseStats,
+        moves,
+      };
+    };
+
+    const antiAbyssParty = [
+      makeChamp(
+        'counter-1',
+        448,
+        'lucario',
+        ['fighting', 'steel'],
+        { hp: 70, atk: 110, def: 70, spa: 115, spd: 70, spe: 90 },
+        'focus-sash',
+        [{ name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 }],
+      ),
+      makeChamp(
+        'counter-2',
+        6,
+        'charizard',
+        ['fire', 'flying'],
+        { hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100 },
+        'life-orb',
+        [{ name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 }],
+      ),
+      makeChamp(
+        'counter-3',
+        282,
+        'gardevoir',
+        ['psychic', 'fairy'],
+        { hp: 68, atk: 65, def: 65, spa: 125, spd: 115, spe: 80 },
+        'focus-sash',
+        [{ name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 }],
+      ),
+      makeChamp(
+        'counter-4',
+        212,
+        'scizor',
+        ['bug', 'steel'],
+        { hp: 70, atk: 130, def: 100, spa: 55, spd: 80, spe: 65 },
+        'choice-band',
+        [{ name: 'x-scissor', type: 'bug', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 }],
+      ),
+      makeChamp(
+        'counter-5',
+        445,
+        'garchomp',
+        ['dragon', 'ground'],
+        { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+        'life-orb',
+        [{ name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 }],
+      ),
+    ];
+
+    let simState: PokemonTrainerState = {
+      ...starterState,
+      defeatedBossZones: WORLD_BOSSES.slice(0, 10).map((b) => b.zoneId),
+      party: antiAbyssParty,
+    };
+    const startRes = applyPokemonActionPure(simState, { type: 'challenge_boss', zoneId: 'distortion-abyss' });
+    expect(startRes.ok).toBe(true);
+    simState = startRes.state;
+
+    // Tactically swap to each Mythical's elemental counter as slots enter
+    const slotCounterMap: Record<string, number> = {
+      darkrai: 0,
+      genesect: 1,
+      marshadow: 2,
+      hoopa: 3,
+    };
+    for (let turn = 0; turn < 35 && simState.activeEncounter; turn += 1) {
+      const targetName = simState.activeEncounter.name;
+      const desiredIdx = slotCounterMap[targetName];
+      if (
+        desiredIdx !== undefined &&
+        desiredIdx !== simState.activePartyIndex &&
+        (simState.party[desiredIdx]?.hp ?? 0) > 0
+      ) {
+        const sw = applyPokemonActionPure(simState, { type: 'pve_switch', partyIndex: desiredIdx });
+        if (sw.ok) {
+          simState = sw.state;
+          continue;
+        }
+      }
+      if ((simState.party[simState.activePartyIndex]?.hp ?? 0) <= 0) {
+        const nextAlive = simState.party.findIndex((p) => p.hp > 0);
+        if (nextAlive < 0) break;
+        simState = applyPokemonActionPure(simState, { type: 'pve_switch', partyIndex: nextAlive }).state;
+        continue;
+      }
+      simState = applyPokemonActionPure(simState, { type: 'pve_fight', moveIndex: 0 }, () => 0.45).state;
+    }
+
+    expect(simState.activeEncounter).toBeNull();
+    expect(simState.defeatedBossZones).toContain('distortion-abyss');
+    expect(getTrainerLevelCap(simState)).toBe(275);
+
+    // Also verify Lv.275 counter team can clear Astral Nexus Apex (Map 12) and reach Lv.300 cap
+    const makeZenithChamp = (
+      uid: string,
+      dexId: number,
+      name: string,
+      types: string[],
+      baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
+      heldItem: string,
+      moves: typeof baseMon.moves,
+    ) => {
+      const evs = { hp: 100, atk: 120, def: 80, spa: 120, spd: 80, spe: 100 };
+      const scaled = computeScaledStats(baseStats, 275, 'hardy', ivs, evs);
+      return {
+        ...baseMon,
+        uid,
+        dexId,
+        name,
+        types,
+        level: 275,
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        atk: scaled.atk,
+        def: scaled.def,
+        spa: scaled.spa,
+        spd: scaled.spd,
+        spe: scaled.spe,
+        ivs,
+        evs,
+        heldItem,
+        baseStats,
+        moves,
+      };
+    };
+
+    let zenithState: PokemonTrainerState = {
+      ...starterState,
+      defeatedBossZones: WORLD_BOSSES.slice(0, 11).map((b) => b.zoneId),
+      party: [
+        makeZenithChamp(
+          'zenith-1',
+          445,
+          'garchomp',
+          ['dragon', 'ground'],
+          { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 },
+          'focus-sash',
+          [{ name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 }],
+        ),
+        makeZenithChamp(
+          'zenith-2',
+          145,
+          'zapdos',
+          ['electric', 'flying'],
+          { hp: 90, atk: 90, def: 85, spa: 125, spd: 90, spe: 100 },
+          'life-orb',
+          [{ name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 }],
+        ),
+        makeZenithChamp(
+          'zenith-3',
+          248,
+          'tyranitar',
+          ['rock', 'dark'],
+          { hp: 100, atk: 134, def: 110, spa: 95, spd: 100, spe: 61 },
+          'focus-sash',
+          [{ name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 }],
+        ),
+        makeZenithChamp(
+          'zenith-4',
+          609,
+          'chandelure',
+          ['ghost', 'fire'],
+          { hp: 60, atk: 55, def: 90, spa: 145, spd: 90, spe: 80 },
+          'choice-specs',
+          [{ name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 }],
+        ),
+        makeZenithChamp(
+          'zenith-5',
+          448,
+          'lucario',
+          ['fighting', 'steel'],
+          { hp: 70, atk: 110, def: 70, spa: 115, spd: 70, spe: 90 },
+          'focus-sash',
+          [{ name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 }],
+        ),
+        makeZenithChamp(
+          'zenith-6',
+          68,
+          'machamp',
+          ['fighting'],
+          { hp: 90, atk: 130, def: 80, spa: 65, spd: 85, spe: 55 },
+          'choice-band',
+          [{ name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 }],
+        ),
+      ],
+    };
+
+    const startZenith = applyPokemonActionPure(zenithState, { type: 'challenge_boss', zoneId: 'astral-nexus' });
+    expect(startZenith.ok).toBe(true);
+    zenithState = startZenith.state;
+
+    const zenithCounterMap: Record<string, number> = {
+      zeraora: 0,
+      volcanion: 1,
+      deoxys: 2,
+      magearna: 3,
+      arceus: 4,
+    };
+    for (let turn = 0; turn < 45 && zenithState.activeEncounter; turn += 1) {
+      const targetName = zenithState.activeEncounter.name;
+      const desiredIdx = zenithCounterMap[targetName];
+      if (
+        desiredIdx !== undefined &&
+        desiredIdx !== zenithState.activePartyIndex &&
+        (zenithState.party[desiredIdx]?.hp ?? 0) > 0
+      ) {
+        const sw = applyPokemonActionPure(zenithState, { type: 'pve_switch', partyIndex: desiredIdx });
+        if (sw.ok) {
+          zenithState = sw.state;
+          continue;
+        }
+      }
+      if ((zenithState.party[zenithState.activePartyIndex]?.hp ?? 0) <= 0) {
+        const nextAlive = zenithState.party.findIndex((p) => p.hp > 0);
+        if (nextAlive < 0) break;
+        zenithState = applyPokemonActionPure(zenithState, { type: 'pve_switch', partyIndex: nextAlive }).state;
+        continue;
+      }
+      zenithState = applyPokemonActionPure(zenithState, { type: 'pve_fight', moveIndex: 0 }, () => 0.45).state;
+    }
+
+    expect(zenithState.activeEncounter).toBeNull();
+    expect(zenithState.defeatedBossZones).toContain('astral-nexus');
+    expect(getTrainerLevelCap(zenithState)).toBe(300);
   });
 });
