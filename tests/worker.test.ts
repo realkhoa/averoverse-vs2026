@@ -194,6 +194,7 @@ import {
 import {
   applyRestaurantSurface,
   assistRestaurantTable,
+  assignStaffToSlot,
   autoRestockRestaurantFromMarket,
   buyIngredientIntoFridge,
   buyRestaurantAsset,
@@ -208,9 +209,11 @@ import {
   getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
   getRestaurantState,
+  getStationSlotBoard,
   MAX_ACTIVE_MENU,
   MAX_TIP_RATE,
   prioritizeRestaurantOrder,
+  pullStaffGacha,
   RESTAURANT_DISHES,
   saveRestaurantLayout,
   sellRestaurantAsset,
@@ -3310,8 +3313,9 @@ describe('Dynamic Market Pricing Engine', () => {
     }
     expect(pickedDishes.size).toBe(2);
 
-    // Multi-chef concurrency & 3-minute Rush Hour spawns 2 groups simultaneously and assigns 2 chefs
+    // Multi-chef concurrency & 3-minute Rush Hour spawns 2 groups simultaneously and cooks food+drink concurrently
     let rushRest = createInitialRestaurantState();
+    rushRest = assignStaffToSlot(rushRest, 'init_bar_1', 0, 'staff-init-chef-2').state;
     rushRest = { ...rushRest, spawnCooldownSec: 0 };
     const rushStep = stepRestaurantSimulation(rushRest, 0.5, 1_000_000, true, () => 0.1);
     const cookingCount = rushStep.state.orders.filter((o) => o.status === 'cooking').length;
@@ -8106,9 +8110,9 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     expect(BUILD_ASSET_BY_ID.drink_bar_t3.width).toBe(3);
     expect(BUILD_ASSET_BY_ID.drink_bar_t3.workSlots).toBe(3);
 
-    // 2. Chef assignment cap strictly follows accessible stove slots (2 slots on starter T1 stove)
+    // 2. Chef assignment cap strictly follows accessible kitchen station slots (2 stove + 1 drinkBar = 3)
     const rest = createInitialRestaurantState();
-    expect(getChefSlotCapacity(rest)).toBe(2);
+    expect(getChefSlotCapacity(rest)).toBe(3);
     const withThirdChef = {
       ...rest,
       staffRoster: [
@@ -8123,6 +8127,7 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
           level: 1,
           stars: 1,
           assigned: false,
+          station: null,
           unpaid: false,
           busyOrderId: null,
         },
@@ -8136,19 +8141,28 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
           level: 1,
           stars: 1,
           assigned: false,
+          station: null,
           unpaid: false,
           busyOrderId: null,
         },
       ],
     };
 
-    const blockedAssign = toggleStaffShiftWithResult(withThirdChef, 'chef-3');
+    // Assign 3rd chef to drinkBar, then 4th chef is blocked (3/3)
+    const okBar = toggleStaffShiftWithResult(withThirdChef, 'chef-3');
+    expect(okBar.ok).toBe(true);
+    expect(okBar.state.staffRoster.find((s) => s.id === 'chef-3')?.station).toEqual({
+      itemUid: 'init_bar_1',
+      slotIndex: 0,
+    });
+
+    const blockedAssign = toggleStaffShiftWithResult(okBar.state, 'chef-4');
     expect(blockedAssign.ok).toBe(false);
     expect(blockedAssign.error).toContain('Hết slot bếp');
-    expect(blockedAssign.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(false);
+    expect(blockedAssign.state.staffRoster.find((s) => s.id === 'chef-4')?.assigned).toBe(false);
 
-    // Upgrading to stove_t2 (3x1 = 3 slots) unlocks the 3rd chef slot (still blocks 4th!)
-    const boughtT2 = buyRestaurantAsset(withThirdChef, 5_000_000, 'stove_t2');
+    // Upgrading to stove_t2 (3x1 = 3 slots + 1 drinkBar = 4) unlocks the 4th chef slot!
+    const boughtT2 = buyRestaurantAsset(okBar.state, 5_000_000, 'stove_t2');
     const savedT2 = saveRestaurantLayout(boughtT2.state, {
       ...boughtT2.state.layout!,
       items: boughtT2.state.layout!.items.map((it) =>
@@ -8156,26 +8170,27 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       ),
     });
     expect(savedT2.valid).toBe(true);
-    expect(getChefSlotCapacity(savedT2.state)).toBe(3);
+    expect(getChefSlotCapacity(savedT2.state)).toBe(4);
 
-    const okThird = toggleStaffShiftWithResult(savedT2.state, 'chef-3');
-    expect(okThird.ok).toBe(true);
-    expect(okThird.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(true);
+    const okFourth = toggleStaffShiftWithResult(savedT2.state, 'chef-4');
+    expect(okFourth.ok).toBe(true);
+    expect(okFourth.state.staffRoster.find((s) => s.id === 'chef-4')?.station).toEqual({
+      itemUid: 'init_stove_1',
+      slotIndex: 2,
+    });
 
-    const blockedFourth = toggleStaffShiftWithResult(okThird.state, 'chef-4');
-    expect(blockedFourth.ok).toBe(false);
-
-    // 3. Downgrading back to 1-slot capacity (e.g. placing a wall/blocking part of stove or removing stove)
-    // automatically benches excess assigned chefs on save
-    const backToT1 = saveRestaurantLayout(okThird.state, {
-      ...okThird.state.layout!,
-      items: okThird.state.layout!.items.map((it) =>
+    // 3. Downgrading back to stove_t1 (2 stove + 1 drinkBar = 3) removes ONLY slot #2 on stove, keeping other stations intact
+    const backToT1 = saveRestaurantLayout(okFourth.state, {
+      ...okFourth.state.layout!,
+      items: okFourth.state.layout!.items.map((it) =>
         it.assetId === 'stove_t2' ? { ...it, assetId: 'stove_t1' } : it,
       ),
     });
     expect(backToT1.valid).toBe(true);
-    expect(getChefSlotCapacity(backToT1.state)).toBe(2);
-    expect(backToT1.state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length).toBe(2);
+    expect(getChefSlotCapacity(backToT1.state)).toBe(3);
+    expect(backToT1.state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length).toBe(3);
+    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-4')?.assigned).toBe(false);
+    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(true);
 
     // 4. Simulator stations 3 assigned chefs 1-to-1 across the 3x1 stove's 3 front tiles (gx = 0, 1, 2)
     const sim = new BistroAgentSimulator(savedT2.state.layout!);
@@ -8311,6 +8326,90 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     expect(wAgent.pickedUpOrderId).toBe('ord-pickup-check');
     expect(['TO_TABLE', 'SERVING']).toContain(wAgent.state);
     expect(wAgent.carryingDishName).toBe('Phở Bò');
+  });
+
+  it('assigns staff directly to station slots without auto-reordering SSR staff, enforces stove vs drinkBar separation, and keeps gacha pulls unassigned', () => {
+    const base = createInitialRestaurantState();
+    const withSsr = {
+      ...base,
+      staffRoster: [
+        ...base.staffRoster,
+        {
+          id: 'chef-ssr-test',
+          templateId: 'chef_ssr_lumiere',
+          name: 'Siêu Đầu Bếp Lumière',
+          role: 'chef' as const,
+          rarity: 'SSR' as const,
+          avatar: '👑',
+          level: 1,
+          stars: 1,
+          assigned: false,
+          station: null,
+          unpaid: false,
+          busyOrderId: null,
+        },
+      ],
+    };
+
+    // 1. Swapping SSR chef into init_stove_1 slot 0 benches starter N chef and keeps SSR pinned across getRestaurantState & saveRestaurantLayout
+    const swapped = assignStaffToSlot(withSsr, 'init_stove_1', 0, 'chef-ssr-test');
+    expect(swapped.ok).toBe(true);
+    expect(swapped.state.staffRoster.find((s) => s.id === 'staff-init-chef')?.assigned).toBe(false);
+    expect(swapped.state.staffRoster.find((s) => s.id === 'chef-ssr-test')?.station).toEqual({
+      itemUid: 'init_stove_1',
+      slotIndex: 0,
+    });
+
+    const reloaded = getRestaurantState(swapped.state);
+    expect(reloaded.staffRoster.find((s) => s.id === 'chef-ssr-test')?.station).toEqual({
+      itemUid: 'init_stove_1',
+      slotIndex: 0,
+    });
+
+    // 2. Role validation rejects waiter on stove and chef on register
+    const wrongRole = assignStaffToSlot(reloaded, 'init_stove_1', 1, 'staff-init-waiter');
+    expect(wrongRole.ok).toBe(false);
+    const wrongRole2 = assignStaffToSlot(reloaded, 'init_reg_1', 2, 'chef-ssr-test');
+    expect(wrongRole2.ok).toBe(false);
+
+    // 3. Drink orders require a chef stationed at drinkBar (stove chefs do not steal drinkBar orders)
+    const drinkQueued = {
+      ...reloaded,
+      spawnCooldownSec: 99,
+      orders: [
+        {
+          id: 'ord-drink-only',
+          tableId: reloaded.tables[0].id,
+          tableIndex: 1,
+          dishId: 'tra_dao_cam_sa',
+          dishName: 'Trà Đào Cam Sả',
+          priceVnd: 55_000,
+          status: 'queued' as const,
+          cookProgressSec: 0,
+          cookDurationSec: 3,
+          serveProgressSec: 0,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const withoutBarChef = stepRestaurantSimulation(drinkQueued, 0.5, 1_000_000, false, () => 0.5);
+    expect(withoutBarChef.state.orders[0].status).toBe('queued');
+
+    const withBarChef = assignStaffToSlot(drinkQueued, 'init_bar_1', 0, 'staff-init-chef').state;
+    const cookingBar = stepRestaurantSimulation(withBarChef, 0.5, 1_000_000, false, () => 0.5);
+    expect(cookingBar.state.orders[0].status).toBe('cooking');
+    expect(cookingBar.state.orders[0].chefId).toBe('staff-init-chef');
+
+    // 4. Station board lists stove, drinkBar, and register accurately; gacha pulls stay unassigned
+    const board = getStationSlotBoard(withBarChef);
+    expect(board.stations.map((s) => s.role)).toEqual(['stove', 'drinkBar', 'register']);
+    const pulled = pullStaffGacha({ ...withBarChef, gachaTickets: 1 }, 5_000_000, 1, () => 0.9);
+    const newStaff = pulled.state.staffRoster.slice(withBarChef.staffRoster.length);
+    for (const m of newStaff) {
+      expect(m.assigned).toBe(false);
+      expect(m.station).toBeNull();
+    }
   });
 });
 

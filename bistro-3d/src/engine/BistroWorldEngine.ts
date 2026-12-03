@@ -273,6 +273,7 @@ export class BistroWorldEngine {
       buildMode: st.buildMode,
       selectedBuildTarget: st.selectedBuildTarget,
       selectedTableIndex: st.selectedTableIndex,
+      selectedStationUid: st.selectedStationUid,
     });
     this.stations.syncOverlays(this.overlays, hideWorldHtml);
 
@@ -504,6 +505,7 @@ export class BistroWorldEngine {
     const hits = _raycaster.intersectObjects(targets, true);
     if (hits.length === 0) {
       st.setSelectedTableIndex(null);
+      st.setSelectedStationUid(null);
       return;
     }
 
@@ -516,9 +518,9 @@ export class BistroWorldEngine {
 
     const meta = findAncestorData<StationHitMeta>(first, '__stationMeta');
     if (meta) {
-      if (meta.role === 'stove' || meta.role === 'drinkBar') st.setActiveDrawer('upgrades');
-      else if (meta.role === 'fridge') st.setActiveDrawer('fridge');
-      else if (meta.role === 'register') st.setActiveDrawer('roi');
+      if (meta.role === 'stove' || meta.role === 'drinkBar' || meta.role === 'register') {
+        st.setSelectedStationUid(st.selectedStationUid === meta.uid ? null : meta.uid);
+      } else if (meta.role === 'fridge') st.setActiveDrawer('fridge');
       else if (meta.role === 'shippingBin') {
         if (!st.visitingOwner && (meta.cookableCount ?? 0) > 0) {
           void st.dispatchRestaurantAction({ type: 'transfer_from_garden' });
@@ -532,7 +534,10 @@ export class BistroWorldEngine {
     }
 
     if (findAncestorData<string>(first, '__agentKind') === 'staff') {
-      st.setActiveDrawer('gacha');
+      const stationUid = findAncestorData<string | null>(first, '__staffStationUid');
+      if (stationUid) {
+        st.setSelectedStationUid(st.selectedStationUid === stationUid ? null : stationUid);
+      }
       return;
     }
 

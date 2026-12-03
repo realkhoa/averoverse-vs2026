@@ -431,6 +431,7 @@ export type RestaurantActionPayload =
   | { type: 'transfer_from_garden'; targetCropId?: string }
   | { type: 'gacha_pull'; count: 1 | 10; useTicket?: boolean }
   | { type: 'toggle_shift'; staffId: string }
+  | { type: 'assign_staff_slot'; itemUid: string; slotIndex: number; staffId: string | null }
   | { type: 'upgrade_facility'; kind: 'table' | 'stove' | 'drinkBar' | 'fridge' }
   | { type: 'claim_quest'; questId: string }
   | { type: 'toggle_auto_restock' }

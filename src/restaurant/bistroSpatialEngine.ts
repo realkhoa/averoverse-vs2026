@@ -498,9 +498,10 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 380_000,
     ambiencePoints: 3,
     assetId: 'register_desk',
-    description: 'Quầy thu ngân thanh toán hóa đơn. Bắt buộc để mở cửa quán.',
+    description: 'Quầy thu ngân thanh toán hóa đơn (4 slot Phục vụ trực ca). Bắt buộc để mở cửa quán.',
     maxStackSuggested: 1,
     tier: 1,
+    workSlots: 4,
   },
   {
     id: 'register_pos_brass',
@@ -515,9 +516,10 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     priceVnd: 950_000,
     ambiencePoints: 6,
     assetId: 'register_pos_brass',
-    description: 'Quầy thanh toán hiện đại sang trọng tăng điểm Ambience sảnh.',
+    description: 'Quầy thanh toán hiện đại sang trọng tăng điểm Ambience sảnh (4 slot Phục vụ trực ca).',
     maxStackSuggested: 1,
     tier: 2,
+    workSlots: 4,
   },
 
   // 4. All-in-One Dining Table + Chairs Sets (1x1m)
@@ -2578,6 +2580,74 @@ export function getAccessibleStoveSlotCount(
   return slots;
 }
 
+/** Placed asset roles that host assignable Staff work slots. */
+export type StaffStationRole = 'stove' | 'drinkBar' | 'register';
+
+export interface StaffStationSlotInfo {
+  slotIndex: number;
+  /** Floor tile the assigned staff stands on (null if station has no open front tile). */
+  tile: GridCoord | null;
+  /** Inward facing radian toward the station. */
+  facingRad: number;
+}
+
+export interface StaffStationInfo {
+  itemUid: string;
+  assetId: string;
+  name: string;
+  role: StaffStationRole;
+  staffRole: 'chef' | 'waiter';
+  slots: StaffStationSlotInfo[];
+}
+
+/** Maps a placed asset role to the Staff role allowed on its work slots (null = no staff slots). */
+export function getStaffRoleForStation(role: BuildAssetRole | undefined): 'chef' | 'waiter' | null {
+  if (role === 'stove' || role === 'drinkBar') return 'chef';
+  if (role === 'register') return 'waiter';
+  return null;
+}
+
+/**
+ * Lists every placed station that hosts Staff work slots, using real physical front tiles:
+ * - Stove / Drink Bar: `min(workSlots ?? width, open front tiles)` (1 open tile = 1 Chef standing spot).
+ * - Register: `workSlots` Waiter shift slots when at least 1 front tile is reachable
+ *   (waiters roam the dining room, so slots reuse the register tiles as idle posts).
+ */
+export function listStaffStations(
+  rawLayout: BistroLayoutState,
+  precomputedGrid?: ColliderGrid
+): StaffStationInfo[] {
+  const layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+  const grid = precomputedGrid ?? buildColliderGrid(layout);
+  const stations: StaffStationInfo[] = [];
+  for (const item of layout.items) {
+    const spec = BUILD_ASSET_BY_ID[item.assetId];
+    if (!spec) continue;
+    const staffRole = getStaffRoleForStation(spec.role);
+    if (!staffRole) continue;
+    const role = spec.role as StaffStationRole;
+    const tiles = grid.itemInteractTiles[item.uid] ?? [];
+    const facingMap = grid.roleTileFacing[role] ?? {};
+    const slotCount =
+      role === 'register'
+        ? tiles.length > 0
+          ? Math.max(1, spec.workSlots ?? 2)
+          : 0
+        : Math.min(spec.workSlots ?? spec.width, tiles.length);
+    const slots: StaffStationSlotInfo[] = [];
+    for (let i = 0; i < slotCount; i++) {
+      const tile = tiles.length > 0 ? tiles[i % tiles.length] : null;
+      slots.push({
+        slotIndex: i,
+        tile: tile ? { gx: tile.gx, gz: tile.gz } : null,
+        facingRad: tile ? facingMap[`${tile.gx},${tile.gz}`] ?? 0 : 0,
+      });
+    }
+    stations.push({ itemUid: item.uid, assetId: spec.id, name: spec.name, role, staffRole, slots });
+  }
+  return stations;
+}
+
 export interface LayoutValidationResult {
   valid: boolean;
   errors: string[];
@@ -3267,6 +3337,7 @@ export interface SimStaffMemberInput {
   role: 'CHEF' | 'WAITER' | 'HOST';
   workSpeed: number;
   avatarEmoji?: string;
+  station?: { itemUid: string; slotIndex: number } | null;
 }
 
 export interface SimOrderInput {
@@ -3519,7 +3590,8 @@ export class BistroAgentSimulator {
 
       let agent = this.agents.get(key);
       if (!agent) {
-        const homeTile = this.getDefaultHomeTile(staff.role, idx);
+        const assignedTile = this.getAssignedStationSlotTile(staff)?.tile ?? null;
+        const homeTile = assignedTile ?? this.getDefaultHomeTile(staff.role, idx);
         const wc = gridToWorldCenter(homeTile.gx, homeTile.gz);
         agent = {
           id: key,
@@ -3699,6 +3771,19 @@ export class BistroAgentSimulator {
     return gridToWorldCenter(t.gx, t.gz);
   }
 
+  private getAssignedStationSlotTile(
+    staff: SimStaffMemberInput
+  ): { tile: GridCoord; role: BuildAssetRole } | null {
+    if (!staff.station) return null;
+    const item = this.layout.items.find((it) => it.uid === staff.station!.itemUid);
+    const spec = item ? BUILD_ASSET_BY_ID[item.assetId] : undefined;
+    if (!item || !spec) return null;
+    const tiles = this.grid.itemInteractTiles[item.uid] ?? [];
+    if (tiles.length === 0) return null;
+    const idx = Math.max(0, Math.min(tiles.length - 1, staff.station.slotIndex));
+    return { tile: tiles[idx], role: spec.role };
+  }
+
   private getDefaultHomeTile(role: SimStaffMemberInput['role'], idx: number): GridCoord {
     if (role === 'CHEF') {
       const stoveSlots = this.getAllRoleFrontSlots('stove');
@@ -3773,12 +3858,14 @@ export class BistroAgentSimulator {
         agent.state = 'IDLE';
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
-        const stoveTiles = this.getUnitInteractTiles('stove', staffIdx);
-        const preferred = stoveTiles[0] ?? null;
+        const assigned = this.getAssignedStationSlotTile(staff);
+        const homeRole = assigned?.role ?? 'stove';
+        const stoveTiles = assigned ? [assigned.tile] : this.getUnitInteractTiles('stove', staffIdx);
+        const preferred = assigned?.tile ?? stoveTiles[0] ?? null;
         const home =
           this.pickPreferredOrNearestInteractTile(curGrid, preferred, stoveTiles, claimedStationTiles) ??
           this.getDefaultHomeTile('CHEF', staffIdx);
-        this.faceInteractTileIfArrived(agent, home, this.grid.roleTileFacing.stove);
+        this.faceInteractTileIfArrived(agent, home, this.grid.roleTileFacing[homeRole]);
         this.setTarget(agent, home);
         return;
       }
@@ -3801,7 +3888,11 @@ export class BistroAgentSimulator {
       } else if (ratio < 0.85) {
         const stationRole: BuildAssetRole =
           activeCook.station === 'drinkBar' ? 'drinkBar' : 'stove';
-        const stationTiles = this.getUnitInteractTiles(stationRole, staffIdx);
+        const assigned = this.getAssignedStationSlotTile(staff);
+        const stationTiles =
+          assigned && assigned.role === stationRole
+            ? [assigned.tile]
+            : this.getUnitInteractTiles(stationRole, staffIdx);
         const preferred = stationTiles[0] ?? null;
         const target = this.pickPreferredOrNearestInteractTile(
           curGrid,

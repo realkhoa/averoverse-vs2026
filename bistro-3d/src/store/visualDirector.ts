@@ -9,6 +9,8 @@ import {
   BUILD_ASSET_BY_ID,
   getRotatedFootprint,
   gridToWorldCenter,
+  listStaffStations,
+  normalizeBistroLayout,
 } from '@averoverse-spatial';
 import {
   BAR_MIX_SLOTS,
@@ -63,13 +65,36 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
   }
 
   const poses: StaffVisualPose[] = [];
+  const stationSlotMap = new Map<string, { tile: { gx: number; gz: number } | null; facingRad: number }>();
+  if (state.layout) {
+    const normLayout = normalizeBistroLayout(state.layout, {
+      tableCount: state.tableCount,
+      stoveTier: state.stoveTier,
+      drinkBarTier: state.drinkBarTier,
+      fridgeCapacity: state.fridgeCapacity,
+    });
+    for (const st of listStaffStations(normLayout)) {
+      for (const sl of st.slots) {
+        stationSlotMap.set(`${st.itemUid}:${sl.slotIndex}`, sl);
+      }
+    }
+  }
 
   activeChefs.forEach((chef, idx) => {
     const busyOrd = chef.busyOrderId ? orderMap.get(chef.busyOrderId) : undefined;
     const dishSpec = busyOrd ? RESTAURANT_DISHES[busyOrd.dishId] : undefined;
     const isDrink = dishSpec?.itemKind === 'drink';
+    const mappedSlot = chef.station
+      ? stationSlotMap.get(`${chef.station.itemUid}:${chef.station.slotIndex}`)
+      : undefined;
     const slotList = isDrink ? BAR_MIX_SLOTS : CHEF_COOK_SLOTS;
-    const position = slotList[idx % slotList.length] ?? CHEF_COOK_SLOTS[0];
+    let position: Vec3Tuple = slotList[idx % slotList.length] ?? CHEF_COOK_SLOTS[0];
+    let facingAngle = Math.PI;
+    if (mappedSlot?.tile) {
+      const wc = gridToWorldCenter(mappedSlot.tile.gx, mappedSlot.tile.gz);
+      position = [wc.x, 0, wc.z];
+      facingAngle = mappedSlot.facingRad;
+    }
     const progress01 =
       busyOrd && busyOrd.cookDurationSec > 0
         ? Math.max(0, Math.min(1, busyOrd.cookProgressSec / busyOrd.cookDurationSec))
@@ -91,7 +116,7 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
       unpaid: chef.unpaid,
       anim,
       position,
-      facingAngle: Math.PI, // Facing back counters (-Z)
+      facingAngle,
       progress01,
       carryingDishId: null,
     });
