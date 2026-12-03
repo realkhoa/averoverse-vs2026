@@ -8,6 +8,7 @@ import type { WorldItemSpec } from '../src/garden/worldEngine';
 import {
   applyRestaurantSurface,
   assistRestaurantTable,
+  assignStaffToSlot,
   buyRestaurantAsset,
   buyRestaurantDecor,
   buyRestaurantSurface,
@@ -157,6 +158,15 @@ export async function executeRestaurantAction(
       actionLog = res.ok
         ? `Toggled shift for ${action.staffId}`
         : res.error ?? `Cannot toggle shift for ${action.staffId}`;
+      break;
+    }
+    case 'assign_staff_slot': {
+      const res = assignStaffToSlot(currentRest, action.itemUid, action.slotIndex, action.staffId);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = res.ok
+        ? `Assigned ${action.staffId ?? 'empty'} to ${action.itemUid}#${action.slotIndex}`
+        : res.error ?? `Cannot assign staff slot on ${action.itemUid}#${action.slotIndex}`;
       break;
     }
     case 'upgrade_facility': {

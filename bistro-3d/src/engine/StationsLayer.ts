@@ -84,6 +84,7 @@ export class StationsLayer {
     buildMode: boolean;
     selectedBuildTarget: SelectedBuildTarget | null;
     selectedTableIndex: number | null;
+    selectedStationUid: string | null;
   }): void {
     const {
       restaurant,
@@ -92,6 +93,7 @@ export class StationsLayer {
       buildMode,
       selectedBuildTarget,
       selectedTableIndex,
+      selectedStationUid,
     } = params;
 
     const hasFlowerDecor = (restaurant.flowerDecorCyclesLeft ?? 0) > 0;
@@ -173,7 +175,8 @@ export class StationsLayer {
         rec.animKey = animKey;
       }
 
-      rec.haloMesh.visible = isBuildSelected;
+      const isStationSelected = !buildMode && selectedStationUid === item.uid;
+      rec.haloMesh.visible = isBuildSelected || isStationSelected;
       rec.haloMesh.scale.set(fp.w + 0.08, 1, fp.d + 0.08);
 
       const tblNum = spec.role === 'diningTable' ? (item.tableNumber ?? 1) : undefined;

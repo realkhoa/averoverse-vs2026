@@ -18,6 +18,7 @@ import {
   RestaurantReadinessReport,
   SURFACE_BY_ID,
   SpatialRoutingMetrics,
+  StaffStationInfo,
   SurfaceSlot,
   TableDecorAuraBonus,
   WALL_EDGE_BY_ID,
@@ -31,9 +32,9 @@ import {
   createDefaultBistroLayout,
   deriveDefaultOwnedAssetsFromLayout,
   evaluateRestaurantReadiness,
-  getAccessibleStoveSlotCount,
   getRotatedFootprint,
   isInBounds,
+  listStaffStations,
   normalizeBistroLayout,
   validateBistroLayout,
 } from './bistroSpatialEngine';
@@ -101,6 +102,11 @@ export interface StaffTemplate {
   traitDesc: string;
 }
 
+export interface StaffStationSlot {
+  itemUid: string;
+  slotIndex: number;
+}
+
 export interface RestaurantStaffMember {
   id: string;
   templateId: string;
@@ -111,6 +117,7 @@ export interface RestaurantStaffMember {
   level: number;
   stars: number;
   assigned: boolean;
+  station?: StaffStationSlot | null;
   unpaid: boolean;
   busyOrderId: string | null;
 }
@@ -749,6 +756,7 @@ export function createInitialRestaurantState(): RestaurantState {
         level: 1,
         stars: 1,
         assigned: true,
+        station: { itemUid: 'init_stove_1', slotIndex: 0 },
         unpaid: false,
         busyOrderId: null,
       },
@@ -762,6 +770,7 @@ export function createInitialRestaurantState(): RestaurantState {
         level: 1,
         stars: 1,
         assigned: true,
+        station: { itemUid: 'init_stove_1', slotIndex: 1 },
         unpaid: false,
         busyOrderId: null,
       },
@@ -775,6 +784,7 @@ export function createInitialRestaurantState(): RestaurantState {
         level: 1,
         stars: 1,
         assigned: true,
+        station: { itemUid: 'init_reg_1', slotIndex: 0 },
         unpaid: false,
         busyOrderId: null,
       },
@@ -788,6 +798,7 @@ export function createInitialRestaurantState(): RestaurantState {
         level: 1,
         stars: 1,
         assigned: true,
+        station: { itemUid: 'init_reg_1', slotIndex: 1 },
         unpaid: false,
         busyOrderId: null,
       },
@@ -906,9 +917,16 @@ function reconcileStaffOrderLocks(
   }
 }
 
+const RARITY_SORT_WEIGHT: Record<StaffRarity, number> = {
+  SSR: 4,
+  SR: 3,
+  R: 2,
+  N: 1,
+};
+
 /**
- * Returns the maximum number of Chefs assignable to active kitchen duty based on
- * unobstructed stove front tiles (`1 tile = 1 workSlot`).
+ * Returns the maximum number of Chefs assignable across all accessible kitchen stations
+ * (stoves + drink bars, `1 open front tile = 1 workSlot`).
  */
 export function getChefSlotCapacity(
   state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
@@ -919,27 +937,149 @@ export function getChefSlotCapacity(
     drinkBarTier: state.drinkBarTier,
     fridgeCapacity: state.fridgeCapacity,
   });
-  return getAccessibleStoveSlotCount(layout);
+  return listStaffStations(layout)
+    .filter((s) => s.staffRole === 'chef')
+    .reduce((sum, s) => sum + s.slots.length, 0);
 }
 
 /**
- * Benches any excess active chefs if stove slot capacity shrank (e.g. removed or blocked a stove).
+ * Validates explicit per-station slot assignments without auto-reordering existing staff.
+ * Only benches staff whose station was removed, blocked, or shrunk.
+ * Legacy saves (`assigned: true` with `station === undefined`) are migrated once by rarity & speed.
  */
-function reconcileChefSlotsForCapacity(
+function reconcileStationSlots(
   roster: RestaurantStaffMember[],
-  chefSlotLimit: number,
+  stations: StaffStationInfo[],
 ): void {
-  const limit = Math.max(0, Math.floor(chefSlotLimit));
-  let activeChefs = 0;
+  const stationByUid = new Map(stations.map((s) => [s.itemUid, s]));
+  const occupied = new Set<string>();
+  const legacyToMigrate: RestaurantStaffMember[] = [];
+
   for (const member of roster) {
-    if (member.role !== 'chef' || !member.assigned) continue;
-    if (activeChefs < limit) {
-      activeChefs += 1;
+    if (member.station) {
+      const st = stationByUid.get(member.station.itemUid);
+      const valid =
+        st !== undefined &&
+        st.staffRole === member.role &&
+        member.station.slotIndex >= 0 &&
+        member.station.slotIndex < st.slots.length;
+      const key = `${member.station.itemUid}:${member.station.slotIndex}`;
+      if (valid && !occupied.has(key)) {
+        occupied.add(key);
+        member.assigned = true;
+      } else {
+        member.station = null;
+        member.assigned = false;
+        member.busyOrderId = null;
+      }
+    } else if (member.station === undefined && member.assigned) {
+      legacyToMigrate.push(member);
     } else {
+      member.station = null;
       member.assigned = false;
       member.busyOrderId = null;
     }
   }
+
+  if (legacyToMigrate.length > 0) {
+    legacyToMigrate.sort((a, b) => {
+      const rarDiff = (RARITY_SORT_WEIGHT[b.rarity] ?? 0) - (RARITY_SORT_WEIGHT[a.rarity] ?? 0);
+      if (rarDiff !== 0) return rarDiff;
+      return computeStaffWorkSpeed(b) - computeStaffWorkSpeed(a);
+    });
+    const orderedStations = [...stations].sort((a, b) => {
+      const rank = (r: StaffStationInfo['role']) => (r === 'stove' ? 0 : r === 'drinkBar' ? 1 : 2);
+      return rank(a.role) - rank(b.role);
+    });
+    for (const member of legacyToMigrate) {
+      let placed = false;
+      for (const st of orderedStations) {
+        if (st.staffRole !== member.role) continue;
+        for (const sl of st.slots) {
+          const key = `${st.itemUid}:${sl.slotIndex}`;
+          if (occupied.has(key)) continue;
+          occupied.add(key);
+          member.station = { itemUid: st.itemUid, slotIndex: sl.slotIndex };
+          member.assigned = true;
+          placed = true;
+          break;
+        }
+        if (placed) break;
+      }
+      if (!placed) {
+        member.station = null;
+        member.assigned = false;
+        member.busyOrderId = null;
+      }
+    }
+  }
+}
+
+export interface StationSlotBoardEntry {
+  slotIndex: number;
+  occupant: RestaurantStaffMember | null;
+}
+
+export interface StationBoardItem {
+  itemUid: string;
+  assetId: string;
+  name: string;
+  role: StaffStationInfo['role'];
+  staffRole: 'chef' | 'waiter';
+  slots: StationSlotBoardEntry[];
+}
+
+export interface StationSlotBoard {
+  stations: StationBoardItem[];
+  availableChefs: RestaurantStaffMember[];
+  availableWaiters: RestaurantStaffMember[];
+}
+
+/**
+ * Builds the station-by-station staff assignment board used by both 3D Live Mode and 2D Text UI.
+ */
+export function getStationSlotBoard(state: RestaurantState): StationSlotBoard {
+  const layout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const stations = listStaffStations(layout);
+  const roster = state.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
+  reconcileStationSlots(roster, stations);
+
+  const byKey = new Map<string, RestaurantStaffMember>();
+  for (const m of roster) {
+    if (m.station) {
+      byKey.set(`${m.station.itemUid}:${m.station.slotIndex}`, m);
+    }
+  }
+
+  const sortStaff = (a: RestaurantStaffMember, b: RestaurantStaffMember) => {
+    const rarDiff = (RARITY_SORT_WEIGHT[b.rarity] ?? 0) - (RARITY_SORT_WEIGHT[a.rarity] ?? 0);
+    if (rarDiff !== 0) return rarDiff;
+    return computeStaffWorkSpeed(b) - computeStaffWorkSpeed(a);
+  };
+
+  return {
+    stations: stations.map((st) => ({
+      itemUid: st.itemUid,
+      assetId: st.assetId,
+      name: st.name,
+      role: st.role,
+      staffRole: st.staffRole,
+      slots: st.slots.map((sl) => ({
+        slotIndex: sl.slotIndex,
+        occupant: byKey.get(`${st.itemUid}:${sl.slotIndex}`) ?? null,
+      })),
+    })),
+    availableChefs: roster.filter((s) => s.role === 'chef' && !s.station).sort(sortStaff),
+    availableWaiters: roster.filter((s) => s.role === 'waiter' && !s.station).sort(sortStaff),
+  };
 }
 
 interface CachedSpatialContext {
@@ -1124,9 +1264,12 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     raw.tables ?? base.tables,
     raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
   ).map((t) => ({ ...t }));
-  const chefSlotLimit = getAccessibleStoveSlotCount(normalizedLayout, readiness.validation.grid);
-  const cleanedRoster = roster.map((s) => ({ ...s }));
-  reconcileChefSlotsForCapacity(cleanedRoster, chefSlotLimit);
+  const stations = listStaffStations(normalizedLayout, readiness.validation.grid);
+  const cleanedRoster = roster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
+  reconcileStationSlots(cleanedRoster, stations);
   const cleanedOrders = (raw.orders ?? base.orders).map((o) => ({ ...o }));
   reconcileStaffOrderLocks(cleanedRoster, cleanedOrders, syncedTables);
 
@@ -1480,8 +1623,10 @@ export function pullStaffGacha(
   }
 
   let pity = state.pityCounter;
-  const roster = state.staffRoster.map((s) => ({ ...s }));
-  const chefSlotLimit = getChefSlotCapacity(state);
+  const roster = state.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
   const pulledNames: string[] = [];
   const pulledResults: StaffGachaPullEntry[] = [];
 
@@ -1521,8 +1666,6 @@ export function pullStaffGacha(
         newLevel: existing.level,
       });
     } else {
-      const sameRoleActive = roster.filter((m) => m.role === tpl.role && m.assigned).length;
-      const roleLimit = tpl.role === 'chef' ? chefSlotLimit : MAX_STAFF_PER_ROLE;
       roster.push({
         id: `staff-${Date.now()}-${i}-${Math.floor(rng() * 1000)}`,
         templateId: tpl.templateId,
@@ -1532,7 +1675,8 @@ export function pullStaffGacha(
         avatar: tpl.avatar,
         level: 1,
         stars: 1,
-        assigned: sameRoleActive < roleLimit,
+        assigned: false,
+        station: null,
         unpaid: false,
         busyOrderId: null,
       });
@@ -1570,9 +1714,94 @@ export function pullStaffGacha(
 }
 
 /**
- * @brief Toggles whether a staff member is assigned to active Restaurant shift,
- *        enforcing physical stove slot count for Chefs (`1 chef = 1 stove slot`)
- *        and `MAX_STAFF_PER_ROLE` for Waiters.
+ * @brief Assigns, moves, swaps, or removes a Staff member on a specific placed station slot.
+ *        Does not reorder or auto-bench unrelated staff.
+ */
+export function assignStaffToSlot(
+  state: RestaurantState,
+  itemUid: string,
+  slotIndex: number,
+  staffId: string | null,
+): { state: RestaurantState; ok: boolean; error?: string } {
+  const layout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const stations = listStaffStations(layout);
+  const targetStation = stations.find((s) => s.itemUid === itemUid);
+  if (!targetStation || slotIndex < 0 || slotIndex >= targetStation.slots.length) {
+    return {
+      state,
+      ok: false,
+      error: 'Slot vị trí này không tồn tại hoặc đang bị chặn lối.',
+    };
+  }
+
+  const roster = state.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
+  const tables = state.tables.map((t) => ({ ...t }));
+  const orders = state.orders.map((o) => ({ ...o }));
+  reconcileStationSlots(roster, stations);
+
+  const currentOcc = roster.find(
+    (s) => s.station?.itemUid === itemUid && s.station?.slotIndex === slotIndex,
+  );
+
+  if (staffId === null) {
+    if (currentOcc) {
+      currentOcc.station = null;
+      currentOcc.assigned = false;
+      currentOcc.busyOrderId = null;
+    }
+    reconcileStaffOrderLocks(roster, orders, tables);
+    return {
+      ok: true,
+      state: { ...state, staffRoster: roster, orders, tables },
+    };
+  }
+
+  const targetStaff = roster.find((s) => s.id === staffId);
+  if (!targetStaff) {
+    return { state, ok: false, error: 'Không tìm thấy nhân sự.' };
+  }
+  if (targetStaff.role !== targetStation.staffRole) {
+    return {
+      state,
+      ok: false,
+      error:
+        targetStation.staffRole === 'chef'
+          ? 'Vị trí này chỉ nhận Đầu bếp.'
+          : 'Vị trí này chỉ nhận Phục vụ.',
+    };
+  }
+
+  if (currentOcc && currentOcc.id === targetStaff.id) {
+    return { ok: true, state: { ...state, staffRoster: roster, orders, tables } };
+  }
+
+  if (currentOcc) {
+    currentOcc.station = null;
+    currentOcc.assigned = false;
+    currentOcc.busyOrderId = null;
+  }
+
+  targetStaff.station = { itemUid, slotIndex };
+  targetStaff.assigned = true;
+  targetStaff.busyOrderId = null;
+  reconcileStaffOrderLocks(roster, orders, tables);
+
+  return {
+    ok: true,
+    state: { ...state, staffRoster: roster, orders, tables },
+  };
+}
+
+/**
+ * @brief Backward-compatible wrapper toggling staff shift assignment using station slots.
  */
 export function toggleStaffShiftWithResult(
   state: RestaurantState,
@@ -1582,36 +1811,49 @@ export function toggleStaffShiftWithResult(
   if (!target) {
     return { state, ok: false, error: 'Không tìm thấy nhân sự.' };
   }
-  if (!target.assigned) {
-    const activeCount = state.staffRoster.filter((s) => s.role === target.role && s.assigned).length;
-    if (target.role === 'chef') {
-      const chefSlotLimit = getChefSlotCapacity(state);
-      if (activeCount >= chefSlotLimit) {
-        return {
-          state,
-          ok: false,
-          error:
-            chefSlotLimit === 0
-              ? 'Chưa có slot Bếp! Hãy đặt Bếp Nấu trong Xưởng Xây Dựng 3D.'
-              : `Hết slot bếp (${activeCount}/${chefSlotLimit})! Hãy nâng cấp hoặc đặt thêm Bếp để xếp thêm đầu bếp.`,
-        };
-      }
-    } else if (activeCount >= MAX_STAFF_PER_ROLE) {
-      return {
-        state,
-        ok: false,
-        error: `Đã đạt tối đa ${MAX_STAFF_PER_ROLE} nhân viên phục vụ trực ca.`,
-      };
+  if (target.station) {
+    return assignStaffToSlot(state, target.station.itemUid, target.station.slotIndex, null);
+  }
+  if (target.assigned) {
+    return {
+      ok: true,
+      state: {
+        ...state,
+        staffRoster: state.staffRoster.map((s) =>
+          s.id === staffId ? { ...s, assigned: false, station: null, busyOrderId: null } : s,
+        ),
+      },
+    };
+  }
+
+  const board = getStationSlotBoard(state);
+  const orderedStations = [...board.stations].sort((a, b) => {
+    const rank = (r: StaffStationInfo['role']) => (r === 'stove' ? 0 : r === 'drinkBar' ? 1 : 2);
+    return rank(a.role) - rank(b.role);
+  });
+  for (const st of orderedStations) {
+    if (st.staffRole !== target.role) continue;
+    const freeSlot = st.slots.find((sl) => !sl.occupant);
+    if (freeSlot) {
+      return assignStaffToSlot(state, st.itemUid, freeSlot.slotIndex, staffId);
     }
   }
+
+  if (target.role === 'chef') {
+    const cap = getChefSlotCapacity(state);
+    return {
+      state,
+      ok: false,
+      error:
+        cap === 0
+          ? 'Chưa có slot Bếp! Hãy đặt Bếp Nấu trong Xưởng Xây Dựng 3D.'
+          : `Hết slot bếp (${cap}/${cap})! Hãy nâng cấp hoặc đặt thêm Bếp để xếp thêm đầu bếp.`,
+    };
+  }
   return {
-    ok: true,
-    state: {
-      ...state,
-      staffRoster: state.staffRoster.map((s) =>
-        s.id === staffId ? { ...s, assigned: !s.assigned, busyOrderId: null } : s,
-      ),
-    },
+    state,
+    ok: false,
+    error: `Hết slot phục vụ tại Quầy Thu Ngân!`,
   };
 }
 
@@ -1988,10 +2230,12 @@ export function stepRestaurantSimulation(
   const totalDishSales = { ...(prev.totalDishSales ?? {}) };
   const reviews = [...(prev.reviews ?? [])];
   const logs = [...prev.logs];
-  const roster = prev.staffRoster.map((s) => ({ ...s }));
+  const roster = prev.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
   const tables = prev.tables.map((t) => ({ ...t }));
   const orders = prev.orders.map((o) => ({ ...o }));
-  reconcileStaffOrderLocks(roster, orders, tables);
 
   const layout = isAlreadyNormalizedLayout(prev.layout)
     ? prev.layout
@@ -2009,6 +2253,10 @@ export function stepRestaurantSimulation(
   );
   const layoutValidation = readiness.validation;
   const capacities = readiness.capacities;
+  const stations = listStaffStations(layout, layoutValidation.grid);
+  const stationByUid = new Map(stations.map((s) => [s.itemUid, s]));
+  reconcileStationSlots(roster, stations);
+  reconcileStaffOrderLocks(roster, orders, tables);
 
   // Prep / Build / Missing-Equipment Phase (CLOSED): pause service cleanly without draining patience
   if (prev.operatingStatus === 'CLOSED' || !readiness.canOpen) {
@@ -2139,8 +2387,21 @@ export function stepRestaurantSimulation(
 
   const tableById = new Map(tables.map((t) => [t.id, t]));
 
-  // 2. Assign idle chefs (sorted by priority & urgency + specialty match) & advance cooking
-  const activeChefs = roster.filter((s) => s.role === 'chef' && s.assigned);
+  // 2. Assign idle chefs strictly bound to matching station role (stove <-> food, drinkBar <-> drink)
+  const activeStoveChefs = roster.filter(
+    (s) =>
+      s.role === 'chef' &&
+      s.assigned &&
+      s.station &&
+      stationByUid.get(s.station.itemUid)?.role === 'stove',
+  );
+  const activeBarChefs = roster.filter(
+    (s) =>
+      s.role === 'chef' &&
+      s.assigned &&
+      s.station &&
+      stationByUid.get(s.station.itemUid)?.role === 'drinkBar',
+  );
   let cookingStoveCount = orders.filter(
     (o) => o.status === 'cooking' && RESTAURANT_DISHES[o.dishId]?.itemKind !== 'drink',
   ).length;
@@ -2166,8 +2427,9 @@ export function stepRestaurantSimulation(
         : cookingStoveCount < Math.max(1, capacities.stoveSlots);
     if (!hasOpenSlot) continue;
 
-    const freeChefs = activeChefs.filter((c) => !c.busyOrderId);
-    if (freeChefs.length === 0) break;
+    const pool = station === 'drinkBar' ? activeBarChefs : activeStoveChefs;
+    const freeChefs = pool.filter((c) => !c.busyOrderId);
+    if (freeChefs.length === 0) continue;
 
     let bestChef = freeChefs[0];
     let bestScore = computeStaffWorkSpeed(bestChef) * computeChefDishSpeedBonus(bestChef, dish);
@@ -3367,11 +3629,14 @@ export function saveRestaurantLayout(
   const nextOperatingStatus: 'OPEN' | 'CLOSED' = !readiness.canOpen
     ? 'CLOSED'
     : state.operatingStatus ?? 'OPEN';
-  const chefSlotLimit = getAccessibleStoveSlotCount(normalized, readiness.validation.grid);
+  const stations = listStaffStations(normalized, readiness.validation.grid);
   const syncedTables = syncTableSlotsToCount(state.tables, cap.tableCount);
-  const syncedRoster = state.staffRoster.map((s) => ({ ...s }));
+  const syncedRoster = state.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
   const syncedOrders = state.orders.map((o) => ({ ...o }));
-  reconcileChefSlotsForCapacity(syncedRoster, chefSlotLimit);
+  reconcileStationSlots(syncedRoster, stations);
   reconcileStaffOrderLocks(syncedRoster, syncedOrders, syncedTables);
 
   return {

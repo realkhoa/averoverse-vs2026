@@ -171,6 +171,7 @@ export class AgentsAndFxLayer {
       name: s.name,
       role: s.role === 'chef' ? 'CHEF' : 'WAITER',
       workSpeed: computeStaffWorkSpeed(s),
+      station: s.station ?? null,
     }));
 
     this.orderInputs = restaurant.orders.map((o) => {
@@ -315,6 +316,7 @@ export class AgentsAndFxLayer {
     rec.progress01 = progress01;
     rec.unpaid = member.unpaid;
     if (!this.buildMode) {
+      rec.root.userData.__staffStationUid = member.station?.itemUid ?? null;
       this.staffHitRoots.push(rec.root);
     }
 

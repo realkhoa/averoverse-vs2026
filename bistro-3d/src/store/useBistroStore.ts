@@ -3,6 +3,7 @@ import type { MarketHistoryPoint, MarketItemSnapshot } from '@averoverse-market'
 import {
   applyRestaurantSurface,
   assistRestaurantTable,
+  assignStaffToSlot,
   createInitialRestaurantState,
   getRestaurantState,
   prioritizeRestaurantOrder,
@@ -147,6 +148,7 @@ interface BistroStoreState {
   visitingState: BistroGardenSnapshot | null;
   activeDrawer: BistroDrawerTab;
   selectedTableIndex: number | null;
+  selectedStationUid: string | null;
   cameraPresetVersion: number;
   cameraTarget: [number, number, number] | null;
   actionBusy: boolean;
@@ -194,6 +196,7 @@ interface BistroStoreState {
   exitVisit: () => void;
   setActiveDrawer: (tab: BistroDrawerTab) => void;
   setSelectedTableIndex: (idx: number | null) => void;
+  setSelectedStationUid: (uid: string | null) => void;
   focusCameraAt: (target: [number, number, number] | null) => void;
   resetCameraView: () => void;
   setRunning: (running: boolean) => void;
@@ -243,6 +246,7 @@ const IDEMPOTENT_HTTP_FALLBACK_ACTIONS = new Set<RestaurantActionPayload['type']
   'set_operating_status',
   'toggle_menu',
   'toggle_shift',
+  'assign_staff_slot',
   'set_daily_special',
   'prioritize_order',
   'toggle_auto_restock',
@@ -265,6 +269,10 @@ export function applyOptimisticRestaurantAction(
     }
     case 'toggle_shift': {
       const res = toggleStaffShiftWithResult(rest, action.staffId);
+      return { nextRest: res.state, ok: res.ok, error: res.error };
+    }
+    case 'assign_staff_slot': {
+      const res = assignStaffToSlot(rest, action.itemUid, action.slotIndex, action.staffId);
       return { nextRest: res.state, ok: res.ok, error: res.error };
     }
     case 'set_daily_special': {
@@ -546,6 +554,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     visitingState: null,
     activeDrawer: null,
     selectedTableIndex: null,
+    selectedStationUid: null,
     cameraPresetVersion: 0,
     cameraTarget: null,
     actionBusy: false,
@@ -976,6 +985,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         connectionStatus: 'offline',
         activeDrawer: null,
         selectedTableIndex: null,
+        selectedStationUid: null,
         visitingOwner: null,
         visitingState: null,
         authModalOpen: false,
@@ -1026,7 +1036,10 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     },
 
     setActiveDrawer: (tab) => set((s) => ({ activeDrawer: s.activeDrawer === tab ? null : tab })),
-    setSelectedTableIndex: (idx) => set({ selectedTableIndex: idx }),
+    setSelectedTableIndex: (idx) =>
+      set({ selectedTableIndex: idx, ...(idx !== null ? { selectedStationUid: null } : {}) }),
+    setSelectedStationUid: (uid) =>
+      set({ selectedStationUid: uid, ...(uid !== null ? { selectedTableIndex: null } : {}) }),
     focusCameraAt: (target) => set({ cameraTarget: target }),
     resetCameraView: () =>
       set((s) => ({
@@ -1081,6 +1094,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         buildMode: true,
         activeDrawer: null,
         selectedTableIndex: null,
+        selectedStationUid: null,
         draftLayout: layout,
         selectedBuildTarget: null,
         buildRotation: 0,

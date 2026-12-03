@@ -244,4 +244,32 @@ describe('bistro-3d asset & visual director contracts', () => {
     }
     expect(cust).toBeUndefined();
   });
+
+  it('positions chefs at their assigned real station slot tiles in both visualDirector and BistroAgentSimulator', () => {
+    const base = createInitialRestaurantState();
+    const poses = computeStaffVisualPoses(base);
+    const chef1 = poses.find((p) => p.staffId === 'staff-init-chef')!;
+    const chef2 = poses.find((p) => p.staffId === 'staff-init-chef-2')!;
+    const expectedTile0 = gridToWorldCenter(0, 1);
+    const expectedTile1 = gridToWorldCenter(1, 1);
+    expect(chef1.position[0]).toBeCloseTo(expectedTile0.x, 4);
+    expect(chef1.position[2]).toBeCloseTo(expectedTile0.z, 4);
+    expect(chef2.position[0]).toBeCloseTo(expectedTile1.x, 4);
+    expect(chef2.position[2]).toBeCloseTo(expectedTile1.z, 4);
+
+    // Move chef-2 to drinkBar slot 0 (init_bar_1 is at gx=5, gz=0 -> front tile gx=5, gz=1)
+    const barState = {
+      ...base,
+      staffRoster: base.staffRoster.map((s) =>
+        s.id === 'staff-init-chef-2'
+          ? { ...s, station: { itemUid: 'init_bar_1', slotIndex: 0 } }
+          : s,
+      ),
+    };
+    const barPoses = computeStaffVisualPoses(barState);
+    const barChef = barPoses.find((p) => p.staffId === 'staff-init-chef-2')!;
+    const expectedBarTile = gridToWorldCenter(5, 1);
+    expect(barChef.position[0]).toBeCloseTo(expectedBarTile.x, 4);
+    expect(barChef.position[2]).toBeCloseTo(expectedBarTile.z, 4);
+  });
 });

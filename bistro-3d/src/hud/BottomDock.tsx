@@ -18,10 +18,9 @@ export const HOTBAR_ITEMS: Array<{
 }> = [
   { id: 'fridge', keyHint: '1', emoji: '🧊', label: 'Kho & Chợ' },
   { id: 'menu', keyHint: '2', emoji: '📜', label: 'Thực Đơn' },
-  { id: 'gacha', keyHint: '3', emoji: '👨‍🍳', label: 'Đội Ngũ' },
-  { id: 'upgrades', keyHint: '4', emoji: '📌', label: 'Nhiệm Vụ' },
-  { id: 'roi', keyHint: '5', emoji: '📒', label: 'Kế Toán' },
-  { id: 'social', keyHint: '6', emoji: '⭐', label: 'Sổ Khách' },
+  { id: 'upgrades', keyHint: '3', emoji: '📌', label: 'Nhiệm Vụ' },
+  { id: 'roi', keyHint: '4', emoji: '📒', label: 'Kế Toán' },
+  { id: 'social', keyHint: '5', emoji: '⭐', label: 'Sổ Khách' },
 ];
 
 export function BottomDock() {
@@ -30,6 +29,7 @@ export function BottomDock() {
   const activeDrawer = useBistroStore((s) => s.activeDrawer);
   const setActiveDrawer = useBistroStore((s) => s.setActiveDrawer);
   const setSelectedTableIndex = useBistroStore((s) => s.setSelectedTableIndex);
+  const setSelectedStationUid = useBistroStore((s) => s.setSelectedStationUid);
   const authModalOpen = useBistroStore((s) => s.authModalOpen);
   const setAuthModalOpen = useBistroStore((s) => s.setAuthModalOpen);
   const cozyMode = useBistroStore((s) => s.cozyMode);
@@ -88,6 +88,7 @@ export function BottomDock() {
           setActiveDrawer(null);
         } else {
           setSelectedTableIndex(null);
+          setSelectedStationUid(null);
         }
         return;
       }
@@ -136,6 +137,7 @@ export function BottomDock() {
     setCozyMode,
     setRunning,
     setSelectedBuildTarget,
+    setSelectedStationUid,
     setSelectedTableIndex,
     visitingOwner,
   ]);
@@ -147,9 +149,6 @@ export function BottomDock() {
       if (cookableMenuCount === 0) return { text: '!', bg: 'var(--wax)' };
       if (binCount > 0) return { text: `+${binCount}`, bg: 'var(--herb)' };
       return null;
-    }
-    if (id === 'gacha' && restaurant.gachaTickets > 0) {
-      return { text: `${restaurant.gachaTickets}`, bg: 'var(--wine)' };
     }
     if (id === 'upgrades' && claimableQuests > 0) {
       return { text: String(claimableQuests), bg: 'var(--herb)' };

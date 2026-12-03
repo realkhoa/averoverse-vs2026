@@ -5,6 +5,7 @@ import { BuildModeHud } from './hud/BuildModeHud';
 import { DrawerSheet } from './hud/DrawerSheet';
 import { LoadingScreen } from './hud/LoadingScreen';
 import { LoginScreen } from './hud/LoginScreen';
+import { StationSlotPanel } from './hud/StationSlotPanel';
 import { TableActionBar } from './hud/TableActionBar';
 import { TopTelemetryBar } from './hud/TopTelemetryBar';
 import { BistroCanvas } from './scene/BistroCanvas';
@@ -31,6 +32,7 @@ function AuthenticatedBistroShell() {
       <TopTelemetryBar />
       <DrawerSheet />
       <TableActionBar />
+      <StationSlotPanel />
       <BottomDock />
       <BuildModeHud />
       <AuthModal />
