@@ -433,6 +433,7 @@ export type RestaurantActionPayload =
   | { type: 'toggle_shift'; staffId: string }
   | { type: 'assign_staff_slot'; itemUid: string; slotIndex: number; staffId: string | null }
   | { type: 'upgrade_facility'; kind: 'table' | 'stove' | 'drinkBar' | 'fridge' }
+  | { type: 'expand_floor' }
   | { type: 'claim_quest'; questId: string }
   | { type: 'toggle_auto_restock' }
   | { type: 'buy_decor'; decorId: string }

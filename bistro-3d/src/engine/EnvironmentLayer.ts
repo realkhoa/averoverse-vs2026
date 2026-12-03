@@ -1,9 +1,10 @@
 import type { MarketItemSnapshot } from '@averoverse-market';
-import { countLossMenuDishes, type RestaurantState } from '@averoverse-restaurant';
+import type { RestaurantState } from '@averoverse-restaurant';
 import {
   BISTRO_GRID_HEIGHT,
   BISTRO_GRID_WIDTH,
   computeFloorConnectedMask,
+  getLayoutGridSize,
   gridToWorldCenter,
   isValidInteriorWallEdge,
   parseWallEdgeKey,
@@ -15,7 +16,7 @@ import {
   type InteriorWallKind,
 } from '@averoverse-spatial';
 import * as THREE from 'three';
-import { BISTRO_BOUNDS, STATION_ANCHORS } from '../scene/bistroLayout';
+import { BISTRO_BOUNDS } from '../scene/bistroLayout';
 import type { BistroDrawerTab } from '../store/useBistroStore';
 import { mountAssetSlotIntoGroup } from './GlbRegistry';
 import {
@@ -34,15 +35,16 @@ import { elPill } from './WorldOverlayManager';
 
 /**
  * @file bistro-3d/src/engine/EnvironmentLayer.ts
- * @brief Isometric Bistro architectural shell with InstancedMesh 1x1 floor tiles & 1m wallpaper panels.
+ * @brief Dynamic Isometric Bistro architectural shell with InstancedMesh floor tiles,
+ *        wallpaper panels, and full-height translucent X-ray interior walls.
  */
 
-type EnvHoverKind = 'menu' | 'review' | 'staff' | null;
+type EnvHoverKind = 'staff' | null;
 
-const MAX_FLOOR_TILES = BISTRO_GRID_WIDTH * BISTRO_GRID_HEIGHT;
-const MAX_WALL_PANELS = 256;
-const MAX_INT_WALL_PARTS = 560;
-const MAX_INT_WALL_ACCENTS = 280;
+const MAX_FLOOR_TILES = 320;
+const MAX_WALL_PANELS = 420;
+const MAX_INT_WALL_PARTS = 720;
+const MAX_INT_WALL_ACCENTS = 360;
 
 export type WallViewMode = 'cutaway' | 'full' | 'low';
 
@@ -50,15 +52,18 @@ export class EnvironmentLayer {
   readonly group = new THREE.Group();
   readonly interactiveRoots: THREE.Object3D[] = [];
 
+  private readonly grassMesh: THREE.Mesh;
   private readonly diningFloorMesh: THREE.Mesh;
   private readonly kitchenFloorMesh: THREE.Mesh;
   private readonly backUpperWallMesh: THREE.Mesh;
   private readonly leftUpperWallMesh: THREE.Mesh;
   private readonly backLowerWallMesh: THREE.Mesh;
   private readonly leftLowerWallMesh: THREE.Mesh;
+  private readonly entranceMatMesh: THREE.Mesh;
   private readonly openSignBoardMesh: THREE.Mesh;
   private readonly openSignGroup: THREE.Group;
   private readonly rushHourSignGroup: THREE.Group;
+  private readonly outerPots: THREE.Group[] = [];
 
   private readonly floorTileGeom: THREE.BufferGeometry;
   private readonly floorConnectAttr: THREE.InstancedBufferAttribute;
@@ -68,13 +73,19 @@ export class EnvironmentLayer {
   private readonly wallUpperMat: THREE.MeshStandardMaterial;
   private readonly wallLowerInst: THREE.InstancedMesh;
   private readonly wallLowerMat: THREE.MeshStandardMaterial;
+  private readonly wallFadeUpperInst: THREE.InstancedMesh;
+  private readonly wallFadeUpperMat: THREE.MeshStandardMaterial;
+  private readonly wallFadeLowerInst: THREE.InstancedMesh;
+  private readonly wallFadeLowerMat: THREE.MeshStandardMaterial;
   private readonly intWallBodyInst: THREE.InstancedMesh;
   private readonly intWallBodyMat: THREE.MeshStandardMaterial;
   private readonly intWallAccentInst: THREE.InstancedMesh;
   private readonly intWallAccentMat: THREE.MeshStandardMaterial;
+  private readonly intWallFadeBodyInst: THREE.InstancedMesh;
+  private readonly intWallFadeBodyMat: THREE.MeshStandardMaterial;
+  private readonly intWallFadeAccentInst: THREE.InstancedMesh;
+  private readonly intWallFadeAccentMat: THREE.MeshStandardMaterial;
 
-  private readonly menuBoardGroup = new THREE.Group();
-  private readonly reviewBoardGroup = new THREE.Group();
   private readonly staffBoardGroup = new THREE.Group();
 
   private readonly dummy = new THREE.Object3D();
@@ -82,33 +93,27 @@ export class EnvironmentLayer {
 
   private hovered: EnvHoverKind = null;
   private lastLayoutSig = '';
+  private lastBoundsSig = '';
   private lastOpen: boolean | null = null;
-  private lastLossCount = -1;
   private lastRushHour: boolean | null = null;
-  private activeMenuLen = 0;
-  private rating = 5;
   private gachaTickets = 0;
   private cancelGlbFns: Array<() => void> = [];
 
   constructor() {
-    // 1. Exterior grass base (static)
-    const grass = makeMesh(
-      getBoxGeom(BISTRO_BOUNDS.width + 2.4, 0.32, BISTRO_BOUNDS.depth + 2.4),
+    // 1. Exterior grass base (scaled dynamically per expansion tier)
+    this.grassMesh = makeMesh(
+      getBoxGeom(1, 0.32, 1),
       getStandardMat({ color: '#365314', roughness: 0.95 }),
       { pos: [0, -0.22, 0], receiveShadow: true },
     );
-    grass.matrixAutoUpdate = false;
-    grass.updateMatrix();
-    this.group.add(grass);
+    this.group.add(this.grassMesh);
 
     // 2. Dynamic Base Floors
     this.diningFloorMesh = makeMesh(
-      getBoxGeom(BISTRO_BOUNDS.width, 0.08, BISTRO_BOUNDS.depth),
+      getBoxGeom(1, 0.08, 1),
       getStandardMat({ color: '#8c5832', roughness: 0.8 }),
       { pos: [0, -0.04, 0], receiveShadow: true },
     );
-    this.diningFloorMesh.matrixAutoUpdate = false;
-    this.diningFloorMesh.updateMatrix();
     this.group.add(this.diningFloorMesh);
 
     this.kitchenFloorMesh = makeMesh(
@@ -116,8 +121,6 @@ export class EnvironmentLayer {
       getStandardMat({ color: '#31363f', roughness: 0.65 }),
       { pos: [-4.0, 0.005, -2.0], receiveShadow: true },
     );
-    this.kitchenFloorMesh.matrixAutoUpdate = false;
-    this.kitchenFloorMesh.updateMatrix();
     this.group.add(this.kitchenFloorMesh);
 
     // 3. InstancedMesh for custom 1x1 Connected Floor Tiles (1 single draw call for up to 154 tiles)
@@ -182,66 +185,27 @@ if (vLocalTilePos.y > 0.0) {
     this.floorTilesInst.raycast = NOOP_RAYCAST;
     this.group.add(this.floorTilesInst);
 
-    // 4. Walls (flush strictly outside grid bounds [-7,+7] x [-5.5,+5.5])
+    // 4. Outer Walls (scaled dynamically per expansion tier, strictly outside grid bounds)
     this.backUpperWallMesh = makeMesh(
-      getBoxGeom(
-        BISTRO_BOUNDS.width + BISTRO_BOUNDS.wallThickness,
-        BISTRO_BOUNDS.wallHeight - 1.1,
-        BISTRO_BOUNDS.wallThickness - 0.02,
-      ),
+      getBoxGeom(1, BISTRO_BOUNDS.wallHeight - 1.1, BISTRO_BOUNDS.wallThickness - 0.02),
       getStandardMat({ color: '#fef3c7', roughness: 0.85 }),
-      {
-        pos: [
-          -BISTRO_BOUNDS.wallThickness / 2,
-          2.25,
-          -BISTRO_BOUNDS.halfD - (BISTRO_BOUNDS.wallThickness + 0.02) / 2,
-        ],
-        castShadow: true,
-        receiveShadow: true,
-      },
+      { castShadow: true, receiveShadow: true },
     );
-    this.backUpperWallMesh.matrixAutoUpdate = false;
-    this.backUpperWallMesh.updateMatrix();
-
     this.leftUpperWallMesh = makeMesh(
-      getBoxGeom(
-        BISTRO_BOUNDS.wallThickness - 0.02,
-        BISTRO_BOUNDS.wallHeight - 1.1,
-        BISTRO_BOUNDS.depth + 0.02,
-      ),
+      getBoxGeom(BISTRO_BOUNDS.wallThickness - 0.02, BISTRO_BOUNDS.wallHeight - 1.1, 1),
       getStandardMat({ color: '#fde68a', roughness: 0.85 }),
-      {
-        pos: [-BISTRO_BOUNDS.halfW - (BISTRO_BOUNDS.wallThickness + 0.02) / 2, 2.25, -0.01],
-        castShadow: true,
-        receiveShadow: true,
-      },
+      { castShadow: true, receiveShadow: true },
     );
-    this.leftUpperWallMesh.matrixAutoUpdate = false;
-    this.leftUpperWallMesh.updateMatrix();
-
     this.backLowerWallMesh = makeMesh(
-      getBoxGeom(BISTRO_BOUNDS.width + BISTRO_BOUNDS.wallThickness, 1.1, BISTRO_BOUNDS.wallThickness),
+      getBoxGeom(1, 1.1, BISTRO_BOUNDS.wallThickness),
       getStandardMat({ color: '#92400e', roughness: 0.75 }),
-      {
-        pos: [-BISTRO_BOUNDS.wallThickness / 2, 0.55, -BISTRO_BOUNDS.halfD - BISTRO_BOUNDS.wallThickness / 2],
-        castShadow: true,
-        receiveShadow: true,
-      },
+      { castShadow: true, receiveShadow: true },
     );
-    this.backLowerWallMesh.matrixAutoUpdate = false;
-    this.backLowerWallMesh.updateMatrix();
-
     this.leftLowerWallMesh = makeMesh(
-      getBoxGeom(BISTRO_BOUNDS.wallThickness, 1.1, BISTRO_BOUNDS.depth),
+      getBoxGeom(BISTRO_BOUNDS.wallThickness, 1.1, 1),
       getStandardMat({ color: '#92400e', roughness: 0.75 }),
-      {
-        pos: [-BISTRO_BOUNDS.halfW - BISTRO_BOUNDS.wallThickness / 2, 0.55, 0],
-        castShadow: true,
-        receiveShadow: true,
-      },
+      { castShadow: true, receiveShadow: true },
     );
-    this.leftLowerWallMesh.matrixAutoUpdate = false;
-    this.leftLowerWallMesh.updateMatrix();
 
     this.group.add(
       this.backUpperWallMesh,
@@ -250,7 +214,7 @@ if (vLocalTilePos.y > 0.0) {
       this.leftLowerWallMesh,
     );
 
-    // 5. InstancedMesh for custom 1m Wallpaper Panels (2 draw calls total)
+    // 5. InstancedMesh for custom 1m Wallpaper Panels (opaque + translucent X-ray layers)
     this.wallUpperMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 });
     this.wallUpperInst = new THREE.InstancedMesh(
       getBoxGeom(0.99, 2.28, 0.006),
@@ -273,9 +237,48 @@ if (vLocalTilePos.y > 0.0) {
     this.wallLowerInst.frustumCulled = false;
     this.wallLowerInst.raycast = NOOP_RAYCAST;
 
-    this.group.add(this.wallUpperInst, this.wallLowerInst);
+    this.wallFadeUpperMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.8,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    this.wallFadeUpperInst = new THREE.InstancedMesh(
+      getBoxGeom(0.99, 2.28, 0.006),
+      this.wallFadeUpperMat,
+      MAX_WALL_PANELS,
+    );
+    this.wallFadeUpperInst.count = 0;
+    this.wallFadeUpperInst.renderOrder = 8;
+    this.wallFadeUpperInst.frustumCulled = false;
+    this.wallFadeUpperInst.raycast = NOOP_RAYCAST;
 
-    // 5b. InstancedMesh for Edge-Based Interior Walls, Doors, Pass Windows & Corner Pillars (2 draw calls)
+    this.wallFadeLowerMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.74,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    this.wallFadeLowerInst = new THREE.InstancedMesh(
+      getBoxGeom(0.99, 1.09, 0.005),
+      this.wallFadeLowerMat,
+      MAX_WALL_PANELS,
+    );
+    this.wallFadeLowerInst.count = 0;
+    this.wallFadeLowerInst.renderOrder = 8;
+    this.wallFadeLowerInst.frustumCulled = false;
+    this.wallFadeLowerInst.raycast = NOOP_RAYCAST;
+
+    this.group.add(
+      this.wallUpperInst,
+      this.wallLowerInst,
+      this.wallFadeUpperInst,
+      this.wallFadeLowerInst,
+    );
+
+    // 5b. InstancedMesh for Edge-Based Interior Walls (full-height opaque + full-height translucent fade)
     this.intWallBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
     this.intWallBodyInst = new THREE.InstancedMesh(
       getBoxGeom(1, 1, 1),
@@ -299,22 +302,56 @@ if (vLocalTilePos.y > 0.0) {
     this.intWallAccentInst.frustumCulled = false;
     this.intWallAccentInst.raycast = NOOP_RAYCAST;
 
-    this.group.add(this.intWallBodyInst, this.intWallAccentInst);
+    this.intWallFadeBodyMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.82,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    this.intWallFadeBodyInst = new THREE.InstancedMesh(
+      getBoxGeom(1, 1, 1),
+      this.intWallFadeBodyMat,
+      MAX_INT_WALL_PARTS,
+    );
+    this.intWallFadeBodyInst.count = 0;
+    this.intWallFadeBodyInst.renderOrder = 7;
+    this.intWallFadeBodyInst.frustumCulled = false;
+    this.intWallFadeBodyInst.raycast = NOOP_RAYCAST;
+
+    this.intWallFadeAccentMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.48,
+      transparent: true,
+      opacity: 0.25,
+      depthWrite: false,
+    });
+    this.intWallFadeAccentInst = new THREE.InstancedMesh(
+      getBoxGeom(1, 1, 1),
+      this.intWallFadeAccentMat,
+      MAX_INT_WALL_ACCENTS,
+    );
+    this.intWallFadeAccentInst.count = 0;
+    this.intWallFadeAccentInst.renderOrder = 7;
+    this.intWallFadeAccentInst.frustumCulled = false;
+    this.intWallFadeAccentInst.raycast = NOOP_RAYCAST;
+
+    this.group.add(
+      this.intWallBodyInst,
+      this.intWallAccentInst,
+      this.intWallFadeBodyInst,
+      this.intWallFadeAccentInst,
+    );
 
     // 6. Entrance Mat & OPEN/CLOSED Signpost
-    const mat = makeMesh(
+    this.entranceMatMesh = makeMesh(
       getBoxGeom(1.8, 0.03, 1.1),
       getStandardMat({ color: '#b91c1c', roughness: 0.9 }),
-      { pos: STATION_ANCHORS.entranceMat, receiveShadow: true },
+      { pos: [1.5, 0.02, 4.9], receiveShadow: true },
     );
-    this.group.add(mat);
+    this.group.add(this.entranceMatMesh);
 
     this.openSignGroup = new THREE.Group();
-    this.openSignGroup.position.set(
-      STATION_ANCHORS.entranceMat[0],
-      0.35,
-      STATION_ANCHORS.entranceMat[2] + 0.72,
-    );
     const postGeom = getCylinderGeom(0.04, 0.04, 0.7, 6);
     const postMat = getStandardMat({ color: '#78350f' });
     this.openSignBoardMesh = makeMesh(
@@ -349,7 +386,6 @@ if (vLocalTilePos.y > 0.0) {
 
     // 8. Rush Hour Neon Sign
     this.rushHourSignGroup = new THREE.Group();
-    this.rushHourSignGroup.position.set(-2.0, 2.85, -BISTRO_BOUNDS.halfD + 0.02);
     this.rushHourSignGroup.visible = false;
     this.rushHourSignGroup.add(
       makeMesh(
@@ -359,38 +395,8 @@ if (vLocalTilePos.y > 0.0) {
     );
     this.group.add(this.rushHourSignGroup);
 
-    // 9. Interactive Wall Boards (Menu, Review, Staff)
-    this.setupInteractiveBoard(this.menuBoardGroup, STATION_ANCHORS.menuBoard, 'menu_board', 'menu', 'menu', () => {
-      const g = new THREE.Group();
-      g.add(
-        makeMesh(getBoxGeom(0.12, 1.25, 1.85), getStandardMat({ color: '#78350f', roughness: 0.7 }), {
-          castShadow: true,
-        }),
-        makeMesh(
-          getBoxGeom(0.03, 1.08, 1.68),
-          getStandardMat({ color: '#1e293b', emissive: '#0f172a', emissiveIntensity: 0.2 }),
-          { pos: [0.07, 0, 0] },
-        ),
-      );
-      return { group: g };
-    });
-
-    this.setupInteractiveBoard(this.reviewBoardGroup, STATION_ANCHORS.reviewBoard, 'review_board', 'review', 'social', () => {
-      const g = new THREE.Group();
-      g.add(
-        makeMesh(getBoxGeom(0.12, 1.05, 1.45), getStandardMat({ color: '#78350f', roughness: 0.7 }), {
-          castShadow: true,
-        }),
-        makeMesh(
-          getBoxGeom(0.03, 0.88, 1.28),
-          getStandardMat({ color: '#fef3c7', emissive: '#000000', emissiveIntensity: 0.25 }),
-          { pos: [0.07, 0, 0] },
-        ),
-      );
-      return { group: g };
-    });
-
-    this.setupInteractiveBoard(this.staffBoardGroup, STATION_ANCHORS.staffBoard, 'staff_board', 'staff', 'gacha', () => {
+    // 9. Staff Board on back wall (Menu & Review wall boards removed)
+    this.setupInteractiveBoard(this.staffBoardGroup, [2.25, 2.05, -5.46], 'staff_board', 'staff', 'gacha', () => {
       const g = new THREE.Group();
       g.add(
         makeMesh(getBoxGeom(1.65, 1.05, 0.12), getStandardMat({ color: '#78350f', roughness: 0.7 }), {
@@ -405,30 +411,71 @@ if (vLocalTilePos.y > 0.0) {
       return { group: g };
     });
 
-    // 10. Exterior Decorative Potted Bushes (static)
+    // 10. Exterior Decorative Potted Bushes (repositioned dynamically with expansion)
     const potGeom = getCylinderGeom(0.35, 0.26, 0.5, 8);
     const potMat = getStandardMat({ color: '#b45309', roughness: 0.8 });
     const bushGeom = getDodecahedronGeom(0.45, 0);
     const bushMat = getStandardMat({ color: '#15803d', roughness: 0.85 });
-    for (const pos of [
-      [-7.75, 0, 5.2],
-      [7.6, 0, 5.2],
-      [7.6, 0, -5.2],
-    ] as [number, number, number][]) {
+    for (let i = 0; i < 3; i++) {
       const bg = new THREE.Group();
-      bg.position.set(pos[0], pos[1], pos[2]);
       bg.add(
         makeMesh(potGeom, potMat, { pos: [0, 0.25, 0], castShadow: true }),
         makeMesh(bushGeom, bushMat, { pos: [0, 0.72, 0], castShadow: true }),
       );
       this.group.add(bg);
+      this.outerPots.push(bg);
     }
+
+    this.applyRoomBounds(BISTRO_GRID_WIDTH, BISTRO_GRID_HEIGHT);
+  }
+
+  private applyRoomBounds(gridW: number, gridH: number): void {
+    const boundsSig = `${gridW}x${gridH}`;
+    if (this.lastBoundsSig === boundsSig) return;
+    this.lastBoundsSig = boundsSig;
+
+    const halfW = gridW / 2;
+    const halfD = gridH / 2;
+    const wallT = BISTRO_BOUNDS.wallThickness;
+
+    this.grassMesh.scale.set(gridW + 2.4, 1, gridH + 2.4);
+    this.diningFloorMesh.scale.set(gridW, 1, gridH);
+    this.kitchenFloorMesh.position.set(-halfW + 3.0, 0.005, -halfD + 3.5);
+
+    this.backUpperWallMesh.scale.set(gridW + wallT, 1, 1);
+    this.backUpperWallMesh.position.set(-wallT / 2, 2.25, -halfD - (wallT + 0.02) / 2);
+
+    this.leftUpperWallMesh.scale.set(1, 1, gridH + 0.02);
+    this.leftUpperWallMesh.position.set(-halfW - (wallT + 0.02) / 2, 2.25, -0.01);
+
+    this.backLowerWallMesh.scale.set(gridW + wallT, 1, 1);
+    this.backLowerWallMesh.position.set(-wallT / 2, 0.55, -halfD - wallT / 2);
+
+    this.leftLowerWallMesh.scale.set(1, 1, gridH);
+    this.leftLowerWallMesh.position.set(-halfW - wallT / 2, 0.55, 0);
+
+    const entTileGx = Math.min(gridW - 2, 8);
+    const entWorld = gridToWorldCenter(entTileGx, gridH - 1, 1, 1, gridW, gridH);
+    this.entranceMatMesh.position.set(entWorld.x, 0.02, halfD - 0.55);
+    this.openSignGroup.position.set(entWorld.x, 0.35, halfD + 0.16);
+    this.rushHourSignGroup.position.set(-2.0, 2.85, -halfD + 0.02);
+    this.staffBoardGroup.position.set(2.25, 2.05, -halfD + 0.04);
+
+    const potCoords: [number, number, number][] = [
+      [-halfW - 0.75, 0, halfD - 0.3],
+      [halfW + 0.6, 0, halfD - 0.3],
+      [halfW + 0.6, 0, -halfD + 0.3],
+    ];
+    this.outerPots.forEach((p, idx) => {
+      const c = potCoords[idx];
+      if (c) p.position.set(c[0], c[1], c[2]);
+    });
   }
 
   private setupInteractiveBoard(
     group: THREE.Group,
     pos: [number, number, number],
-    assetId: 'menu_board' | 'review_board' | 'staff_board',
+    assetId: 'staff_board',
     hoverKind: EnvHoverKind,
     drawer: BistroDrawerTab,
     createFallback: () => { group: THREE.Group },
@@ -451,14 +498,15 @@ if (vLocalTilePos.y > 0.0) {
   syncState(
     restaurant: RestaurantState,
     layout: BistroLayoutState,
-    marketByItem: Record<string, MarketItemSnapshot>,
+    _marketByItem: Record<string, MarketItemSnapshot>,
     isRushHour: boolean,
     wallViewMode: WallViewMode = 'cutaway',
     cameraPos?: THREE.Vector3,
   ): void {
-    this.activeMenuLen = restaurant.activeMenu.length;
-    this.rating = restaurant.rating;
     this.gachaTickets = restaurant.gachaTickets;
+
+    const dims = getLayoutGridSize(layout);
+    this.applyRoomBounds(dims.width, dims.height);
 
     const isOpen = restaurant.operatingStatus !== 'CLOSED';
     if (this.lastOpen !== isOpen) {
@@ -475,24 +523,6 @@ if (vLocalTilePos.y > 0.0) {
       this.rushHourSignGroup.visible = isRushHour;
     }
 
-    const prices: Record<string, number> = {};
-    for (const [id, snap] of Object.entries(marketByItem)) {
-      prices[id] = snap.buyPriceVnd;
-    }
-    const lossCount = countLossMenuDishes(restaurant.activeMenu, prices);
-    if (this.lastLossCount !== lossCount) {
-      this.lastLossCount = lossCount;
-      // Update procedural fallback face if present
-      const faceMesh = this.menuBoardGroup.children[0]?.children[1] as THREE.Mesh | undefined;
-      if (faceMesh && faceMesh.isMesh) {
-        faceMesh.material = getStandardMat({
-          color: '#1e293b',
-          emissive: lossCount > 0 ? '#991b1b' : '#0f172a',
-          emissiveIntensity: lossCount > 0 ? 0.55 : 0.2,
-        });
-      }
-    }
-
     const camX = cameraPos?.x ?? 16;
     const camZ = cameraPos?.z ?? 17;
     const camLen = Math.hypot(camX, camZ) || 1;
@@ -503,6 +533,8 @@ if (vLocalTilePos.y > 0.0) {
 
     // Update dynamic surface materials & InstancedMesh tiles/walls/panels only when layout or view mode changes
     const layoutSig = JSON.stringify({
+      gw: dims.width,
+      gh: dims.height,
       s: layout.surfaces,
       ft: layout.floorTiles ?? {},
       wp: layout.wallPanels ?? {},
@@ -540,31 +572,25 @@ if (vLocalTilePos.y > 0.0) {
     this.backLowerWallMesh.material = wainscotMat;
     this.leftLowerWallMesh.material = wainscotMat;
 
-    // 0. Build wall lookup + blockedEdges for connected floor masks and cutaway heights
+    // 0. Build wall lookup + blockedEdges + X-ray fade metadata (walls keep full height for wall decor)
     const placedWalls = layout.walls ?? {};
     const blockedEdges = new Set<string>();
-    const edgeHeights = new Map<string, number>();
+    const edgeMeta = new Map<string, { wallH: number; faded: boolean }>();
 
-    const computeEdgeTargetHeight = (kind: InteriorWallKind, wx: number, wz: number): number => {
-      if (wallViewMode === 'low') {
-        return kind === 'half' ? 0.36 : 0.44;
-      }
-      if (wallViewMode === 'full') {
-        return kind === 'half' ? 1.12 : 3.2;
-      }
-      // cutaway mode: Foreground walls toward camera sit low (~0.62m), background walls mid-height (~1.38m)
-      const isForeground = wx * camDirX + wz * camDirZ >= -1.2;
-      if (isForeground) {
-        return kind === 'half' ? 0.56 : 0.62;
-      }
-      if (kind === 'half') return 1.05;
-      if (kind === 'pass_window') return 0.98;
-      return 1.38;
+    const computeRealWallHeight = (kind: InteriorWallKind): number =>
+      kind === 'half' ? 1.12 : 3.2;
+
+    const shouldFadeEdge = (wx: number, wz: number): boolean => {
+      if (wallViewMode === 'full') return false;
+      if (wallViewMode === 'low') return true;
+      return wx * camDirX + wz * camDirZ >= -1.2;
     };
 
-    // 1. Update InstancedMesh Interior Edge Walls + Door Frames + Pass Windows + Corner Pillars
+    // 1. Update InstancedMesh Interior Edge Walls (solid vs translucent X-ray)
     let bodyIdx = 0;
     let accentIdx = 0;
+    let fadeBodyIdx = 0;
+    let fadeAccentIdx = 0;
 
     const pushWallBody = (
       x: number,
@@ -575,16 +601,25 @@ if (vLocalTilePos.y > 0.0) {
       sz: number,
       rotY: number,
       hex: string,
+      faded: boolean,
     ) => {
-      if (bodyIdx >= MAX_INT_WALL_PARTS || sy <= 0.01) return;
+      if (sy <= 0.01) return;
       this.dummy.position.set(x, y, z);
       this.dummy.rotation.set(0, rotY, 0);
       this.dummy.scale.set(sx, sy, sz);
       this.dummy.updateMatrix();
-      this.intWallBodyInst.setMatrixAt(bodyIdx, this.dummy.matrix);
       this.tmpColor.set(hex);
-      this.intWallBodyInst.setColorAt(bodyIdx, this.tmpColor);
-      bodyIdx += 1;
+      if (faded) {
+        if (fadeBodyIdx >= MAX_INT_WALL_PARTS) return;
+        this.intWallFadeBodyInst.setMatrixAt(fadeBodyIdx, this.dummy.matrix);
+        this.intWallFadeBodyInst.setColorAt(fadeBodyIdx, this.tmpColor);
+        fadeBodyIdx += 1;
+      } else {
+        if (bodyIdx >= MAX_INT_WALL_PARTS) return;
+        this.intWallBodyInst.setMatrixAt(bodyIdx, this.dummy.matrix);
+        this.intWallBodyInst.setColorAt(bodyIdx, this.tmpColor);
+        bodyIdx += 1;
+      }
     };
 
     const pushWallAccent = (
@@ -596,79 +631,83 @@ if (vLocalTilePos.y > 0.0) {
       sz: number,
       rotY: number,
       hex: string,
+      faded: boolean,
     ) => {
-      if (accentIdx >= MAX_INT_WALL_ACCENTS || sy <= 0.01) return;
+      if (sy <= 0.01) return;
       this.dummy.position.set(x, y, z);
       this.dummy.rotation.set(0, rotY, 0);
       this.dummy.scale.set(sx, sy, sz);
       this.dummy.updateMatrix();
-      this.intWallAccentInst.setMatrixAt(accentIdx, this.dummy.matrix);
       this.tmpColor.set(hex);
-      this.intWallAccentInst.setColorAt(accentIdx, this.tmpColor);
-      accentIdx += 1;
+      if (faded) {
+        if (fadeAccentIdx >= MAX_INT_WALL_ACCENTS) return;
+        this.intWallFadeAccentInst.setMatrixAt(fadeAccentIdx, this.dummy.matrix);
+        this.intWallFadeAccentInst.setColorAt(fadeAccentIdx, this.tmpColor);
+        fadeAccentIdx += 1;
+      } else {
+        if (accentIdx >= MAX_INT_WALL_ACCENTS) return;
+        this.intWallAccentInst.setMatrixAt(accentIdx, this.dummy.matrix);
+        this.intWallAccentInst.setColorAt(accentIdx, this.tmpColor);
+        accentIdx += 1;
+      }
     };
 
     const vertexIncidents = new Map<
       string,
-      { vx: number; vz: number; maxH: number; count: number; color: string }
+      { vx: number; vz: number; maxH: number; count: number; color: string; allFaded: boolean }
     >();
-    const noteVertex = (vx: number, vz: number, h: number, color: string) => {
+    const noteVertex = (vx: number, vz: number, h: number, color: string, faded: boolean) => {
       const k = `${vx},${vz}`;
       const existing = vertexIncidents.get(k);
       if (existing) {
         existing.count += 1;
         if (h > existing.maxH) existing.maxH = h;
+        existing.allFaded = existing.allFaded && faded;
       } else {
-        vertexIncidents.set(k, { vx, vz, maxH: h, count: 1, color });
+        vertexIncidents.set(k, { vx, vz, maxH: h, count: 1, color, allFaded: faded });
       }
     };
 
     for (const [edgeKey, wallAssetId] of Object.entries(placedWalls)) {
       const spec = WALL_EDGE_BY_ID[wallAssetId];
-      if (!spec || !isValidInteriorWallEdge(edgeKey)) continue;
-      const center = wallEdgeToWorldCenter(edgeKey);
+      if (!spec || !isValidInteriorWallEdge(edgeKey, dims.width, dims.height)) continue;
+      const center = wallEdgeToWorldCenter(edgeKey, dims.width, dims.height);
       const parsed = parseWallEdgeKey(edgeKey);
       if (!center || !parsed) continue;
       if (spec.blocksMovement) blockedEdges.add(edgeKey);
 
       const rotY = center.orient === 'v' ? Math.PI / 2 : 0;
-      const wallH = computeEdgeTargetHeight(spec.kind, center.x, center.z);
-      edgeHeights.set(edgeKey, wallH);
+      const wallH = computeRealWallHeight(spec.kind);
+      const faded = shouldFadeEdge(center.x, center.z);
+      edgeMeta.set(edgeKey, { wallH, faded });
 
       if (spec.kind === 'solid') {
-        pushWallBody(center.x, wallH / 2, center.z, 1.0, wallH, 0.14, rotY, spec.primaryHex);
-        pushWallAccent(center.x, wallH + 0.02, center.z, 1.02, 0.04, 0.17, rotY, spec.accentHex);
+        pushWallBody(center.x, wallH / 2, center.z, 1.0, wallH, 0.14, rotY, spec.primaryHex, faded);
+        pushWallAccent(center.x, wallH + 0.02, center.z, 1.02, 0.04, 0.17, rotY, spec.accentHex, faded);
       } else if (spec.kind === 'half') {
-        pushWallBody(center.x, wallH / 2, center.z, 1.0, wallH, 0.14, rotY, spec.primaryHex);
-        pushWallAccent(center.x, wallH + 0.025, center.z, 1.0, 0.05, 0.18, rotY, spec.accentHex);
+        pushWallBody(center.x, wallH / 2, center.z, 1.0, wallH, 0.14, rotY, spec.primaryHex, faded);
+        pushWallAccent(center.x, wallH + 0.025, center.z, 1.0, 0.05, 0.18, rotY, spec.accentHex, faded);
       } else if (spec.kind === 'door') {
-        // Left & right door jambs centered cleanly along edge (open center passage!)
         const jambOff = 0.42;
         const jdx = center.orient === 'h' ? jambOff : 0;
         const jdz = center.orient === 'v' ? jambOff : 0;
-        pushWallBody(center.x - jdx, wallH / 2, center.z - jdz, 0.16, wallH, 0.16, rotY, spec.primaryHex);
-        pushWallBody(center.x + jdx, wallH / 2, center.z + jdz, 0.16, wallH, 0.16, rotY, spec.primaryHex);
-        // Header transom only when wall is in full height mode
-        if (wallViewMode === 'full' && wallH > 2.4) {
-          pushWallBody(center.x, wallH - 0.45, center.z, 1.0, 0.9, 0.14, rotY, spec.primaryHex);
-        }
-        // Subtle brass threshold floor plate so doorway reads clearly even in cutaway/low views
-        pushWallAccent(center.x, 0.022, center.z, 0.68, 0.015, 0.18, rotY, spec.accentHex);
+        pushWallBody(center.x - jdx, wallH / 2, center.z - jdz, 0.16, wallH, 0.16, rotY, spec.primaryHex, faded);
+        pushWallBody(center.x + jdx, wallH / 2, center.z + jdz, 0.16, wallH, 0.16, rotY, spec.primaryHex, faded);
+        pushWallBody(center.x, 2.75, center.z, 1.0, 0.9, 0.14, rotY, spec.primaryHex, faded);
+        pushWallAccent(center.x, 0.022, center.z, 0.68, 0.015, 0.18, rotY, spec.accentHex, false);
       } else {
-        // pass_window: waist-high service wall + prominent yellow pass shelf + upper header when full height
-        pushWallBody(center.x, wallH / 2, center.z, 1.0, wallH, 0.16, rotY, spec.primaryHex);
-        pushWallAccent(center.x, wallH + 0.03, center.z, 1.0, 0.06, 0.24, rotY, spec.accentHex);
-        if (wallViewMode === 'full') {
-          pushWallBody(center.x, 2.75, center.z, 1.0, 0.9, 0.14, rotY, spec.primaryHex);
-        }
+        // pass_window: waist-high service wall + pass shelf + upper header (translucent when faded)
+        pushWallBody(center.x, 0.525, center.z, 1.0, 1.05, 0.16, rotY, spec.primaryHex, faded);
+        pushWallAccent(center.x, 1.08, center.z, 1.0, 0.06, 0.24, rotY, spec.accentHex, faded);
+        pushWallBody(center.x, 2.75, center.z, 1.0, 0.9, 0.14, rotY, spec.primaryHex, faded);
       }
 
       if (parsed.orient === 'h') {
-        noteVertex(parsed.gx, parsed.gz, wallH, spec.primaryHex);
-        noteVertex(parsed.gx + 1, parsed.gz, wallH, spec.primaryHex);
+        noteVertex(parsed.gx, parsed.gz, wallH, spec.primaryHex, faded);
+        noteVertex(parsed.gx + 1, parsed.gz, wallH, spec.primaryHex, faded);
       } else {
-        noteVertex(parsed.gx, parsed.gz, wallH, spec.primaryHex);
-        noteVertex(parsed.gx, parsed.gz + 1, wallH, spec.primaryHex);
+        noteVertex(parsed.gx, parsed.gz, wallH, spec.primaryHex, faded);
+        noteVertex(parsed.gx, parsed.gz + 1, wallH, spec.primaryHex, faded);
       }
     }
 
@@ -676,18 +715,24 @@ if (vLocalTilePos.y > 0.0) {
     for (const v of vertexIncidents.values()) {
       const touchesOuterShell = v.vx === 0 || v.vz === 0;
       if (v.count >= 2 || touchesOuterShell || v.count === 1) {
-        const px = v.vx - BISTRO_BOUNDS.halfW;
-        const pz = v.vz - BISTRO_BOUNDS.halfD;
-        pushWallBody(px, v.maxH / 2, pz, 0.17, v.maxH, 0.17, 0, v.color);
+        const px = v.vx - dims.halfW;
+        const pz = v.vz - dims.halfD;
+        pushWallBody(px, v.maxH / 2, pz, 0.17, v.maxH, 0.17, 0, v.color, v.allFaded);
       }
     }
 
     this.intWallBodyInst.count = bodyIdx;
     this.intWallAccentInst.count = accentIdx;
+    this.intWallFadeBodyInst.count = fadeBodyIdx;
+    this.intWallFadeAccentInst.count = fadeAccentIdx;
     this.intWallBodyInst.instanceMatrix.needsUpdate = true;
     this.intWallAccentInst.instanceMatrix.needsUpdate = true;
+    this.intWallFadeBodyInst.instanceMatrix.needsUpdate = true;
+    this.intWallFadeAccentInst.instanceMatrix.needsUpdate = true;
     if (this.intWallBodyInst.instanceColor) this.intWallBodyInst.instanceColor.needsUpdate = true;
     if (this.intWallAccentInst.instanceColor) this.intWallAccentInst.instanceColor.needsUpdate = true;
+    if (this.intWallFadeBodyInst.instanceColor) this.intWallFadeBodyInst.instanceColor.needsUpdate = true;
+    if (this.intWallFadeAccentInst.instanceColor) this.intWallFadeAccentInst.instanceColor.needsUpdate = true;
 
     // 2. Update InstancedMesh for Connected 1x1 Floor Tiles (16-state N/E/S/W autotile)
     const floorTileMap = layout.floorTiles ?? {};
@@ -702,7 +747,7 @@ if (vLocalTilePos.y > 0.0) {
         const gz = Number(gzStr);
         const surf = SURFACE_BY_ID[surfId];
         if (!surf || !Number.isInteger(gx) || !Number.isInteger(gz)) continue;
-        const wc = gridToWorldCenter(gx, gz, 1, 1);
+        const wc = gridToWorldCenter(gx, gz, 1, 1, dims.width, dims.height);
         const useAlt =
           (surf.id === 'terracotta_checker' || surf.id === 'cream_mosaic') && (gx + gz) % 2 === 1;
         this.dummy.position.set(wc.x, 0.017, wc.z);
@@ -725,41 +770,79 @@ if (vLocalTilePos.y > 0.0) {
 
     // 3. Update InstancedMesh for 1m Wallpaper Panels (outer shell + interior edge walls)
     let panelIdx = 0;
+    let fadePanelIdx = 0;
+    const pushWallpaperPanel = (
+      lowerPos: [number, number, number],
+      lowerScale: [number, number, number],
+      upperPos: [number, number, number],
+      upperScale: [number, number, number],
+      rotY: number,
+      primaryHex: string,
+      secondaryHex: string,
+      faded: boolean,
+    ) => {
+      const idx = faded ? fadePanelIdx : panelIdx;
+      if (idx >= MAX_WALL_PANELS) return;
+      const uInst = faded ? this.wallFadeUpperInst : this.wallUpperInst;
+      const lInst = faded ? this.wallFadeLowerInst : this.wallLowerInst;
+
+      this.dummy.rotation.set(0, rotY, 0);
+      this.dummy.position.set(lowerPos[0], lowerPos[1], lowerPos[2]);
+      this.dummy.scale.set(lowerScale[0], lowerScale[1], lowerScale[2]);
+      this.dummy.updateMatrix();
+      lInst.setMatrixAt(idx, this.dummy.matrix);
+
+      this.dummy.position.set(upperPos[0], upperPos[1], upperPos[2]);
+      this.dummy.scale.set(upperScale[0], upperScale[1], upperScale[2]);
+      this.dummy.updateMatrix();
+      uInst.setMatrixAt(idx, this.dummy.matrix);
+
+      this.tmpColor.set(primaryHex);
+      uInst.setColorAt(idx, this.tmpColor);
+      this.tmpColor.set(secondaryHex);
+      lInst.setColorAt(idx, this.tmpColor);
+
+      if (faded) fadePanelIdx += 1;
+      else panelIdx += 1;
+    };
+
     if (layout.wallPanels) {
       for (const [k, surfId] of Object.entries(layout.wallPanels)) {
-        if (panelIdx >= MAX_WALL_PANELS) break;
         const surf = SURFACE_BY_ID[surfId];
         if (!surf || surf.slot !== 'wallStyle') continue;
-        const parsed = parseWallPanelKey(k);
+        const parsed = parseWallPanelKey(k, dims.width, dims.height);
         if (!parsed) continue;
 
         if (parsed.kind === 'back') {
-          const posAlong = -BISTRO_BOUNDS.halfW + 0.5 + parsed.gx;
-          this.dummy.position.set(posAlong, 2.25, -BISTRO_BOUNDS.halfD - 0.016);
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(1, 1, 1);
-          this.dummy.updateMatrix();
-          this.wallUpperInst.setMatrixAt(panelIdx, this.dummy.matrix);
-
-          this.dummy.position.set(posAlong, 0.55, -BISTRO_BOUNDS.halfD + 0.003);
-          this.dummy.updateMatrix();
-          this.wallLowerInst.setMatrixAt(panelIdx, this.dummy.matrix);
+          const posAlong = -dims.halfW + 0.5 + parsed.gx;
+          pushWallpaperPanel(
+            [posAlong, 0.55, -dims.halfD + 0.003],
+            [1, 1, 1],
+            [posAlong, 2.25, -dims.halfD - 0.016],
+            [1, 1, 1],
+            0,
+            surf.primaryHex,
+            surf.secondaryHex,
+            false,
+          );
         } else if (parsed.kind === 'left') {
-          const posAlong = -BISTRO_BOUNDS.halfD + 0.5 + parsed.gz;
-          this.dummy.position.set(-BISTRO_BOUNDS.halfW - 0.016, 2.25, posAlong);
-          this.dummy.rotation.set(0, Math.PI / 2, 0);
-          this.dummy.scale.set(1, 1, 1);
-          this.dummy.updateMatrix();
-          this.wallUpperInst.setMatrixAt(panelIdx, this.dummy.matrix);
-
-          this.dummy.position.set(-BISTRO_BOUNDS.halfW + 0.003, 0.55, posAlong);
-          this.dummy.updateMatrix();
-          this.wallLowerInst.setMatrixAt(panelIdx, this.dummy.matrix);
+          const posAlong = -dims.halfD + 0.5 + parsed.gz;
+          pushWallpaperPanel(
+            [-dims.halfW + 0.003, 0.55, posAlong],
+            [1, 1, 1],
+            [-dims.halfW - 0.016, 2.25, posAlong],
+            [1, 1, 1],
+            Math.PI / 2,
+            surf.primaryHex,
+            surf.secondaryHex,
+            false,
+          );
         } else {
-          // Interior edge wallpaper panel aligned with edgeHeight
           if (!placedWalls[parsed.edgeKey]) continue;
-          const ec = wallEdgeToWorldCenter(parsed.edgeKey);
-          const wh = edgeHeights.get(parsed.edgeKey) ?? 1.2;
+          const ec = wallEdgeToWorldCenter(parsed.edgeKey, dims.width, dims.height);
+          const meta = edgeMeta.get(parsed.edgeKey);
+          const wh = meta?.wallH ?? 3.2;
+          const faded = meta?.faded ?? false;
           if (!ec || wh < 0.3) continue;
           const lowerH = Math.min(1.09, wh * 0.48);
           const upperH = Math.max(0, wh - lowerH);
@@ -768,31 +851,31 @@ if (vLocalTilePos.y > 0.0) {
           const ox = parsed.orient === 'v' ? (parsed.side === 'w' ? -offset : offset) : 0;
           const oz = parsed.orient === 'h' ? (parsed.side === 'n' ? -offset : offset) : 0;
 
-          this.dummy.rotation.set(0, rotY, 0);
-          this.dummy.position.set(ec.x + ox, lowerH / 2, ec.z + oz);
-          this.dummy.scale.set(0.96, lowerH / 1.09, 1);
-          this.dummy.updateMatrix();
-          this.wallLowerInst.setMatrixAt(panelIdx, this.dummy.matrix);
-
-          this.dummy.position.set(ec.x + ox, lowerH + upperH / 2, ec.z + oz);
-          this.dummy.scale.set(0.96, upperH > 0.02 ? upperH / 2.28 : 0.001, 1);
-          this.dummy.updateMatrix();
-          this.wallUpperInst.setMatrixAt(panelIdx, this.dummy.matrix);
+          pushWallpaperPanel(
+            [ec.x + ox, lowerH / 2, ec.z + oz],
+            [0.96, lowerH / 1.09, 1],
+            [ec.x + ox, lowerH + upperH / 2, ec.z + oz],
+            [0.96, upperH > 0.02 ? upperH / 2.28 : 0.001, 1],
+            rotY,
+            surf.primaryHex,
+            surf.secondaryHex,
+            faded,
+          );
         }
-
-        this.tmpColor.set(surf.primaryHex);
-        this.wallUpperInst.setColorAt(panelIdx, this.tmpColor);
-        this.tmpColor.set(surf.secondaryHex);
-        this.wallLowerInst.setColorAt(panelIdx, this.tmpColor);
-        panelIdx += 1;
       }
     }
     this.wallUpperInst.count = panelIdx;
     this.wallLowerInst.count = panelIdx;
+    this.wallFadeUpperInst.count = fadePanelIdx;
+    this.wallFadeLowerInst.count = fadePanelIdx;
     this.wallUpperInst.instanceMatrix.needsUpdate = true;
     this.wallLowerInst.instanceMatrix.needsUpdate = true;
+    this.wallFadeUpperInst.instanceMatrix.needsUpdate = true;
+    this.wallFadeLowerInst.instanceMatrix.needsUpdate = true;
     if (this.wallUpperInst.instanceColor) this.wallUpperInst.instanceColor.needsUpdate = true;
     if (this.wallLowerInst.instanceColor) this.wallLowerInst.instanceColor.needsUpdate = true;
+    if (this.wallFadeUpperInst.instanceColor) this.wallFadeUpperInst.instanceColor.needsUpdate = true;
+    if (this.wallFadeLowerInst.instanceColor) this.wallFadeLowerInst.instanceColor.needsUpdate = true;
   }
 
   syncOverlays(overlays: WorldOverlayManager, hideWorldHtml: boolean): void {
@@ -841,42 +924,6 @@ if (vLocalTilePos.y > 0.0) {
       });
     }
 
-    if (this.hovered === 'menu' || this.lastLossCount > 0) {
-      const label =
-        this.hovered === 'menu'
-          ? `📜 Thực đơn (${this.activeMenuLen})`
-          : `⚠️ ${this.lastLossCount} món lỗ`;
-      const border = this.lastLossCount > 0 ? 'var(--wax)' : 'var(--gold)';
-      configs.push({
-        key: 'env:menu_board',
-        anchorObj: this.menuBoardGroup,
-        localOffset: [0.2, 0.82, 0],
-        distanceFactor: 14,
-        zIndexRange: [10, 1],
-        contentSig: `menu:${label}:${border}`,
-        renderContent: (el) => {
-          el.innerHTML = '';
-          el.appendChild(elPill(label, { borderColor: border }));
-        },
-      });
-    }
-
-    if (this.hovered === 'review') {
-      const label = `⭐ Sổ Khách (${this.rating.toFixed(2)}★)`;
-      configs.push({
-        key: 'env:review_board',
-        anchorObj: this.reviewBoardGroup,
-        localOffset: [0.2, 0.72, 0],
-        distanceFactor: 14,
-        zIndexRange: [10, 1],
-        contentSig: `review:${label}`,
-        renderContent: (el) => {
-          el.innerHTML = '';
-          el.appendChild(elPill(label, { borderColor: 'var(--gold)' }));
-        },
-      });
-    }
-
     if (this.hovered === 'staff') {
       const label = `✨ Tuyển dụng & Gacha (${this.gachaTickets} vé)`;
       configs.push({
@@ -899,15 +946,17 @@ if (vLocalTilePos.y > 0.0) {
   dispose(): void {
     for (const cancel of this.cancelGlbFns) cancel();
     this.cancelGlbFns = [];
-    clearChildSubtrees(this.menuBoardGroup);
-    clearChildSubtrees(this.reviewBoardGroup);
     clearChildSubtrees(this.staffBoardGroup);
     disposeSubtree(this.group);
     this.floorTileGeom.dispose();
     this.floorTileMat.dispose();
     this.wallUpperMat.dispose();
     this.wallLowerMat.dispose();
+    this.wallFadeUpperMat.dispose();
+    this.wallFadeLowerMat.dispose();
     this.intWallBodyMat.dispose();
     this.intWallAccentMat.dispose();
+    this.intWallFadeBodyMat.dispose();
+    this.intWallFadeAccentMat.dispose();
   }
 }

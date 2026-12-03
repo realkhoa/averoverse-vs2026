@@ -135,6 +135,9 @@ describe('bistro-3d asset & visual director contracts', () => {
     expect(ASSET_MANIFEST.register_pos_brass).toBeDefined();
     expect(ASSET_MANIFEST.dining_table_marble).toBeDefined();
     expect(ASSET_MANIFEST.dining_table_booth).toBeDefined();
+    expect(ASSET_MANIFEST.dining_chair_wood).toBeDefined();
+    expect(ASSET_MANIFEST.dining_chair_velvet).toBeDefined();
+    expect(ASSET_MANIFEST.dining_chair_sofa).toBeDefined();
     expect(ASSET_MANIFEST.decor_kitchen_wall).toBeDefined();
 
     const sim = new BistroAgentSimulator(createDefaultBistroLayout(4));

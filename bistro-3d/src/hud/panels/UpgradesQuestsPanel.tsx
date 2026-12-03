@@ -1,4 +1,5 @@
-import { getRestaurantAmbienceOverview, getRestaurantState, MAX_TABLES } from '@averoverse-restaurant';
+import { getRestaurantAmbienceOverview, getRestaurantState } from '@averoverse-restaurant';
+import { BISTRO_EXPANSION_TIERS, getLayoutGridSize } from '@averoverse-spatial';
 import { useMemo } from 'react';
 import { useBistroStore } from '../../store/useBistroStore';
 import { formatVnd } from '../format';
@@ -22,8 +23,15 @@ export function UpgradesQuestsPanel() {
   );
   const overview = useMemo(() => getRestaurantAmbienceOverview(restaurant), [restaurant]);
   const cap = overview.capacities;
+  const dims = getLayoutGridSize(restaurant.layout);
+  const nextTier = BISTRO_EXPANSION_TIERS[dims.expansionLevel + 1];
 
   const summaryRows = [
+    {
+      icon: '📐',
+      label: 'Mặt bằng Quán',
+      value: `${dims.width}×${dims.height}m (Cấp ${dims.expansionLevel + 1}/${BISTRO_EXPANSION_TIERS.length})`,
+    },
     {
       icon: '🍳',
       label: 'Bếp Nấu ăn',
@@ -45,7 +53,7 @@ export function UpgradesQuestsPanel() {
     {
       icon: '🪑',
       label: 'Bàn & Ghế Sẵn Sàng',
-      value: `${cap.tableCount}/${MAX_TABLES} bàn`,
+      value: `${cap.tableCount} bàn (không giới hạn)`,
     },
     {
       icon: '🛎️',
@@ -122,6 +130,27 @@ export function UpgradesQuestsPanel() {
             </div>
           ))}
         </div>
+
+        {!isReadOnly && nextTier && (
+          <button
+            type="button"
+            disabled={
+              actionBusy ||
+              activeGarden.balanceVnd < nextTier.costVnd ||
+              restaurant.level < nextTier.requiredLevel
+            }
+            onClick={() => void dispatchRestaurantAction({ type: 'expand_floor' })}
+            className="game-btn w-full rounded-2xl border-2 py-2 text-xs font-extrabold disabled:opacity-45"
+            style={{
+              background: 'var(--paper-card)',
+              color: 'var(--ink-main)',
+              borderColor: 'var(--gold)',
+            }}
+          >
+            📐 Mở rộng lên {nextTier.width}×{nextTier.height}m · {formatVnd(nextTier.costVnd)} (Yêu cầu Lv.
+            {nextTier.requiredLevel})
+          </button>
+        )}
 
         {!isReadOnly && (
           <button

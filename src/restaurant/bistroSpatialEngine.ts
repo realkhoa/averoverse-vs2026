@@ -13,10 +13,28 @@
 
 export const BISTRO_GRID_WIDTH = 14; // gx: 0..13 -> world X [-7..7] (1m per tile)
 export const BISTRO_GRID_HEIGHT = 11; // gz: 0..10 -> world Z [-5.5..5.5] (1m per tile)
+export const BISTRO_MAX_GRID_WIDTH = 20;
+export const BISTRO_MAX_GRID_HEIGHT = 16;
+
+export interface BistroExpansionTier {
+  level: number;
+  width: number;
+  height: number;
+  label: string;
+  costVnd: number;
+  requiredLevel: number;
+}
+
+export const BISTRO_EXPANSION_TIERS: readonly BistroExpansionTier[] = [
+  { level: 0, width: 14, height: 11, label: 'Mặt bằng Tiêu chuẩn (14×11)', costVnd: 0, requiredLevel: 1 },
+  { level: 1, width: 16, height: 13, label: 'Mở rộng Sảnh I (16×13)', costVnd: 3_500_000, requiredLevel: 3 },
+  { level: 2, width: 18, height: 15, label: 'Mở rộng Sảnh II (18×15)', costVnd: 9_000_000, requiredLevel: 8 },
+  { level: 3, width: 20, height: 16, label: 'Đại Sảnh Fine-Dining (20×16)', costVnd: 20_000_000, requiredLevel: 15 },
+];
 
 export const ENTRANCE_TILE: GridCoord = { gx: 8, gz: 10 };
 export const RESALE_REFUND_RATIO = 0.65;
-export const MAX_TABLES_LIMIT = 12;
+export const MAX_TABLES_LIMIT = 40;
 export const MAX_FRIDGE_TOTAL_CAPACITY_KG = 320;
 
 export const BASE_CHEF_WALK_SPEED_TILES_PER_SEC = 2.6;
@@ -52,6 +70,7 @@ export type BuildAssetRole =
   | 'passCounter'
   | 'register'
   | 'diningTable'
+  | 'diningChair'
   | 'wallPartition'
   | 'decor';
 
@@ -115,6 +134,8 @@ export interface BuildAssetSpec {
   blocksKitchenSmoke?: boolean;
   /** Spatial buff applied to dining tables within `radiusTiles` */
   auraEffect?: DecorAuraEffect;
+  /** Optional seamless neighbor connection behavior ('table_4way' or 'chair_lateral') */
+  connectMode?: 'table_4way' | 'chair_lateral';
 }
 
 export type DecorCatalogItem = BuildAssetSpec;
@@ -163,6 +184,12 @@ export interface SurfaceSelection {
 
 export interface BistroLayoutState {
   version: number;
+  /** Expansion tier index (0..3 -> 14x11 .. 20x16). */
+  expansionLevel?: number;
+  /** Explicit grid width (14..20) synced with expansionLevel. */
+  gridWidth?: number;
+  /** Explicit grid height (11..16) synced with expansionLevel. */
+  gridHeight?: number;
   items: PlacedBuildItem[];
   surfaces: SurfaceSelection;
   /** Per-tile 1x1 custom floor tiles keyed by "${gx},${gz}" -> SurfaceCatalogItem['id'] */
@@ -175,6 +202,43 @@ export interface BistroLayoutState {
   stations?: Record<StationId, PlacedStation>;
   tables?: PlacedTable[];
   decor?: PlacedDecor[];
+}
+
+export interface LayoutGridDimensions {
+  expansionLevel: number;
+  width: number;
+  height: number;
+  halfW: number;
+  halfD: number;
+  entranceTile: GridCoord;
+}
+
+/** Resolves the floor grid size and entrance coordinate for a given layout (defaults to 14×11). */
+export function getLayoutGridSize(layout?: Partial<BistroLayoutState> | null): LayoutGridDimensions {
+  const rawLevel = typeof layout?.expansionLevel === 'number' ? Math.floor(layout.expansionLevel) : -1;
+  let tier = rawLevel >= 0 && rawLevel < BISTRO_EXPANSION_TIERS.length ? BISTRO_EXPANSION_TIERS[rawLevel] : undefined;
+  if (!tier && typeof layout?.gridWidth === 'number' && typeof layout?.gridHeight === 'number') {
+    tier =
+      BISTRO_EXPANSION_TIERS.find((t) => t.width === layout.gridWidth && t.height === layout.gridHeight) ??
+      BISTRO_EXPANSION_TIERS[0];
+  }
+  const chosen = tier ?? BISTRO_EXPANSION_TIERS[0];
+  const width =
+    typeof layout?.gridWidth === 'number'
+      ? Math.max(BISTRO_GRID_WIDTH, Math.min(BISTRO_MAX_GRID_WIDTH, Math.floor(layout.gridWidth)))
+      : chosen.width;
+  const height =
+    typeof layout?.gridHeight === 'number'
+      ? Math.max(BISTRO_GRID_HEIGHT, Math.min(BISTRO_MAX_GRID_HEIGHT, Math.floor(layout.gridHeight)))
+      : chosen.height;
+  return {
+    expansionLevel: chosen.level,
+    width,
+    height,
+    halfW: width / 2,
+    halfD: height / 2,
+    entranceTile: { gx: Math.min(width - 2, 8), gz: height - 1 },
+  };
 }
 
 export interface StationSpec {
@@ -522,10 +586,10 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     workSlots: 4,
   },
 
-  // 4. All-in-One Dining Table + Chairs Sets (1x1m)
+  // 4. Modular 1×1 Dining Tables & Chairs (Connectable Sets vs Standalone Round/Single Units)
   {
     id: 'table_bistro_wood',
-    name: 'Bộ Bàn Ghế Gỗ Bistro',
+    name: 'Bàn Gỗ Vuông Bistro',
     role: 'diningTable',
     tab: 'seating',
     zone: 'dining',
@@ -533,16 +597,17 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     width: 1,
     depth: 1,
     walkable: false,
-    priceVnd: 550_000,
+    priceVnd: 420_000,
     ambiencePoints: 2,
     assetId: 'dining_table',
-    description: 'Bộ bàn ăn + ghế gỗ ấm áp (1 chỗ nhóm). Đặt thêm bàn để tăng công suất đón khách (tối đa 12 bàn).',
-    maxStackSuggested: 12,
+    description: 'Bàn gỗ vuông 1×1m tự nối mặt bàn liền mạch khi đặt cạnh nhau. Cần có ghế hướng vào để đón khách.',
+    maxStackSuggested: 24,
     tier: 1,
+    connectMode: 'table_4way',
   },
   {
     id: 'table_marble_cafe',
-    name: 'Bộ Bàn Đá Cẩm Thạch',
+    name: 'Bàn Tròn Đá Cẩm Thạch',
     role: 'diningTable',
     tab: 'seating',
     zone: 'dining',
@@ -550,16 +615,16 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     width: 1,
     depth: 1,
     walkable: false,
-    priceVnd: 1_150_000,
+    priceVnd: 850_000,
     ambiencePoints: 4,
     assetId: 'dining_table_marble',
-    description: 'Bàn mặt đá cẩm thạch & ghế bọc nỉ tăng +4 Ambience mỗi bộ.',
-    maxStackSuggested: 6,
+    description: 'Bàn tròn đá cẩm thạch 1×1m kiểu đơn độc lập sang trọng (+4 Ambience). Đặt ghế bất kỳ cạnh nào hướng vào.',
+    maxStackSuggested: 24,
     tier: 2,
   },
   {
     id: 'table_izakaya_booth',
-    name: 'Bộ Bàn Booth Gỗ VIP',
+    name: 'Bàn Dài Fine-Dining',
     role: 'diningTable',
     tab: 'seating',
     zone: 'dining',
@@ -567,12 +632,65 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     width: 1,
     depth: 1,
     walkable: false,
-    priceVnd: 1_850_000,
-    ambiencePoints: 6,
+    priceVnd: 1_250_000,
+    ambiencePoints: 5,
     assetId: 'dining_table_booth',
-    description: 'Bàn salon riêng tư cao cấp chuẩn Fine-Dining (+6 Ambience).',
-    maxStackSuggested: 4,
+    description: 'Bàn gỗ gụ viền đồng 1×1m tự nối thành bàn tiệc dài hoặc bàn lớn nhiều ô (+5 Ambience).',
+    maxStackSuggested: 24,
     tier: 3,
+    connectMode: 'table_4way',
+  },
+  {
+    id: 'chair_bistro_wood',
+    name: 'Ghế Gỗ Bistro',
+    role: 'diningChair',
+    tab: 'seating',
+    zone: 'dining',
+    category: 'diningComfort',
+    width: 1,
+    depth: 1,
+    walkable: false,
+    priceVnd: 130_000,
+    ambiencePoints: 1,
+    assetId: 'dining_chair_wood',
+    description: 'Ghế đơn gỗ 1×1m gọn gàng. Đặt cạnh bàn và xoay mặt ghế hướng thẳng vào bàn ăn.',
+    maxStackSuggested: 32,
+    tier: 1,
+  },
+  {
+    id: 'chair_cafe_velvet',
+    name: 'Ghế Đệm Café',
+    role: 'diningChair',
+    tab: 'seating',
+    zone: 'dining',
+    category: 'diningComfort',
+    width: 1,
+    depth: 1,
+    walkable: false,
+    priceVnd: 260_000,
+    ambiencePoints: 2,
+    assetId: 'dining_chair_velvet',
+    description: 'Ghế đơn bọc nỉ xanh cổ vịt 1×1m êm ái (+2 Ambience). Xoay hướng vào bàn ăn để ghép cặp.',
+    maxStackSuggested: 32,
+    tier: 2,
+  },
+  {
+    id: 'chair_sofa_booth',
+    name: 'Ghế Sofa Nối Dài',
+    role: 'diningChair',
+    tab: 'seating',
+    zone: 'dining',
+    category: 'diningComfort',
+    width: 1,
+    depth: 1,
+    walkable: false,
+    priceVnd: 450_000,
+    ambiencePoints: 3,
+    assetId: 'dining_chair_sofa',
+    description: 'Băng ghế sofa nhung đỏ 1×1m tự nối liền mạch hai bên khi đặt song song cùng hướng.',
+    maxStackSuggested: 32,
+    tier: 3,
+    connectMode: 'chair_lateral',
   },
 
   // 5. Partitions & Flooring Rugs (Structure)
@@ -1174,18 +1292,141 @@ export const WALL_EDGE_BY_ID: Record<string, WallEdgeSpec> = Object.fromEntries(
 
 export const DEFAULT_TABLE_COORDS: GridCoord[] = [
   { gx: 7, gz: 2 },
-  { gx: 9, gz: 2 },
-  { gx: 11, gz: 2 },
+  { gx: 10, gz: 2 },
   { gx: 7, gz: 4 },
-  { gx: 9, gz: 4 },
-  { gx: 11, gz: 4 },
+  { gx: 10, gz: 4 },
   { gx: 7, gz: 6 },
-  { gx: 9, gz: 6 },
-  { gx: 11, gz: 6 },
+  { gx: 10, gz: 6 },
   { gx: 7, gz: 8 },
-  { gx: 9, gz: 8 },
-  { gx: 11, gz: 8 },
+  { gx: 10, gz: 8 },
+  { gx: 3, gz: 6 },
+  { gx: 3, gz: 8 },
+  { gx: 0, gz: 7 },
+  { gx: 0, gz: 9 },
 ];
+
+export function defaultChairAssetForTable(tableAssetId: string): string {
+  if (tableAssetId === 'table_izakaya_booth') return 'chair_sofa_booth';
+  if (tableAssetId === 'table_marble_cafe') return 'chair_cafe_velvet';
+  return 'chair_bistro_wood';
+}
+
+export interface TableChairPairingResult {
+  validTableUids: Set<string>;
+  tableToChairs: Map<string, PlacedBuildItem[]>;
+  chairToTable: Map<string, PlacedBuildItem>;
+  unpairedTableUids: Set<string>;
+  unpairedChairUids: Set<string>;
+}
+
+/**
+ * Resolves valid table-chair pairs: a 1×1 diningChair pairs with the 1×1 diningTable
+ * directly in front of its facing direction (+Z rotated) when unobstructed by a wall.
+ */
+export function resolveDiningTableChairPairs(
+  layout: Pick<BistroLayoutState, 'items' | 'walls'>
+): TableChairPairingResult {
+  const tableByCoord = new Map<string, PlacedBuildItem>();
+  const tables: PlacedBuildItem[] = [];
+  const chairs: PlacedBuildItem[] = [];
+
+  for (const item of layout.items) {
+    const role = BUILD_ASSET_BY_ID[item.assetId]?.role;
+    if (role === 'diningTable') {
+      tables.push(item);
+      tableByCoord.set(`${item.gx},${item.gz}`, item);
+    } else if (role === 'diningChair') {
+      chairs.push(item);
+    }
+  }
+
+  const walls = layout.walls ?? {};
+  const validTableUids = new Set<string>();
+  const tableToChairs = new Map<string, PlacedBuildItem[]>();
+  const chairToTable = new Map<string, PlacedBuildItem>();
+  const unpairedTableUids = new Set<string>();
+  const unpairedChairUids = new Set<string>();
+
+  for (const chair of chairs) {
+    const front = getFrontDirection(chair.rotation);
+    const tx = chair.gx + front.dx;
+    const tz = chair.gz + front.dz;
+    const targetTable = tableByCoord.get(`${tx},${tz}`);
+    const edgeK = edgeKeyBetweenCoords(chair.gx, chair.gz, tx, tz);
+    const wallSpec = edgeK ? WALL_EDGE_BY_ID[walls[edgeK] ?? ''] : undefined;
+    if (targetTable && !wallSpec?.blocksMovement) {
+      validTableUids.add(targetTable.uid);
+      chairToTable.set(chair.uid, targetTable);
+      const list = tableToChairs.get(targetTable.uid);
+      if (list) list.push(chair);
+      else tableToChairs.set(targetTable.uid, [chair]);
+    } else {
+      unpairedChairUids.add(chair.uid);
+    }
+  }
+
+  for (const tbl of tables) {
+    if (!validTableUids.has(tbl.uid)) {
+      unpairedTableUids.add(tbl.uid);
+    }
+  }
+
+  return {
+    validTableUids,
+    tableToChairs,
+    chairToTable,
+    unpairedTableUids,
+    unpairedChairUids,
+  };
+}
+
+/**
+ * Computes a 4-bit local-space neighbor mask for connectable furniture:
+ *   bit 1 = localBack (-Z), bit 2 = localRight (+X), bit 4 = localFront (+Z), bit 8 = localLeft (-X).
+ * - `table_4way` (square/banquet tables): connects across all 4 orthogonal neighbors of same assetId.
+ * - `chair_lateral` (sofa bench): connects ONLY left/right (bits 8 & 2) with same assetId & identical rotation.
+ * - Standalone round tables & single chairs always return 0.
+ */
+export function computeFurnitureConnectMask(
+  item: PlacedBuildItem,
+  layout: Pick<BistroLayoutState, 'items' | 'walls'>
+): number {
+  const spec = BUILD_ASSET_BY_ID[item.assetId];
+  if (!spec?.connectMode) return 0;
+
+  const front = getFrontDirection(item.rotation);
+  const walls = layout.walls ?? {};
+  const isBlocked = (nx: number, nz: number): boolean => {
+    const ek = edgeKeyBetweenCoords(item.gx, item.gz, nx, nz);
+    return Boolean(ek && WALL_EDGE_BY_ID[walls[ek] ?? '']?.blocksMovement);
+  };
+
+  const neighborAt = (nx: number, nz: number): PlacedBuildItem | undefined =>
+    layout.items.find((o) => o.uid !== item.uid && o.gx === nx && o.gz === nz);
+
+  // Local axes mapped to world grid deltas matching Three.js rotation.y = -(rot * PI / 180)
+  const localBack = { dx: -front.dx, dz: -front.dz, bit: 1 };
+  const localRight = { dx: front.dz, dz: -front.dx, bit: 2 };
+  const localFront = { dx: front.dx, dz: front.dz, bit: 4 };
+  const localLeft = { dx: -front.dz, dz: front.dx, bit: 8 };
+
+  const dirs =
+    spec.connectMode === 'chair_lateral'
+      ? [localRight, localLeft]
+      : [localBack, localRight, localFront, localLeft];
+
+  let mask = 0;
+  for (const d of dirs) {
+    const nx = item.gx + d.dx;
+    const nz = item.gz + d.dz;
+    if (isBlocked(nx, nz)) continue;
+    const nb = neighborAt(nx, nz);
+    if (!nb || nb.assetId !== item.assetId) continue;
+    if (spec.connectMode === 'chair_lateral' && nb.rotation !== item.rotation) continue;
+    mask |= d.bit;
+  }
+  return mask;
+}
 
 export interface LegacyLayoutHints {
   tableCount?: number;
@@ -1245,10 +1486,20 @@ export function createDefaultBistroLayout(
       rotation: 0,
       tableNumber: i + 1,
     });
+    items.push({
+      uid: `init_chair_${i + 1}`,
+      assetId: 'chair_bistro_wood',
+      gx: pos.gx + 1,
+      gz: pos.gz,
+      rotation: 90,
+    });
   }
 
   return withLegacyViews({
-    version: 2,
+    version: 3,
+    expansionLevel: 0,
+    gridWidth: BISTRO_GRID_WIDTH,
+    gridHeight: BISTRO_GRID_HEIGHT,
     items,
     surfaces: {
       diningFloor: 'oak_plank',
@@ -1280,12 +1531,16 @@ function normalizeSurfaces(rawSurfaces?: Partial<SurfaceSelection> | null): Surf
   };
 }
 
-function assignSequentialTableNumbers(items: PlacedBuildItem[]): PlacedBuildItem[] {
+function assignSequentialTableNumbers(
+  items: PlacedBuildItem[],
+  walls?: Record<string, string>
+): PlacedBuildItem[] {
+  const pairs = resolveDiningTableChairPairs({ items, walls });
   let nextNum = 1;
   return items.map((item) => {
     const spec = BUILD_ASSET_BY_ID[item.assetId];
     if (spec?.role !== 'diningTable') return item;
-    if (nextNum > MAX_TABLES_LIMIT) {
+    if (!pairs.validTableUids.has(item.uid) || nextNum > MAX_TABLES_LIMIT) {
       return { ...item, tableNumber: undefined };
     }
     const num = nextNum++;
@@ -1355,7 +1610,11 @@ function withLegacyViews(layout: BistroLayoutState): BistroLayoutState {
   };
 }
 
-function normalizeFloorTiles(raw?: Record<string, string>): Record<string, string> | undefined {
+function normalizeFloorTiles(
+  raw?: Record<string, string>,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
   let count = 0;
@@ -1365,7 +1624,7 @@ function normalizeFloorTiles(raw?: Record<string, string>): Record<string, strin
     const gx = Number(parts[0]);
     const gz = Number(parts[1]);
     if (!Number.isInteger(gx) || !Number.isInteger(gz)) continue;
-    if (gx < 0 || gx >= BISTRO_GRID_WIDTH || gz < 0 || gz >= BISTRO_GRID_HEIGHT) continue;
+    if (gx < 0 || gx >= gridW || gz < 0 || gz >= gridH) continue;
     const surf = SURFACE_BY_ID[v];
     if (!surf || surf.slot === 'wallStyle') continue;
     out[`${gx},${gz}`] = surf.id;
@@ -1393,25 +1652,33 @@ export function parseWallEdgeKey(key: string): { orient: 'h' | 'v'; gx: number; 
   return { orient, gx, gz };
 }
 
-export function isValidInteriorWallEdge(key: string): boolean {
+export function isValidInteriorWallEdge(
+  key: string,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): boolean {
   const parsed = parseWallEdgeKey(key);
   if (!parsed) return false;
   if (parsed.orient === 'h') {
-    return parsed.gx >= 0 && parsed.gx < BISTRO_GRID_WIDTH && parsed.gz >= 1 && parsed.gz < BISTRO_GRID_HEIGHT;
+    return parsed.gx >= 0 && parsed.gx < gridW && parsed.gz >= 1 && parsed.gz < gridH;
   }
-  return parsed.gx >= 1 && parsed.gx < BISTRO_GRID_WIDTH && parsed.gz >= 0 && parsed.gz < BISTRO_GRID_HEIGHT;
+  return parsed.gx >= 1 && parsed.gx < gridW && parsed.gz >= 0 && parsed.gz < gridH;
 }
 
-export function parseWallPanelKey(key: string): ParsedWallPanelKey | null {
+export function parseWallPanelKey(
+  key: string,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): ParsedWallPanelKey | null {
   if (typeof key !== 'string') return null;
   if (key.startsWith('back:')) {
     const gx = Number(key.slice(5));
-    if (!Number.isInteger(gx) || gx < 0 || gx >= BISTRO_GRID_WIDTH) return null;
+    if (!Number.isInteger(gx) || gx < 0 || gx >= gridW) return null;
     return { kind: 'back', gx };
   }
   if (key.startsWith('left:')) {
     const gz = Number(key.slice(5));
-    if (!Number.isInteger(gz) || gz < 0 || gz >= BISTRO_GRID_HEIGHT) return null;
+    if (!Number.isInteger(gz) || gz < 0 || gz >= gridH) return null;
     return { kind: 'left', gz };
   }
   if (key.startsWith('edge:')) {
@@ -1421,7 +1688,7 @@ export function parseWallPanelKey(key: string): ParsedWallPanelKey | null {
     const edgeKey = rest.slice(0, lastColon);
     const side = rest.slice(lastColon + 1);
     const parsed = parseWallEdgeKey(edgeKey);
-    if (!parsed || !isValidInteriorWallEdge(edgeKey)) return null;
+    if (!parsed || !isValidInteriorWallEdge(edgeKey, gridW, gridH)) return null;
     if (parsed.orient === 'h' && (side === 'n' || side === 's')) {
       return { kind: 'edge', edgeKey, orient: 'h', gx: parsed.gx, gz: parsed.gz, side };
     }
@@ -1432,14 +1699,18 @@ export function parseWallPanelKey(key: string): ParsedWallPanelKey | null {
   return null;
 }
 
-function normalizeWallPanels(raw?: Record<string, string>): Record<string, string> | undefined {
+function normalizeWallPanels(
+  raw?: Record<string, string>,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     const surf = SURFACE_BY_ID[v];
     if (!surf || surf.slot !== 'wallStyle') continue;
-    const parsed = parseWallPanelKey(k);
+    const parsed = parseWallPanelKey(k, gridW, gridH);
     if (!parsed) continue;
     if (parsed.kind === 'back') out[`back:${parsed.gx}`] = surf.id;
     else if (parsed.kind === 'left') out[`left:${parsed.gz}`] = surf.id;
@@ -1449,7 +1720,11 @@ function normalizeWallPanels(raw?: Record<string, string>): Record<string, strin
   return count > 0 ? out : undefined;
 }
 
-function normalizeWallEdges(raw?: Record<string, string>): Record<string, string> | undefined {
+function normalizeWallEdges(
+  raw?: Record<string, string>,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
   let count = 0;
@@ -1457,7 +1732,7 @@ function normalizeWallEdges(raw?: Record<string, string>): Record<string, string
     const spec = WALL_EDGE_BY_ID[v];
     if (!spec) continue;
     const parsed = parseWallEdgeKey(k);
-    if (!parsed || !isValidInteriorWallEdge(`${parsed.orient}:${parsed.gx},${parsed.gz}`)) continue;
+    if (!parsed || !isValidInteriorWallEdge(`${parsed.orient}:${parsed.gx},${parsed.gz}`, gridW, gridH)) continue;
     out[`${parsed.orient}:${parsed.gx},${parsed.gz}`] = spec.id;
     count++;
   }
@@ -1500,33 +1775,116 @@ export function normalizeBistroLayout(
     return createDefaultBistroLayout(hints);
   }
 
-  const floorTiles = normalizeFloorTiles(rawLayout.floorTiles);
-  const wallPanels = normalizeWallPanels(rawLayout.wallPanels);
-  const walls = normalizeWallEdges(rawLayout.walls);
+  const dims = getLayoutGridSize(rawLayout);
+  const floorTiles = normalizeFloorTiles(rawLayout.floorTiles, dims.width, dims.height);
+  const wallPanels = normalizeWallPanels(rawLayout.wallPanels, dims.width, dims.height);
+  const walls = normalizeWallEdges(rawLayout.walls, dims.width, dims.height);
 
   // Case A: Unified v2 layout with `items[]`
   if (Array.isArray(rawLayout.items)) {
     const cleanItems: PlacedBuildItem[] = [];
     const seenUids = new Set<string>();
+    const occupiedSolidCells = new Set<string>();
+
+    // First collect all non-diningTable items (clamp legacy tables out if they overlap once upgraded to 2x1/2x2)
+    const candidateTables: PlacedBuildItem[] = [];
     rawLayout.items.forEach((it, idx) => {
       if (!it || typeof it.assetId !== 'string' || !BUILD_ASSET_BY_ID[it.assetId]) return;
       if (!Number.isFinite(it.gx) || !Number.isFinite(it.gz)) return;
+      const spec = BUILD_ASSET_BY_ID[it.assetId]!;
       let uid = typeof it.uid === 'string' && it.uid.length > 0 ? it.uid : `${it.assetId}_${idx}`;
       if (seenUids.has(uid)) uid = `${uid}_${idx}`;
       seenUids.add(uid);
-      cleanItems.push({
+      const item: PlacedBuildItem = {
         uid,
         assetId: it.assetId,
         gx: Math.floor(it.gx),
         gz: Math.floor(it.gz),
         rotation: normalizeRotation(it.rotation),
         tableNumber: typeof it.tableNumber === 'number' ? Math.floor(it.tableNumber) : undefined,
-      });
+      };
+      if (spec.role === 'diningTable') {
+        candidateTables.push(item);
+      } else {
+        cleanItems.push(item);
+        if (!spec.walkable) {
+          const fp = getRotatedFootprint(spec.width, spec.depth, item.rotation);
+          for (let dz = 0; dz < fp.d; dz++) {
+            for (let dx = 0; dx < fp.w; dx++) {
+              occupiedSolidCells.add(`${item.gx + dx},${item.gz + dz}`);
+            }
+          }
+        }
+      }
     });
 
-    const numbered = assignSequentialTableNumbers(cleanItems);
+    // Keep dining tables that fit cleanly within current bounds & don't overlap
+    let hasChair = cleanItems.some((it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningChair');
+    const placedTables: PlacedBuildItem[] = [];
+    for (const tbl of candidateTables) {
+      const spec = BUILD_ASSET_BY_ID[tbl.assetId]!;
+      const fp = getRotatedFootprint(spec.width, spec.depth, tbl.rotation);
+      let canFit = isInBounds(tbl.gx, tbl.gz, fp.w, fp.d, dims.width, dims.height);
+      if (canFit) {
+        for (let dz = 0; dz < fp.d && canFit; dz++) {
+          for (let dx = 0; dx < fp.w; dx++) {
+            if (occupiedSolidCells.has(`${tbl.gx + dx},${tbl.gz + dz}`)) {
+              canFit = false;
+              break;
+            }
+          }
+        }
+      }
+      if (!canFit) continue;
+      for (let dz = 0; dz < fp.d; dz++) {
+        for (let dx = 0; dx < fp.w; dx++) {
+          occupiedSolidCells.add(`${tbl.gx + dx},${tbl.gz + dz}`);
+        }
+      }
+      cleanItems.push(tbl);
+      placedTables.push(tbl);
+    }
+
+    // Legacy v1/v2 -> v3 migration: auto-pair tables with facing 1×1 chairs when upgrading old saves
+    if (rawLayout.version !== 3 && !hasChair && placedTables.length > 0) {
+      const ent = dims.entranceTile;
+      const chairDirs: Array<{ dx: number; dz: number; rot: GridRotation }> = [
+        { dx: 1, dz: 0, rot: 90 },   // East of table, facing -X (West) into table
+        { dx: 0, dz: 1, rot: 180 },  // South of table, facing -Z (North) into table
+        { dx: -1, dz: 0, rot: 270 }, // West of table, facing +X (East) into table
+        { dx: 0, dz: -1, rot: 0 },   // North of table, facing +Z (South) into table
+      ];
+      for (let idx = 0; idx < placedTables.length; idx++) {
+        const tbl = placedTables[idx];
+        const chairAssetId = defaultChairAssetForTable(tbl.assetId);
+        for (const cd of chairDirs) {
+          const cgx = tbl.gx + cd.dx;
+          const cgz = tbl.gz + cd.dz;
+          if (!isInBounds(cgx, cgz, 1, 1, dims.width, dims.height)) continue;
+          if (cgx === ent.gx && cgz === ent.gz) continue;
+          if (occupiedSolidCells.has(`${cgx},${cgz}`)) continue;
+          const ek = edgeKeyBetweenCoords(tbl.gx, tbl.gz, cgx, cgz);
+          if (ek && WALL_EDGE_BY_ID[walls?.[ek] ?? '']?.blocksMovement) continue;
+          occupiedSolidCells.add(`${cgx},${cgz}`);
+          cleanItems.push({
+            uid: `mig_chair_${idx + 1}_${tbl.uid}`,
+            assetId: chairAssetId,
+            gx: cgx,
+            gz: cgz,
+            rotation: cd.rot,
+          });
+          hasChair = true;
+          break;
+        }
+      }
+    }
+
+    const numbered = assignSequentialTableNumbers(cleanItems, walls);
     return withLegacyViews({
-      version: 2,
+      version: 3,
+      expansionLevel: dims.expansionLevel,
+      gridWidth: dims.width,
+      gridHeight: dims.height,
       items: numbered,
       surfaces: normalizeSurfaces(rawLayout.surfaces),
       ...(floorTiles ? { floorTiles } : {}),
@@ -1615,6 +1973,13 @@ export function normalizeBistroLayout(
       rotation: t?.rotation ?? 0,
       tableNumber: i,
     });
+    items.push({
+      uid: `mig_chair_${i}`,
+      assetId: 'chair_bistro_wood',
+      gx: Math.min(BISTRO_GRID_WIDTH - 1, pos.gx + 1),
+      gz: pos.gz,
+      rotation: 90,
+    });
   }
 
   if (Array.isArray(rawLayout.decor)) {
@@ -1632,7 +1997,10 @@ export function normalizeBistroLayout(
   }
 
   return withLegacyViews({
-    version: 2,
+    version: 3,
+    expansionLevel: 0,
+    gridWidth: BISTRO_GRID_WIDTH,
+    gridHeight: BISTRO_GRID_HEIGHT,
     items: assignSequentialTableNumbers(items),
     surfaces: normalizeSurfaces(rawLayout.surfaces),
   });
@@ -1669,22 +2037,88 @@ export function getRotatedFootprint(
   return { w: width, d: depth };
 }
 
-export function gridToWorldCenter(gx: number, gz: number, w = 1, d = 1): WorldPoint {
+export function gridToWorldCenter(
+  gx: number,
+  gz: number,
+  w = 1,
+  d = 1,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): WorldPoint {
   return {
-    x: gx + w / 2 - BISTRO_GRID_WIDTH / 2,
-    z: gz + d / 2 - BISTRO_GRID_HEIGHT / 2,
+    x: gx + w / 2 - gridW / 2,
+    z: gz + d / 2 - gridH / 2,
   };
 }
 
-export function worldToGrid(x: number, z: number): GridCoord {
+export function worldToGrid(
+  x: number,
+  z: number,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): GridCoord {
   return {
-    gx: Math.max(0, Math.min(BISTRO_GRID_WIDTH - 1, Math.floor(x + BISTRO_GRID_WIDTH / 2))),
-    gz: Math.max(0, Math.min(BISTRO_GRID_HEIGHT - 1, Math.floor(z + BISTRO_GRID_HEIGHT / 2))),
+    gx: Math.max(0, Math.min(gridW - 1, Math.floor(x + gridW / 2))),
+    gz: Math.max(0, Math.min(gridH - 1, Math.floor(z + gridH / 2))),
   };
 }
 
-export function isInBounds(gx: number, gz: number, w = 1, d = 1): boolean {
-  return gx >= 0 && gz >= 0 && gx + w <= BISTRO_GRID_WIDTH && gz + d <= BISTRO_GRID_HEIGHT;
+export function isInBounds(
+  gx: number,
+  gz: number,
+  w = 1,
+  d = 1,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
+): boolean {
+  return gx >= 0 && gz >= 0 && gx + w <= gridW && gz + d <= gridH;
+}
+
+export interface DiningTableAnchors {
+  seatWorldPos: WorldPoint;
+  seatFacingRad: number;
+  dishLocalOffset: [number, number, number];
+}
+
+/**
+ * Resolves exact local dish center and customer chair seat position for 1×1 modular tables.
+ * Uses the paired diningChair's grid center when provided so customers sit squarely on the chair facing the table.
+ */
+export function getDiningTableAnchors(
+  assetId: string,
+  gx: number,
+  gz: number,
+  rotation: GridRotation,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT,
+  pairedChair?: Pick<PlacedBuildItem, 'gx' | 'gz' | 'rotation'> | null
+): DiningTableAnchors {
+  const spec = BUILD_ASSET_BY_ID[assetId];
+  const fp = spec ? getRotatedFootprint(spec.width, spec.depth, rotation) : { w: 1, d: 1 };
+  const center = gridToWorldCenter(gx, gz, fp.w, fp.d, gridW, gridH);
+  const dishY = assetId === 'table_izakaya_booth' ? 0.78 : 0.77;
+
+  if (pairedChair) {
+    const seatWorldPos = gridToWorldCenter(pairedChair.gx, pairedChair.gz, 1, 1, gridW, gridH);
+    const seatFacingRad = Math.atan2(center.x - seatWorldPos.x, center.z - seatWorldPos.z);
+    return {
+      seatWorldPos,
+      seatFacingRad,
+      dishLocalOffset: [0, dishY, 0],
+    };
+  }
+
+  const front = getFrontDirection(rotation);
+  const seatWorldPos: WorldPoint = {
+    x: center.x + front.dx * 0.85,
+    z: center.z + front.dz * 0.85,
+  };
+  const seatFacingRad = Math.atan2(center.x - seatWorldPos.x, center.z - seatWorldPos.z);
+  return {
+    seatWorldPos,
+    seatFacingRad,
+    dishLocalOffset: [0, dishY, 0],
+  };
 }
 
 export type SubCellZone = 'center' | 'north' | 'south' | 'west' | 'east';
@@ -1704,11 +2138,13 @@ export interface SubCellHit {
 export function hitPointToSubCell(
   x: number,
   z: number,
-  edgeMargin = BISTRO_EDGE_MARGIN
+  edgeMargin = BISTRO_EDGE_MARGIN,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
 ): SubCellHit {
-  const { gx, gz } = worldToGrid(x, z);
-  const u = Math.max(0, Math.min(0.999999, x + BISTRO_GRID_WIDTH / 2 - gx));
-  const v = Math.max(0, Math.min(0.999999, z + BISTRO_GRID_HEIGHT / 2 - gz));
+  const { gx, gz } = worldToGrid(x, z, gridW, gridH);
+  const u = Math.max(0, Math.min(0.999999, x + gridW / 2 - gx));
+  const v = Math.max(0, Math.min(0.999999, z + gridH / 2 - gz));
 
   if (u >= edgeMargin && u <= 1 - edgeMargin && v >= edgeMargin && v <= 1 - edgeMargin) {
     return { gx, gz, zone: 'center', edgeKey: null };
@@ -1738,12 +2174,14 @@ export function hitPointToSubCell(
     gx,
     gz,
     zone,
-    edgeKey: isValidInteriorWallEdge(candidate) ? candidate : null,
+    edgeKey: isValidInteriorWallEdge(candidate, gridW, gridH) ? candidate : null,
   };
 }
 
 export function wallEdgeToWorldCenter(
-  edgeKey: string
+  edgeKey: string,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
 ): { x: number; z: number; orient: 'h' | 'v'; gx: number; gz: number } | null {
   const parsed = parseWallEdgeKey(edgeKey);
   if (!parsed) return null;
@@ -1752,16 +2190,16 @@ export function wallEdgeToWorldCenter(
       orient: 'h',
       gx: parsed.gx,
       gz: parsed.gz,
-      x: parsed.gx + 0.5 - BISTRO_GRID_WIDTH / 2,
-      z: parsed.gz - BISTRO_GRID_HEIGHT / 2,
+      x: parsed.gx + 0.5 - gridW / 2,
+      z: parsed.gz - gridH / 2,
     };
   }
   return {
     orient: 'v',
     gx: parsed.gx,
     gz: parsed.gz,
-    x: parsed.gx - BISTRO_GRID_WIDTH / 2,
-    z: parsed.gz + 0.5 - BISTRO_GRID_HEIGHT / 2,
+    x: parsed.gx - gridW / 2,
+    z: parsed.gz + 0.5 - gridH / 2,
   };
 }
 
@@ -1819,21 +2257,23 @@ export function computeFloorConnectedMask(
   gz: number,
   surfaceId: string,
   getTileSurface: (x: number, z: number) => string | null,
-  blockedEdges?: ReadonlySet<string>
+  blockedEdges?: ReadonlySet<string>,
+  gridW = BISTRO_GRID_WIDTH,
+  gridH = BISTRO_GRID_HEIGHT
 ): number {
   let mask = 0;
   if (gz > 0 && getTileSurface(gx, gz - 1) === surfaceId && !blockedEdges?.has(`h:${gx},${gz}`)) {
     mask |= CONNECT_BIT_N;
   }
   if (
-    gx + 1 < BISTRO_GRID_WIDTH &&
+    gx + 1 < gridW &&
     getTileSurface(gx + 1, gz) === surfaceId &&
     !blockedEdges?.has(`v:${gx + 1},${gz}`)
   ) {
     mask |= CONNECT_BIT_E;
   }
   if (
-    gz + 1 < BISTRO_GRID_HEIGHT &&
+    gz + 1 < gridH &&
     getTileSurface(gx, gz + 1) === surfaceId &&
     !blockedEdges?.has(`h:${gx},${gz + 1}`)
   ) {
@@ -1975,6 +2415,33 @@ export function getExpectedInteractSlotsForItem(
     return out;
   }
 
+  if (role === 'diningChair') {
+    const out: InteractTileSpec[] = [];
+    const seen = new Set<string>();
+    const approachDirs: { dx: number; dz: number }[] = [
+      back,
+      { dx: -front.dz, dz: front.dx },
+      { dx: front.dz, dz: -front.dx },
+    ];
+    for (const dir of approachDirs) {
+      const fRad = Math.atan2(-dir.dx, -dir.dz);
+      for (const c of getEdgeCoordsForDir(gx, gz, w, d, dir)) {
+        const k = `${c.gx},${c.gz}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({
+          gx: c.gx,
+          gz: c.gz,
+          fromGx: c.fromGx,
+          fromGz: c.fromGz,
+          kind: 'perimeter',
+          facingRad: fRad,
+        });
+      }
+    }
+    return out;
+  }
+
   return [];
 }
 
@@ -2024,6 +2491,7 @@ function createEmptyRoleRecord<T>(factory: () => T): Record<BuildAssetRole, T> {
     passCounter: factory(),
     register: factory(),
     diningTable: factory(),
+    diningChair: factory(),
     wallPartition: factory(),
     decor: factory(),
   };
@@ -2031,11 +2499,12 @@ function createEmptyRoleRecord<T>(factory: () => T): Record<BuildAssetRole, T> {
 
 export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
   const layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
-  const cells: TileCellType[][] = Array.from({ length: BISTRO_GRID_HEIGHT }, () =>
-    Array.from({ length: BISTRO_GRID_WIDTH }, () => 'WALKABLE' as TileCellType)
+  const { width, height } = getLayoutGridSize(layout);
+  const cells: TileCellType[][] = Array.from({ length: height }, () =>
+    Array.from({ length: width }, () => 'WALKABLE' as TileCellType)
   );
-  const occupantIds: (string | null)[][] = Array.from({ length: BISTRO_GRID_HEIGHT }, () =>
-    Array.from({ length: BISTRO_GRID_WIDTH }, () => null)
+  const occupantIds: (string | null)[][] = Array.from({ length: height }, () =>
+    Array.from({ length: width }, () => null)
   );
 
   // 0. Resolve interior edge walls (`walls`) into blockedEdges + wallKinds
@@ -2045,7 +2514,7 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
   if (layout.walls) {
     for (const [edgeKey, wallAssetId] of Object.entries(layout.walls)) {
       const spec = WALL_EDGE_BY_ID[wallAssetId];
-      if (!spec || !isValidInteriorWallEdge(edgeKey)) continue;
+      if (!spec || !isValidInteriorWallEdge(edgeKey, width, height)) continue;
       wallEdges[edgeKey] = spec.id;
       wallKinds[edgeKey] = spec.kind;
       if (spec.blocksMovement) {
@@ -2063,7 +2532,7 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
       for (let dx = 0; dx < w; dx++) {
         const cx = item.gx + dx;
         const cz = item.gz + dz;
-        if (isInBounds(cx, cz)) {
+        if (isInBounds(cx, cz, 1, 1, width, height)) {
           cells[cz][cx] = 'SOLID';
           occupantIds[cz][cx] =
             spec.role === 'diningTable' && item.tableNumber
@@ -2104,7 +2573,7 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     );
 
     for (const slot of expectedSlots) {
-      if (!isInBounds(slot.gx, slot.gz) || cells[slot.gz][slot.gx] === 'SOLID') continue;
+      if (!isInBounds(slot.gx, slot.gz, 1, 1, width, height) || cells[slot.gz][slot.gx] === 'SOLID') continue;
       if (typeof slot.fromGx === 'number' && typeof slot.fromGz === 'number') {
         const edgeK = edgeKeyBetweenCoords(slot.fromGx, slot.fromGz, slot.gx, slot.gz);
         if (isInteractionBlockedByWall(edgeK, spec.role, wallKinds)) continue;
@@ -2147,7 +2616,7 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
       for (const dir of fallbackDirs) {
         const fRad = Math.atan2(-dir.dx, -dir.dz);
         for (const c of getEdgeCoordsForDir(item.gx, item.gz, w, d, dir)) {
-          if (!isInBounds(c.gx, c.gz) || cells[c.gz][c.gx] === 'SOLID') continue;
+          if (!isInBounds(c.gx, c.gz, 1, 1, width, height) || cells[c.gz][c.gx] === 'SOLID') continue;
           const edgeK = edgeKeyBetweenCoords(c.fromGx, c.fromGz, c.gx, c.gz);
           if (isInteractionBlockedByWall(edgeK, spec.role, wallKinds)) continue;
           const key = `${c.gx},${c.gz}`;
@@ -2172,6 +2641,31 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     }
   }
 
+  // Merge paired chair approach tiles into their dining table's interact tiles so connected/flanked tables remain reachable
+  const pairs = resolveDiningTableChairPairs(layout);
+  for (const item of layout.items) {
+    const spec = BUILD_ASSET_BY_ID[item.assetId];
+    if (!spec || spec.role !== 'diningTable' || typeof item.tableNumber !== 'number') continue;
+    const tblList = itemInteractTiles[item.uid] ?? [];
+    const tblSeen = new Set(tblList.map((c) => `${c.gx},${c.gz}`));
+    const chairs = pairs.tableToChairs.get(item.uid) ?? [];
+    for (const ch of chairs) {
+      for (const slot of itemInteractTiles[ch.uid] ?? []) {
+        const key = `${slot.gx},${slot.gz}`;
+        if (!tblSeen.has(key)) {
+          tblSeen.add(key);
+          tblList.push(slot);
+        }
+        if (!roleSeen.diningTable.has(key)) {
+          roleSeen.diningTable.add(key);
+          roleInteractTiles.diningTable.push(slot);
+        }
+      }
+    }
+    itemInteractTiles[item.uid] = tblList;
+    tableInteractTiles[item.tableNumber] = tblList;
+  }
+
   const stationInteractTiles: Record<StationId, GridCoord[]> = {
     stove: roleInteractTiles.stove,
     drinkBar: roleInteractTiles.drinkBar,
@@ -2182,8 +2676,8 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
   };
 
   return {
-    width: BISTRO_GRID_WIDTH,
-    height: BISTRO_GRID_HEIGHT,
+    width,
+    height,
     cells,
     occupantIds,
     itemInteractTiles,
@@ -2209,7 +2703,7 @@ export function findPathAStar(
   start: GridCoord,
   goal: GridCoord
 ): GridCoord[] {
-  if (!isInBounds(start.gx, start.gz) || !isInBounds(goal.gx, goal.gz)) return [];
+  if (!isInBounds(start.gx, start.gz, 1, 1, grid.width, grid.height) || !isInBounds(goal.gx, goal.gz, 1, 1, grid.width, grid.height)) return [];
   if (grid.cells[goal.gz][goal.gx] === 'SOLID') return [];
   if (start.gx === goal.gx && start.gz === goal.gz) return [start];
 
@@ -2268,7 +2762,7 @@ export function findPathAStar(
     for (const d of dirs) {
       const nx = curr.gx + d.dx;
       const nz = curr.gz + d.dz;
-      if (!isInBounds(nx, nz)) continue;
+      if (!isInBounds(nx, nz, 1, 1, grid.width, grid.height)) continue;
       if (grid.cells[nz][nx] === 'SOLID') continue;
 
       if (d.dx !== 0 && d.dz !== 0) {
@@ -2466,6 +2960,9 @@ export interface SpatialRoutingMetrics {
 
 export interface DerivedFacilityCapacities {
   tableCount: number;
+  chairCount: number;
+  unpairedTableCount: number;
+  unpairedChairCount: number;
   stoveCount: number;
   stoveTier: number;
   stoveSlots: number;
@@ -2483,7 +2980,11 @@ export interface DerivedFacilityCapacities {
 
 export function deriveFacilityCapacities(rawLayout: BistroLayoutState): DerivedFacilityCapacities {
   const layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+  const pairs = resolveDiningTableChairPairs(layout);
   let tableCount = 0;
+  let chairCount = 0;
+  let unpairedTableCount = 0;
+  let unpairedChairCount = 0;
   let stoveCount = 0;
   let stoveTier = 0;
   let stoveSlots = 0;
@@ -2503,7 +3004,15 @@ export function deriveFacilityCapacities(rawLayout: BistroLayoutState): DerivedF
     if (!spec) continue;
     switch (spec.role) {
       case 'diningTable':
-        if (tableCount < MAX_TABLES_LIMIT) tableCount++;
+        if (pairs.validTableUids.has(item.uid)) {
+          if (tableCount < MAX_TABLES_LIMIT) tableCount++;
+        } else {
+          unpairedTableCount++;
+        }
+        break;
+      case 'diningChair':
+        chairCount++;
+        if (pairs.unpairedChairUids.has(item.uid)) unpairedChairCount++;
         break;
       case 'stove': {
         stoveCount++;
@@ -2541,6 +3050,9 @@ export function deriveFacilityCapacities(rawLayout: BistroLayoutState): DerivedF
 
   return {
     tableCount,
+    chairCount,
+    unpairedTableCount,
+    unpairedChairCount,
     stoveCount,
     stoveTier,
     stoveSlots,
@@ -2667,6 +3179,7 @@ export function validateBistroLayout(
   const layout = Array.isArray(rawLayout.items)
     ? rawLayout
     : normalizeBistroLayout(rawLayout, expectedTableCount ?? 4);
+  const dims = getLayoutGridSize(layout);
   const errors: string[] = [];
   const occupiedSolid = new Map<string, string>();
 
@@ -2677,8 +3190,8 @@ export function validateBistroLayout(
       continue;
     }
     const { w, d } = getRotatedFootprint(spec.width, spec.depth, item.rotation);
-    if (!isInBounds(item.gx, item.gz, w, d)) {
-      errors.push(`${spec.name} vượt quá kích thước sàn 14×11.`);
+    if (!isInBounds(item.gx, item.gz, w, d, dims.width, dims.height)) {
+      errors.push(`${spec.name} vượt quá kích thước sàn ${dims.width}×${dims.height}.`);
       continue;
     }
     if (spec.walkable) continue;
@@ -2697,22 +3210,23 @@ export function validateBistroLayout(
   }
 
   const placedTables = layout.items.filter(
-    (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable'
+    (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable' && typeof it.tableNumber === 'number'
   );
   if (typeof expectedTableCount === 'number' && placedTables.length !== expectedTableCount) {
-    errors.push(`Số bàn trên sơ đồ (${placedTables.length}) phải khớp (${expectedTableCount}).`);
+    errors.push(`Số bàn hợp lệ (có ghế hướng vào) trên sơ đồ (${placedTables.length}) phải khớp (${expectedTableCount}).`);
   }
 
   const grid = buildColliderGrid(layout);
+  const entTile = dims.entranceTile;
 
-  if (grid.cells[ENTRANCE_TILE.gz][ENTRANCE_TILE.gx] === 'SOLID') {
-    errors.push(`Lối vào chính (${ENTRANCE_TILE.gx}, ${ENTRANCE_TILE.gz}) đang bị vật cản chặn.`);
+  if (grid.cells[entTile.gz][entTile.gx] === 'SOLID') {
+    errors.push(`Lối vào chính (${entTile.gx}, ${entTile.gz}) đang bị vật cản chặn.`);
   }
 
   const reachableTiles = new Set<string>();
-  if (grid.cells[ENTRANCE_TILE.gz][ENTRANCE_TILE.gx] !== 'SOLID') {
-    const queue: GridCoord[] = [ENTRANCE_TILE];
-    reachableTiles.add(`${ENTRANCE_TILE.gx},${ENTRANCE_TILE.gz}`);
+  if (grid.cells[entTile.gz][entTile.gx] !== 'SOLID') {
+    const queue: GridCoord[] = [entTile];
+    reachableTiles.add(`${entTile.gx},${entTile.gz}`);
     while (queue.length > 0) {
       const c = queue.shift()!;
       const dirs = [
@@ -2724,7 +3238,7 @@ export function validateBistroLayout(
       for (const dir of dirs) {
         const nx = c.gx + dir.dx;
         const nz = c.gz + dir.dz;
-        if (!isInBounds(nx, nz) || grid.cells[nz][nx] === 'SOLID') continue;
+        if (!isInBounds(nx, nz, 1, 1, dims.width, dims.height) || grid.cells[nz][nx] === 'SOLID') continue;
         if (hasBlockingWallBetween(grid.blockedEdges, c.gx, c.gz, nx, nz)) continue;
         const k = `${nx},${nz}`;
         if (!reachableTiles.has(k)) {
@@ -2735,10 +3249,19 @@ export function validateBistroLayout(
     }
   }
 
-  // Every placed solid operational appliance/table must be reachable
+  // Every placed solid operational appliance and paired dining table must be reachable
   for (const item of layout.items) {
     const spec = BUILD_ASSET_BY_ID[item.assetId];
-    if (!spec || spec.walkable || spec.role === 'wallPartition' || spec.role === 'decor') continue;
+    if (
+      !spec ||
+      spec.walkable ||
+      spec.role === 'wallPartition' ||
+      spec.role === 'decor' ||
+      spec.role === 'diningChair' ||
+      (spec.role === 'diningTable' && typeof item.tableNumber !== 'number')
+    ) {
+      continue;
+    }
     const label =
       spec.role === 'diningTable' && item.tableNumber ? `Bàn #${item.tableNumber}` : spec.name;
     const tiles = grid.itemInteractTiles[item.uid] ?? [];
@@ -2785,7 +3308,7 @@ export function validateBistroLayout(
     if (typeof tbl.tableNumber !== 'number') continue;
     const tTiles = grid.tableInteractTiles[tbl.tableNumber] ?? [];
     const passRes = findBestPathBetweenInteractLists(grid, passWaiterTargets, tTiles);
-    const entRes = findBestPathBetweenInteractLists(grid, [ENTRANCE_TILE], tTiles);
+    const entRes = findBestPathBetweenInteractLists(grid, [entTile], tTiles);
     passToTableTiles[tbl.tableNumber] = Number(passRes.distanceTiles.toFixed(2));
     if (passRes.path.length > 0) {
       sumPassTable += passRes.distanceTiles;
@@ -2924,17 +3447,31 @@ export function evaluateRestaurantReadiness(
     },
     {
       id: 'req_table',
-      label: 'Bàn & Ghế ăn (≥ 1)',
+      label: 'Bàn & Ghế ghép đôi (≥ 1)',
       required: true,
       passed: capacities.tableCount >= 1 && isRoleReachable('diningTable'),
       detail:
         capacities.tableCount === 0
-          ? 'Chưa đặt Bàn ăn nào cho khách'
+          ? capacities.unpairedTableCount > 0
+            ? 'Hãy đặt Ghế xoay mặt hướng thẳng vào Bàn để kích hoạt bàn phục vụ'
+            : 'Chưa đặt cặp Bàn + Ghế nào cho khách'
           : !isRoleReachable('diningTable')
-            ? 'Tất cả bàn ăn đang bị chặn lối từ cửa'
+            ? 'Tất cả bàn ăn hợp lệ đang bị chặn lối từ cửa'
             : `${capacities.tableCount} bàn sẵn sàng đón khách`,
       suggestedRole: 'diningTable',
     },
+    ...(capacities.unpairedTableCount > 0 || capacities.unpairedChairCount > 0
+      ? [
+          {
+            id: 'opt_unpaired_seating',
+            label: 'Ghép cặp Bàn & Ghế',
+            required: false,
+            passed: false,
+            detail: `${capacities.unpairedTableCount} bàn chưa có ghế hướng vào · ${capacities.unpairedChairCount} ghế chưa hướng vào bàn`,
+            suggestedRole: 'diningChair' as BuildAssetRole,
+          },
+        ]
+      : []),
     {
       id: 'req_paths',
       label: 'Lối đi thông suốt (BFS)',
@@ -3131,7 +3668,7 @@ export function computeBistroAmbience(
     countByAssetId.set(placed.assetId, seenIdx + 1);
 
     let mult = 1;
-    if (spec.role === 'diningTable') {
+    if (spec.role === 'diningTable' || spec.role === 'diningChair') {
       mult = seenIdx < 6 ? 1 : seenIdx < 10 ? 0.5 : 0.25;
     } else {
       mult = DUPLICATE_DECAY[Math.min(seenIdx, DUPLICATE_DECAY.length - 1)];
@@ -3401,17 +3938,31 @@ const MAX_SIM_PATH_CACHE = 256;
 export class BistroAgentSimulator {
   private layout: BistroLayoutState;
   private grid: ColliderGrid;
+  private tableChairPairs: TableChairPairingResult;
+  private gridW: number;
+  private gridH: number;
+  private entranceTile: GridCoord;
   private agents = new Map<string, SimulatedAgent>();
   private pathCache = new Map<string, GridCoord[]>();
 
   constructor(rawLayout: BistroLayoutState) {
     this.layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+    const dims = getLayoutGridSize(this.layout);
+    this.gridW = dims.width;
+    this.gridH = dims.height;
+    this.entranceTile = dims.entranceTile;
     this.grid = buildColliderGrid(this.layout);
+    this.tableChairPairs = resolveDiningTableChairPairs(this.layout);
   }
 
   public setLayout(rawLayout: BistroLayoutState): void {
     this.layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+    const dims = getLayoutGridSize(this.layout);
+    this.gridW = dims.width;
+    this.gridH = dims.height;
+    this.entranceTile = dims.entranceTile;
     this.grid = buildColliderGrid(this.layout);
+    this.tableChairPairs = resolveDiningTableChairPairs(this.layout);
     this.pathCache.clear();
     for (const agent of this.agents.values()) {
       agent.path = [];
@@ -3425,10 +3976,10 @@ export class BistroAgentSimulator {
           continue;
         }
       }
-      const curGrid = worldToGrid(agent.x, agent.z);
+      const curGrid = worldToGrid(agent.x, agent.z, this.gridW, this.gridH);
       if (this.grid.cells[curGrid.gz][curGrid.gx] === 'SOLID') {
         const nearest = this.findNearestWalkable(curGrid);
-        const wc = gridToWorldCenter(nearest.gx, nearest.gz);
+        const wc = gridToWorldCenter(nearest.gx, nearest.gz, 1, 1, this.gridW, this.gridH);
         agent.x = wc.x;
         agent.z = wc.z;
       }
@@ -3453,13 +4004,13 @@ export class BistroAgentSimulator {
         for (let dx = -r; dx <= r; dx++) {
           const gx = origin.gx + dx;
           const gz = origin.gz + dz;
-          if (isInBounds(gx, gz) && this.grid.cells[gz][gx] !== 'SOLID') {
+          if (isInBounds(gx, gz, 1, 1, this.gridW, this.gridH) && this.grid.cells[gz][gx] !== 'SOLID') {
             return { gx, gz };
           }
         }
       }
     }
-    return ENTRANCE_TILE;
+    return this.entranceTile;
   }
 
   private pickNearestInteractTile(
@@ -3549,7 +4100,7 @@ export class BistroAgentSimulator {
       agent.pathCursor = 0;
       return;
     }
-    const targetWorld = gridToWorldCenter(target.gx, target.gz);
+    const targetWorld = gridToWorldCenter(target.gx, target.gz, 1, 1, this.gridW, this.gridH);
     if (Math.hypot(agent.x - targetWorld.x, agent.z - targetWorld.z) < 0.2) {
       agent.path = [];
       agent.pathCursor = 0;
@@ -3565,7 +4116,7 @@ export class BistroAgentSimulator {
     ) {
       return;
     }
-    const start = this.findNearestWalkable(worldToGrid(agent.x, agent.z));
+    const start = this.findNearestWalkable(worldToGrid(agent.x, agent.z, this.gridW, this.gridH));
     const path = this.getCachedPath(start, target);
     agent.path = path;
     agent.pathCursor = path.length > 1 ? 1 : 0;
@@ -3592,7 +4143,7 @@ export class BistroAgentSimulator {
       if (!agent) {
         const assignedTile = this.getAssignedStationSlotTile(staff)?.tile ?? null;
         const homeTile = assignedTile ?? this.getDefaultHomeTile(staff.role, idx);
-        const wc = gridToWorldCenter(homeTile.gx, homeTile.gz);
+        const wc = gridToWorldCenter(homeTile.gx, homeTile.gz, 1, 1, this.gridW, this.gridH);
         agent = {
           id: key,
           kind: staff.role,
@@ -3635,7 +4186,7 @@ export class BistroAgentSimulator {
       }
     }
 
-    const entWorld = gridToWorldCenter(ENTRANCE_TILE.gx, ENTRANCE_TILE.gz);
+    const entWorld = gridToWorldCenter(this.entranceTile.gx, this.entranceTile.gz, 1, 1, this.gridW, this.gridH);
 
     for (const [tableNum, order] of activeTableOrders.entries()) {
       const custKey = `cust:${order.id}`;
@@ -3693,10 +4244,10 @@ export class BistroAgentSimulator {
         agent.facingRad = seatPose.facingRad;
       } else {
         const tTiles = this.grid.tableInteractTiles[tableNum] ?? [];
-        const curGrid = worldToGrid(agent.x, agent.z);
+        const curGrid = worldToGrid(agent.x, agent.z, this.gridW, this.gridH);
         const targetTile = this.pickNearestInteractTile(curGrid, tTiles);
         if (targetTile) {
-          const wc = gridToWorldCenter(targetTile.gx, targetTile.gz);
+          const wc = gridToWorldCenter(targetTile.gx, targetTile.gz, 1, 1, this.gridW, this.gridH);
           const distToTile = Math.hypot(agent.x - wc.x, agent.z - wc.z);
           if (distToTile < 0.42) {
             agent.state = 'SEATED';
@@ -3733,7 +4284,7 @@ export class BistroAgentSimulator {
       agent.seatWorldPos = null;
       agent.assignedOrderId = null;
       agent.leaveElapsedSec = (agent.leaveElapsedSec ?? 0) + safeDt;
-      this.setTarget(agent, ENTRANCE_TILE);
+      this.setTarget(agent, this.entranceTile);
       this.advanceAgentMovement(agent, safeDt, 2.35);
 
       const distToExit = Math.hypot(agent.x - entWorld.x, agent.z - entWorld.z);
@@ -3750,17 +4301,17 @@ export class BistroAgentSimulator {
       (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable' && it.tableNumber === tableNumber
     );
     if (!t) return null;
-    const spec = BUILD_ASSET_BY_ID[t.assetId];
-    const fp = spec ? getRotatedFootprint(spec.width, spec.depth, t.rotation) : { w: 1, d: 1 };
-    const tableCenter = gridToWorldCenter(t.gx, t.gz, fp.w, fp.d);
-    const yaw = -(t.rotation * Math.PI) / 180;
-    const chairOffset = 0.49;
-    const seatPos: WorldPoint = {
-      x: tableCenter.x + Math.sin(yaw) * chairOffset,
-      z: tableCenter.z + Math.cos(yaw) * chairOffset,
-    };
-    const facingRad = Math.atan2(tableCenter.x - seatPos.x, tableCenter.z - seatPos.z);
-    return { seatPos, facingRad };
+    const pairedChair = this.tableChairPairs.tableToChairs.get(t.uid)?.[0] ?? null;
+    const anchors = getDiningTableAnchors(
+      t.assetId,
+      t.gx,
+      t.gz,
+      t.rotation,
+      this.gridW,
+      this.gridH,
+      pairedChair
+    );
+    return { seatPos: anchors.seatWorldPos, facingRad: anchors.seatFacingRad };
   }
 
   private getTableWorldPos(tableNumber: number): WorldPoint | null {
@@ -3768,7 +4319,9 @@ export class BistroAgentSimulator {
       (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable' && it.tableNumber === tableNumber
     );
     if (!t) return null;
-    return gridToWorldCenter(t.gx, t.gz);
+    const spec = BUILD_ASSET_BY_ID[t.assetId];
+    const fp = spec ? getRotatedFootprint(spec.width, spec.depth, t.rotation) : { w: 2, d: 1 };
+    return gridToWorldCenter(t.gx, t.gz, fp.w, fp.d, this.gridW, this.gridH);
   }
 
   private getAssignedStationSlotTile(
@@ -3798,7 +4351,7 @@ export class BistroAgentSimulator {
         ? this.grid.passPickupTiles
         : this.grid.roleInteractTiles.passCounter;
     if (passTiles.length > 0) return passTiles[idx % passTiles.length];
-    return ENTRANCE_TILE;
+    return this.entranceTile;
   }
 
   private getPassChefTiles(): GridCoord[] {
@@ -3820,7 +4373,7 @@ export class BistroAgentSimulator {
     threshold = 0.38
   ): void {
     if (!target) return;
-    const wc = gridToWorldCenter(target.gx, target.gz);
+    const wc = gridToWorldCenter(target.gx, target.gz, 1, 1, this.gridW, this.gridH);
     if (Math.hypot(agent.x - wc.x, agent.z - wc.z) < threshold) {
       const fRad = facingMap[`${target.gx},${target.gz}`];
       if (typeof fRad === 'number') {
@@ -3840,7 +4393,7 @@ export class BistroAgentSimulator {
     claimedDirtyTables: Set<number>,
     claimedStationTiles: Set<string>
   ): void {
-    const curGrid = worldToGrid(agent.x, agent.z);
+    const curGrid = worldToGrid(agent.x, agent.z, this.gridW, this.gridH);
 
     if (staff.role === 'CHEF') {
       const activeCook =
@@ -4050,7 +4603,7 @@ export class BistroAgentSimulator {
       return;
     }
     const wp = agent.path[agent.pathCursor];
-    const targetWorld = gridToWorldCenter(wp.gx, wp.gz);
+    const targetWorld = gridToWorldCenter(wp.gx, wp.gz, 1, 1, this.gridW, this.gridH);
     const dx = targetWorld.x - agent.x;
     const dz = targetWorld.z - agent.z;
     const dist = Math.hypot(dx, dz);
@@ -4087,8 +4640,8 @@ export class BistroAgentSimulator {
           const tryMove = (ag: SimulatedAgent, px: number, pz: number) => {
             const nxWorld = ag.x + px;
             const nzWorld = ag.z + pz;
-            const oldG = worldToGrid(ag.x, ag.z);
-            const g = worldToGrid(nxWorld, nzWorld);
+            const oldG = worldToGrid(ag.x, ag.z, this.gridW, this.gridH);
+            const g = worldToGrid(nxWorld, nzWorld, this.gridW, this.gridH);
             if (this.grid.cells[g.gz][g.gx] === 'SOLID') return;
             if (
               (oldG.gx !== g.gx || oldG.gz !== g.gz) &&
@@ -4097,8 +4650,8 @@ export class BistroAgentSimulator {
               return;
             }
             if (this.grid.blockedEdges.size > 0) {
-              const u = nxWorld + BISTRO_GRID_WIDTH / 2 - g.gx;
-              const v = nzWorld + BISTRO_GRID_HEIGHT / 2 - g.gz;
+              const u = nxWorld + this.gridW / 2 - g.gx;
+              const v = nzWorld + this.gridH / 2 - g.gz;
               const pad = 0.16;
               if (u < pad && this.grid.blockedEdges.has(`v:${g.gx},${g.gz}`)) return;
               if (u > 1 - pad && this.grid.blockedEdges.has(`v:${g.gx + 1},${g.gz}`)) return;

@@ -202,6 +202,7 @@ import {
   buyRestaurantSurface,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  expandRestaurantFloor,
   getChefSlotCapacity,
   getDishMasteryInfo,
   getFridgeUsedCount,
@@ -226,16 +227,22 @@ import {
   toggleStaffShiftWithResult,
 } from '../src/restaurant/restaurantEngine';
 import {
+  BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
   BistroAgentSimulator,
   buildColliderGrid,
   computeBistroAmbience,
   computeFloorConnectedMask,
+  computeFurnitureConnectMask,
   computeTableDecorAuras,
   createDefaultBistroLayout,
   findPathAStar,
+  getDiningTableAnchors,
   getExpectedInteractSlotsForItem,
+  getLayoutGridSize,
   hitPointToSubCell,
+  normalizeBistroLayout,
+  resolveDiningTableChairPairs,
   validateBistroLayout,
   worldToGrid,
 } from '../src/restaurant/bistroSpatialEngine';
@@ -3859,7 +3866,7 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     expect(Object.keys(catalog.restaurantDishes).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.cowCheeseRecipes).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.plotAttachments).length).toBeGreaterThan(0);
-    expect(catalog.restaurantConfig.maxTables).toBe(12);
+    expect(catalog.restaurantConfig.maxTables).toBe(40);
     expect(catalog.restaurantConfig.gachaPityLimit).toBe(30);
     expect(catalog.restaurantConfig.facilities.table.baseCostVnd).toBe(900_000);
     expect(catalog.restaurantConfig.facilities.stove.tierCostsVnd['2']).toBe(2_200_000);
@@ -5724,15 +5731,17 @@ describe('Stock Watchlist Collections API', () => {
       expect(grid.cells[pt.gz][pt.gx]).not.toBe('SOLID');
     }
 
-    // 2. BFS blocks completely walled-off tables
+    // 2. BFS blocks completely walled-off tables (surrounding init_table_1 at 7,2 + init_chair_1 at 8,2)
     const walledLayout = {
       ...baseLayout,
       items: [
         ...baseLayout.items,
         { uid: 'w1', assetId: 'bamboo_screen', gx: 7, gz: 1, rotation: 0 as const },
-        { uid: 'w2', assetId: 'bamboo_screen', gx: 6, gz: 2, rotation: 0 as const },
-        { uid: 'w3', assetId: 'bamboo_screen', gx: 8, gz: 2, rotation: 0 as const },
-        { uid: 'w4', assetId: 'bamboo_screen', gx: 7, gz: 3, rotation: 0 as const },
+        { uid: 'w2', assetId: 'bamboo_screen', gx: 8, gz: 1, rotation: 0 as const },
+        { uid: 'w3', assetId: 'bamboo_screen', gx: 6, gz: 2, rotation: 0 as const },
+        { uid: 'w4', assetId: 'bamboo_screen', gx: 9, gz: 2, rotation: 0 as const },
+        { uid: 'w5', assetId: 'bamboo_screen', gx: 7, gz: 3, rotation: 0 as const },
+        { uid: 'w6', assetId: 'bamboo_screen', gx: 8, gz: 3, rotation: 0 as const },
       ],
     };
     const walledValidation = validateBistroLayout(walledLayout, 4);
@@ -7404,12 +7413,28 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
 
   it('applies Decor Aura patience decay reduction and Dish Mastery + Aura tip boost in simulation', () => {
     const baseLayout = createDefaultBistroLayout();
-    const cleanItems = baseLayout.items.filter((i) => !i.assetId.startsWith('table_'));
-    const nearTable = { uid: 'tbl_aura', assetId: 'table_bistro_wood', gx: 5, gz: 5, rotation: 0 as const };
+    const cleanItems = baseLayout.items.filter(
+      (i) => !i.assetId.startsWith('table_') && !i.assetId.startsWith('chair_'),
+    );
+    const nearTable = {
+      uid: 'tbl_aura',
+      assetId: 'table_bistro_wood',
+      gx: 5,
+      gz: 5,
+      rotation: 0 as const,
+      tableNumber: 1,
+    };
+    const nearChair = {
+      uid: 'chr_aura',
+      assetId: 'chair_bistro_wood',
+      gx: 5,
+      gz: 6,
+      rotation: 180 as const, // facing -Z straight into tbl_aura (5,5)
+    };
 
     const plainRest = createInitialRestaurantState();
     plainRest.operatingStatus = 'OPEN';
-    plainRest.layout = { ...baseLayout, items: [...cleanItems, nearTable] };
+    plainRest.layout = { ...baseLayout, items: [...cleanItems, nearTable, nearChair] };
     plainRest.tables = [
       {
         id: 'table-1',
@@ -7446,6 +7471,7 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
         items: [
           ...cleanItems,
           nearTable,
+          nearChair,
           { uid: 'aura_g1', assetId: 'vintage_gramophone', gx: 6, gz: 5, rotation: 0 as const },
         ],
       },
@@ -7459,7 +7485,7 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     // Eating completion: Mastery Lv.5 (+20% price, +10% tip) + Lighting Aura (+10% tip) earns more than baseline
     const eatingPlain = createInitialRestaurantState();
     eatingPlain.operatingStatus = 'OPEN';
-    eatingPlain.layout = { ...baseLayout, items: [...cleanItems, nearTable] };
+    eatingPlain.layout = { ...baseLayout, items: [...cleanItems, nearTable, nearChair] };
     eatingPlain.tables = [
       {
         id: 'table-1',
@@ -7498,6 +7524,7 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
         items: [
           ...cleanItems,
           nearTable,
+          nearChair,
           { uid: 'aura_lamp', assetId: 'brass_floor_lamp', gx: 5, gz: 4, rotation: 0 as const },
           { uid: 'aura_lantern', assetId: 'izakaya_lantern_cluster', gx: 6, gz: 4, rotation: 0 as const },
         ],
@@ -8410,6 +8437,148 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       expect(m.assigned).toBe(false);
       expect(m.station).toBeNull();
     }
+  });
+
+  it('expands restaurant floor tiers, removes 12-table limit, enforces chair-to-table pairing & connect masks, and migrates v2 saves to v3', () => {
+    // 1. Floor expansion enforces level gate, deducts VND, progresses 14x11 -> 16x13 -> 18x15 -> 20x16, and caps cleanly
+    const base = { ...createInitialRestaurantState(), level: 1 };
+    const lowLvl = expandRestaurantFloor(base, 50_000_000);
+    expect(lowLvl.ok).toBe(false);
+
+    let rest = { ...base, level: 20 };
+    let bal = 200_000_000;
+    for (let tierIdx = 1; tierIdx < BISTRO_EXPANSION_TIERS.length; tierIdx++) {
+      const expected = BISTRO_EXPANSION_TIERS[tierIdx];
+      const res = expandRestaurantFloor(rest, bal);
+      expect(res.ok).toBe(true);
+      expect(res.nextBalanceVnd).toBe(bal - expected.costVnd);
+      rest = res.state;
+      bal = res.nextBalanceVnd;
+      const dims = getLayoutGridSize(rest.layout);
+      expect(dims.expansionLevel).toBe(tierIdx);
+      expect(dims.width).toBe(expected.width);
+      expect(dims.height).toBe(expected.height);
+    }
+    const maxRes = expandRestaurantFloor(rest, bal);
+    expect(maxRes.ok).toBe(false);
+
+    // 2. Supports > 12 paired 1x1 tables + 1x1 facing chairs (e.g. 15 tables) on expanded floor
+    const cleanBaseItems = rest.layout.items.filter((i) => {
+      const role = BUILD_ASSET_BY_ID[i.assetId]?.role;
+      return role !== 'diningTable' && role !== 'diningChair';
+    });
+    const manySeating = Array.from({ length: 15 }, (_, idx) => {
+      const row = Math.floor(idx / 4);
+      const col = idx % 4;
+      const gx = 2 + col * 4;
+      const gz = 7 + row * 2;
+      return [
+        {
+          uid: `tbl_exp_${idx + 1}`,
+          assetId: 'table_bistro_wood',
+          gx,
+          gz,
+          rotation: 0 as const,
+          tableNumber: idx + 1,
+        },
+        {
+          uid: `chr_exp_${idx + 1}`,
+          assetId: 'chair_bistro_wood',
+          gx: gx + 1,
+          gz,
+          rotation: 90 as const, // facing -X straight into tbl_exp
+        },
+      ];
+    }).flat();
+    const ownedWith15 = { ...rest.ownedAssets, table_bistro_wood: 15, chair_bistro_wood: 15 };
+    const savedMany = saveRestaurantLayout(
+      { ...rest, ownedAssets: ownedWith15 },
+      { ...rest.layout, items: [...cleanBaseItems, ...manySeating] },
+    );
+    expect(savedMany.error).toBeUndefined();
+    expect(savedMany.state.tableCount).toBe(15);
+
+    // 3. Directional chair-to-table pairing & wall blocking
+    const tbl = { uid: 't_pair', assetId: 'table_bistro_wood', gx: 7, gz: 7, rotation: 0 as const };
+    const chrFacing = { uid: 'c_pair', assetId: 'chair_bistro_wood', gx: 8, gz: 7, rotation: 90 as const };
+    const chrAway = { uid: 'c_away', assetId: 'chair_bistro_wood', gx: 8, gz: 7, rotation: 0 as const };
+    expect(resolveDiningTableChairPairs({ items: [tbl, chrFacing] }).validTableUids.has('t_pair')).toBe(true);
+    expect(resolveDiningTableChairPairs({ items: [tbl, chrAway] }).validTableUids.has('t_pair')).toBe(false);
+    expect(
+      resolveDiningTableChairPairs({ items: [tbl, chrFacing], walls: { 'v:8,7': 'edge_wall_solid' } }).validTableUids.has('t_pair'),
+    ).toBe(false);
+
+    // 4. Connect masks: square/fine tables 4-way, sofa lateral same-facing, round table & single chairs always 0
+    const sqCenter = { uid: 'sq0', assetId: 'table_bistro_wood', gx: 6, gz: 7, rotation: 0 as const };
+    const sqRight = { uid: 'sqR', assetId: 'table_bistro_wood', gx: 7, gz: 7, rotation: 0 as const };
+    const sqFront = { uid: 'sqF', assetId: 'table_bistro_wood', gx: 6, gz: 8, rotation: 0 as const };
+    expect(computeFurnitureConnectMask(sqCenter, { items: [sqCenter, sqRight, sqFront] })).toBe(2 | 4);
+
+    const rndCenter = { uid: 'rd0', assetId: 'table_marble_cafe', gx: 9, gz: 7, rotation: 0 as const };
+    const rndRight = { uid: 'rdR', assetId: 'table_marble_cafe', gx: 10, gz: 7, rotation: 0 as const };
+    expect(computeFurnitureConnectMask(rndCenter, { items: [rndCenter, rndRight] })).toBe(0);
+
+    const sf0 = { uid: 'sf0', assetId: 'chair_sofa_booth', gx: 6, gz: 6, rotation: 0 as const };
+    const sfRight = { uid: 'sfR', assetId: 'chair_sofa_booth', gx: 7, gz: 6, rotation: 0 as const };
+    const sfLeftTurned = { uid: 'sfL', assetId: 'chair_sofa_booth', gx: 5, gz: 6, rotation: 180 as const };
+    expect(computeFurnitureConnectMask(sf0, { items: [sf0, sfRight, sfLeftTurned] })).toBe(2); // Right only (Left rotated away)
+
+    const woodChair = { uid: 'wc0', assetId: 'chair_bistro_wood', gx: 6, gz: 9, rotation: 180 as const };
+    const woodChairR = { uid: 'wcR', assetId: 'chair_bistro_wood', gx: 7, gz: 9, rotation: 180 as const };
+    expect(computeFurnitureConnectMask(woodChair, { items: [woodChair, woodChairR] })).toBe(0);
+
+    // Connected 3-tile banquet row: middle table remains reachable via paired sofa approach tiles
+    const banquetItems = [
+      ...cleanBaseItems,
+      ...[6, 7, 8].map((gx) => ({ uid: `b_sfN_${gx}`, assetId: 'chair_sofa_booth', gx, gz: 6, rotation: 0 as const })),
+      ...[6, 7, 8].map((gx, i) => ({
+        uid: `b_tb_${gx}`,
+        assetId: 'table_izakaya_booth',
+        gx,
+        gz: 7,
+        rotation: 0 as const,
+        tableNumber: i + 1,
+      })),
+      ...[6, 7, 8].map((gx) => ({ uid: `b_sfS_${gx}`, assetId: 'chair_sofa_booth', gx, gz: 8, rotation: 180 as const })),
+    ];
+    const banquetValidation = validateBistroLayout({ ...rest.layout, items: banquetItems });
+    expect(banquetValidation.valid).toBe(true);
+
+    // 5. Seated anchor snaps squarely to paired chair facing tabletop center
+    const anchor = getDiningTableAnchors('table_bistro_wood', 6, 8, 0, 14, 11, {
+      gx: 7,
+      gz: 8,
+      rotation: 90,
+    });
+    expect(anchor.dishLocalOffset).toEqual([0, 0.77, 0]);
+    const chairGrid = worldToGrid(anchor.seatWorldPos.x, anchor.seatWorldPos.z, 14, 11);
+    expect(chairGrid).toEqual({ gx: 7, gz: 8 });
+
+    // 6. Legacy v2 layout without diningChairs auto-migrates to v3 with paired chairs and preserves ownedAssets
+    const legacyV2 = {
+      ...rest.layout,
+      version: 2,
+      expansionLevel: 0,
+      gridWidth: 14,
+      gridHeight: 11,
+      items: [
+        ...cleanBaseItems,
+        { uid: 'tbl_mig_1', assetId: 'table_izakaya_booth', gx: 7, gz: 8, rotation: 0 as const, tableNumber: 1 },
+        { uid: 'tbl_mig_2', assetId: 'table_marble_cafe', gx: 10, gz: 8, rotation: 0 as const, tableNumber: 2 },
+      ],
+    };
+    const normalizedV3 = normalizeBistroLayout(legacyV2);
+    expect(normalizedV3.version).toBe(3);
+    const migratedChairs = normalizedV3.items.filter((i) => BUILD_ASSET_BY_ID[i.assetId]?.role === 'diningChair');
+    expect(migratedChairs.map((c) => c.assetId)).toEqual(['chair_sofa_booth', 'chair_cafe_velvet']);
+    const hydratedV3 = getRestaurantState({
+      ...createInitialRestaurantState(),
+      ownedAssets: { ...createInitialRestaurantState().ownedAssets, table_izakaya_booth: 1, table_marble_cafe: 1 },
+      layout: legacyV2,
+    });
+    expect(hydratedV3.tableCount).toBe(2);
+    expect(hydratedV3.ownedAssets.chair_sofa_booth).toBeGreaterThanOrEqual(1);
+    expect(hydratedV3.ownedAssets.chair_cafe_velvet).toBeGreaterThanOrEqual(1);
   });
 });
 

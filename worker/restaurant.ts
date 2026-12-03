@@ -13,6 +13,7 @@ import {
   buyRestaurantDecor,
   buyRestaurantSurface,
   claimRestaurantQuest,
+  expandRestaurantFloor,
   getRestaurantAmbienceOverview,
   getRestaurantState,
   prioritizeRestaurantOrder,
@@ -174,6 +175,13 @@ export async function executeRestaurantAction(
       ok = res.nextBalanceVnd < nextState.balanceVnd;
       nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
       actionLog = ok ? `Upgraded restaurant ${action.kind}` : `Cannot upgrade restaurant ${action.kind}`;
+      break;
+    }
+    case 'expand_floor': {
+      const res = expandRestaurantFloor(currentRest, nextState.balanceVnd);
+      ok = res.ok;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = res.ok ? 'Expanded restaurant floor' : res.error ?? 'Cannot expand restaurant floor';
       break;
     }
     case 'claim_quest': {

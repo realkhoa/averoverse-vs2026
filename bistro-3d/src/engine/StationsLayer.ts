@@ -8,8 +8,12 @@ import {
 } from '@averoverse-restaurant';
 import {
   BUILD_ASSET_BY_ID,
+  computeFurnitureConnectMask,
+  getDiningTableAnchors,
+  getLayoutGridSize,
   getRotatedFootprint,
   gridToWorldCenter,
+  resolveDiningTableChairPairs,
   type BistroLayoutState,
 } from '@averoverse-spatial';
 import * as THREE from 'three';
@@ -116,6 +120,8 @@ export class StationsLayer {
     const alertRed = cookableMenuCount === 0;
 
     const seen = new Set<string>();
+    const dims = getLayoutGridSize(layout);
+    const pairs = resolveDiningTableChairPairs(layout);
     this.interactiveRoots.length = 0;
 
     for (const item of layout.items) {
@@ -124,7 +130,7 @@ export class StationsLayer {
       seen.add(item.uid);
 
       const fp = getRotatedFootprint(spec.width, spec.depth, item.rotation);
-      const worldPos = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d);
+      const worldPos = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d, dims.width, dims.height);
       const yaw = -(item.rotation * Math.PI) / 180;
       const isBuildSelected =
         buildMode &&
@@ -179,10 +185,13 @@ export class StationsLayer {
       rec.haloMesh.visible = isBuildSelected || isStationSelected;
       rec.haloMesh.scale.set(fp.w + 0.08, 1, fp.d + 0.08);
 
-      const tblNum = spec.role === 'diningTable' ? (item.tableNumber ?? 1) : undefined;
+      const tblNum = spec.role === 'diningTable' ? item.tableNumber : undefined;
       const tbl = tblNum !== undefined ? restaurant.tables.find((t) => t.index === tblNum) : undefined;
       const activeOrder = tbl?.activeOrderId ? orderById.get(tbl.activeOrderId) : undefined;
       const isTableSel = Boolean(isBuildSelected || (tblNum !== undefined && selectedTableIndex === tblNum));
+      const connectMask = computeFurnitureConnectMask(item, layout);
+      const isTableUnpaired = spec.role === 'diningTable' && pairs.unpairedTableUids.has(item.uid);
+      const isChairUnpaired = spec.role === 'diningChair' && pairs.unpairedChairUids.has(item.uid);
 
       rec.meta = {
         uid: item.uid,
@@ -194,11 +203,11 @@ export class StationsLayer {
       rec.root.userData.__stationMeta = rec.meta;
       this.interactiveRoots.push(rec.root);
 
-      const modelSig = `${item.assetId}:${spec.role === 'stove' ? (isCookingFood ? 1 : 0) : 0}:${
+      const modelSig = `${item.assetId}:${connectMask}:${spec.role === 'stove' ? (isCookingFood ? 1 : 0) : 0}:${
         spec.role === 'drinkBar' ? (isMixingDrink ? 1 : 0) : 0
       }:${spec.role === 'fridge' ? (alertRed ? 1 : 0) : 0}:${
         spec.role === 'shippingBin' ? (cookableBinCount > 0 ? 1 : 0) : 0
-      }:${spec.role === 'diningTable' ? `${hasFlowerDecor ? 1 : 0}:${isTableSel ? 1 : 0}` : ''}`;
+      }:${spec.role === 'diningTable' || spec.role === 'diningChair' ? `${hasFlowerDecor ? 1 : 0}:${isTableSel ? 1 : 0}` : ''}`;
 
       if (rec.modelSig !== modelSig) {
         rec.modelSig = modelSig;
@@ -213,13 +222,38 @@ export class StationsLayer {
           hasCookableItems: cookableBinCount > 0,
           hasFlowerDecor,
           isTableSel,
+          connectMask,
           onTickChanged: (fn) => {
             rec!.tickFn = fn;
           },
         });
       }
 
-      // Dining table served dish or dirty plates overlay
+      // Dining table served dish or dirty plates overlay positioned centered on the 1×1 tabletop
+      const pairedChair =
+        spec.role === 'diningTable' ? (pairs.tableToChairs.get(item.uid)?.[0] ?? null) : null;
+      const tableAnchors =
+        spec.role === 'diningTable'
+          ? getDiningTableAnchors(
+              item.assetId,
+              item.gx,
+              item.gz,
+              item.rotation,
+              dims.width,
+              dims.height,
+              pairedChair,
+            )
+          : null;
+      if (tableAnchors) {
+        rec.dishSlot.position.set(
+          tableAnchors.dishLocalOffset[0],
+          tableAnchors.dishLocalOffset[1],
+          tableAnchors.dishLocalOffset[2],
+        );
+      } else {
+        rec.dishSlot.position.set(0, 0.77, 0.08);
+      }
+
       const nextDishSig =
         spec.role === 'diningTable' && tbl?.status === 'eating' && activeOrder?.dishId
           ? `eat:${activeOrder.dishId}`
@@ -234,14 +268,12 @@ export class StationsLayer {
           const dishId = nextDishSig.slice(4);
           const dishSpec = getDishVisualSpec(dishId);
           const wrap = new THREE.Group();
-          wrap.position.set(0, 0.77, 0.08);
           rec.dishSlot.add(wrap);
           rec.cancelDishGlb = mountAssetSlotIntoGroup(wrap, dishSpec.archetype, () =>
             createDishGroup(dishSpec),
           );
         } else if (nextDishSig === 'dirty') {
           const wrap = new THREE.Group();
-          wrap.position.set(0, 0.77, 0.08);
           wrap.add(createDirtyPlatesGroup().group);
           rec.dishSlot.add(wrap);
         }
@@ -370,7 +402,40 @@ export class StationsLayer {
           };
         }
 
+        if (spec.role === 'diningChair') {
+          if (!isHovered || !isChairUnpaired) return null;
+          const label = '⚠️ Xoay ghế hướng vào bàn ăn';
+          return {
+            key: `station:${capturedRec.uid}`,
+            anchorObj: capturedRec.root,
+            localOffset: [0, 1.35, 0],
+            distanceFactor: 14,
+            zIndexRange: [10, 1],
+            contentSig: `chair:unpaired`,
+            renderContent: (el) => {
+              el.innerHTML = '';
+              el.appendChild(elPill(label, { borderColor: 'var(--wax)' }));
+            },
+          };
+        }
+
         if (spec.role === 'diningTable') {
+          if (isTableUnpaired) {
+            if (!isHovered) return null;
+            const label = '⚠️ Đặt ghế hướng vào bàn để phục vụ';
+            return {
+              key: `station:${capturedRec.uid}`,
+              anchorObj: capturedRec.root,
+              localOffset: [0, 1.35, 0],
+              distanceFactor: 14,
+              zIndexRange: [10, 1],
+              contentSig: 'tbl:unpaired',
+              renderContent: (el) => {
+                el.innerHTML = '';
+                el.appendChild(elPill(label, { borderColor: 'var(--wax)' }));
+              },
+            };
+          }
           if (!tblStatus || tblStatus === 'empty' || tblNum === undefined) return null;
           let icon = '';
           let extraClass = '';
@@ -390,8 +455,9 @@ export class StationsLayer {
             icon = '💭';
           }
           const sig = `tbl:${tblNum}:${tblStatus}:${icon}:${extraClass}`;
+          const dishOff = tableAnchors?.dishLocalOffset ?? [0, 0.77, 0];
           const offset: [number, number, number] =
-            tblStatus === 'dirty' ? [0, 1.06, 0.06] : [0, 1.48, 0.45];
+            tblStatus === 'dirty' ? [dishOff[0], 1.06, dishOff[2]] : [0, 1.48, 0];
           return {
             key: `station:${capturedRec.uid}`,
             anchorObj: capturedRec.root,

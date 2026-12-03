@@ -52,13 +52,13 @@ import {
   getStationSlotBoard,
   MAX_ACTIVE_MENU,
   MAX_STAFF_PER_ROLE,
-  MAX_TABLES,
   resolveCustomerType,
   RESTAURANT_DISHES,
   RUSH_HOUR_WINDOW_MS,
   STAFF_POOL,
   stepRestaurantSimulation,
 } from '../restaurant/restaurantEngine';
+import { BISTRO_EXPANSION_TIERS, getLayoutGridSize } from '../restaurant/bistroSpatialEngine';
 import { BistroFloorplan2D } from '../restaurant/BistroFloorplan2D';
 import {
   AUTH_CHANGED_EVENT,
@@ -1938,10 +1938,42 @@ export function Restaurant() {
                 <div className="rounded-sm border border-base-300 bg-base-100 p-2">
                   <div className="opacity-70 text-[10px]">Bàn Ăn</div>
                   <div className="font-mono font-semibold">
-                    {ambienceOverview.capacities.tableCount}/{MAX_TABLES} bàn
+                    {ambienceOverview.capacities.tableCount} bàn
                   </div>
                 </div>
               </div>
+              {(() => {
+                const dims = getLayoutGridSize(restaurant.layout);
+                const nextTier = BISTRO_EXPANSION_TIERS[dims.expansionLevel + 1];
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 p-2 text-[11px]">
+                    <div>
+                      <div className="opacity-70 text-[10px]">Mặt bằng Nhà hàng</div>
+                      <div className="font-mono font-semibold">
+                        {dims.width}×{dims.height}m (Cấp {dims.expansionLevel + 1}/{BISTRO_EXPANSION_TIERS.length})
+                      </div>
+                    </div>
+                    {nextTier ? (
+                      <button
+                        type="button"
+                        disabled={
+                          isReadOnly ||
+                          actionBusy ||
+                          activeState.balanceVnd < nextTier.costVnd ||
+                          restaurant.level < nextTier.requiredLevel
+                        }
+                        onClick={() => void runBackendAction({ type: 'expand_floor' })}
+                        className="btn btn-xs btn-warning h-7 min-h-0"
+                      >
+                        Mở rộng {nextTier.width}×{nextTier.height} ({formatVnd(nextTier.costVnd)} · Lv.
+                        {nextTier.requiredLevel})
+                      </button>
+                    ) : (
+                      <span className="badge badge-xs badge-success font-mono">Tối đa</span>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="space-y-1 border-t border-base-300 pt-2">
                 <div className="text-[10px] font-semibold opacity-75">Checklist điều kiện Mở Cửa:</div>
                 {ambienceOverview.readiness.checks.map((chk) => (

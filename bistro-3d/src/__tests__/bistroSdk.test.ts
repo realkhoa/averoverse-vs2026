@@ -219,7 +219,7 @@ describe('bistro-3d SDK URL, auth storage & remember account config', () => {
       applyOptimisticRestaurantAction(rest, { type: 'buy_asset', assetId: 'stove_gas_t1' }),
     ).toBeNull();
 
-    // Entering Build Mode preserves current OPEN/CLOSED status and applyDraftSurface mutates draftLayout locally with 0 network calls
+    // Entering Build Mode pauses & resets restaurant state locally and applyDraftSurface mutates draftLayout with 0 network calls
     const fetchSpy = vi.fn(
       async () =>
         new Response(JSON.stringify({ ok: false }), {
@@ -231,9 +231,9 @@ describe('bistro-3d SDK URL, auth storage & remember account config', () => {
     const store = useBistroStore.getState();
     const statusBeforeBuild = useBistroStore.getState().gardenState.restaurant?.operatingStatus;
     store.enterBuildMode();
-    expect(useBistroStore.getState().gardenState.restaurant?.operatingStatus).toBe(
-      statusBeforeBuild,
-    );
+    expect(useBistroStore.getState().gardenState.restaurant?.operatingStatus).toBe('CLOSED');
+    expect(useBistroStore.getState().wasOpenBeforeBuild).toBe(statusBeforeBuild === 'OPEN');
+    expect(useBistroStore.getState().gardenState.restaurant?.orders).toEqual([]);
     expect(fetchSpy).not.toHaveBeenCalled();
     const applied = useBistroStore.getState().applyDraftSurface('quarry_slate');
     expect(applied).toBe(true);

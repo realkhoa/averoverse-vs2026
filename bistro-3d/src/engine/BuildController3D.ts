@@ -2,10 +2,14 @@ import {
   BISTRO_EDGE_MARGIN,
   BISTRO_GRID_HEIGHT,
   BISTRO_GRID_WIDTH,
+  BISTRO_MAX_GRID_HEIGHT,
+  BISTRO_MAX_GRID_WIDTH,
   BUILD_ASSET_BY_ID,
+  computeFurnitureConnectMask,
   edgeKeyBetweenCoords,
   getExpectedInteractSlotsForItem,
   getFrontDirection,
+  getLayoutGridSize,
   getRotatedFootprint,
   gridToWorldCenter,
   hitPointToSubCell,
@@ -42,14 +46,16 @@ import type { OverlayConfig, WorldOverlayManager } from './WorldOverlayManager';
  */
 
 const GRID_VERTEX_SHADER = /* glsl */ `
+  uniform vec2 uGridSize;
   varying vec2 vGridUv;
   void main() {
-    vGridUv = uv * vec2(${BISTRO_GRID_WIDTH}.0, ${BISTRO_GRID_HEIGHT}.0);
+    vGridUv = uv * uGridSize;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 const GRID_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec2 uGridSize;
   uniform float uSubEdgeAlpha;
   uniform float uEdgeMargin;
   varying vec2 vGridUv;
@@ -64,8 +70,8 @@ const GRID_FRAGMENT_SHADER = /* glsl */ `
     vec2 haloDist = max(cell - fw * 0.55, 0.0) / fw;
     float haloLine = 1.0 - min(min(haloDist.x, haloDist.y), 1.0);
 
-    float borderX = min(vGridUv.x, ${BISTRO_GRID_WIDTH}.0 - vGridUv.x) / fw.x;
-    float borderY = min(vGridUv.y, ${BISTRO_GRID_HEIGHT}.0 - vGridUv.y) / fw.y;
+    float borderX = min(vGridUv.x, uGridSize.x - vGridUv.x) / fw.x;
+    float borderY = min(vGridUv.y, uGridSize.y - vGridUv.y) / fw.y;
     float isPerimeter = 1.0 - clamp(min(borderX, borderY) * 0.5, 0.0, 1.0);
 
     // 1-Center + 4-Mitered Edge Sub-Cell pattern (Minecraft/Bistro Edge Partition Grid)
@@ -122,17 +128,21 @@ function badgeHeightForRole(role?: string): number {
 function resolveWallPreview(
   isPlacingWallpaper: boolean,
   hoverWallKey: string | null,
+  gridW: number,
+  gridH: number,
 ): { side: 'back' | 'left'; x: number; z: number } | null {
   if (!isPlacingWallpaper || !hoverWallKey) return null;
-  const parsed = parseWallPanelKey(hoverWallKey);
+  const parsed = parseWallPanelKey(hoverWallKey, gridW, gridH);
   if (!parsed) return null;
+  const halfW = gridW / 2;
+  const halfD = gridH / 2;
   if (parsed.kind === 'back') {
-    return { side: 'back', x: -BISTRO_BOUNDS.halfW + 0.5 + parsed.gx, z: -BISTRO_BOUNDS.halfD + 0.025 };
+    return { side: 'back', x: -halfW + 0.5 + parsed.gx, z: -halfD + 0.025 };
   }
   if (parsed.kind === 'left') {
-    return { side: 'left', x: -BISTRO_BOUNDS.halfW + 0.025, z: -BISTRO_BOUNDS.halfD + 0.5 + parsed.gz };
+    return { side: 'left', x: -halfW + 0.025, z: -halfD + 0.5 + parsed.gz };
   }
-  const edgeCenter = wallEdgeToWorldCenter(parsed.edgeKey);
+  const edgeCenter = wallEdgeToWorldCenter(parsed.edgeKey, gridW, gridH);
   if (!edgeCenter) return null;
   const faceOffset = 0.085;
   if (parsed.orient === 'h') {
@@ -194,6 +204,7 @@ export class BuildController3D {
   readonly leftWallRaycastMesh: THREE.Mesh;
 
   private readonly gridMat: THREE.ShaderMaterial;
+  private readonly gridMesh: THREE.Mesh;
   private readonly collidersInst: THREE.InstancedMesh;
   private readonly hoverCellMesh: THREE.Mesh;
 
@@ -206,6 +217,8 @@ export class BuildController3D {
   private readonly floorTileGhostPlane: THREE.Mesh;
 
   private readonly wallGuideGroup = new THREE.Group();
+  private readonly backDivs: THREE.Mesh[] = [];
+  private readonly leftDivs: THREE.Mesh[] = [];
   private readonly wallPreviewGroup = new THREE.Group();
   private readonly wallPreviewUpper: THREE.Mesh;
   private readonly wallPreviewLower: THREE.Mesh;
@@ -235,7 +248,10 @@ export class BuildController3D {
 
   private active = false;
   private placingWallpaper = false;
+  private gridW = BISTRO_GRID_WIDTH;
+  private gridH = BISTRO_GRID_HEIGHT;
   private currentGhostAssetId: string | null = null;
+  private currentGhostConnectMask = 0;
   private currentGhostValid: boolean | null = null;
   private cancelGhostGlb: (() => void) | null = null;
   private overlayConfigs: OverlayConfig[] = [];
@@ -246,6 +262,7 @@ export class BuildController3D {
     // 1. AA Grid Plane (with 1 Center + 4 Mitered Outer Edge Sub-Grid Shader)
     this.gridMat = new THREE.ShaderMaterial({
       uniforms: {
+        uGridSize: { value: new THREE.Vector2(BISTRO_GRID_WIDTH, BISTRO_GRID_HEIGHT) },
         uSubEdgeAlpha: { value: 0.28 },
         uEdgeMargin: { value: BISTRO_EDGE_MARGIN },
       },
@@ -257,17 +274,14 @@ export class BuildController3D {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const gridMesh = new THREE.Mesh(
-      getPlaneGeom(BISTRO_GRID_WIDTH, BISTRO_GRID_HEIGHT),
-      this.gridMat,
-    );
-    gridMesh.position.set(0, 0.028, 0);
-    gridMesh.rotation.set(-Math.PI / 2, 0, 0);
-    gridMesh.renderOrder = 4;
-    gridMesh.raycast = NOOP_RAYCAST;
-    this.group.add(gridMesh);
+    this.gridMesh = new THREE.Mesh(getPlaneGeom(1, 1), this.gridMat);
+    this.gridMesh.position.set(0, 0.028, 0);
+    this.gridMesh.rotation.set(-Math.PI / 2, 0, 0);
+    this.gridMesh.renderOrder = 4;
+    this.gridMesh.raycast = NOOP_RAYCAST;
+    this.group.add(this.gridMesh);
 
-    // 2. InstancedMesh Solid Colliders (1 single draw call)
+    // 2. InstancedMesh Solid Colliders (1 single draw call, capacity up to 20x16)
     this.collidersInst = new THREE.InstancedMesh(
       getPlaneGeom(0.92, 0.92),
       getBasicMat({
@@ -278,7 +292,7 @@ export class BuildController3D {
         polygonOffset: true,
         polygonOffsetFactor: -1,
       }),
-      BISTRO_GRID_WIDTH * BISTRO_GRID_HEIGHT,
+      BISTRO_MAX_GRID_WIDTH * BISTRO_MAX_GRID_HEIGHT,
     );
     this.collidersInst.count = 0;
     this.collidersInst.renderOrder = 3;
@@ -329,20 +343,20 @@ export class BuildController3D {
     this.floorTileGhostGroup.visible = false;
     this.group.add(this.floorTileGhostGroup);
 
-    // 6. Wall Segment Dividers + Preview
+    // 6. Wall Segment Dividers + Preview (pre-allocated up to max grid bounds)
     const divMat = getBasicMat({ color: '#fde68a', transparent: true, opacity: 0.55, depthWrite: false });
     const backDivGeom = getBoxGeom(0.02, BISTRO_BOUNDS.wallHeight, 0.008);
     const leftDivGeom = getBoxGeom(0.008, BISTRO_BOUNDS.wallHeight, 0.02);
-    for (let i = 0; i <= BISTRO_GRID_WIDTH; i++) {
+    for (let i = 0; i <= BISTRO_MAX_GRID_WIDTH; i++) {
       const m = new THREE.Mesh(backDivGeom, divMat);
-      m.position.set(-BISTRO_BOUNDS.halfW + i, BISTRO_BOUNDS.wallHeight / 2, -BISTRO_BOUNDS.halfD + 0.012);
       m.raycast = NOOP_RAYCAST;
+      this.backDivs.push(m);
       this.wallGuideGroup.add(m);
     }
-    for (let i = 0; i <= BISTRO_GRID_HEIGHT; i++) {
+    for (let i = 0; i <= BISTRO_MAX_GRID_HEIGHT; i++) {
       const m = new THREE.Mesh(leftDivGeom, divMat);
-      m.position.set(-BISTRO_BOUNDS.halfW + 0.012, BISTRO_BOUNDS.wallHeight / 2, -BISTRO_BOUNDS.halfD + i);
       m.raycast = NOOP_RAYCAST;
+      this.leftDivs.push(m);
       this.wallGuideGroup.add(m);
     }
 
@@ -364,20 +378,18 @@ export class BuildController3D {
     this.wallPreviewGroup.visible = false;
     this.wallGuideGroup.add(this.wallPreviewGroup);
 
-    // 7. Raycast Planes (invisible, colorWrite=false)
+    // 7. Raycast Planes (invisible, colorWrite=false, unit width scaled dynamically)
     const invisMat = getBasicMat({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
     this.backWallRaycastMesh = new THREE.Mesh(
-      getPlaneGeom(BISTRO_BOUNDS.width, BISTRO_BOUNDS.wallHeight),
+      getPlaneGeom(1, BISTRO_BOUNDS.wallHeight),
       invisMat,
     );
-    this.backWallRaycastMesh.position.set(0, BISTRO_BOUNDS.wallHeight / 2, -BISTRO_BOUNDS.halfD + 0.015);
     this.backWallRaycastMesh.userData.__buildHit = 'backWall';
 
     this.leftWallRaycastMesh = new THREE.Mesh(
-      getPlaneGeom(BISTRO_BOUNDS.depth, BISTRO_BOUNDS.wallHeight),
+      getPlaneGeom(1, BISTRO_BOUNDS.wallHeight),
       invisMat,
     );
-    this.leftWallRaycastMesh.position.set(-BISTRO_BOUNDS.halfW + 0.015, BISTRO_BOUNDS.wallHeight / 2, 0);
     this.leftWallRaycastMesh.rotation.set(0, Math.PI / 2, 0);
     this.leftWallRaycastMesh.userData.__buildHit = 'leftWall';
 
@@ -386,13 +398,15 @@ export class BuildController3D {
     this.group.add(this.wallGuideGroup);
 
     this.floorRaycastMesh = new THREE.Mesh(
-      getPlaneGeom(BISTRO_GRID_WIDTH, BISTRO_GRID_HEIGHT),
+      getPlaneGeom(1, 1),
       invisMat,
     );
     this.floorRaycastMesh.position.set(0, 0.02, 0);
     this.floorRaycastMesh.rotation.set(-Math.PI / 2, 0, 0);
     this.floorRaycastMesh.userData.__buildHit = 'floor';
     this.group.add(this.floorRaycastMesh);
+
+    this.applyGridBounds(BISTRO_GRID_WIDTH, BISTRO_GRID_HEIGHT);
 
     this.group.add(this.selectedItemAnchor);
 
@@ -511,13 +525,17 @@ export class BuildController3D {
       : [this.floorRaycastMesh];
   }
 
-  private ensureGhostModel(assetId: string, valid: boolean): void {
-    if (this.currentGhostAssetId !== assetId) {
+  private ensureGhostModel(assetId: string, valid: boolean, connectMask = 0): void {
+    if (this.currentGhostAssetId !== assetId || this.currentGhostConnectMask !== connectMask) {
       this.currentGhostAssetId = assetId;
+      this.currentGhostConnectMask = connectMask;
       this.currentGhostValid = null;
       this.cancelGhostGlb?.();
       clearChildSubtrees(this.ghostModelHolder);
-      this.cancelGhostGlb = mountBuildAssetModel(this.ghostModelHolder, { catalogAssetId: assetId });
+      this.cancelGhostGlb = mountBuildAssetModel(this.ghostModelHolder, {
+        catalogAssetId: assetId,
+        connectMask,
+      });
 
       this.ghostModelHolder.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -563,6 +581,32 @@ export class BuildController3D {
     }
   }
 
+  private applyGridBounds(gridW: number, gridH: number): void {
+    const halfW = gridW / 2;
+    const halfD = gridH / 2;
+    this.gridW = gridW;
+    this.gridH = gridH;
+    (this.gridMat.uniforms.uGridSize.value as THREE.Vector2).set(gridW, gridH);
+    this.gridMesh.scale.set(gridW, gridH, 1);
+    this.floorRaycastMesh.scale.set(gridW, gridH, 1);
+
+    this.backWallRaycastMesh.scale.set(gridW, 1, 1);
+    this.backWallRaycastMesh.position.set(0, BISTRO_BOUNDS.wallHeight / 2, -halfD + 0.015);
+    this.leftWallRaycastMesh.scale.set(gridH, 1, 1);
+    this.leftWallRaycastMesh.position.set(-halfW + 0.015, BISTRO_BOUNDS.wallHeight / 2, 0);
+
+    for (let i = 0; i < this.backDivs.length; i++) {
+      const m = this.backDivs[i];
+      m.visible = i <= gridW;
+      if (i <= gridW) m.position.set(-halfW + i, BISTRO_BOUNDS.wallHeight / 2, -halfD + 0.012);
+    }
+    for (let i = 0; i < this.leftDivs.length; i++) {
+      const m = this.leftDivs[i];
+      m.visible = i <= gridH;
+      if (i <= gridH) m.position.set(-halfW + 0.012, BISTRO_BOUNDS.wallHeight / 2, -halfD + i);
+    }
+  }
+
   sync(params: {
     buildMode: boolean;
     draftLayout: BistroLayoutState | null;
@@ -597,14 +641,16 @@ export class BuildController3D {
 
     this.active = true;
     this.group.visible = true;
+    const dims = getLayoutGridSize(draftLayout);
+    this.applyGridBounds(dims.width, dims.height);
     const validation = validateBistroLayout(draftLayout);
 
     // Update SOLID collider instances
     let colIdx = 0;
-    for (let gz = 0; gz < BISTRO_GRID_HEIGHT; gz++) {
-      for (let gx = 0; gx < BISTRO_GRID_WIDTH; gx++) {
+    for (let gz = 0; gz < dims.height; gz++) {
+      for (let gx = 0; gx < dims.width; gx++) {
         if (validation.grid.cells[gz]?.[gx] !== 'SOLID') continue;
-        const wc = gridToWorldCenter(gx, gz, 1, 1);
+        const wc = gridToWorldCenter(gx, gz, 1, 1, dims.width, dims.height);
         this.dummy.position.set(wc.x, 0.024, wc.z);
         this.dummy.rotation.set(-Math.PI / 2, 0, 0);
         this.dummy.scale.set(1, 1, 1);
@@ -666,10 +712,10 @@ export class BuildController3D {
     let ghostCell: { gx: number; gz: number } | null = null;
     let ghostValid = true;
     if (hoverGridCell && selectedBuildTarget && !isPlacingWallpaper) {
-      const px = Math.min(BISTRO_GRID_WIDTH - ghostFootprint.w, hoverGridCell.gx);
-      const pz = Math.min(BISTRO_GRID_HEIGHT - ghostFootprint.d, hoverGridCell.gz);
+      const px = Math.min(dims.width - ghostFootprint.w, hoverGridCell.gx);
+      const pz = Math.min(dims.height - ghostFootprint.d, hoverGridCell.gz);
       ghostCell = { gx: px, gz: pz };
-      ghostWorld = gridToWorldCenter(px, pz, ghostFootprint.w, ghostFootprint.d);
+      ghostWorld = gridToWorldCenter(px, pz, ghostFootprint.w, ghostFootprint.d, dims.width, dims.height);
       if (!isWalkableAsset) {
         for (let dz = 0; dz < ghostFootprint.d; dz++) {
           for (let dx = 0; dx < ghostFootprint.w; dx++) {
@@ -688,7 +734,7 @@ export class BuildController3D {
 
     // Hover cursor indicator
     if (hoverGridCell && !selectedBuildTarget && !hoverEdgeKey) {
-      const wc = gridToWorldCenter(hoverGridCell.gx, hoverGridCell.gz, 1, 1);
+      const wc = gridToWorldCenter(hoverGridCell.gx, hoverGridCell.gz, 1, 1, dims.width, dims.height);
       this.hoverCellMesh.position.set(wc.x, 0.031, wc.z);
       this.hoverCellMesh.visible = true;
     } else {
@@ -696,7 +742,7 @@ export class BuildController3D {
     }
 
     // Edge Wall Ghost Preview
-    const edgeCenter = hoverEdgeKey ? wallEdgeToWorldCenter(hoverEdgeKey) : null;
+    const edgeCenter = hoverEdgeKey ? wallEdgeToWorldCenter(hoverEdgeKey, dims.width, dims.height) : null;
     if (isPlacingWallEdge && wallEdgeSpec && edgeCenter) {
       const existingWallId = draftLayout.walls?.[hoverEdgeKey!] ?? null;
       const isToggleRemove = existingWallId === wallEdgeSpec.id;
@@ -784,6 +830,18 @@ export class BuildController3D {
 
     // Ghost Furniture Preview
     if (ghostWorld && selectedBuildTarget && previewCatalogAssetId && !isSameSpotAsMoving) {
+      const ghostConnectMask = ghostCell
+        ? computeFurnitureConnectMask(
+            {
+              uid: movingUid ?? '__ghost__',
+              assetId: previewCatalogAssetId,
+              gx: ghostCell.gx,
+              gz: ghostCell.gz,
+              rotation: buildRotation,
+            },
+            draftLayout,
+          )
+        : 0;
       this.ghostRoot.position.set(ghostWorld.x, 0, ghostWorld.z);
       this.ghostFootprintMesh.scale.set(ghostFootprint.w * 0.94, ghostFootprint.d * 0.94, 1);
       this.ghostFootprintMesh.material = getBasicMat({
@@ -793,7 +851,7 @@ export class BuildController3D {
         depthWrite: false,
       });
       this.ghostModelHolder.rotation.set(0, -(buildRotation * Math.PI) / 180, 0);
-      this.ensureGhostModel(previewCatalogAssetId, ghostValid);
+      this.ensureGhostModel(previewCatalogAssetId, ghostValid, ghostConnectMask);
       this.ghostRoot.visible = true;
 
       this.overlayConfigs.push({
@@ -869,7 +927,7 @@ export class BuildController3D {
 
     // 1m Wall Wallpaper Guides & Preview
     this.wallGuideGroup.visible = isPlacingWallpaper;
-    const wallPreview = resolveWallPreview(isPlacingWallpaper, hoverWallKey);
+    const wallPreview = resolveWallPreview(isPlacingWallpaper, hoverWallKey, dims.width, dims.height);
     const wallCanBuy = buyPriceHint === null || balanceVnd >= buyPriceHint;
     if (isPlacingWallpaper && wallPreview && surfaceUnitSpec) {
       this.wallPreviewGroup.position.set(wallPreview.x, 0, wallPreview.z);
@@ -917,7 +975,14 @@ export class BuildController3D {
       ghostWorld && selectedBuildTarget && !isSameSpotAsMoving
         ? ghostWorld
         : movingPlacedItem
-          ? gridToWorldCenter(movingPlacedItem.gx, movingPlacedItem.gz, ghostFootprint.w, ghostFootprint.d)
+          ? gridToWorldCenter(
+              movingPlacedItem.gx,
+              movingPlacedItem.gz,
+              ghostFootprint.w,
+              ghostFootprint.d,
+              dims.width,
+              dims.height,
+            )
           : null;
 
     if (activePreviewSpec && !activePreviewSpec.walkable && activeAnchorCell && activeWorldCenter) {
@@ -940,7 +1005,7 @@ export class BuildController3D {
           marker.group.visible = false;
           continue;
         }
-        const inBounds = isInBounds(slot.gx, slot.gz);
+        const inBounds = isInBounds(slot.gx, slot.gz, dims.width, dims.height);
         const occ = inBounds ? validation.grid.occupantIds[slot.gz]?.[slot.gx] : null;
         const edgeK =
           typeof slot.fromGx === 'number' && typeof slot.fromGz === 'number'
@@ -983,12 +1048,12 @@ export class BuildController3D {
         marker.barA.material = barMat;
         marker.barB.material = barMat;
 
-        const sw = gridToWorldCenter(slot.gx, slot.gz, 1, 1);
+        const sw = gridToWorldCenter(slot.gx, slot.gz, 1, 1, dims.width, dims.height);
         marker.group.position.set(sw.x, 0, sw.z);
         marker.group.visible = true;
       }
 
-      if (displaySlots.length > 0) {
+      if (displaySlots.length > 0 || activePreviewSpec.role === 'diningChair') {
         const frontDir = getFrontDirection(buildRotation);
         const halfEdge =
           Math.abs(frontDir.dx) > 0 ? ghostFootprint.w * 0.5 : ghostFootprint.d * 0.5;
@@ -999,6 +1064,33 @@ export class BuildController3D {
         );
         this.frontArrowHolder.rotation.set(0, -(buildRotation * Math.PI) / 180, 0);
         this.frontArrowHolder.visible = true;
+
+        if (activePreviewSpec.role === 'diningChair') {
+          const tx = activeAnchorCell.gx + frontDir.dx;
+          const tz = activeAnchorCell.gz + frontDir.dz;
+          const targetTbl = draftLayout.items.find(
+            (it) => it.gx === tx && it.gz === tz && BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable',
+          );
+          const ek = edgeKeyBetweenCoords(activeAnchorCell.gx, activeAnchorCell.gz, tx, tz);
+          const wallSpec = ek ? WALL_EDGE_BY_ID[draftLayout.walls?.[ek] ?? ''] : undefined;
+          const isPaired = Boolean(targetTbl && !wallSpec?.blocksMovement);
+          const anchorObj =
+            ghostWorld && !isSameSpotAsMoving ? this.ghostRoot : this.selectedItemAnchor;
+          this.overlayConfigs.push({
+            key: 'build:chair_pair',
+            anchorObj,
+            localOffset: [0, badgeY + 0.72, 0],
+            distanceFactor: 14,
+            zIndexRange: [20, 4],
+            contentSig: `cp:${isPaired ? 1 : 0}`,
+            renderContent: (el) => {
+              el.innerHTML = '';
+              el.appendChild(
+                makePriceHintNode(isPaired ? '✓ Khớp bàn' : '↻ Xoay hướng vào bàn', isPaired),
+              );
+            },
+          });
+        }
       } else {
         this.frontArrowHolder.visible = false;
       }
@@ -1020,6 +1112,8 @@ export class BuildController3D {
           movingPlacedItem.gz,
           ghostFootprint.w,
           ghostFootprint.d,
+          dims.width,
+          dims.height,
         );
       }
       if (auraPos) {
@@ -1044,6 +1138,8 @@ export class BuildController3D {
         movingPlacedItem.gz,
         ghostFootprint.w,
         ghostFootprint.d,
+        dims.width,
+        dims.height,
       );
       this.selectedItemAnchor.position.set(selWorld.x, 0, selWorld.z);
       this.overlayConfigs.push({
@@ -1071,11 +1167,11 @@ export class BuildController3D {
   }
 
   worldPointToGrid(point: THREE.Vector3): { gx: number; gz: number } {
-    return worldToGrid(point.x, point.z);
+    return worldToGrid(point.x, point.z, this.gridW, this.gridH);
   }
 
   hitToEdgeKey(point: THREE.Vector3, edgeMargin = BISTRO_EDGE_MARGIN): string | null {
-    return hitPointToSubCell(point.x, point.z, edgeMargin).edgeKey;
+    return hitPointToSubCell(point.x, point.z, edgeMargin, this.gridW, this.gridH).edgeKey;
   }
 
   hitToWallKey(
@@ -1083,16 +1179,18 @@ export class BuildController3D {
     point: THREE.Vector3,
     interiorWalls?: Record<string, string>,
   ): string | null {
+    const halfW = this.gridW / 2;
+    const halfD = this.gridH / 2;
     if (side === 'backWall') {
-      const gx = Math.max(0, Math.min(BISTRO_GRID_WIDTH - 1, Math.floor(point.x + BISTRO_BOUNDS.halfW)));
+      const gx = Math.max(0, Math.min(this.gridW - 1, Math.floor(point.x + halfW)));
       return `back:${gx}`;
     }
     if (side === 'leftWall') {
-      const gz = Math.max(0, Math.min(BISTRO_GRID_HEIGHT - 1, Math.floor(point.z + BISTRO_BOUNDS.halfD)));
+      const gz = Math.max(0, Math.min(this.gridH - 1, Math.floor(point.z + halfD)));
       return `left:${gz}`;
     }
     if (!interiorWalls) return null;
-    const sub = hitPointToSubCell(point.x, point.z, 0.44);
+    const sub = hitPointToSubCell(point.x, point.z, 0.44, this.gridW, this.gridH);
     if (!sub.edgeKey || !interiorWalls[sub.edgeKey]) return null;
     const face =
       sub.zone === 'north' ? 's' : sub.zone === 'south' ? 'n' : sub.zone === 'west' ? 'e' : 'w';
