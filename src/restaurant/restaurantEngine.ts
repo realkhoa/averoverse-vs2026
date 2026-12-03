@@ -6,6 +6,7 @@
 
 import {
   AmbienceBreakdown,
+  BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
   BistroLayoutState,
   DECOR_BY_ID,
@@ -14,6 +15,7 @@ import {
   DiningFloorSurfaceId,
   DerivedFacilityCapacities,
   KitchenTileSurfaceId,
+  MAX_TABLES_LIMIT,
   RESALE_REFUND_RATIO,
   RestaurantReadinessReport,
   SURFACE_BY_ID,
@@ -32,6 +34,7 @@ import {
   createDefaultBistroLayout,
   deriveDefaultOwnedAssetsFromLayout,
   evaluateRestaurantReadiness,
+  getLayoutGridSize,
   getRotatedFootprint,
   isInBounds,
   listStaffStations,
@@ -43,7 +46,7 @@ export const MAX_ACTIVE_MENU = 10;
 export const MAX_STAFF_PER_ROLE = 4;
 export const MAX_STAFF_LEVEL = 20;
 export const MAX_STAFF_STARS = 5;
-export const MAX_TABLES = 12;
+export const MAX_TABLES = MAX_TABLES_LIMIT;
 export const GACHA_SINGLE_COST_VND = 350_000;
 export const GACHA_TEN_COST_VND = 3_150_000;
 export const DISH_MASTERY_THRESHOLDS = [10, 30, 80, 150, 300] as const;
@@ -1104,15 +1107,19 @@ function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T): void 
 }
 
 function buildLayoutItemsSignature(layout: BistroLayoutState): string {
-  return layout.items
+  const dims = getLayoutGridSize(layout);
+  const itemsPart = layout.items
     .map((it) => `${it.uid}:${it.assetId}@${it.gx},${it.gz}:${it.rotation}:${it.tableNumber ?? ''}`)
     .join(';');
+  return `${dims.width}x${dims.height}|${itemsPart}`;
 }
 
 function isAlreadyNormalizedLayout(layout?: BistroLayoutState | null): layout is BistroLayoutState {
   return Boolean(
     layout &&
-      layout.version === 2 &&
+      layout.version === 3 &&
+      typeof layout.gridWidth === 'number' &&
+      typeof layout.gridHeight === 'number' &&
       Array.isArray(layout.items) &&
       layout.items.length > 0 &&
       layout.surfaces &&
@@ -1223,8 +1230,9 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     roster = base.staffRoster;
   }
 
+  const wasAlreadyNormalized = isAlreadyNormalizedLayout(raw.layout);
   const normalizedLayout =
-    raw.unifiedBuildV2 && isAlreadyNormalizedLayout(raw.layout)
+    raw.unifiedBuildV2 && wasAlreadyNormalized && raw.layout
       ? raw.layout
       : normalizeBistroLayout(raw.layout, {
           tableCount: raw.tableCount ?? base.tableCount,
@@ -1241,8 +1249,8 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
   const ownedAssets = raw.unifiedBuildV2 && raw.ownedAssets
     ? { ...raw.ownedAssets }
     : deriveDefaultOwnedAssetsFromLayout(normalizedLayout, raw.ownedDecor);
-  // Safety: ensure every placed item count is backed by ownedAssets on migration
-  if (!raw.unifiedBuildV2) {
+  // Safety: ensure every placed item count is backed by ownedAssets on migration (v1/v2 -> v3 auto-paired chairs)
+  if (!raw.unifiedBuildV2 || !wasAlreadyNormalized) {
     for (const it of normalizedLayout.items) {
       const placedQty = normalizedLayout.items.filter((x) => x.assetId === it.assetId).length;
       ownedAssets[it.assetId] = Math.max(ownedAssets[it.assetId] ?? 0, placedQty);
@@ -1260,9 +1268,11 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
   const operatingStatus: 'OPEN' | 'CLOSED' =
     raw.operatingStatus === 'CLOSED' || !readiness.canOpen ? 'CLOSED' : 'OPEN';
 
+  const useRawCounts = Boolean(raw.unifiedBuildV2 && wasAlreadyNormalized);
+  const resolvedTableCount = useRawCounts && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount;
   const syncedTables = syncTableSlotsToCount(
     raw.tables ?? base.tables,
-    raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
+    resolvedTableCount,
   ).map((t) => ({ ...t }));
   const stations = listStaffStations(normalizedLayout, readiness.validation.grid);
   const cleanedRoster = roster.map((s) => ({
@@ -1278,10 +1288,10 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     ...raw,
     unifiedBuildV2: true,
     operatingStatus,
-    tableCount: raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
-    stoveTier: raw.unifiedBuildV2 && typeof raw.stoveTier === 'number' ? raw.stoveTier : cap.stoveTier,
-    drinkBarTier: raw.unifiedBuildV2 && typeof raw.drinkBarTier === 'number' ? raw.drinkBarTier : cap.drinkBarTier,
-    fridgeCapacity: raw.unifiedBuildV2 && typeof raw.fridgeCapacity === 'number' ? raw.fridgeCapacity : cap.fridgeCapacityKg,
+    tableCount: resolvedTableCount,
+    stoveTier: useRawCounts && typeof raw.stoveTier === 'number' ? raw.stoveTier : cap.stoveTier,
+    drinkBarTier: useRawCounts && typeof raw.drinkBarTier === 'number' ? raw.drinkBarTier : cap.drinkBarTier,
+    fridgeCapacity: useRawCounts && typeof raw.fridgeCapacity === 'number' ? raw.fridgeCapacity : cap.fridgeCapacityKg,
     tables: syncedTables,
     orders: cleanedOrders,
     staffRoster: cleanedRoster,
@@ -1891,14 +1901,22 @@ export function upgradeRestaurantFacility(
     const cost = 900_000 + Math.max(0, state.tableCount - 4) * 600_000;
     if (balanceVnd < cost) return { state, nextBalanceVnd: balanceVnd };
     const nextCount = state.tableCount + 1;
+    const dims = getLayoutGridSize(curLayout);
     const grid = validateBistroLayout(curLayout).grid;
     const preferred = DEFAULT_TABLE_COORDS[nextCount - 1] ?? { gx: 7, gz: 2 };
     let gx = preferred.gx;
     let gz = preferred.gz;
-    if (grid.cells[gz]?.[gx] === 'SOLID') {
-      outer: for (let tz = 1; tz <= 9; tz++) {
-        for (let tx = 6; tx <= 12; tx++) {
-          if (grid.cells[tz][tx] !== 'SOLID') {
+    const fitsAt = (cx: number, cz: number) =>
+      cx >= 0 &&
+      cz >= 0 &&
+      cx + 2 <= dims.width &&
+      cz + 1 <= dims.height &&
+      grid.cells[cz]?.[cx] !== 'SOLID' &&
+      grid.cells[cz]?.[cx + 1] !== 'SOLID';
+    if (!fitsAt(gx, gz)) {
+      outer: for (let tz = 1; tz <= dims.height - 2; tz++) {
+        for (let tx = 6; tx <= dims.width - 2; tx++) {
+          if (fitsAt(tx, tz)) {
             gx = tx;
             gz = tz;
             break outer;
@@ -1906,21 +1924,30 @@ export function upgradeRestaurantFacility(
         }
       }
     }
+    const nowSlug = Date.now().toString(36);
     const nextLayout = normalizeBistroLayout({
       ...curLayout,
       items: [
         ...curLayout.items,
         {
-          uid: `table_${nextCount}_${Date.now().toString(36)}`,
+          uid: `table_${nextCount}_${nowSlug}`,
           assetId: 'table_bistro_wood',
           gx,
           gz,
           rotation: 0,
           tableNumber: nextCount,
         },
+        {
+          uid: `chair_${nextCount}_${nowSlug}`,
+          assetId: 'chair_bistro_wood',
+          gx: gx + 1,
+          gz,
+          rotation: 90,
+        },
       ],
     });
     ownedAssets.table_bistro_wood = (ownedAssets.table_bistro_wood ?? 0) + 1;
+    ownedAssets.chair_bistro_wood = (ownedAssets.chair_bistro_wood ?? 0) + 1;
     return {
       state: {
         ...state,
@@ -1941,13 +1968,14 @@ export function upgradeRestaurantFacility(
     const nextTier = state.stoveTier + 1;
     const nextAssetId = nextTier === 2 ? 'stove_t2' : 'stove_t3';
     const nextSpec = BUILD_ASSET_BY_ID[nextAssetId]!;
+    const dims = getLayoutGridSize(curLayout);
     let replaced = false;
     const nextItems = curLayout.items.map((it) => {
       if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'stove') {
         replaced = true;
         const fp = getRotatedFootprint(nextSpec.width, nextSpec.depth, it.rotation);
-        const clampedGx = Math.max(0, Math.min(14 - fp.w, it.gx));
-        const clampedGz = Math.max(0, Math.min(11 - fp.d, it.gz));
+        const clampedGx = Math.max(0, Math.min(dims.width - fp.w, it.gx));
+        const clampedGz = Math.max(0, Math.min(dims.height - fp.d, it.gz));
         return { ...it, assetId: nextAssetId, gx: clampedGx, gz: clampedGz };
       }
       return it;
@@ -1968,7 +1996,7 @@ export function upgradeRestaurantFacility(
         barItem.gx + bFp.w > upgStove.gx &&
         barItem.gz < upgStove.gz + sFp.d &&
         barItem.gz + bFp.d > upgStove.gz;
-      if (overlaps && isInBounds(upgStove.gx + sFp.w + 1, barItem.gz, bFp.w, bFp.d)) {
+      if (overlaps && isInBounds(upgStove.gx + sFp.w + 1, barItem.gz, bFp.w, bFp.d, dims.width, dims.height)) {
         barItem.gx = upgStove.gx + sFp.w + 1;
       }
     }
@@ -1992,13 +2020,14 @@ export function upgradeRestaurantFacility(
     const nextTier = state.drinkBarTier + 1;
     const nextAssetId = nextTier === 2 ? 'drink_bar_t2' : 'drink_bar_t3';
     const nextSpec = BUILD_ASSET_BY_ID[nextAssetId]!;
+    const dims = getLayoutGridSize(curLayout);
     let replaced = false;
     const nextItems = curLayout.items.map((it) => {
       if (!replaced && BUILD_ASSET_BY_ID[it.assetId]?.role === 'drinkBar') {
         replaced = true;
         const fp = getRotatedFootprint(nextSpec.width, nextSpec.depth, it.rotation);
-        const clampedGx = Math.max(0, Math.min(14 - fp.w, it.gx));
-        const clampedGz = Math.max(0, Math.min(11 - fp.d, it.gz));
+        const clampedGx = Math.max(0, Math.min(dims.width - fp.w, it.gx));
+        const clampedGz = Math.max(0, Math.min(dims.height - fp.d, it.gz));
         return { ...it, assetId: nextAssetId, gx: clampedGx, gz: clampedGz };
       }
       return it;
@@ -2031,6 +2060,71 @@ export function upgradeRestaurantFacility(
       logs: [`Đã mở rộng Tủ lạnh (+60 kg, -${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
     },
     nextBalanceVnd: balanceVnd - cost,
+  };
+}
+
+/**
+ * @brief Expands the physical restaurant floor grid (`14×11 → 16×13 → 18×15 → 20×16`) using shared balanceVnd.
+ */
+export function expandRestaurantFloor(
+  state: RestaurantState,
+  balanceVnd: number,
+): { state: RestaurantState; nextBalanceVnd: number; ok: boolean; error?: string } {
+  const curLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const dims = getLayoutGridSize(curLayout);
+  const nextTier = BISTRO_EXPANSION_TIERS[dims.expansionLevel + 1];
+  if (!nextTier) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Nhà hàng đã đạt diện tích tối đa (${dims.width}×${dims.height}m).`,
+    };
+  }
+  if (state.level < nextTier.requiredLevel) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Cần Bistro Lv.${nextTier.requiredLevel} để mở rộng ${nextTier.label}.`,
+    };
+  }
+  if (balanceVnd < nextTier.costVnd) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Chưa đủ ${nextTier.costVnd.toLocaleString('en-US')} đ để mở rộng nhà hàng.`,
+    };
+  }
+
+  const expandedLayout = normalizeBistroLayout({
+    ...curLayout,
+    expansionLevel: nextTier.level,
+    gridWidth: nextTier.width,
+    gridHeight: nextTier.height,
+  });
+  const menuInfo = menuKindsPresent(state.activeMenu);
+  const { ambience } = getCachedSpatialContext(expandedLayout, menuInfo.hasFood, menuInfo.hasDrink);
+
+  return {
+    ok: true,
+    nextBalanceVnd: balanceVnd - nextTier.costVnd,
+    state: {
+      ...state,
+      layout: expandedLayout,
+      ambienceScore: ambience.score,
+      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + nextTier.costVnd,
+      logs: [
+        `🏗️ Đã mở rộng mặt bằng lên ${nextTier.width}×${nextTier.height}m (-${nextTier.costVnd.toLocaleString('en-US')} đ)!`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
   };
 }
 
@@ -3315,9 +3409,19 @@ export function setRestaurantOperatingStatus(
       readiness: overview.readiness,
     };
   }
+  const resetForClose =
+    status === 'CLOSED'
+      ? {
+          tables: state.tables.map((t) => createEmptyTable(t.index)),
+          orders: [] as RestaurantOrder[],
+          staffRoster: state.staffRoster.map((s) => ({ ...s, busyOrderId: null })),
+          spawnCooldownSec: 1.5,
+        }
+      : {};
   return {
     state: {
       ...state,
+      ...resetForClose,
       operatingStatus: status,
       ambienceScore: overview.ambience.score,
       logs: [

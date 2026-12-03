@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Grid, Sparkles, AlertTriangle } from 'lucide-react';
 import {
-  BISTRO_GRID_HEIGHT,
-  BISTRO_GRID_WIDTH,
   BUILD_ASSET_BY_ID,
   BistroAgentSimulator,
   BistroLayoutState,
-  ENTRANCE_TILE,
   SURFACE_BY_ID,
   computeBistroAmbience,
+  computeFurnitureConnectMask,
   evaluateRestaurantReadiness,
+  getFrontDirection,
+  getLayoutGridSize,
   getRotatedFootprint,
   gridToWorldCenter,
   normalizeBistroLayout,
@@ -28,8 +28,6 @@ interface BistroFloorplan2DProps {
 }
 
 const TILE_PX = 40;
-const CANVAS_W = BISTRO_GRID_WIDTH * TILE_PX;
-const CANVAS_H = BISTRO_GRID_HEIGHT * TILE_PX;
 
 const ROLE_COLORS: Record<BuildAssetRole, string> = {
   stove: '#ea580c',
@@ -39,6 +37,7 @@ const ROLE_COLORS: Record<BuildAssetRole, string> = {
   passCounter: '#f59e0b',
   register: '#a855f7',
   diningTable: '#92400e',
+  diningChair: '#d97706',
   wallPartition: '#78716c',
   decor: '#15803d',
 };
@@ -51,6 +50,7 @@ const ROLE_LABELS: Record<BuildAssetRole, string> = {
   passCounter: 'RA MÓN',
   register: 'THU NGÂN',
   diningTable: 'BÀN',
+  diningChair: 'GHẾ',
   wallPartition: 'VÁCH',
   decor: 'DECOR',
 };
@@ -190,6 +190,10 @@ export const BistroFloorplan2D: React.FC<BistroFloorplan2DProps> = ({ restaurant
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
+  const gridDims = useMemo(() => getLayoutGridSize(activeLayout), [activeLayout]);
+  const canvasW = gridDims.width * TILE_PX;
+  const canvasH = gridDims.height * TILE_PX;
+
   const isOpen = restaurant.operatingStatus !== 'CLOSED' && readiness.canOpen;
 
   return (
@@ -238,14 +242,14 @@ export const BistroFloorplan2D: React.FC<BistroFloorplan2DProps> = ({ restaurant
         </div>
       </div>
 
-      {/* Live 14x11 Read-Only Simulation Canvas */}
+      {/* Live Dynamic Grid Read-Only Simulation Canvas */}
       <div className="rounded-sm border border-base-300 bg-base-300/40 p-2 flex flex-col items-center">
         <canvas
           ref={canvasRef}
-          width={CANVAS_W}
-          height={CANVAS_H}
+          width={canvasW}
+          height={canvasH}
           className="w-full max-w-[640px] rounded-sm border border-base-300 shadow-inner"
-          style={{ aspectRatio: `${BISTRO_GRID_WIDTH} / ${BISTRO_GRID_HEIGHT}` }}
+          style={{ aspectRatio: `${gridDims.width} / ${gridDims.height}` }}
         />
         <div className="mt-1 flex flex-wrap items-center justify-between w-full max-w-[640px] text-[10px] opacity-75 px-1">
           <span>Mô phỏng 2D đồng bộ trực tiếp với bố cục & xây dựng từ Bistro 3D</span>
@@ -274,13 +278,16 @@ function renderReadOnlyCanvas(
   if (!ctx) return;
   const { activeLayout, readiness, showColliders, showPaths } = ov;
   const grid = readiness.validation.grid;
+  const dims = getLayoutGridSize(activeLayout);
+  const canvasW = dims.width * TILE_PX;
+  const canvasH = dims.height * TILE_PX;
 
   const diningSurf = SURFACE_BY_ID[activeLayout.surfaces.diningFloor];
   const kitchenSurf = SURFACE_BY_ID[activeLayout.surfaces.kitchenTile];
   const wallSurf = SURFACE_BY_ID[activeLayout.surfaces.wallStyle];
 
-  for (let gz = 0; gz < BISTRO_GRID_HEIGHT; gz++) {
-    for (let gx = 0; gx < BISTRO_GRID_WIDTH; gx++) {
+  for (let gz = 0; gz < dims.height; gz++) {
+    for (let gx = 0; gx < dims.width; gx++) {
       const isKitchenZone = gx <= 5 && gz <= 6;
       const surf = isKitchenZone ? kitchenSurf : diningSurf;
       const isAlt = (gx + gz) % 2 === 0;
@@ -306,15 +313,20 @@ function renderReadOnlyCanvas(
 
   ctx.strokeStyle = wallSurf?.primaryHex ?? '#d4be98';
   ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, CANVAS_W - 4, CANVAS_H - 4);
+  ctx.strokeRect(2, 2, canvasW - 4, canvasH - 4);
 
   // Entrance marker
   ctx.fillStyle = '#10b981';
-  ctx.fillRect(ENTRANCE_TILE.gx * TILE_PX + 4, (ENTRANCE_TILE.gz + 1) * TILE_PX - 7, TILE_PX - 8, 6);
+  ctx.fillRect(
+    dims.entranceTile.gx * TILE_PX + 4,
+    (dims.entranceTile.gz + 1) * TILE_PX - 7,
+    TILE_PX - 8,
+    6,
+  );
   ctx.fillStyle = '#ecfdf5';
   ctx.font = 'bold 8px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('CỬA VÀO', (ENTRANCE_TILE.gx + 0.5) * TILE_PX, (ENTRANCE_TILE.gz + 0.72) * TILE_PX);
+  ctx.fillText('CỬA VÀO', (dims.entranceTile.gx + 0.5) * TILE_PX, (dims.entranceTile.gz + 0.72) * TILE_PX);
 
   // 1. Walkable items (ceiling / wall / rug)
   for (const item of activeLayout.items) {
@@ -335,26 +347,64 @@ function renderReadOnlyCanvas(
     const spec = BUILD_ASSET_BY_ID[item.assetId];
     if (!spec || spec.walkable) continue;
     if (spec.role === 'diningTable') {
-      const tblNum = item.tableNumber ?? 1;
-      const tblState = rest.tables.find((t) => t.index === tblNum);
-      const cx = (item.gx + 0.5) * TILE_PX;
-      const cy = (item.gz + 0.5) * TILE_PX;
-      ctx.beginPath();
-      ctx.arc(cx, cy, TILE_PX * 0.34, 0, Math.PI * 2);
+      const tblNum = item.tableNumber;
+      const tblState = tblNum !== undefined ? rest.tables.find((t) => t.index === tblNum) : undefined;
+      const mask = computeFurnitureConnectMask(item, activeLayout);
+      const front = getFrontDirection(item.rotation);
+      const dirs: Array<{ bit: number; dx: number; dz: number }> = [
+        { bit: 1, dx: -front.dx, dz: -front.dz },
+        { bit: 2, dx: front.dz, dz: -front.dx },
+        { bit: 4, dx: front.dx, dz: front.dz },
+        { bit: 8, dx: -front.dz, dz: front.dx },
+      ];
+      let padN = 3, padS = 3, padW = 3, padE = 3;
+      for (const d of dirs) {
+        if ((mask & d.bit) === 0) continue;
+        if (d.dz === -1) padN = 0;
+        if (d.dz === 1) padS = 0;
+        if (d.dx === -1) padW = 0;
+        if (d.dx === 1) padE = 0;
+      }
+      const x = item.gx * TILE_PX + padW;
+      const y = item.gz * TILE_PX + padN;
+      const rw = TILE_PX - padW - padE;
+      const rh = TILE_PX - padN - padS;
       ctx.fillStyle =
-        tblState?.status === 'eating'
-          ? '#22c55e'
-          : tblState?.status === 'waiting_order'
-            ? '#eab308'
-            : '#92400e';
-      ctx.fill();
-      ctx.strokeStyle = '#fef3c7';
+        tblNum === undefined
+          ? '#64748b'
+          : tblState?.status === 'eating'
+            ? '#22c55e'
+            : tblState?.status === 'waiting_order'
+              ? '#eab308'
+              : '#92400e';
+      ctx.fillRect(x, y, rw, rh);
+      ctx.strokeStyle = tblNum === undefined ? '#cbd5e1' : '#fef3c7';
       ctx.lineWidth = 1.2;
-      ctx.stroke();
+      ctx.strokeRect(x, y, rw, rh);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`#${tblNum}`, cx, cy + 3);
+      ctx.fillText(tblNum !== undefined ? `#${tblNum}` : '?', x + rw / 2, y + rh / 2 + 3);
+      continue;
+    }
+
+    if (spec.role === 'diningChair') {
+      const x = item.gx * TILE_PX + 5;
+      const y = item.gz * TILE_PX + 5;
+      const rw = TILE_PX - 10;
+      const rh = TILE_PX - 10;
+      ctx.fillStyle = ROLE_COLORS.diningChair;
+      ctx.fillRect(x, y, rw, rh);
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, rw, rh);
+      const front = getFrontDirection(item.rotation);
+      const cx = (item.gx + 0.5) * TILE_PX;
+      const cy = (item.gz + 0.5) * TILE_PX;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx + front.dx * 8, cy + front.dz * 8, 3, 0, Math.PI * 2);
+      ctx.fill();
       continue;
     }
 
@@ -380,12 +430,12 @@ function renderReadOnlyCanvas(
     for (const ag of agents) {
       if (ag.path.length <= 1) continue;
       ctx.beginPath();
-      const sx = (ag.x + BISTRO_GRID_WIDTH / 2) * TILE_PX;
-      const sy = (ag.z + BISTRO_GRID_HEIGHT / 2) * TILE_PX;
+      const sx = (ag.x + dims.halfW) * TILE_PX;
+      const sy = (ag.z + dims.halfD) * TILE_PX;
       ctx.moveTo(sx, sy);
       for (let i = ag.pathCursor; i < ag.path.length; i++) {
-        const pt = gridToWorldCenter(ag.path[i].gx, ag.path[i].gz);
-        ctx.lineTo((pt.x + BISTRO_GRID_WIDTH / 2) * TILE_PX, (pt.z + BISTRO_GRID_HEIGHT / 2) * TILE_PX);
+        const pt = gridToWorldCenter(ag.path[i].gx, ag.path[i].gz, 1, 1, dims.width, dims.height);
+        ctx.lineTo((pt.x + dims.halfW) * TILE_PX, (pt.z + dims.halfD) * TILE_PX);
       }
       ctx.strokeStyle =
         ag.kind === 'CHEF'
@@ -401,8 +451,8 @@ function renderReadOnlyCanvas(
   }
 
   for (const ag of agents) {
-    const px = (ag.x + BISTRO_GRID_WIDTH / 2) * TILE_PX;
-    const py = (ag.z + BISTRO_GRID_HEIGHT / 2) * TILE_PX;
+    const px = (ag.x + dims.halfW) * TILE_PX;
+    const py = (ag.z + dims.halfD) * TILE_PX;
     ctx.beginPath();
     ctx.arc(px, py, ag.kind === 'CUSTOMER' ? 8 : 10, 0, Math.PI * 2);
     ctx.fillStyle =

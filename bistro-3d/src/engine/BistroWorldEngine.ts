@@ -108,7 +108,7 @@ export class BistroWorldEngine {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 9;
-    this.controls.maxDistance = 28;
+    this.controls.maxDistance = 36;
     this.controls.minPolarAngle = 0.42;
     this.controls.maxPolarAngle = 1.18;
     this.controls.minAzimuthAngle = -0.35;
@@ -243,7 +243,7 @@ export class BistroWorldEngine {
     const activeLayout =
       st.buildMode && st.draftLayout
         ? st.draftLayout
-        : restaurant.layout?.version === 2
+        : restaurant.layout?.version === 3
           ? restaurant.layout
           : normalizeBistroLayout(restaurant.layout, {
               tableCount: restaurant.tableCount,
@@ -389,11 +389,11 @@ export class BistroWorldEngine {
 
     const targets = [...this.environment.interactiveRoots, ...this.stations.interactiveRoots];
     const hits = _raycaster.intersectObjects(targets, true);
-    let nextEnvHover: 'menu' | 'review' | 'staff' | null = null;
+    let nextEnvHover: 'staff' | null = null;
     let nextStationUid: string | null = null;
 
     for (const hit of hits) {
-      const board = findAncestorData<{ hoverKind: 'menu' | 'review' | 'staff' }>(
+      const board = findAncestorData<{ hoverKind: 'staff' }>(
         hit.object,
         '__envBoard',
       );
@@ -597,7 +597,7 @@ export class BistroWorldEngine {
         const activeLayout =
           st.buildMode && st.draftLayout
             ? st.draftLayout
-            : restaurant.layout?.version === 2
+            : restaurant.layout?.version === 3
               ? restaurant.layout
               : normalizeBistroLayout(restaurant.layout, {
                   tableCount: restaurant.tableCount,

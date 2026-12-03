@@ -8,6 +8,7 @@ import {
   getBoxGeom,
   getCapsuleGeom,
   getConeGeom,
+  getConnectedFurnitureMat,
   getCylinderGeom,
   getDodecahedronGeom,
   getOctahedronGeom,
@@ -57,85 +58,187 @@ export function createDiningTableGroup({
   flowerColor = '#f472b6',
   highlighted = false,
   variant = 'wood',
+  connectMask = 0,
 }: {
   hasFlower?: boolean;
   flowerColor?: string;
   highlighted?: boolean;
   variant?: 'wood' | 'marble' | 'booth';
+  connectMask?: number;
 }): ProceduralBuilt {
   const g = new THREE.Group();
-  const topColor = highlighted
-    ? '#f59e0b'
-    : variant === 'marble'
-      ? '#f1f5f9'
-      : variant === 'booth'
-        ? '#7c2d12'
-        : '#b46936';
-  const chairColor =
-    variant === 'marble' ? '#0f766e' : variant === 'booth' ? '#991b1b' : '#d97706';
+
+  // Standalone 1×1 Round Marble Bistro Table (never connects to neighbors)
+  if (variant === 'marble') {
+    const topColor = highlighted ? '#f59e0b' : '#f8fafc';
+    const rimMat = getStandardMat({ color: highlighted ? '#fbbf24' : '#d97706', metalness: 0.45, roughness: 0.35 });
+    const legMat = getStandardMat({ color: '#334155', metalness: 0.25, roughness: 0.5 });
+
+    g.add(
+      makeMesh(
+        getCylinderGeom(0.42, 0.42, 0.055, 20),
+        getStandardMat({ color: topColor, roughness: 0.24 }),
+        { pos: [0, 0.725, 0], castShadow: true, receiveShadow: true },
+      ),
+      makeMesh(getCylinderGeom(0.435, 0.435, 0.025, 20), rimMat, { pos: [0, 0.7, 0] }),
+      makeMesh(getCylinderGeom(0.065, 0.095, 0.66, 12), legMat, { pos: [0, 0.35, 0], castShadow: true }),
+      makeMesh(getCylinderGeom(0.26, 0.29, 0.05, 16), legMat, { pos: [0, 0.025, 0], castShadow: true, receiveShadow: true }),
+      makeMesh(getCylinderGeom(0.22, 0.22, 0.015, 16), rimMat, { pos: [0, 0.055, 0] }),
+    );
+    if (hasFlower) {
+      g.add(createFlowerVaseGroup([0.14, 0.755, -0.1], flowerColor));
+    }
+    return { group: g };
+  }
+
+  // 4-way connectable 1×1 Square Bistro Wood or Mahogany Fine-Dining Table
+  // Mask bits: 1=Back(-Z), 2=Right(+X), 4=Front(+Z), 8=Left(-X)
+  const hasBack = (connectMask & 1) !== 0;
+  const hasRight = (connectMask & 2) !== 0;
+  const hasFront = (connectMask & 4) !== 0;
+  const hasLeft = (connectMask & 8) !== 0;
+
+  const x0 = hasLeft ? -0.502 : -0.44;
+  const x1 = hasRight ? 0.502 : 0.44;
+  const z0 = hasBack ? -0.502 : -0.44;
+  const z1 = hasFront ? 0.502 : 0.44;
+  const topW = x1 - x0;
+  const topD = z1 - z0;
+  const topCx = (x0 + x1) / 2;
+  const topCz = (z0 + z1) / 2;
+
+  const isFine = variant === 'booth';
+  const topMat = getConnectedFurnitureMat(isFine ? 'fine_table' : 'wood_table', connectMask, highlighted);
+  const legMat = getStandardMat({ color: isFine ? '#451a03' : '#78350f', roughness: 0.68 });
+  const trimGoldMat = getStandardMat({ color: '#d97706', metalness: 0.45, roughness: 0.35 });
 
   g.add(
-    makeMesh(
-      getBoxGeom(1.15, 0.08, 0.92),
-      getStandardMat({ color: topColor, roughness: variant === 'marble' ? 0.28 : 0.65 }),
-      { pos: [0, 0.72, 0], castShadow: true, receiveShadow: true },
-    ),
-    makeMesh(
-      getBoxGeom(0.42, 0.015, 0.94),
-      getStandardMat({ color: variant === 'booth' ? '#f59e0b' : '#fef3c7', roughness: 0.85 }),
-      { pos: [0, 0.765, 0], receiveShadow: true },
-    ),
+    makeMesh(getBoxGeom(topW, 0.07, topD), topMat, {
+      pos: [topCx, 0.72, topCz],
+      castShadow: true,
+      receiveShadow: true,
+    }),
   );
 
+  // Exposed-side under-apron rails (omitted on connected sides for continuous table underside)
+  const apronMat = getStandardMat({ color: isFine ? '#5c2b14' : '#92400e', roughness: 0.72 });
+  if (!hasBack) g.add(makeMesh(getBoxGeom(topW - 0.04, 0.06, 0.04), apronMat, { pos: [topCx, 0.66, -0.4] }));
+  if (!hasFront) g.add(makeMesh(getBoxGeom(topW - 0.04, 0.06, 0.04), apronMat, { pos: [topCx, 0.66, 0.4] }));
+  if (!hasLeft) g.add(makeMesh(getBoxGeom(0.04, 0.06, topD - 0.04), apronMat, { pos: [-0.4, 0.66, topCz] }));
+  if (!hasRight) g.add(makeMesh(getBoxGeom(0.04, 0.06, topD - 0.04), apronMat, { pos: [0.4, 0.66, topCz] }));
+
+  // Render outer corner legs only where neither adjacent edge is connected
   const legGeom = getBoxGeom(0.08, 0.68, 0.08);
-  const legMat = getStandardMat({ color: variant === 'marble' ? '#334155' : '#78350f', roughness: 0.75 });
-  for (const pos of [
-    [-0.46, 0.34, -0.35],
-    [0.46, 0.34, -0.35],
-    [-0.46, 0.34, 0.35],
-    [0.46, 0.34, 0.35],
-  ] as [number, number, number][]) {
-    g.add(makeMesh(legGeom, legMat, { pos, castShadow: true }));
+  const corners: Array<{ cond: boolean; x: number; z: number }> = [
+    { cond: !hasLeft && !hasBack, x: -0.37, z: -0.37 },
+    { cond: !hasRight && !hasBack, x: 0.37, z: -0.37 },
+    { cond: !hasLeft && !hasFront, x: -0.37, z: 0.37 },
+    { cond: !hasRight && !hasFront, x: 0.37, z: 0.37 },
+  ];
+  let legCount = 0;
+  for (const c of corners) {
+    if (!c.cond) continue;
+    g.add(makeMesh(legGeom, legMat, { pos: [c.x, 0.34, c.z], castShadow: true }));
+    if (isFine) {
+      g.add(makeMesh(getBoxGeom(0.1, 0.03, 0.1), trimGoldMat, { pos: [c.x, 0.015, c.z] }));
+    }
+    legCount++;
   }
-
-  const seatW = variant === 'booth' ? 0.78 : 0.48;
-  const seatGeom = getBoxGeom(seatW, 0.08, 0.44);
-  const backGeom = getBoxGeom(seatW, 0.56, 0.08);
-  const chairMat = getStandardMat({ color: chairColor, roughness: 0.7 });
-  const cLegGeom = getBoxGeom(0.05, 0.4, 0.05);
-  const cLegMat = getStandardMat({ color: '#78350f', roughness: 0.75 });
-
-  // Customer chair (+Z)
-  const frontChair = new THREE.Group();
-  frontChair.position.set(0, 0, 0.68);
-  frontChair.add(
-    makeMesh(seatGeom, chairMat, { pos: [0, 0.4, 0], castShadow: true, receiveShadow: true }),
-    makeMesh(backGeom, chairMat, { pos: [0, 0.68, 0.19], castShadow: true }),
-  );
-  for (const pos of [
-    [-0.18, 0.2, -0.16],
-    [0.18, 0.2, -0.16],
-    [-0.18, 0.2, 0.16],
-    [0.18, 0.2, 0.16],
-  ] as [number, number, number][]) {
-    frontChair.add(makeMesh(cLegGeom, cLegMat, { pos, castShadow: true }));
+  if (legCount === 0) {
+    g.add(makeMesh(getCylinderGeom(0.07, 0.09, 0.68, 10), legMat, { pos: [0, 0.34, 0], castShadow: true }));
   }
-  g.add(frontChair);
-
-  // Opposite chair (-Z)
-  const backChair = new THREE.Group();
-  backChair.position.set(0, 0, -0.68);
-  backChair.rotation.set(0, Math.PI, 0);
-  backChair.add(
-    makeMesh(seatGeom, chairMat, { pos: [0, 0.4, 0], castShadow: true, receiveShadow: true }),
-    makeMesh(backGeom, chairMat, { pos: [0, 0.68, 0.19], castShadow: true }),
-  );
-  g.add(backChair);
 
   if (hasFlower) {
-    g.add(createFlowerVaseGroup([0.32, 0.77, -0.18], flowerColor));
+    g.add(createFlowerVaseGroup([-0.2, 0.76, -0.18], flowerColor));
+  }
+  return { group: g };
+}
+
+/**
+ * 1×1m Modular Dining Chair / Connectable Sofa Bench.
+ * Front always points toward local +Z (so Three.js yaw aligns it straight toward the adjacent dining table).
+ */
+export function createDiningChairGroup({
+  variant = 'wood',
+  connectMask = 0,
+  highlighted = false,
+}: {
+  variant?: 'wood' | 'velvet' | 'sofa';
+  connectMask?: number;
+  highlighted?: boolean;
+}): ProceduralBuilt {
+  const g = new THREE.Group();
+
+  // Connectable crimson velvet Sofa Bench (connects laterally Left=8 / Right=2)
+  if (variant === 'sofa') {
+    const hasRight = (connectMask & 2) !== 0;
+    const hasLeft = (connectMask & 8) !== 0;
+    const x0 = hasLeft ? -0.502 : -0.44;
+    const x1 = hasRight ? 0.502 : 0.44;
+    const w = x1 - x0;
+    const cx = (x0 + x1) / 2;
+
+    const frameMat = getStandardMat({ color: '#5c2b14', roughness: 0.7 });
+    const trimGoldMat = getStandardMat({ color: '#d97706', metalness: 0.45, roughness: 0.35 });
+    const seatMat = getConnectedFurnitureMat('sofa_seat', connectMask, highlighted);
+    const backMat = getConnectedFurnitureMat('sofa_back', connectMask, highlighted);
+
+    g.add(
+      makeMesh(getBoxGeom(w, 0.22, 0.58), frameMat, { pos: [cx, 0.19, -0.02], castShadow: true, receiveShadow: true }),
+      makeMesh(getBoxGeom(w, 0.14, 0.52), seatMat, { pos: [cx, 0.37, 0.02], castShadow: true, receiveShadow: true }),
+      makeMesh(getBoxGeom(w, 0.58, 0.16), backMat, { pos: [cx, 0.66, -0.23], castShadow: true, receiveShadow: true }),
+      makeMesh(getBoxGeom(w, 0.04, 0.18), trimGoldMat, { pos: [cx, 0.04, 0.24] }),
+    );
+
+    if (!hasLeft) {
+      g.add(
+        makeMesh(getBoxGeom(0.11, 0.34, 0.56), frameMat, { pos: [-0.39, 0.45, -0.01], castShadow: true }),
+        makeMesh(getBoxGeom(0.08, 0.06, 0.08), frameMat, { pos: [-0.38, 0.04, 0.2] }),
+        makeMesh(getBoxGeom(0.08, 0.06, 0.08), frameMat, { pos: [-0.38, 0.04, -0.24] }),
+      );
+    }
+    if (!hasRight) {
+      g.add(
+        makeMesh(getBoxGeom(0.11, 0.34, 0.56), frameMat, { pos: [0.39, 0.45, -0.01], castShadow: true }),
+        makeMesh(getBoxGeom(0.08, 0.06, 0.08), frameMat, { pos: [0.38, 0.04, 0.2] }),
+        makeMesh(getBoxGeom(0.08, 0.06, 0.08), frameMat, { pos: [0.38, 0.04, -0.24] }),
+      );
+    }
+    return { group: g };
   }
 
+  // Standalone single chair (Wood or Teal Velvet Café), front facing +Z
+  const isVelvet = variant === 'velvet';
+  const cushionMat = getStandardMat({
+    color: highlighted ? '#f59e0b' : isVelvet ? '#0f766e' : '#d97706',
+    roughness: isVelvet ? 0.68 : 0.72,
+  });
+  const legMat = getStandardMat({
+    color: isVelvet ? '#1e293b' : '#78350f',
+    roughness: isVelvet ? 0.45 : 0.75,
+    metalness: isVelvet ? 0.2 : 0,
+  });
+
+  g.add(
+    makeMesh(getBoxGeom(0.5, 0.08, 0.48), cushionMat, { pos: [0, 0.42, 0.02], castShadow: true, receiveShadow: true }),
+    makeMesh(getBoxGeom(0.48, isVelvet ? 0.54 : 0.5, 0.09), isVelvet ? cushionMat : legMat, {
+      pos: [0, 0.7, -0.2],
+      castShadow: true,
+    }),
+  );
+  if (!isVelvet) {
+    g.add(makeMesh(getBoxGeom(0.5, 0.1, 0.11), cushionMat, { pos: [0, 0.92, -0.2], castShadow: true }));
+  }
+
+  const cLegGeom = getBoxGeom(0.055, 0.4, 0.055);
+  for (const pos of [
+    [-0.19, 0.2, -0.18],
+    [0.19, 0.2, -0.18],
+    [-0.19, 0.2, 0.2],
+    [0.19, 0.2, 0.2],
+  ] as [number, number, number][]) {
+    g.add(makeMesh(cLegGeom, legMat, { pos, castShadow: true }));
+  }
   return { group: g };
 }
 
@@ -1142,6 +1245,7 @@ export interface BuildAssetFactoryOptions {
   hasCookableItems?: boolean;
   hasFlowerDecor?: boolean;
   isTableSel?: boolean;
+  connectMask?: number;
   onTickChanged?: (tick: ((elapsedSec: number) => void) | undefined) => void;
 }
 
@@ -1162,6 +1266,13 @@ export function mountBuildAssetModel(
       : visualAssetId === 'dining_table_booth'
         ? 'booth'
         : 'wood';
+  const chairVariant =
+    visualAssetId === 'dining_chair_velvet'
+      ? 'velvet'
+      : visualAssetId === 'dining_chair_sofa'
+        ? 'sofa'
+        : 'wood';
+  const connectMask = opts.connectMask ?? 0;
 
   const scaledSlot = new THREE.Group();
   let slotId: AssetId = visualAssetId;
@@ -1181,12 +1292,19 @@ export function mountBuildAssetModel(
   } else if (spec.role === 'register') {
     createProc = () => createRegisterDeskGroup(brass, spec.width, spec.depth);
   } else if (spec.role === 'diningTable') {
-    scaledSlot.scale.set(0.72 * spec.width, 0.92, 0.72 * spec.depth);
     createProc = () =>
       createDiningTableGroup({
         hasFlower: opts.hasFlowerDecor,
         highlighted: opts.isTableSel,
         variant: tableVariant,
+        connectMask,
+      });
+  } else if (spec.role === 'diningChair') {
+    createProc = () =>
+      createDiningChairGroup({
+        variant: chairVariant,
+        highlighted: opts.isTableSel,
+        connectMask,
       });
   } else {
     createProc = () => createDecorGroup(visualAssetId as DecorAssetId);

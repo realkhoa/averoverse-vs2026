@@ -158,12 +158,14 @@ export class AgentsAndFxLayer {
       this.sim.setLayout(layout);
     }
 
-    this.dirtyTableInputs = restaurant.tables
-      .filter((t) => t.status === 'dirty')
-      .map((t) => ({
-        tableNumber: t.index,
-        cleaningWaiterId: t.cleaningWaiterId ?? null,
-      }));
+    this.dirtyTableInputs = buildMode
+      ? []
+      : restaurant.tables
+          .filter((t) => t.status === 'dirty')
+          .map((t) => ({
+            tableNumber: t.index,
+            cleaningWaiterId: t.cleaningWaiterId ?? null,
+          }));
 
     const assignedStaff = restaurant.staffRoster.filter((s) => s.assigned);
     this.staffInputs = assignedStaff.map((s) => ({
@@ -174,7 +176,9 @@ export class AgentsAndFxLayer {
       station: s.station ?? null,
     }));
 
-    this.orderInputs = restaurant.orders.map((o) => {
+    this.orderInputs = buildMode
+      ? []
+      : restaurant.orders.map((o) => {
       const dish = RESTAURANT_DISHES[o.dishId];
       return {
         id: o.id,

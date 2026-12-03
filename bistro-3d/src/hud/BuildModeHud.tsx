@@ -1,5 +1,6 @@
 import { getRestaurantState, RESTAURANT_DISHES } from '@averoverse-restaurant';
 import {
+  BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
   BUILD_CATALOG,
   RESALE_REFUND_RATIO,
@@ -9,6 +10,7 @@ import {
   countPlacedSurfaceUnits,
   countPlacedWallUnits,
   evaluateRestaurantReadiness,
+  getLayoutGridSize,
   normalizeBistroLayout,
   type BuildAssetSpec,
   type BuildCatalogTab,
@@ -25,6 +27,7 @@ import {
   ChevronUp,
   Coins,
   Eye,
+  Maximize2,
   Package,
   Save,
   Sparkles,
@@ -35,7 +38,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useBistroStore } from '../store/useBistroStore';
 import { BuildItemAvatar, SurfaceItemAvatar, WallEdgeItemAvatar } from './BuildItemAvatar';
 import { BuildThumbnailStudio } from './BuildThumbnailStudio';
-import { formatVnd } from './format';
+import { formatVnd, formatVndCompact } from './format';
 
 /**
  * @file bistro-3d/src/hud/BuildModeHud.tsx
@@ -115,6 +118,7 @@ export function BuildModeHud() {
   const setSelectedBuildTarget = useBistroStore((s) => s.setSelectedBuildTarget);
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
   const saveDraftLayoutToServer = useBistroStore((s) => s.saveDraftLayoutToServer);
+  const expandFloor = useBistroStore((s) => s.expandFloor);
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
   const wallViewMode = useBistroStore((s) => s.wallViewMode);
   const cycleWallViewMode = useBistroStore((s) => s.cycleWallViewMode);
@@ -407,18 +411,45 @@ export function BuildModeHud() {
               color: 'var(--ink-main)',
               borderColor: 'var(--gold)',
             }}
-            title="Chế độ hiển thị tường ngăn (Tự động cắt góc / Tường cao / Hạ thấp)"
+            title="Chế độ hiển thị tường (Tự làm mờ mặt trước / Hiện rõ / Làm mờ hết)"
           >
             <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--gold-deep)' }} />
             <span>
               Tường:{' '}
               {wallViewMode === 'cutaway'
-                ? 'Cắt góc'
+                ? 'Tự mờ'
                 : wallViewMode === 'full'
-                  ? 'Cao'
-                  : 'Thấp'}
+                  ? 'Rõ'
+                  : 'Mờ hết'}
             </span>
           </button>
+
+          {(() => {
+            const dims = getLayoutGridSize(activeLayout);
+            const nextTier = BISTRO_EXPANSION_TIERS[dims.expansionLevel + 1];
+            if (!nextTier) return null;
+            const canAfford = gardenState.balanceVnd >= nextTier.costVnd;
+            const meetsLevel = restaurant.level >= nextTier.requiredLevel;
+            return (
+              <button
+                type="button"
+                disabled={actionBusy || !canAfford || !meetsLevel}
+                onClick={() => void expandFloor()}
+                className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-45"
+                style={{
+                  background: 'var(--paper-card)',
+                  color: 'var(--ink-main)',
+                  borderColor: 'var(--gold)',
+                }}
+                title={`Mở rộng mặt bằng lên ${nextTier.width}×${nextTier.height}m (Yêu cầu Lv.${nextTier.requiredLevel} & ${formatVnd(nextTier.costVnd)})`}
+              >
+                <Maximize2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ceramic)' }} />
+                <span>
+                  Mở rộng {nextTier.width}×{nextTier.height} ({formatVndCompact(nextTier.costVnd)})
+                </span>
+              </button>
+            );
+          })()}
 
           <button
             type="button"
@@ -634,9 +665,11 @@ export function BuildModeHud() {
                       >
                         <span
                           className="font-num text-[10.5px] font-extrabold truncate"
-                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                          style={{
+                            color: avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                          }}
                         >
-                          {formatVnd(wall.priceVnd)}
+                          {avail > 0 ? '0đ (Kho)' : formatVnd(wall.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"
@@ -730,9 +763,12 @@ export function BuildModeHud() {
                       >
                         <span
                           className="font-num text-[10.5px] font-extrabold truncate"
-                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                          style={{
+                            color:
+                              avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                          }}
                         >
-                          {formatVnd(item.priceVnd)}
+                          {avail > 0 ? '0đ (Kho)' : formatVnd(item.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"
@@ -835,9 +871,12 @@ export function BuildModeHud() {
                       >
                         <span
                           className="font-num text-[10.5px] font-extrabold truncate"
-                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                          style={{
+                            color:
+                              avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                          }}
                         >
-                          {formatVnd(surf.priceVnd)}
+                          {avail > 0 ? '0đ (Kho)' : formatVnd(surf.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"

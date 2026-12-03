@@ -25,6 +25,9 @@ export type FurnitureAssetId =
   | 'dining_table'
   | 'dining_table_marble'
   | 'dining_table_booth'
+  | 'dining_chair_wood'
+  | 'dining_chair_velvet'
+  | 'dining_chair_sofa'
   | 'flower_vase'
   | 'menu_board'
   | 'review_board'
@@ -492,8 +495,8 @@ export const ASSET_MANIFEST: Record<AssetId, AssetManifestEntry> = {
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
-    boundsMeters: [1.3, 0.85, 1.6],
-    notes: 'Bộ bàn + ghế ăn gỗ mộc',
+    boundsMeters: [1.0, 0.85, 1.0],
+    notes: 'Bàn gỗ vuông 1×1m hỗ trợ nối 4 hướng',
   },
   dining_table_marble: {
     id: 'dining_table_marble',
@@ -503,8 +506,8 @@ export const ASSET_MANIFEST: Record<AssetId, AssetManifestEntry> = {
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
-    boundsMeters: [1.3, 0.85, 1.6],
-    notes: 'Bộ bàn mặt đá cẩm thạch + ghế bọc nỉ',
+    boundsMeters: [1.0, 0.85, 1.0],
+    notes: 'Bàn tròn đá cẩm thạch 1×1m độc lập',
   },
   dining_table_booth: {
     id: 'dining_table_booth',
@@ -514,8 +517,41 @@ export const ASSET_MANIFEST: Record<AssetId, AssetManifestEntry> = {
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
-    boundsMeters: [1.35, 0.95, 1.65],
-    notes: 'Bộ bàn Booth gỗ VIP cao cấp',
+    boundsMeters: [1.0, 0.85, 1.0],
+    notes: 'Bàn dài Fine-Dining viền đồng 1×1m nối 4 hướng',
+  },
+  dining_chair_wood: {
+    id: 'dining_chair_wood',
+    category: 'furniture',
+    mode: 'procedural',
+    glbUrl: '/models/furniture/dining_chair_wood.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [1.0, 0.95, 1.0],
+    notes: 'Ghế đơn gỗ Bistro 1×1m',
+  },
+  dining_chair_velvet: {
+    id: 'dining_chair_velvet',
+    category: 'furniture',
+    mode: 'procedural',
+    glbUrl: '/models/furniture/dining_chair_velvet.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [1.0, 0.95, 1.0],
+    notes: 'Ghế đơn đệm nỉ Café 1×1m',
+  },
+  dining_chair_sofa: {
+    id: 'dining_chair_sofa',
+    category: 'furniture',
+    mode: 'procedural',
+    glbUrl: '/models/furniture/dining_chair_sofa.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [1.0, 0.95, 1.0],
+    notes: 'Ghế Sofa nhung nối dài 2 bên 1×1m',
   },
   flower_vase: {
     id: 'flower_vase',

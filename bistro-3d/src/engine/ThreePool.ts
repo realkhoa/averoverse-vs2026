@@ -152,6 +152,130 @@ export function getStandardMat(params: StandardMatParams): THREE.MeshStandardMat
   return mat;
 }
 
+export type ConnectedFurnitureVariant = 'wood_table' | 'fine_table' | 'sofa_seat' | 'sofa_back';
+
+/**
+ * Generates and pools seamless procedural CanvasTexture-backed MeshStandardMaterials
+ * for connectable 1×1 square/banquet tables (4-way) and sofa benches (lateral left/right).
+ * Outer border trim/bevel/piping is drawn ONLY on unconnected sides of `connectMask`:
+ *   bit 1 = Back (-Z / top UV), bit 2 = Right (+X), bit 4 = Front (+Z / bottom UV), bit 8 = Left (-X).
+ */
+export function getConnectedFurnitureMat(
+  variant: ConnectedFurnitureVariant,
+  connectMask: number,
+  highlighted = false,
+): THREE.MeshStandardMaterial {
+  const mask = connectMask & 0x0f;
+  const key = `conn:${variant}:${mask}:${highlighted ? 1 : 0}`;
+  const cached = stdMatCache.get(key);
+  if (cached) return cached;
+
+  const baseFallback =
+    highlighted
+      ? '#f59e0b'
+      : variant === 'wood_table'
+        ? '#b46936'
+        : variant === 'fine_table'
+          ? '#7c2d12'
+          : '#991b1b';
+
+  if (typeof document === 'undefined') {
+    const fallback = new THREE.MeshStandardMaterial({
+      color: baseFallback,
+      roughness: variant === 'fine_table' ? 0.42 : variant === 'wood_table' ? 0.58 : 0.78,
+    });
+    fallback.userData.__pooled = true;
+    stdMatCache.set(key, fallback);
+    return fallback;
+  }
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const hasBack = (mask & 1) !== 0;
+    const hasRight = (mask & 2) !== 0;
+    const hasFront = (mask & 4) !== 0;
+    const hasLeft = (mask & 8) !== 0;
+
+    if (variant === 'wood_table') {
+      ctx.fillStyle = highlighted ? '#f59e0b' : '#b46936';
+      ctx.fillRect(0, 0, size, size);
+      // Continuous horizontal wood plank grain so left/right joins match seamlessly
+      ctx.fillStyle = highlighted ? 'rgba(120, 53, 15, 0.25)' : 'rgba(92, 45, 16, 0.22)';
+      for (let y = 16; y < size; y += 32) {
+        ctx.fillRect(0, y, size, 3);
+      }
+      ctx.fillStyle = 'rgba(255, 240, 214, 0.1)';
+      for (let y = 6; y < size; y += 32) {
+        ctx.fillRect(0, y, size, 6);
+      }
+      // Subtle edge molding ONLY on exposed outer boundaries
+      const trimW = 9;
+      ctx.fillStyle = highlighted ? '#fde68a' : '#78350f';
+      if (!hasBack) ctx.fillRect(0, 0, size, trimW);
+      if (!hasFront) ctx.fillRect(0, size - trimW, size, trimW);
+      if (!hasLeft) ctx.fillRect(0, 0, trimW, size);
+      if (!hasRight) ctx.fillRect(size - trimW, 0, trimW, size);
+    } else if (variant === 'fine_table') {
+      ctx.fillStyle = highlighted ? '#d97706' : '#7c2d12';
+      ctx.fillRect(0, 0, size, size);
+      // Rich mahogany sheen bands
+      ctx.fillStyle = 'rgba(255, 237, 213, 0.07)';
+      for (let i = 0; i < size; i += 16) {
+        ctx.fillRect(i, 0, 5, size);
+      }
+      // Gold runner inlay along connected axis or subtle center crest on isolated tile
+      ctx.fillStyle = '#eab308';
+      const hasHoriz = hasLeft || hasRight;
+      const hasVert = hasBack || hasFront;
+      if (hasHoriz && !hasVert) {
+        ctx.fillRect(0, size * 0.44, size, size * 0.12);
+      } else if (hasVert && !hasHoriz) {
+        ctx.fillRect(size * 0.44, 0, size * 0.12, size);
+      }
+      // Brass trim along exposed outer edges ONLY
+      const trimW = 8;
+      ctx.fillStyle = '#f59e0b';
+      if (!hasBack) ctx.fillRect(0, 0, size, trimW);
+      if (!hasFront) ctx.fillRect(0, size - trimW, size, trimW);
+      if (!hasLeft) ctx.fillRect(0, 0, trimW, size);
+      if (!hasRight) ctx.fillRect(size - trimW, 0, trimW, size);
+    } else {
+      // sofa_seat or sofa_back: plush crimson velvet with stitched quilting & end piping only on unconnected ends
+      ctx.fillStyle = highlighted ? '#d97706' : '#991b1b';
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      ctx.fillRect(size * 0.5 - 1, 0, 2, size);
+      ctx.fillRect(0, size * 0.5 - 1, size, 2);
+      ctx.fillStyle = '#f59e0b';
+      if (!hasLeft) ctx.fillRect(0, 0, 7, size);
+      if (!hasRight) ctx.fillRect(size - 7, 0, 7, size);
+      if (variant === 'sofa_back') {
+        ctx.fillRect(0, 0, size, 6);
+      } else {
+        ctx.fillRect(0, size - 6, size, 6);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: variant === 'fine_table' ? 0.4 : variant === 'wood_table' ? 0.58 : 0.78,
+    metalness: variant === 'fine_table' ? 0.08 : 0,
+  });
+  mat.userData.__pooled = true;
+  stdMatCache.set(key, mat);
+  return mat;
+}
+
 export interface BasicMatParams {
   color?: string | number;
   transparent?: boolean;
