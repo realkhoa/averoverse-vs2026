@@ -10,19 +10,25 @@ The `Events` module adds a live, Cloudflare D1-backed **Events & Quests** tab (`
 
 ## 3. API Routes & D1 Schema Reference
 - **HTTP Endpoints (`worker/index.ts`):**
-  - `GET /api/events` — Returns all active/editable events, live player quest progression, claim status, and wallet summary (`pokemonYen`, `towerTickets`, `pokemonBp`, `gardenVnd`).
-  - `POST /api/events/claim` — Atomically claims `{ eventId, claimKey }` (`'direct'`, `'quest:<id>'`, or `'bonus'`) guarded by primary key `${eventId}:${ownerId}:${claimKey}`.
-  - `POST /api/events/admin/save` — Admin upsert into `community_events`.
-  - `POST /api/events/admin/toggle` — Admin enable/disable toggle.
-  - `DELETE /api/events/admin/:id` — Admin deletion of an event and its claims.
+  - `GET /api/events` — Returns all active/editable events, live cross-game quest progression, claim status, and wallet summary (`pokemonYen`, `towerTickets`, `pokemonBp`, `gardenVnd`, `mutantCoins`, `stockCashVnd`).
+  - `GET /api/events/catalog` — Returns complete live cross-game item, berry, charm, starter Pokémon template, Garden crop/equipment, Flower seed/bundle, Mutant seed/supply/tool, and grouped 45-metric registries.
+  - `POST /api/events/claim` — Atomically claims `{ eventId, claimKey }` (`'direct'`, `'quest:<id>'`, or `'bonus'`) guarded by primary key `${eventId}:${ownerId}:${claimKey}` and disburses across Pokémon, Garden/Bistro/Flowers, Mutant Garden, and Stock.
+  - `POST /api/events/admin/save` — Admin (`realkhoa`) upsert into `community_events`.
+  - `POST /api/events/admin/toggle` — Admin (`realkhoa`) enable/disable toggle.
+  - `DELETE /api/events/admin/:id` — Admin (`realkhoa`) deletion of an event and its claims.
+  - `GET /api/events/admin/player?target=...` — Admin (`realkhoa`) live cross-game inspection of any player by `@username`, email, UUID, or `guestId`.
+  - `POST /api/events/admin/grant` — Admin (`realkhoa`) direct cross-game reward disbursement (`target`, `reward`, `note`).
 - **Supported Repeat Cycles (`repeat_cycle` column, UTC+7):**
   - `once`: Claimable once per account/guest (`claimKey`).
   - `daily`: Automatically resets daily at `00:00` Vietnam time (`UTC+7`, scoped via `claimKey@daily:YYYY-MM-DD`).
   - `weekly`: Automatically resets every Monday at `00:00` Vietnam time (`UTC+7`, scoped via `claimKey@weekly:YYYY-WXX`).
   - `monthly`: Automatically resets on the 1st of each month (`UTC+7`, scoped via `claimKey@monthly:YYYY-MM`).
-- **Supported Quest Metrics (`CommunityEventQuestMetric`):**
-  - Lifetime: `always_ready`, `pokemon_starter_chosen`, `pokemon_pve_wins`, `pokemon_caught_total`, `pokemon_dex_unique`, `pokemon_tower_best`, `pokemon_tower_clears`, `pokemon_pvp_wins`, `pokemon_boss_defeats`, `pokemon_eggs_hatched`, `pokemon_raids_joined`, `garden_balance_vnd`, `garden_restaurant_served`.
-  - Recurring Daily / Weekly: `pokemon_daily_pve_wins`, `pokemon_daily_catches`, `pokemon_daily_tower_clears`, `pokemon_daily_dispatches`, `pokemon_daily_egg_hatches`, `pokemon_weekly_pve_wins`, `pokemon_weekly_tower_pvp`, `pokemon_weekly_boss_raid`.
+- **Supported Quest Metrics (`CommunityEventQuestMetric` — 45 total):**
+  - **Pokémon Lifetime (15):** `always_ready`, `pokemon_starter_chosen`, `pokemon_pve_wins`, `pokemon_caught_total`, `pokemon_dex_unique`, `pokemon_shiny_caught`, `pokemon_tower_best`, `pokemon_tower_clears`, `pokemon_pvp_wins`, `pokemon_pvp_elo`, `pokemon_boss_defeats`, `pokemon_eggs_hatched`, `pokemon_raids_joined`, `pokemon_raid_damage`, `pokemon_party_max_level`.
+  - **Pokémon Daily / Weekly (9):** `pokemon_daily_pve_wins`, `pokemon_daily_catches`, `pokemon_daily_tower_clears`, `pokemon_daily_dispatches`, `pokemon_daily_egg_hatches`, `pokemon_daily_raids`, `pokemon_weekly_pve_wins`, `pokemon_weekly_tower_pvp`, `pokemon_weekly_boss_raid`.
+  - **Garden, Bistro & Flowers (10):** `garden_balance_vnd`, `garden_cycle`, `garden_unlocked_plots`, `garden_restaurant_served`, `garden_restaurant_level`, `garden_restaurant_revenue`, `garden_restaurant_dishes`, `garden_restaurant_streak`, `garden_flowers_harvested`, `garden_honey_collected`.
+  - **Mutant Garden (8):** `mutant_coins`, `mutant_level`, `mutant_planted`, `mutant_harvested`, `mutant_earned`, `mutant_discovered_effects`, `mutant_hybrids_count`, `mutant_daily_harvested`.
+  - **Stock Market (3):** `stock_cash_vnd`, `stock_positions_count`, `stock_orders_count`.
 
 ## 4. Usage Examples
 ```bash
@@ -47,7 +53,8 @@ bun run test -- --fileParallelism=false && bun run build && bunx wrangler deploy
   - `shared/eventTypes.ts` — Shared request/response, reward, quest, and D1 view interfaces.
   - `src/events/eventHelpers.ts` — Zero-JSON reward sanitizer, formatter, metric evaluator, and schedule status resolver.
   - `worker/events.ts` — D1 table creation, Beginner Event seeding, atomic claiming, and admin CRUD.
-  - `src/events/Events.tsx` — Player Events UI + built-in Admin DB Studio.
+  - `src/events/EventRewardEditor.tsx` — Multi-tab Cross-Game Reward Builder (currencies, Pokémon items/berries/charms/spawner, Farm/Flower/Mutant pickers).
+  - `src/events/Events.tsx` — Player Events UI + built-in Admin DB Studio & Player Direct Grant console.
 
 ## 6. Troubleshooting & Edge Cases
 - **Guest Wallet Consistency:** `Events.tsx` shares the `averoverse_garden_guest_id` localStorage key used by `PokemonGame.tsx` and `Garden.tsx`, so rewards claimed before signing in credit the exact same guest trainer row.

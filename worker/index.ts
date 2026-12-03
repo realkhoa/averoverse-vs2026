@@ -120,6 +120,9 @@ import {
   claimCommunityEventReward,
   deleteCommunityEvent,
   getCommunityEventsOverview,
+  getEventCatalog,
+  grantEventRewardToPlayer,
+  inspectPlayerForEventAdmin,
   isEventAdmin,
   saveCommunityEvent,
   toggleCommunityEvent,
@@ -2372,6 +2375,55 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     }
     const overview = await getCommunityEventsOverview(env.DB, player, true);
     return jsonResponse({ ok: true, overview }, 200, request);
+  }
+
+  if (url.pathname === '/api/events/catalog' && request.method === 'GET') {
+    return jsonResponse(getEventCatalog(), 200, request);
+  }
+
+  if (url.pathname === '/api/events/admin/player' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    if (!isEventAdmin(player.username, player.isAuthenticated)) {
+      return jsonResponse({ ok: false, error: 'Forbidden: Only realkhoa can inspect players.' }, 403, request);
+    }
+    const target = url.searchParams.get('target') ?? '';
+    const inspected = await inspectPlayerForEventAdmin(env.DB, target);
+    return jsonResponse(inspected, inspected.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/events/admin/grant' && request.method === 'POST') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    if (!isEventAdmin(player.username, player.isAuthenticated)) {
+      return jsonResponse({ ok: false, error: 'Forbidden: Only realkhoa can grant rewards.' }, 403, request);
+    }
+    let body: import('../shared/eventTypes').AdminDirectGrantRequest;
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body?.target || !body?.reward) {
+      return jsonResponse({ ok: false, error: 'Missing target or reward payload.' }, 400, request);
+    }
+    const grantRes = await grantEventRewardToPlayer(env.DB, body.target, body.reward, body.note);
+    if (grantRes.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'events',
+        action: 'EVENT_ADMIN_GRANT',
+        detail: grantRes.message,
+        colo,
+      });
+      if (grantRes.nextGardenState && grantRes.ownerId) {
+        await pushGameSessionUpdate(env, grantRes.ownerId, {
+          type: 'state_sync',
+          state: grantRes.nextGardenState,
+          reason: 'event_admin_grant',
+        });
+      }
+    }
+    const { nextGardenState: _omitGarden, ownerId: _omitOwner, ...publicGrant } = grantRes;
+    return jsonResponse(publicGrant, grantRes.ok ? 200 : 400, request);
   }
 
   if (url.pathname.startsWith('/api/events/admin/') && request.method === 'DELETE') {

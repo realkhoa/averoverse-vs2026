@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createInitialGardenState } from '../../garden/gardenEngine';
+import { createInitialMutantGarden } from '../../mutant/mutantEngine';
 import { createInitialTrainerState } from '../../pokemon/pokemonEngine';
 import { syncQuestBoard } from '../../pokemon/pokemonQuests';
 import {
@@ -48,7 +49,7 @@ describe('Community Event Helpers', () => {
     expect(parts).toContain('+100,000 ¥');
     expect(parts).toContain('+1 Vé Leo Tháp');
     expect(parts).toContain('+5 Ultra Ball');
-    expect(parts).toContain('+25,000đ VNĐ');
+    expect(parts).toContain('+25,000đ VNĐ Nông trại');
     expect(parts).toContain('+2x Life Orb');
     expect(parts).toContain('+1x Gold Bottle Cap');
   });
@@ -195,5 +196,121 @@ describe('Community Event Helpers', () => {
     const expandedHigh = expandTowerConquestQuests(first100, 260, new Set());
     expect(expandedHigh[expandedHigh.length - 1]?.target).toBe(350);
     expect(expandedHigh.some((q) => q.id === 'q-tower-f300' && q.reward.masterBalls === 1)).toBe(true);
+  });
+
+  it('sanitizes, formats, and evaluates cross-game rewards and metrics across Pokémon, Garden/Bistro, Mutant Garden, and Stock', () => {
+    const nowMs = Date.parse('2026-12-03T11:00:00Z');
+    const clean = sanitizeEventReward({
+      greatBalls: 4,
+      pokemonPotions: 2,
+      pokemonBerries: { 'pomeg-berry': 3 },
+      pokemonUnlockCharms: ['exp-charm', 'amulet-crown'],
+      pokemonGrants: [
+        {
+          dexId: 25,
+          name: 'Pikachu',
+          types: ['Electric'],
+          level: 15,
+          isShiny: true,
+        },
+      ],
+      gardenInventory: { baseFertilizer: 5, seed_rice: 10 },
+      bistroGachaTickets: 2,
+      bistroXp: 120,
+      flowerSeeds: { rose: 3 },
+      flowerBundles: { sunflower: 2 },
+      mutantCoins: 8_000,
+      mutantSeeds: { carrot: 5 },
+      mutantSupplies: { compost: 2 },
+      mutantTools: { autoWater: 1 },
+      stockCashVnd: 2_500_000,
+    });
+
+    expect(hasAnyReward(clean)).toBe(true);
+    expect(clean.greatBalls).toBe(4);
+    expect(clean.pokemonBerries).toEqual({ 'pomeg-berry': 3 });
+    expect(clean.pokemonUnlockCharms).toEqual(['exp-charm', 'amulet-crown']);
+    expect(clean.pokemonGrants?.[0]).toMatchObject({
+      dexId: 25,
+      name: 'pikachu',
+      types: ['electric'],
+      level: 15,
+      isShiny: true,
+    });
+    expect(clean.gardenInventory).toEqual({ baseFertilizer: 5, seed_rice: 10 });
+    expect(clean.bistroGachaTickets).toBe(2);
+    expect(clean.mutantCoins).toBe(8_000);
+    expect(clean.stockCashVnd).toBe(2_500_000);
+
+    const formatted = formatRewardParts(clean);
+    expect(formatted).toContain('+4 Great Ball');
+    expect(formatted).toContain('+2 Potion');
+    expect(formatted).toContain('+3x pomeg-berry');
+    expect(formatted).toContain('+★ PIKACHU Lv.15');
+    expect(formatted).toContain('+2 Vé Gacha Bistro');
+    expect(formatted).toContain('+8,000 Coin Đột Biến');
+    expect(formatted).toContain('+2,500,000đ VNĐ Chứng khoán');
+
+    const trainer = createInitialTrainerState();
+    trainer.pvpElo = 1350;
+    trainer.party = [
+      { dexId: 25, name: 'pikachu', types: ['electric'], level: 68 } as unknown as typeof trainer.party[number],
+    ];
+    trainer.careerStats = { ...trainer.careerStats, totalShinyCaught: 3, totalRaidDamage: 125_000 };
+
+    const garden = createInitialGardenState();
+    garden.cycle = 14;
+    garden.unlockedAnnualPlots = 18;
+    if (garden.restaurant) {
+      garden.restaurant = {
+        ...garden.restaurant,
+        level: 4,
+        totalRevenueVnd: 950_000,
+        bestServiceStreak: 9,
+      };
+    }
+    if (garden.flowerBackyard) {
+      garden.flowerBackyard = {
+        ...garden.flowerBackyard,
+        totalFlowersHarvested: 22,
+        totalHoneyCollected: 7,
+      };
+    }
+
+    const mutant = createInitialMutantGarden('tester-1', nowMs);
+    const mutantPopulated = {
+      ...mutant,
+      coins: 55_000,
+      farmingLevel: 6,
+      discoveredEffects: ['golden', 'rainbow'] as typeof mutant.discoveredEffects,
+      stats: { ...mutant.stats, planted: 30, harvested: 24, earned: 90_000 },
+      dailyQuests: { dayKey: '2026-12-03', harvested: 8, seedMakerQueued: 0, mutationsGained: 1, claimed: [] },
+    };
+
+    const stock = {
+      ownerId: 'tester-1',
+      cashVnd: 12_000_000,
+      positions: [{ symbol: 'FPT', qty: 100, avgCost: 110 }],
+      orders: [{ id: 'o1', symbol: 'FPT', side: 'buy' as const, qty: 100, price: 110, totalVnd: 11_000_000, createdAt: '' }],
+      updatedAt: '',
+    };
+
+    expect(evaluateQuestMetricValue('pokemon_shiny_caught', trainer, garden, nowMs)).toBe(3);
+    expect(evaluateQuestMetricValue('pokemon_pvp_elo', trainer, garden, nowMs)).toBe(1350);
+    expect(evaluateQuestMetricValue('pokemon_raid_damage', trainer, garden, nowMs)).toBe(125_000);
+    expect(evaluateQuestMetricValue('pokemon_party_max_level', trainer, garden, nowMs)).toBe(68);
+    expect(evaluateQuestMetricValue('garden_cycle', trainer, garden, nowMs)).toBe(14);
+    expect(evaluateQuestMetricValue('garden_unlocked_plots', trainer, garden, nowMs)).toBe(18);
+    expect(evaluateQuestMetricValue('garden_restaurant_level', trainer, garden, nowMs)).toBe(4);
+    expect(evaluateQuestMetricValue('garden_flowers_harvested', trainer, garden, nowMs)).toBe(22);
+    expect(evaluateQuestMetricValue('garden_honey_collected', trainer, garden, nowMs)).toBe(7);
+    expect(evaluateQuestMetricValue('mutant_coins', trainer, garden, nowMs, mutantPopulated, stock)).toBe(55_000);
+    expect(evaluateQuestMetricValue('mutant_level', trainer, garden, nowMs, mutantPopulated, stock)).toBe(6);
+    expect(evaluateQuestMetricValue('mutant_harvested', trainer, garden, nowMs, mutantPopulated, stock)).toBe(24);
+    expect(evaluateQuestMetricValue('mutant_discovered_effects', trainer, garden, nowMs, mutantPopulated, stock)).toBe(2);
+    expect(evaluateQuestMetricValue('mutant_daily_harvested', trainer, garden, nowMs, mutantPopulated, stock)).toBe(8);
+    expect(evaluateQuestMetricValue('stock_cash_vnd', trainer, garden, nowMs, mutantPopulated, stock)).toBe(12_000_000);
+    expect(evaluateQuestMetricValue('stock_positions_count', trainer, garden, nowMs, mutantPopulated, stock)).toBe(1);
+    expect(evaluateQuestMetricValue('stock_orders_count', trainer, garden, nowMs, mutantPopulated, stock)).toBe(1);
   });
 });

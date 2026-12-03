@@ -18,6 +18,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
+  AdminPlayerInspectResponse,
   CommunityEventAdminSaveRequest,
   CommunityEventBannerTone,
   CommunityEventCategory,
@@ -28,22 +29,35 @@ import type {
   CommunityEventsOverviewResponse,
   CommunityEventStatus,
   CommunityEventView,
+  EventCatalogResponse,
 } from '../../shared/eventTypes';
 import type { AuthUser } from '../../shared/types';
 import type { IdeNotification } from '../components/NotificationCenter';
 import { UiDivider, UiIcon, UiProgressBar } from '../components/StealthPrimitives';
+import { fetchPokedexDirectory, type PokemonSummary } from '../pokemon/pokedexData';
 import {
   claimCommunityEvent,
   deleteCommunityEventAdmin,
   fetchCommunityEvents,
+  fetchEventCatalog,
+  grantEventRewardAdmin,
+  inspectEventPlayerAdmin,
   saveCommunityEventAdmin,
   toggleCommunityEventAdmin,
 } from '../services/workerApi';
 import {
   EVENT_QUEST_METRIC_LABELS,
+  EVENT_QUEST_METRIC_OPTIONS,
   EVENT_REPEAT_CYCLE_LABELS,
   formatRewardParts,
 } from './eventHelpers';
+import {
+  EMPTY_REWARD_DRAFT,
+  EventRewardEditor,
+  draftToReward,
+  rewardToDraft,
+  type RewardFormDraft,
+} from './EventRewardEditor';
 
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
@@ -70,17 +84,6 @@ export interface EventsProps {
   readonly onOpenAuthModal?: () => void;
   /** Optional notification dispatcher for IDE toast banner. */
   readonly onNotify?: (notification: Omit<IdeNotification, 'id' | 'read'>) => void;
-}
-
-interface RewardFormDraft {
-  pokemonYen: string;
-  towerTickets: string;
-  pokemonBp: string;
-  redBalls: string;
-  ultraBalls: string;
-  masterBalls: string;
-  gardenVnd: string;
-  pokemonItems?: Record<string, number>;
 }
 
 interface QuestFormDraft {
@@ -111,43 +114,6 @@ interface EventFormDraft {
   quests: QuestFormDraft[];
   completionBonus: RewardFormDraft;
 }
-
-const EMPTY_REWARD_DRAFT = (): RewardFormDraft => ({
-  pokemonYen: '',
-  towerTickets: '',
-  pokemonBp: '',
-  redBalls: '',
-  ultraBalls: '',
-  masterBalls: '',
-  gardenVnd: '',
-});
-
-const rewardToDraft = (r?: CommunityEventReward | null): RewardFormDraft => ({
-  pokemonYen: r?.pokemonYen ? String(r.pokemonYen) : '',
-  towerTickets: r?.towerTickets ? String(r.towerTickets) : '',
-  pokemonBp: r?.pokemonBp ? String(r.pokemonBp) : '',
-  redBalls: r?.redBalls ? String(r.redBalls) : '',
-  ultraBalls: r?.ultraBalls ? String(r.ultraBalls) : '',
-  masterBalls: r?.masterBalls ? String(r.masterBalls) : '',
-  gardenVnd: r?.gardenVnd ? String(r.gardenVnd) : '',
-  pokemonItems: r?.pokemonItems ? { ...r.pokemonItems } : undefined,
-});
-
-const draftToReward = (d: RewardFormDraft): CommunityEventReward | null => {
-  const num = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
-  const out: CommunityEventReward = {};
-  if (num(d.pokemonYen) > 0) out.pokemonYen = num(d.pokemonYen);
-  if (num(d.towerTickets) > 0) out.towerTickets = num(d.towerTickets);
-  if (num(d.pokemonBp) > 0) out.pokemonBp = num(d.pokemonBp);
-  if (num(d.redBalls) > 0) out.redBalls = num(d.redBalls);
-  if (num(d.ultraBalls) > 0) out.ultraBalls = num(d.ultraBalls);
-  if (num(d.masterBalls) > 0) out.masterBalls = num(d.masterBalls);
-  if (num(d.gardenVnd) > 0) out.gardenVnd = num(d.gardenVnd);
-  if (d.pokemonItems && Object.keys(d.pokemonItems).length > 0) {
-    out.pokemonItems = { ...d.pokemonItems };
-  }
-  return Object.keys(out).length > 0 ? out : null;
-};
 
 const EMPTY_EVENT_DRAFT = (): EventFormDraft => ({
   id: '',
@@ -208,6 +174,12 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
   const [questFilters, setQuestFilters] = useState<
     Record<string, 'all' | 'claimable' | 'unclaimed' | 'claimed'>
   >({});
+  const [catalog, setCatalog] = useState<EventCatalogResponse | null>(null);
+  const [pokedexList, setPokedexList] = useState<PokemonSummary[]>([]);
+  const [grantTarget, setGrantTarget] = useState<string>('');
+  const [grantNote, setGrantNote] = useState<string>('');
+  const [grantDraft, setGrantDraft] = useState<RewardFormDraft>(() => EMPTY_REWARD_DRAFT());
+  const [inspectedPlayer, setInspectedPlayer] = useState<AdminPlayerInspectResponse['player'] | null>(null);
 
   const loadEvents = useCallback(async () => {
     setLoading(true);
@@ -227,6 +199,20 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
   useEffect(() => {
     void loadEvents();
   }, [loadEvents, currentUser?.id]);
+
+  useEffect(() => {
+    if (!overview?.isAdmin || viewFilter !== 'admin') return;
+    if (!catalog) {
+      void fetchEventCatalog()
+        .then(setCatalog)
+        .catch(() => {});
+    }
+    if (pokedexList.length === 0) {
+      void fetchPokedexDirectory()
+        .then(setPokedexList)
+        .catch(() => {});
+    }
+  }, [overview?.isAdmin, viewFilter, catalog, pokedexList.length]);
 
   const handleClaim = async (eventId: string, claimKey: 'direct' | 'bonus' | `quest:${string}`) => {
     setBusyKey(`${eventId}:${claimKey}`);
@@ -375,40 +361,63 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
     }
   };
 
-  const renderRewardFields = (
-    title: string,
-    draft: RewardFormDraft,
-    onChange: (next: RewardFormDraft) => void,
-  ) => (
-    <div className="rounded-sm border border-base-300 bg-base-200/30 p-2 space-y-1.5">
-      <div className="font-bold text-[10px] opacity-80">{title}</div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-        {(
-          [
-            ['pokemonYen', 'Pokémon ¥'],
-            ['towerTickets', 'Vé Leo Tháp'],
-            ['pokemonBp', 'Battle Points'],
-            ['gardenVnd', 'VNĐ Bistro'],
-            ['redBalls', 'Red Ball'],
-            ['ultraBalls', 'Ultra Ball'],
-            ['masterBalls', 'Master Ball'],
-          ] as const
-        ).map(([field, lbl]) => (
-          <label key={field} className="space-y-0.5">
-            <span className="block text-[9px] opacity-70">{lbl}</span>
-            <input
-              type="number"
-              min={0}
-              value={draft[field]}
-              onChange={(e) => onChange({ ...draft, [field]: e.target.value })}
-              placeholder="0"
-              className="input input-xs h-6 w-full border-base-300 font-mono text-[10px]"
-            />
-          </label>
-        ))}
-      </div>
-    </div>
-  );
+  const handleInspectPlayer = async () => {
+    const clean = grantTarget.trim();
+    if (!clean) return;
+    setBusyKey('admin-inspect');
+    setBannerMsg(null);
+    try {
+      const res = await inspectEventPlayerAdmin(clean);
+      if (res.ok && res.player) {
+        setInspectedPlayer(res.player);
+      } else {
+        setInspectedPlayer(null);
+        setBannerMsg({ kind: 'err', text: res.error ?? 'Không tìm thấy người chơi.' });
+      }
+    } catch (err) {
+      setBannerMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi tra cứu người chơi.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDirectGrant = async () => {
+    const clean = grantTarget.trim();
+    const reward = draftToReward(grantDraft);
+    if (!clean || !reward) {
+      setBannerMsg({
+        kind: 'err',
+        text: 'Cần nhập username/ID người chơi và ít nhất 1 phần quà để phát.',
+      });
+      return;
+    }
+    setBusyKey('admin-grant');
+    setBannerMsg(null);
+    try {
+      const res = await grantEventRewardAdmin(clean, reward, grantNote.trim() || undefined);
+      if (res.ok) {
+        setBannerMsg({ kind: 'ok', text: res.message });
+        if (res.player) setInspectedPlayer(res.player);
+        setGrantDraft(EMPTY_REWARD_DRAFT());
+        setGrantNote('');
+        void loadEvents();
+      } else {
+        setBannerMsg({ kind: 'err', text: res.error ?? res.message });
+      }
+    } catch (err) {
+      setBannerMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi phát quà trực tiếp.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const metricOptions = catalog?.questMetrics ?? EVENT_QUEST_METRIC_OPTIONS;
 
   const visibleEvents = (overview?.events ?? []).filter((ev) => {
     if (viewFilter === 'active') return ev.status === 'active';
@@ -451,8 +460,16 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                 {overview.playerSummary.pokemonBp} BP
               </span>
               <span className="badge badge-xs badge-success font-bold">
-                {overview.playerSummary.gardenVnd.toLocaleString('en-US')}đ VNĐ
+                {overview.playerSummary.gardenVnd.toLocaleString('en-US')}đ Nông trại
               </span>
+              <span className="badge badge-xs badge-accent font-bold">
+                {(overview.playerSummary.mutantCoins ?? 0).toLocaleString('en-US')} Coin ĐB
+              </span>
+              {overview.playerSummary.stockCashVnd > 0 && (
+                <span className="badge badge-xs badge-primary font-bold">
+                  {overview.playerSummary.stockCashVnd.toLocaleString('en-US')}đ CK
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -571,6 +588,77 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                 className="btn btn-xs btn-info h-6 min-h-0"
               >
                 + Mẫu Event Daily
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFormDraft({
+                    ...EMPTY_EVENT_DRAFT(),
+                    slug: 'cross-game-festival',
+                    title: 'Lễ Hội Đa Vũ Trụ — Pokémon × Bistro × Đột Biến × Chứng Khoán',
+                    subtitle: 'Chơi 4 game song song nhận quà liên thông toàn hệ thống AveroVerse!',
+                    description: 'Hoàn thành nhiệm vụ ở Pokémon, Bistro, Vườn Đột Biến & Chứng Khoán để rinh phần thưởng tổng hợp.',
+                    category: 'hybrid',
+                    badgeText: 'CROSS-GAME',
+                    bannerTone: 'secondary',
+                    repeatCycle: 'weekly',
+                    directReward: {
+                      ...EMPTY_REWARD_DRAFT(),
+                      pokemonYen: '25000',
+                      gardenVnd: '50000',
+                      mutantCoins: '1000',
+                      bistroGachaTickets: '2',
+                    },
+                    quests: [
+                      {
+                        id: 'cg-bistro',
+                        title: 'Phục vụ 5 đơn khách Bistro',
+                        description: 'Mở Bistro hoặc Nông trại để phục vụ thực khách.',
+                        metric: 'garden_restaurant_served',
+                        target: '5',
+                        reward: {
+                          ...EMPTY_REWARD_DRAFT(),
+                          bistroXp: '240',
+                          flowerSeeds: { sunflower: 3 },
+                        },
+                      },
+                      {
+                        id: 'cg-mutant',
+                        title: 'Thu hoạch 10 cây Vườn Đột Biến',
+                        description: 'Trồng và thu hoạch cây tại Mutant Garden.',
+                        metric: 'mutant_harvested',
+                        target: '10',
+                        reward: {
+                          ...EMPTY_REWARD_DRAFT(),
+                          mutantCoins: '5000',
+                          mutantSupplies: { compost: 3 },
+                        },
+                      },
+                      {
+                        id: 'cg-stock',
+                        title: 'Thực hiện 2 lệnh Chứng Khoán',
+                        description: 'Giao dịch Paper Trading trên bảng giá Chứng khoán.',
+                        metric: 'stock_orders_count',
+                        target: '2',
+                        reward: {
+                          ...EMPTY_REWARD_DRAFT(),
+                          stockCashVnd: '5000000',
+                          pokemonBp: '10',
+                        },
+                      },
+                    ],
+                    completionBonus: {
+                      ...EMPTY_REWARD_DRAFT(),
+                      pokemonYen: '50000',
+                      towerTickets: '1',
+                      mutantCoins: '10000',
+                      bistroGachaTickets: '3',
+                    },
+                  })
+                }
+                className="btn btn-xs btn-secondary h-6 min-h-0"
+              >
+                + Mẫu Cross-Game
               </button>
               {formDraft.id && (
                 <button
@@ -736,9 +824,13 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
             </div>
           </div>
 
-          {renderRewardFields('QUÀ NHẬN NGAY (DIRECT GIFT - 0 cần làm Quest)', formDraft.directReward, (next) =>
-            setFormDraft((f) => ({ ...f, directReward: next })),
-          )}
+          <EventRewardEditor
+            title="QUÀ NHẬN NGAY (DIRECT GIFT - 0 cần làm Quest)"
+            draft={formDraft.directReward}
+            onChange={(next) => setFormDraft((f) => ({ ...f, directReward: next }))}
+            catalog={catalog}
+            pokedexList={pokedexList}
+          />
 
           {/* Dynamic Quests Builder */}
           <div className="rounded-sm border border-base-300 bg-base-100 p-2 space-y-2">
@@ -813,10 +905,24 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                     }
                     className="select select-xs h-6 min-h-0 border-base-300 text-[10px]"
                   >
-                    {Object.entries(EVENT_QUEST_METRIC_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
+                    {(
+                      [
+                        ['pokemon', 'Pokémon (Tổng hợp)'],
+                        ['pokemon_recurring', 'Pokémon Daily / Weekly (Reset VN)'],
+                        ['garden', 'Nông trại, Bistro & Hoa'],
+                        ['mutant', 'Vườn Đột Biến'],
+                        ['stock', 'Chứng Khoán (Paper Trading)'],
+                      ] as const
+                    ).map(([groupKey, groupLabel]) => (
+                      <optgroup key={groupKey} label={groupLabel}>
+                        {metricOptions
+                          .filter((m) => m.group === groupKey)
+                          .map((m) => (
+                            <option key={m.key} value={m.key}>
+                              {m.label}
+                            </option>
+                          ))}
+                      </optgroup>
                     ))}
                   </select>
                   <input
@@ -833,21 +939,29 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                     className="input input-xs h-6 border-base-300 text-[10px]"
                   />
                 </div>
-                {renderRewardFields(`Thưởng Quest #${qIdx + 1}`, q.reward, (nextR) =>
-                  setFormDraft((f) => ({
-                    ...f,
-                    quests: f.quests.map((item, i) => (i === qIdx ? { ...item, reward: nextR } : item)),
-                  })),
-                )}
+                <EventRewardEditor
+                  title={`Thưởng Quest #${qIdx + 1}`}
+                  draft={q.reward}
+                  onChange={(nextR) =>
+                    setFormDraft((f) => ({
+                      ...f,
+                      quests: f.quests.map((item, i) => (i === qIdx ? { ...item, reward: nextR } : item)),
+                    }))
+                  }
+                  catalog={catalog}
+                  pokedexList={pokedexList}
+                />
               </div>
             ))}
           </div>
 
-          {renderRewardFields(
-            'QUÀ HOÀN THÀNH TOÀN BỘ QUEST (COMPLETION BONUS)',
-            formDraft.completionBonus,
-            (next) => setFormDraft((f) => ({ ...f, completionBonus: next })),
-          )}
+          <EventRewardEditor
+            title="QUÀ HOÀN THÀNH TOÀN BỘ QUEST (COMPLETION BONUS)"
+            draft={formDraft.completionBonus}
+            onChange={(next) => setFormDraft((f) => ({ ...f, completionBonus: next }))}
+            catalog={catalog}
+            pokedexList={pokedexList}
+          />
 
           <div className="flex justify-end gap-2">
             <button
@@ -866,6 +980,116 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
             </button>
           </div>
         </form>
+      )}
+
+      {/* Admin Direct Player Inspect & Reward Grant Console */}
+      {viewFilter === 'admin' && overview?.isAdmin && (
+        <div className="rounded-sm border border-info/50 bg-base-200/35 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-info flex items-center gap-1.5">
+              <UiIcon icon={Sparkles} ascii="[GRANT]" className="h-4 w-4" />
+              <span>TRA CỨU &amp; PHÁT QUÀ TRỰC TIẾP CHO NGƯỜI CHƠI (TOÀN BỘ GAME)</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={grantTarget}
+              onChange={(e) => setGrantTarget(e.target.value)}
+              placeholder="Nhập @username, email, user ID hoặc guestId..."
+              className="input input-xs h-7 flex-1 min-w-[200px] border-base-300 text-[11px]"
+            />
+            <button
+              type="button"
+              disabled={!grantTarget.trim() || busyKey === 'admin-inspect'}
+              onClick={() => void handleInspectPlayer()}
+              className="btn btn-xs btn-info h-7 min-h-0 px-3"
+            >
+              {busyKey === 'admin-inspect' ? 'Đang tìm...' : 'Tra cứu State'}
+            </button>
+          </div>
+
+          {inspectedPlayer && (
+            <div className="rounded-sm border border-base-300 bg-base-100 p-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[10px]">
+              <div>
+                <div className="font-bold text-warning">
+                  Pokémon (@{inspectedPlayer.username})
+                </div>
+                <div>
+                  ¥ {inspectedPlayer.pokemon.yen.toLocaleString('en-US')} · {inspectedPlayer.pokemon.battlePoints} BP ·{' '}
+                  {inspectedPlayer.pokemon.towerTickets} Vé
+                </div>
+                <div>
+                  Tháp F{inspectedPlayer.pokemon.battleTowerBest} · PvE {inspectedPlayer.pokemon.pveWins} · Dex{' '}
+                  {inspectedPlayer.pokemon.dexCount}
+                </div>
+                <div className="opacity-75">
+                  Team {inspectedPlayer.pokemon.partyCount}/6 · Box {inspectedPlayer.pokemon.boxCount}
+                </div>
+              </div>
+              <div>
+                <div className="font-bold text-success">Nông trại &amp; Bistro &amp; Hoa</div>
+                <div>VNĐ: {inspectedPlayer.garden.balanceVnd.toLocaleString('en-US')}đ</div>
+                <div>
+                  Cycle #{inspectedPlayer.garden.cycle} · Bistro Lv.{inspectedPlayer.garden.restaurantLevel} (
+                  {inspectedPlayer.garden.restaurantServed} đơn)
+                </div>
+                <div className="opacity-75">
+                  Vé Gacha: {inspectedPlayer.garden.bistroGachaTickets} · Hoa: {inspectedPlayer.garden.flowersHarvested}
+                </div>
+              </div>
+              <div>
+                <div className="font-bold text-accent">Vườn Đột Biến</div>
+                <div>Coins: {inspectedPlayer.mutant.coins.toLocaleString('en-US')}</div>
+                <div>Farming Lv.{inspectedPlayer.mutant.farmingLevel}</div>
+                <div className="opacity-75">
+                  Trồng {inspectedPlayer.mutant.planted} · Thu {inspectedPlayer.mutant.harvested} · Index{' '}
+                  {inspectedPlayer.mutant.discoveredEffects}
+                </div>
+              </div>
+              <div>
+                <div className="font-bold text-primary">Chứng Khoán (Paper)</div>
+                {inspectedPlayer.stock ? (
+                  <>
+                    <div>Tiền mặt: {inspectedPlayer.stock.cashVnd.toLocaleString('en-US')}đ</div>
+                    <div>
+                      Mã giữ: {inspectedPlayer.stock.positionsCount} · Lệnh: {inspectedPlayer.stock.ordersCount}
+                    </div>
+                  </>
+                ) : (
+                  <div className="opacity-65">Chưa mở danh mục Paper Trading</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <EventRewardEditor
+            title="CHỌN GÓI QUÀ PHÁT TRỰC TIẾP"
+            draft={grantDraft}
+            onChange={setGrantDraft}
+            catalog={catalog}
+            pokedexList={pokedexList}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <input
+              type="text"
+              value={grantNote}
+              onChange={(e) => setGrantNote(e.target.value)}
+              placeholder="Ghi chú lý do phát quà (lưu server log)..."
+              className="input input-xs h-7 flex-1 min-w-[200px] border-base-300 text-[11px]"
+            />
+            <button
+              type="button"
+              disabled={!grantTarget.trim() || busyKey === 'admin-grant'}
+              onClick={() => void handleDirectGrant()}
+              className="btn btn-xs btn-success h-7 min-h-0 px-4 font-bold"
+            >
+              {busyKey === 'admin-grant' ? 'Đang gửi...' : 'Phát Quà Ngay Cho Người Chơi'}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Event List */}

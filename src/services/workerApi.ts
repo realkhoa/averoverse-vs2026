@@ -1803,3 +1803,51 @@ export async function deleteCommunityEventAdmin(eventId: string): Promise<{
     error?: string;
   };
 }
+
+/**
+ * @brief Fetches the full cross-game Event Creator catalog (`GET /api/events/catalog`).
+ * @return Structured catalog covering Pokémon items/berries/charms/starters, Garden items, Flower items, Mutant seeds/supplies/tools, and 45 metrics.
+ */
+export async function fetchEventCatalog(): Promise<import('../../shared/eventTypes').EventCatalogResponse> {
+  const response = await fetch('/api/events/catalog', {
+    headers: buildApiHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(`Không tải được danh mục Event (${response.status})`);
+  }
+  return (await response.json()) as import('../../shared/eventTypes').EventCatalogResponse;
+}
+
+/**
+ * @brief Inspects any player's live cross-game telemetry and wallets (`GET /api/events/admin/player`, strictly `realkhoa`).
+ * @param target Username, user ID, or guest ID to inspect.
+ * @return Player telemetry across Pokémon, Garden/Bistro, Mutant Garden, and Stock.
+ */
+export async function inspectEventPlayerAdmin(
+  target: string,
+): Promise<import('../../shared/eventTypes').AdminPlayerInspectResponse> {
+  const response = await fetch(`/api/events/admin/player?target=${encodeURIComponent(target)}`, {
+    headers: buildApiHeaders(),
+  });
+  return (await response.json()) as import('../../shared/eventTypes').AdminPlayerInspectResponse;
+}
+
+/**
+ * @brief Grants any cross-game reward bundle directly to a target player (`POST /api/events/admin/grant`, strictly `realkhoa`).
+ * @param target Target username, user ID, or guest ID.
+ * @param reward Multi-game reward payload to credit.
+ * @param note Optional audit note.
+ * @return Grant execution outcome and refreshed player summary.
+ */
+export async function grantEventRewardAdmin(
+  target: string,
+  reward: import('../../shared/eventTypes').CommunityEventReward,
+  note?: string,
+): Promise<import('../../shared/eventTypes').AdminDirectGrantResponse> {
+  const response = await fetch('/api/events/admin/grant', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ target, reward, note }),
+  });
+  return (await response.json()) as import('../../shared/eventTypes').AdminDirectGrantResponse;
+}

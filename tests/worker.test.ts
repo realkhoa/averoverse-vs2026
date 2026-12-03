@@ -38,8 +38,11 @@ import type {
   PokeArenaSlotConfig,
 } from '../shared/pokeArenaTypes';
 import type {
+  AdminDirectGrantResponse,
+  AdminPlayerInspectResponse,
   CommunityEventClaimResponse,
   CommunityEventsOverviewResponse,
+  EventCatalogResponse,
 } from '../shared/eventTypes';
 import {
   claimCommunityEventReward,
@@ -8181,5 +8184,172 @@ describe('Community Events Module (D1 Events & Quests)', () => {
     );
     const afterDeleteJson = (await afterDeleteRes.json()) as CommunityEventsOverviewResponse;
     expect(afterDeleteJson.events.some((e) => e.id === 'tower-conquest')).toBe(false);
+  });
+
+  it('exposes full cross-game Event Catalog, disburses Pokémon/Garden/Bistro/Mutant/Stock rewards, and restricts admin inspect & direct grant strictly to realkhoa', async () => {
+    const env = createMockEnv();
+
+    // 1. Public catalog endpoint exposes metrics & cross-game items/seeds/charms
+    const catRes = await handleRequest(new Request('https://example.workers.dev/api/events/catalog'), env);
+    expect(catRes.status).toBe(200);
+    const catalog = (await catRes.json()) as EventCatalogResponse;
+    expect(catalog.questMetrics.length).toBeGreaterThanOrEqual(45);
+    expect(catalog.pokemonItems.some((i) => i.key === 'rare-candy')).toBe(true);
+    expect(catalog.pokemonBerries.some((b) => b.key === 'sitrus-berry')).toBe(true);
+    expect(catalog.pokemonCharms).toHaveLength(3);
+    expect(catalog.gardenItems.some((g) => g.key === 'baseFertilizer')).toBe(true);
+    expect(catalog.flowerSeeds.some((f) => f.key === 'rose')).toBe(true);
+    expect(catalog.mutantSeeds.some((m) => m.key === 'carrot')).toBe(true);
+    expect(catalog.mutantSupplies.some((m) => m.key === 'compost')).toBe(true);
+    expect(catalog.mutantTools.some((m) => m.key === 'autoWater')).toBe(true);
+
+    // Register admin realkhoa & regular player alice
+    const regAdmin = await handleRequest(
+      new Request('https://example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'realkhoa',
+          email: 'khoa-all@averoverse.test',
+          password: 'Password123!',
+          displayName: 'Khoa',
+        }),
+      }),
+      env,
+    );
+    const adminToken = ((await regAdmin.json()) as { token: string }).token;
+    const adminHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` };
+
+    const regAlice = await handleRequest(
+      new Request('https://example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'alice',
+          email: 'alice@averoverse.test',
+          password: 'Password123!',
+          displayName: 'Alice',
+        }),
+      }),
+      env,
+    );
+    const aliceToken = ((await regAlice.json()) as { token: string }).token;
+    const aliceHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceToken}` };
+
+    // Non-realkhoa cannot inspect or directly grant
+    const aliceInspect = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/player?target=alice', {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      }),
+      env,
+    );
+    expect(aliceInspect.status).toBe(403);
+
+    const aliceGrant = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/grant', {
+        method: 'POST',
+        headers: aliceHeaders,
+        body: JSON.stringify({ target: 'alice', reward: { pokemonYen: 9999 } }),
+      }),
+      env,
+    );
+    expect(aliceGrant.status).toBe(403);
+
+    // 2. realkhoa creates a Cross-Game Event touching ALL games
+    const saveCrossRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/save', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({
+          slug: 'omni-game-festival',
+          title: 'Omni Festival',
+          description: 'Cross-game mega test event.',
+          category: 'hybrid',
+          directReward: {
+            greatBalls: 4,
+            pokemonPotions: 2,
+            pokemonBerries: { 'sitrus-berry': 3 },
+            pokemonUnlockCharms: ['exp-charm'],
+            pokemonGrants: [{ dexId: 25, name: 'pikachu', types: ['electric'], level: 12, isShiny: true }],
+            gardenVnd: 25_000,
+            gardenInventory: { baseFertilizer: 5 },
+            bistroGachaTickets: 2,
+            bistroXp: 120,
+            flowerSeeds: { rose: 3 },
+            mutantCoins: 7_500,
+            mutantSeeds: { carrot: 4 },
+            mutantSupplies: { compost: 2 },
+            mutantTools: { autoWater: 1 },
+            stockCashVnd: 1_500_000,
+          },
+          quests: [
+            {
+              id: 'q-mutant-coins',
+              title: 'Reach 7,500 Mutant Coins',
+              metric: 'mutant_coins',
+              target: 7500,
+              reward: { amulet: 0, pokemonBp: 15 } as unknown,
+            },
+          ],
+        }),
+      }),
+      env,
+    );
+    expect(saveCrossRes.status).toBe(200);
+
+    // Alice claims direct cross-game bundle -> credits all 4 game stores
+    const claimCrossRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: aliceHeaders,
+        body: JSON.stringify({ eventId: 'omni-game-festival', claimKey: 'direct' }),
+      }),
+      env,
+    );
+    expect(claimCrossRes.status).toBe(200);
+    const claimCross = (await claimCrossRes.json()) as CommunityEventClaimResponse;
+    expect(claimCross.ok).toBe(true);
+    expect(claimCross.overview.playerSummary.mutantCoins).toBe(7530);
+    expect(claimCross.overview.playerSummary.gardenVnd).toBeGreaterThanOrEqual(25_000);
+    expect(claimCross.overview.playerSummary.stockCashVnd).toBeGreaterThanOrEqual(1_500_000);
+    // Mutant quest should immediately evaluate >= 7500 and become claimable!
+    const omniEv = claimCross.overview.events.find((e) => e.id === 'omni-game-festival');
+    expect(omniEv?.quests[0]?.completed).toBe(true);
+    expect(omniEv?.quests[0]?.canClaim).toBe(true);
+
+    // 3. realkhoa inspects Alice across all games & directly grants extra Pokémon BP + Bistro tickets
+    const inspectAliceRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/player?target=alice', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(inspectAliceRes.status).toBe(200);
+    const aliceSnap = (await inspectAliceRes.json()) as AdminPlayerInspectResponse;
+    expect(aliceSnap.ok).toBe(true);
+    expect(aliceSnap.player?.pokemon.hasExpCharm).toBe(true);
+    expect(aliceSnap.player?.pokemon.partyCount).toBe(1);
+    expect(aliceSnap.player?.garden.bistroGachaTickets).toBeGreaterThanOrEqual(2);
+    expect(aliceSnap.player?.garden.restaurantLevel).toBeGreaterThanOrEqual(2);
+    expect(aliceSnap.player?.mutant.coins).toBe(7530);
+    expect(aliceSnap.player?.stock?.cashVnd).toBeGreaterThanOrEqual(1_500_000);
+
+    const directGrantRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/grant', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({
+          target: 'alice',
+          reward: { pokemonBp: 35, mutantCoins: 2500 },
+          note: 'Admin bonus gift',
+        }),
+      }),
+      env,
+    );
+    expect(directGrantRes.status).toBe(200);
+    const grantJson = (await directGrantRes.json()) as AdminDirectGrantResponse;
+    expect(grantJson.ok).toBe(true);
+    expect(grantJson.player?.pokemon.battlePoints).toBe(35);
+    expect(grantJson.player?.mutant.coins).toBe(10_030);
   });
 });

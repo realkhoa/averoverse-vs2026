@@ -4,10 +4,13 @@
  */
 
 import type {
+  AdminDirectGrantResponse,
+  AdminPlayerInspectResponse,
   CommunityEventAdminSaveRequest,
   CommunityEventBannerTone,
   CommunityEventCategory,
   CommunityEventClaimResponse,
+  CommunityEventPokemonGrant,
   CommunityEventQuestMetric,
   CommunityEventQuestSpec,
   CommunityEventQuestView,
@@ -15,10 +18,16 @@ import type {
   CommunityEventReward,
   CommunityEventsOverviewResponse,
   CommunityEventView,
+  EventCatalogItemOption,
+  EventCatalogResponse,
 } from '../shared/eventTypes';
-import type { PokemonTrainerState } from '../shared/types';
-import type { GardenState } from '../src/garden/gardenEngine';
+import type {
+  PokemonOwnedInstance,
+  PokemonTrainerState,
+  StockPortfolioState,
+} from '../shared/types';
 import {
+  EVENT_QUEST_METRIC_OPTIONS,
   TOWER_CONQUEST_EVENT_ID,
   buildScopedClaimKey,
   buildTowerConquestFirst100Quests,
@@ -32,12 +41,48 @@ import {
   sanitizeEventReward,
 } from '../src/events/eventHelpers';
 import {
+  BAG_ITEM_CATALOG,
+  STARTER_PRESETS,
+  classifyPokemonRarity,
+  computeScaledStats,
+  createEmptyEvs,
   createInitialTrainerState,
+  expForNextLevel,
   normalizeTrainerState,
+  rollAbilityForDex,
+  rollRandomNature,
   TOWER_TICKET_ITEM_KEY,
 } from '../src/pokemon/pokemonEngine';
+import { BP_SHOP_CATALOG } from '../src/pokemon/pokemonCompetitive';
+import { rollInitialTeraType } from '../src/pokemon/pokemonCombatMechanics';
+import {
+  COOP_MATERIALS,
+  CROPS,
+  PLOT_ATTACHMENTS,
+  type GardenState,
+} from '../src/garden/gardenEngine';
+import { FLOWERS, createInitialFlowerBackyardState } from '../src/garden/flowerBackyardEngine';
+import { DEFAULT_WORLD_ITEMS } from '../src/garden/worldEngine';
+import { createInitialRestaurantState } from '../src/restaurant/restaurantEngine';
+import {
+  FERTILIZERS,
+  SEED_NAMES_VI,
+  SEEDS,
+  SPRAYS,
+  SUPPLY_NAMES_VI,
+  TOOLS,
+  TOOL_NAMES_VI,
+  TREE_NAMES_VI,
+  TREES,
+  type AnySeedId,
+  type MutantGardenState,
+  type SupplyId,
+  type ToolId,
+} from '../src/mutant/mutantCatalog';
 import { loadOrCreatePlayerGarden, savePlayerGarden } from './garden';
+import { loadOrCreateMutantGarden, saveMutantGardenRow } from './mutantGarden';
 import { loadOrCreatePokemonTrainer, savePokemonTrainer } from './pokemon';
+import { loadOrCreatePortfolio } from './stockCommunity';
 
 interface CommunityEventRow {
   id: string;
@@ -83,29 +128,9 @@ const VALID_REPEAT_CYCLES = new Set<CommunityEventRepeatCycle>([
   'monthly',
 ]);
 
-const VALID_METRICS = new Set<CommunityEventQuestMetric>([
-  'always_ready',
-  'pokemon_starter_chosen',
-  'pokemon_pve_wins',
-  'pokemon_caught_total',
-  'pokemon_dex_unique',
-  'pokemon_tower_best',
-  'pokemon_tower_clears',
-  'pokemon_pvp_wins',
-  'pokemon_boss_defeats',
-  'pokemon_eggs_hatched',
-  'pokemon_raids_joined',
-  'pokemon_daily_pve_wins',
-  'pokemon_daily_catches',
-  'pokemon_daily_tower_clears',
-  'pokemon_daily_dispatches',
-  'pokemon_daily_egg_hatches',
-  'pokemon_weekly_pve_wins',
-  'pokemon_weekly_tower_pvp',
-  'pokemon_weekly_boss_raid',
-  'garden_balance_vnd',
-  'garden_restaurant_served',
-]);
+const VALID_METRICS = new Set<CommunityEventQuestMetric>(
+  EVENT_QUEST_METRIC_OPTIONS.map((opt) => opt.key),
+);
 
 /**
  * @brief Determines whether the authenticated user holds admin rights to create, edit, or delete D1 Events.
@@ -399,12 +424,17 @@ function sanitizeQuestList(raw: unknown): CommunityEventQuestSpec[] {
 }
 
 /**
- * @brief Reads a player's live Trainer & Garden states cleanly without creating empty DB rows on read-only overview loads.
+ * @brief Reads a player's live Trainer, Garden/Bistro, Mutant Garden, and Stock Portfolio states cleanly without creating empty DB rows.
  */
 async function readPlayerStatesSafe(
   db: D1Database,
   ownerId: string,
-): Promise<{ trainer: PokemonTrainerState; garden: GardenState | null }> {
+): Promise<{
+  trainer: PokemonTrainerState;
+  garden: GardenState | null;
+  mutant: MutantGardenState | null;
+  stock: StockPortfolioState | null;
+}> {
   let trainer = createInitialTrainerState();
   try {
     const tRow = await db
@@ -431,7 +461,47 @@ async function readPlayerStatesSafe(
     // Ignore if Garden row does not exist yet
   }
 
-  return { trainer, garden };
+  let mutant: MutantGardenState | null = null;
+  try {
+    const mRow = await db
+      .prepare('SELECT state_json FROM mutant_gardens WHERE owner_id = ?1 LIMIT 1')
+      .bind(ownerId)
+      .first<{ state_json: string }>();
+    if (mRow?.state_json) {
+      mutant = JSON.parse(mRow.state_json) as MutantGardenState;
+    }
+  } catch {
+    // Ignore if Mutant Garden row does not exist yet
+  }
+
+  let stock: StockPortfolioState | null = null;
+  try {
+    const sRow = await db
+      .prepare(
+        'SELECT owner_id, cash_vnd, positions_json, orders_json, updated_at FROM stock_portfolios WHERE owner_id = ?1 LIMIT 1',
+      )
+      .bind(ownerId)
+      .first<{
+        owner_id: string;
+        cash_vnd: number;
+        positions_json: string;
+        orders_json: string;
+        updated_at: string;
+      }>();
+    if (sRow) {
+      stock = {
+        ownerId: sRow.owner_id,
+        cashVnd: Number(sRow.cash_vnd ?? 0),
+        positions: parseJsonSafe(sRow.positions_json) ?? [],
+        orders: parseJsonSafe(sRow.orders_json) ?? [],
+        updatedAt: sRow.updated_at,
+      };
+    }
+  } catch {
+    // Ignore if Stock Portfolio table or row does not exist yet
+  }
+
+  return { trainer, garden, mutant, stock };
 }
 
 /**
@@ -445,6 +515,8 @@ function hydrateEventView(
   garden: GardenState | null,
   player: EventPlayerIdentity,
   nowMs: number,
+  mutant?: MutantGardenState | null,
+  stock?: StockPortfolioState | null,
 ): CommunityEventView {
   const directRaw = parseJsonSafe<CommunityEventReward>(row.direct_reward_json);
   const directReward = directRaw && hasAnyReward(sanitizeEventReward(directRaw))
@@ -478,7 +550,7 @@ function hydrateEventView(
   );
 
   const quests: CommunityEventQuestView[] = questSpecs.map((q) => {
-    const progress = evaluateQuestMetricValue(q.metric, trainer, garden, nowMs);
+    const progress = evaluateQuestMetricValue(q.metric, trainer, garden, nowMs, mutant, stock);
     const completed = progress >= q.target;
     const claimed = claimedKeys.has(buildScopedClaimKey(`quest:${q.id}`, cycleKey));
     return {
@@ -529,7 +601,7 @@ function hydrateEventView(
 }
 
 /**
- * @brief Lists all Community Events from D1 along with live quest progression, claim status, and wallet summary.
+ * @brief Lists all Community Events from D1 along with live cross-game quest progression, claim status, and wallet summary.
  * @param db Cloudflare D1 database binding.
  * @param player Resolved authenticated/guest player identity.
  * @param isAdmin Whether to include disabled events and expose admin controls.
@@ -583,6 +655,8 @@ export async function getCommunityEventsOverview(
       states.garden,
       player,
       nowMs,
+      states.mutant,
+      states.stock,
     ),
   );
 
@@ -598,6 +672,8 @@ export async function getCommunityEventsOverview(
       towerTickets: states.trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0,
       pokemonBp: states.trainer.battlePoints ?? 0,
       gardenVnd: states.garden?.balanceVnd ?? 0,
+      mutantCoins: states.mutant?.coins ?? 0,
+      stockCashVnd: states.stock?.cashVnd ?? 0,
     },
     serverNowMs: nowMs,
   };
@@ -676,6 +752,8 @@ export async function claimCommunityEventReward(
     states.garden,
     player,
     nowMs,
+    states.mutant,
+    states.stock,
   );
   const scopedClaimKey = buildScopedClaimKey(cleanClaimKey, hydrated.cycleKey);
 
@@ -745,15 +823,124 @@ export async function claimCommunityEventReward(
     return failOverview('Phần thưởng đã được ghi nhận trước đó.');
   }
 
-  // Disburse Pokémon rewards into pokemon_trainers D1 state
+  const { nextGardenState } = await disburseRewardToPlayer(db, player, targetReward, nowMs);
+
+  const overview = await getCommunityEventsOverview(db, player, isAdmin, nowMs);
+  return {
+    ok: true,
+    message: `Đã nhận thưởng "${claimLabel}": ${formatRewardParts(targetReward).join(' · ')}!`,
+    reward: targetReward,
+    overview,
+    nextGardenState,
+  };
+}
+
+/**
+ * @brief Constructs a full battle-ready Pokémon instance from an Event/Admin Pokémon grant specification.
+ */
+function buildPokemonInstanceFromGrant(
+  grant: CommunityEventPokemonGrant,
+  nowMs: number,
+  idx: number,
+): PokemonOwnedInstance {
+  const starterMatch = Object.values(STARTER_PRESETS).find((p) => p.dexId === grant.dexId);
+  const baseStats = grant.baseStats ?? starterMatch?.baseStats ?? {
+    hp: 65,
+    atk: 75,
+    def: 65,
+    spa: 75,
+    spd: 65,
+    spe: 75,
+  };
+  const types =
+    grant.types.length > 0
+      ? [...grant.types]
+      : starterMatch
+        ? [...starterMatch.types]
+        : ['normal'];
+  const level = Math.max(1, Math.min(200, Math.floor(grant.level ?? 5)));
+  const bst =
+    baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe;
+  const rarity = classifyPokemonRarity(grant.dexId, bst);
+  const nature = rollRandomNature();
+  const ability = rollAbilityForDex(grant.dexId);
+  const ivs = { hp: 25, atk: 25, def: 25, spa: 25, spd: 25, spe: 25 };
+  const evs = createEmptyEvs();
+  const scaled = computeScaledStats(baseStats, level, nature, ivs, evs, rarity);
+  const rawMoves =
+    grant.moves && grant.moves.length > 0
+      ? grant.moves
+      : starterMatch?.moves ?? [
+          {
+            name: 'tackle',
+            type: types[0] ?? 'normal',
+            category: 'physical' as const,
+            power: 40,
+            accuracy: 100,
+            pp: 35,
+            maxPp: 35,
+          },
+        ];
+
+  return {
+    uid: `evt-${grant.dexId}-${nowMs.toString(36)}-${idx}`,
+    dexId: grant.dexId,
+    name: grant.name,
+    types,
+    teraType: rollInitialTeraType(types),
+    rarity,
+    nature,
+    ability,
+    ivs,
+    evs,
+    isShiny: Boolean(grant.isShiny),
+    status: null,
+    statusTurns: 0,
+    level,
+    exp: 0,
+    nextLevelExp: expForNextLevel(level),
+    hp: scaled.maxHp,
+    maxHp: scaled.maxHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
+    baseStats: { ...baseStats },
+    moves: rawMoves.slice(0, 4).map((m) => ({ ...m })),
+  };
+}
+
+/**
+ * @brief Atomically credits any cross-game {@link CommunityEventReward} bundle across Pokémon, Garden/Bistro/Flowers, Mutant Garden, and Stock D1 stores.
+ * @param db Cloudflare D1 database binding.
+ * @param player Target player identity.
+ * @param targetReward Sanitized reward bundle to credit.
+ * @param nowMs Current epoch milliseconds.
+ * @return Optional updated {@link GardenState} for live WebSocket sync.
+ */
+export async function disburseRewardToPlayer(
+  db: D1Database,
+  player: EventPlayerIdentity,
+  targetReward: CommunityEventReward,
+  nowMs: number = Date.now(),
+): Promise<{ nextGardenState?: GardenState }> {
+  // 1. Disburse Pokémon Trainer rewards
   const grantsPokemon = Boolean(
     targetReward.pokemonYen ||
       targetReward.towerTickets ||
       targetReward.pokemonBp ||
       targetReward.redBalls ||
+      targetReward.greatBalls ||
       targetReward.ultraBalls ||
       targetReward.masterBalls ||
-      (targetReward.pokemonItems && Object.keys(targetReward.pokemonItems).length > 0),
+      targetReward.pokemonPotions ||
+      targetReward.pokemonSuperPotions ||
+      targetReward.pokemonRevives ||
+      (targetReward.pokemonItems && Object.keys(targetReward.pokemonItems).length > 0) ||
+      (targetReward.pokemonBerries && Object.keys(targetReward.pokemonBerries).length > 0) ||
+      (targetReward.pokemonUnlockCharms && targetReward.pokemonUnlockCharms.length > 0) ||
+      (targetReward.pokemonGrants && targetReward.pokemonGrants.length > 0),
   );
 
   if (grantsPokemon) {
@@ -764,6 +951,7 @@ export async function claimCommunityEventReward(
       player.displayName,
     );
     const nextBagItems: Record<string, number> = { ...(trainer.bag.items ?? {}) };
+    const nextBagBerries: Record<string, number> = { ...(trainer.bag.berries ?? {}) };
     if (targetReward.towerTickets) {
       nextBagItems[TOWER_TICKET_ITEM_KEY] =
         (nextBagItems[TOWER_TICKET_ITEM_KEY] ?? 0) + targetReward.towerTickets;
@@ -778,24 +966,73 @@ export async function claimCommunityEventReward(
         }
       }
     }
+    if (targetReward.pokemonBerries) {
+      for (const [slug, qty] of Object.entries(targetReward.pokemonBerries)) {
+        if (qty > 0) {
+          nextBagBerries[slug] = (nextBagBerries[slug] ?? 0) + qty;
+        }
+      }
+    }
 
-    const updatedTrainer: PokemonTrainerState = {
+    let hasShinyCharm = Boolean(trainer.hasShinyCharm);
+    let hasExpCharm = Boolean(trainer.hasExpCharm);
+    let hasAmuletCrown = Boolean(trainer.hasAmuletCrown);
+    for (const charm of targetReward.pokemonUnlockCharms ?? []) {
+      if (charm === 'shiny-charm') hasShinyCharm = true;
+      if (charm === 'exp-charm') hasExpCharm = true;
+      if (charm === 'amulet-crown') hasAmuletCrown = true;
+    }
+
+    const nextParty = [...(trainer.party ?? [])];
+    const nextBox = [...(trainer.box ?? [])];
+    const nextDexSet = new Set<number>(trainer.caughtDexIds ?? []);
+    (targetReward.pokemonGrants ?? []).forEach((grant, idx) => {
+      const instance = buildPokemonInstanceFromGrant(grant, nowMs, idx);
+      nextDexSet.add(instance.dexId);
+      if (nextParty.length < 6) {
+        nextParty.push(instance);
+      } else {
+        nextBox.push(instance);
+      }
+    });
+
+    const updatedTrainer: PokemonTrainerState = normalizeTrainerState({
       ...trainer,
       yen: (trainer.yen ?? 0) + (targetReward.pokemonYen ?? 0),
       battlePoints: (trainer.battlePoints ?? 0) + (targetReward.pokemonBp ?? 0),
+      hasShinyCharm,
+      hasExpCharm,
+      hasAmuletCrown,
+      party: nextParty,
+      box: nextBox,
+      caughtDexIds: Array.from(nextDexSet),
       bag: {
         ...trainer.bag,
         redBall: (trainer.bag.redBall ?? 0) + (targetReward.redBalls ?? 0),
+        greatBall: (trainer.bag.greatBall ?? 0) + (targetReward.greatBalls ?? 0),
         masterBall: (trainer.bag.masterBall ?? 0) + (targetReward.masterBalls ?? 0),
+        potion: (trainer.bag.potion ?? 0) + (targetReward.pokemonPotions ?? 0),
+        superPotion: (trainer.bag.superPotion ?? 0) + (targetReward.pokemonSuperPotions ?? 0),
+        revive: (trainer.bag.revive ?? 0) + (targetReward.pokemonRevives ?? 0),
+        berries: nextBagBerries,
         items: nextBagItems,
       },
-    };
+    });
     await savePokemonTrainer(db, player.ownerId, player.username, player.displayName, updatedTrainer);
   }
 
-  // Disburse Bistro/Garden VND rewards if present
+  // 2. Disburse Farm, Bistro, & Flower Backyard rewards
   let nextGardenState: GardenState | undefined;
-  if (targetReward.gardenVnd && targetReward.gardenVnd > 0) {
+  const grantsGarden = Boolean(
+    (targetReward.gardenVnd && targetReward.gardenVnd > 0) ||
+      (targetReward.gardenInventory && Object.keys(targetReward.gardenInventory).length > 0) ||
+      (targetReward.bistroGachaTickets && targetReward.bistroGachaTickets > 0) ||
+      (targetReward.bistroXp && targetReward.bistroXp > 0) ||
+      (targetReward.flowerSeeds && Object.keys(targetReward.flowerSeeds).length > 0) ||
+      (targetReward.flowerBundles && Object.keys(targetReward.flowerBundles).length > 0),
+  );
+
+  if (grantsGarden) {
     const loadedGarden = await loadOrCreatePlayerGarden(
       db,
       player.ownerId,
@@ -804,9 +1041,51 @@ export async function claimCommunityEventReward(
       false,
       false,
     );
+    const nextInv: Record<string, number> = { ...(loadedGarden.state.inventory ?? {}) };
+    for (const [k, qty] of Object.entries(targetReward.gardenInventory ?? {})) {
+      if (qty > 0) nextInv[k] = (nextInv[k] ?? 0) + qty;
+    }
+
+    let nextRestaurant = loadedGarden.state.restaurant;
+    if (targetReward.bistroGachaTickets || targetReward.bistroXp) {
+      const baseRest = nextRestaurant ?? createInitialRestaurantState();
+      let level = baseRest.level ?? 1;
+      let xp = (baseRest.xp ?? 0) + (targetReward.bistroXp ?? 0);
+      while (xp >= level * 120) {
+        xp -= level * 120;
+        level += 1;
+      }
+      nextRestaurant = {
+        ...baseRest,
+        gachaTickets: (baseRest.gachaTickets ?? 0) + (targetReward.bistroGachaTickets ?? 0),
+        level,
+        xp,
+      };
+    }
+
+    let nextFlowers = loadedGarden.state.flowerBackyard;
+    if (
+      (targetReward.flowerSeeds && Object.keys(targetReward.flowerSeeds).length > 0) ||
+      (targetReward.flowerBundles && Object.keys(targetReward.flowerBundles).length > 0)
+    ) {
+      const baseFlower = nextFlowers ?? createInitialFlowerBackyardState();
+      const seedPackets: Record<string, number> = { ...baseFlower.seedPackets };
+      const flowerBundles: Record<string, number> = { ...baseFlower.flowerBundles };
+      for (const [k, qty] of Object.entries(targetReward.flowerSeeds ?? {})) {
+        if (qty > 0) seedPackets[k] = (seedPackets[k] ?? 0) + qty;
+      }
+      for (const [k, qty] of Object.entries(targetReward.flowerBundles ?? {})) {
+        if (qty > 0) flowerBundles[k] = (flowerBundles[k] ?? 0) + qty;
+      }
+      nextFlowers = { ...baseFlower, seedPackets, flowerBundles };
+    }
+
     const updatedGarden: GardenState = {
       ...loadedGarden.state,
-      balanceVnd: (loadedGarden.state.balanceVnd ?? 0) + targetReward.gardenVnd,
+      balanceVnd: (loadedGarden.state.balanceVnd ?? 0) + (targetReward.gardenVnd ?? 0),
+      inventory: nextInv,
+      ...(nextRestaurant ? { restaurant: nextRestaurant } : {}),
+      ...(nextFlowers ? { flowerBackyard: nextFlowers } : {}),
     };
     await savePlayerGarden(
       db,
@@ -819,14 +1098,81 @@ export async function claimCommunityEventReward(
     nextGardenState = updatedGarden;
   }
 
-  const overview = await getCommunityEventsOverview(db, player, isAdmin, nowMs);
-  return {
-    ok: true,
-    message: `Đã nhận thưởng "${claimLabel}": ${formatRewardParts(targetReward).join(' · ')}!`,
-    reward: targetReward,
-    overview,
-    nextGardenState,
-  };
+  // 3. Disburse Mutant Garden rewards
+  const grantsMutant = Boolean(
+    (targetReward.mutantCoins && targetReward.mutantCoins > 0) ||
+      (targetReward.mutantSeeds && Object.keys(targetReward.mutantSeeds).length > 0) ||
+      (targetReward.mutantSupplies && Object.keys(targetReward.mutantSupplies).length > 0) ||
+      (targetReward.mutantTools && Object.keys(targetReward.mutantTools).length > 0),
+  );
+
+  if (grantsMutant) {
+    const loadedMutant = await loadOrCreateMutantGarden(
+      db,
+      player.ownerId,
+      player.username,
+      player.displayName,
+      nowMs,
+    );
+    const cur = loadedMutant.state;
+    const nextSeeds: Partial<Record<AnySeedId, number>> = { ...cur.bag.seeds };
+    const nextSupplies: Partial<Record<SupplyId, number>> = { ...cur.bag.supplies };
+    const nextTools: Partial<Record<ToolId, number>> = { ...cur.bag.tools };
+
+    for (const [k, qty] of Object.entries(targetReward.mutantSeeds ?? {})) {
+      if (qty > 0) nextSeeds[k as AnySeedId] = (nextSeeds[k as AnySeedId] ?? 0) + qty;
+    }
+    for (const [k, qty] of Object.entries(targetReward.mutantSupplies ?? {})) {
+      if (qty > 0) nextSupplies[k as SupplyId] = (nextSupplies[k as SupplyId] ?? 0) + qty;
+    }
+    for (const [k, qty] of Object.entries(targetReward.mutantTools ?? {})) {
+      if (qty > 0) nextTools[k as ToolId] = (nextTools[k as ToolId] ?? 0) + qty;
+    }
+
+    const nextMutant: MutantGardenState = {
+      ...cur,
+      coins: (cur.coins ?? 0) + (targetReward.mutantCoins ?? 0),
+      bag: {
+        ...cur.bag,
+        seeds: nextSeeds,
+        supplies: nextSupplies,
+        tools: nextTools,
+      },
+      rev: cur.rev + 1,
+      updatedAt: nowMs,
+    };
+    await saveMutantGardenRow(db, player.ownerId, player.username, player.displayName, nextMutant);
+  }
+
+  // 4. Disburse Stock Paper Trading cash rewards
+  if (targetReward.stockCashVnd && targetReward.stockCashVnd > 0) {
+    const portfolio = await loadOrCreatePortfolio(db, {
+      id: player.ownerId,
+      username: player.username,
+      email: '',
+      displayName: player.displayName,
+      createdAt: new Date(nowMs).toISOString(),
+    });
+    const updatedCash = (portfolio.cashVnd ?? 0) + targetReward.stockCashVnd;
+    await db
+      .prepare(
+        `INSERT INTO stock_portfolios (owner_id, cash_vnd, positions_json, orders_json, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(owner_id) DO UPDATE SET
+           cash_vnd = excluded.cash_vnd,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        portfolio.ownerId,
+        updatedCash,
+        JSON.stringify(portfolio.positions),
+        JSON.stringify(portfolio.orders),
+        new Date(nowMs).toISOString(),
+      )
+      .run();
+  }
+
+  return { nextGardenState };
 }
 
 /**
@@ -978,4 +1324,285 @@ export async function deleteCommunityEvent(db: D1Database, eventId: string): Pro
   await db.prepare('DELETE FROM community_event_claims WHERE event_id = ?1').bind(eventId).run();
   const res = await db.prepare('DELETE FROM community_events WHERE id = ?1').bind(eventId).run();
   return Boolean(res.meta && res.meta.changes > 0);
+}
+
+/**
+ * @brief Returns the full cross-game Event Creator catalog covering Pokémon items/berries/charms/starters,
+ *        Garden crops/equipment, Flower Backyard seeds/bundles, Mutant Garden seeds/supplies/tools, and 45 metrics.
+ * @return Structured {@link EventCatalogResponse}.
+ */
+export function getEventCatalog(): EventCatalogResponse {
+  const pokemonItemMap = new Map<string, EventCatalogItemOption>();
+  for (const spec of Object.values(BAG_ITEM_CATALOG)) {
+    if (spec.kind === 'berry' || spec.key === 'potion' || spec.key === 'superPotion' || spec.key === 'revive') {
+      continue;
+    }
+    pokemonItemMap.set(spec.key, { key: spec.key, label: spec.name, category: spec.kind });
+  }
+  for (const bp of BP_SHOP_CATALOG) {
+    if (bp.isKeyUnlock || bp.key === 'master-ball') continue;
+    if (!pokemonItemMap.has(bp.key)) {
+      pokemonItemMap.set(bp.key, { key: bp.key, label: bp.name, category: 'bp-shop' });
+    }
+  }
+  const pokemonItems = Array.from(pokemonItemMap.values()).sort((a, b) =>
+    a.category.localeCompare(b.category) || a.label.localeCompare(b.label),
+  );
+
+  const pokemonBerries: EventCatalogItemOption[] = Object.values(BAG_ITEM_CATALOG)
+    .filter((spec) => spec.kind === 'berry')
+    .map((spec) => ({ key: spec.key, label: spec.name, category: 'berry' }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
+  const pokemonStarterTemplates: CommunityEventPokemonGrant[] = Object.values(STARTER_PRESETS).map((s) => ({
+    dexId: s.dexId,
+    name: s.name,
+    types: [...s.types],
+    baseStats: { ...s.baseStats },
+    moves: s.moves.map((m) => ({ ...m })),
+    level: 5,
+    isShiny: false,
+  }));
+
+  const gardenItems: EventCatalogItemOption[] = [
+    { key: 'baseFertilizer', label: 'Phân bón lót', category: 'supply' },
+    { key: 'topFertilizer', label: 'Phân thúc tăng sản lượng', category: 'supply' },
+    { key: 'pesticide', label: 'Thuốc trừ sâu sinh học', category: 'supply' },
+    { key: 'nurseryTray', label: 'Khay ươm giống', category: 'supply' },
+    ...Object.values(PLOT_ATTACHMENTS).map((att) => ({
+      key: att.id,
+      label: att.name,
+      category: `attachment-${att.category}`,
+    })),
+    ...COOP_MATERIALS.map((mat) => ({
+      key: mat.key,
+      label: mat.name,
+      category: 'material',
+    })),
+    ...Object.values(DEFAULT_WORLD_ITEMS).map((wi) => ({
+      key: wi.id,
+      label: wi.name,
+      category: 'world-resource',
+    })),
+    ...Object.values(CROPS).map((crop) => ({
+      key: `seed_${crop.id}`,
+      label: `Hạt giống ${crop.name}`,
+      category: `seed-${crop.zone}`,
+    })),
+  ];
+
+  const flowerSeeds: EventCatalogItemOption[] = Object.values(FLOWERS).map((fl) => ({
+    key: fl.id,
+    label: `Hạt giống ${fl.name}`,
+    category: 'flower-seed',
+  }));
+  const flowerBundles: EventCatalogItemOption[] = Object.values(FLOWERS).map((fl) => ({
+    key: fl.id,
+    label: `Bó ${fl.name}`,
+    category: 'flower-bundle',
+  }));
+
+  const mutantSeeds: EventCatalogItemOption[] = [
+    ...SEEDS.map((s) => ({
+      key: s.id,
+      label: `${SEED_NAMES_VI[s.id] ?? s.id} (${s.regrow ? 'Lâu năm' : 'Ngắn ngày'})`,
+      category: 'mutant-crop',
+    })),
+    ...TREES.map((t) => ({
+      key: t.id,
+      label: `Cây ${TREE_NAMES_VI[t.id] ?? t.id}`,
+      category: 'mutant-tree',
+    })),
+  ];
+
+  const mutantSupplies: EventCatalogItemOption[] = [
+    ...FERTILIZERS.map((f) => ({
+      key: f.id,
+      label: SUPPLY_NAMES_VI[f.id] ?? f.id,
+      category: 'mutant-fertilizer',
+    })),
+    ...SPRAYS.map((sp) => ({
+      key: sp.id,
+      label: SUPPLY_NAMES_VI[sp.id] ?? sp.id,
+      category: 'mutant-spray',
+    })),
+  ];
+
+  const mutantTools: EventCatalogItemOption[] = TOOLS.map((tl) => ({
+    key: tl.id,
+    label: TOOL_NAMES_VI[tl.id] ?? tl.id,
+    category: 'mutant-tool',
+  }));
+
+  return {
+    questMetrics: [...EVENT_QUEST_METRIC_OPTIONS],
+    pokemonItems,
+    pokemonBerries,
+    pokemonCharms: [
+      { key: 'shiny-charm', label: 'Shiny Charm (3x tỉ lệ Shiny)' },
+      { key: 'exp-charm', label: 'Exp. Charm (+50% EXP PvE & Tháp)' },
+      { key: 'amulet-crown', label: 'Amulet Crown (+35% PokéYen thắng trận)' },
+    ],
+    pokemonStarterTemplates,
+    gardenItems,
+    flowerSeeds,
+    flowerBundles,
+    mutantSeeds,
+    mutantSupplies,
+    mutantTools,
+  };
+}
+
+/**
+ * @brief Resolves an admin target string (username, email, user UUID, or guest ID) into a canonical {@link EventPlayerIdentity}.
+ */
+async function resolveTargetPlayerForAdmin(
+  db: D1Database,
+  targetRaw: string,
+): Promise<EventPlayerIdentity | null> {
+  const clean = targetRaw.trim().replace(/^@+/, '');
+  if (!clean) return null;
+
+  try {
+    const userRow = await db
+      .prepare('SELECT id, username, email, display_name FROM users WHERE username = ?1 OR email = ?2 LIMIT 1')
+      .bind(clean, clean)
+      .first<{ id: string; username: string; email: string; display_name?: string }>();
+    if (userRow?.id) {
+      return {
+        ownerId: userRow.id,
+        username: userRow.username,
+        displayName: userRow.display_name || userRow.username,
+        isAuthenticated: true,
+      };
+    }
+  } catch {
+    // Users table may be absent in isolated tests
+  }
+
+  // Fallback: check existing D1 game rows directly by owner_id (e.g., guest ID or raw UUID)
+  const rawId = clean.slice(0, 64);
+  const existingChecks = await Promise.allSettled([
+    db.prepare('SELECT owner_id, username, display_name FROM pokemon_trainers WHERE owner_id = ?1 LIMIT 1').bind(rawId).first<{ owner_id: string; username: string; display_name: string }>(),
+    db.prepare('SELECT owner_id, username, display_name FROM garden_states WHERE owner_id = ?1 LIMIT 1').bind(rawId).first<{ owner_id: string; username: string; display_name: string }>(),
+    db.prepare('SELECT owner_id, username, display_name FROM mutant_gardens WHERE owner_id = ?1 LIMIT 1').bind(rawId).first<{ owner_id: string; username: string; display_name: string }>(),
+  ]);
+  for (const res of existingChecks) {
+    if (res.status === 'fulfilled' && res.value?.owner_id) {
+      return {
+        ownerId: res.value.owner_id,
+        username: res.value.username || res.value.owner_id,
+        displayName: res.value.display_name || res.value.owner_id,
+        isAuthenticated: !res.value.owner_id.startsWith('guest'),
+      };
+    }
+  }
+
+  return {
+    ownerId: rawId,
+    username: rawId,
+    displayName: rawId,
+    isAuthenticated: !rawId.startsWith('guest'),
+  };
+}
+
+/**
+ * @brief Inspects any player's live cross-game telemetry and wallets across Pokémon, Garden/Bistro, Mutant Garden, and Stock (Admin only).
+ * @param db Cloudflare D1 database binding.
+ * @param targetQuery Username, email, user ID, or guest ID.
+ * @return Structured {@link AdminPlayerInspectResponse}.
+ */
+export async function inspectPlayerForEventAdmin(
+  db: D1Database,
+  targetQuery: string,
+): Promise<AdminPlayerInspectResponse> {
+  const player = await resolveTargetPlayerForAdmin(db, targetQuery);
+  if (!player) {
+    return { ok: false, error: 'Thiếu username, user ID hoặc guest ID cần tra cứu.' };
+  }
+
+  const states = await readPlayerStatesSafe(db, player.ownerId);
+  return {
+    ok: true,
+    player: {
+      ownerId: player.ownerId,
+      username: player.username,
+      displayName: player.displayName,
+      isAuthenticated: player.isAuthenticated,
+      pokemon: {
+        yen: states.trainer.yen ?? 0,
+        battlePoints: states.trainer.battlePoints ?? 0,
+        towerTickets: states.trainer.bag.items?.[TOWER_TICKET_ITEM_KEY] ?? 0,
+        battleTowerBest: states.trainer.battleTowerBest ?? 0,
+        pveWins: states.trainer.pveWins ?? 0,
+        pvpWins: states.trainer.pvpWins ?? 0,
+        dexCount: states.trainer.caughtDexIds?.length ?? 0,
+        partyCount: states.trainer.party?.length ?? 0,
+        boxCount: states.trainer.box?.length ?? 0,
+        hasShinyCharm: Boolean(states.trainer.hasShinyCharm),
+        hasExpCharm: Boolean(states.trainer.hasExpCharm),
+        hasAmuletCrown: Boolean(states.trainer.hasAmuletCrown),
+      },
+      garden: {
+        balanceVnd: states.garden?.balanceVnd ?? 0,
+        cycle: states.garden?.cycle ?? 0,
+        restaurantLevel: states.garden?.restaurant?.level ?? 1,
+        restaurantServed: states.garden?.restaurant?.totalServed ?? 0,
+        bistroGachaTickets: states.garden?.restaurant?.gachaTickets ?? 0,
+        flowersHarvested: states.garden?.flowerBackyard?.totalFlowersHarvested ?? 0,
+      },
+      mutant: {
+        coins: states.mutant?.coins ?? 0,
+        farmingLevel: states.mutant?.farmingLevel ?? 1,
+        planted: states.mutant?.stats?.planted ?? 0,
+        harvested: states.mutant?.stats?.harvested ?? 0,
+        discoveredEffects: states.mutant?.discoveredEffects?.length ?? 0,
+      },
+      stock: states.stock
+        ? {
+            cashVnd: states.stock.cashVnd,
+            positionsCount: states.stock.positions.length,
+            ordersCount: states.stock.orders.length,
+          }
+        : null,
+    },
+  };
+}
+
+/**
+ * @brief Directly grants any cross-game {@link CommunityEventReward} bundle to a target player as Admin (`realkhoa`).
+ * @param db Cloudflare D1 database binding.
+ * @param targetQuery Target username, user ID, or guest ID.
+ * @param rawReward Raw reward payload to sanitize & credit.
+ * @param note Optional audit description note.
+ * @return {@link AdminDirectGrantResponse} including updated cross-game player summary and optional `nextGardenState`.
+ */
+export async function grantEventRewardToPlayer(
+  db: D1Database,
+  targetQuery: string,
+  rawReward: Partial<CommunityEventReward>,
+  note?: string,
+  nowMs: number = Date.now(),
+): Promise<AdminDirectGrantResponse & { ownerId?: string; nextGardenState?: GardenState }> {
+  const player = await resolveTargetPlayerForAdmin(db, targetQuery);
+  if (!player) {
+    return { ok: false, message: 'Người chơi mục tiêu không hợp lệ.', reward: null, error: 'Invalid target.' };
+  }
+  const cleanReward = sanitizeEventReward(rawReward);
+  if (!hasAnyReward(cleanReward)) {
+    return { ok: false, message: 'Gói phần thưởng trống.', reward: null, error: 'Empty reward.' };
+  }
+
+  const { nextGardenState } = await disburseRewardToPlayer(db, player, cleanReward, nowMs);
+  const inspected = await inspectPlayerForEventAdmin(db, player.ownerId);
+  const summaryParts = formatRewardParts(cleanReward).join(' · ');
+  const suffix = note?.trim() ? ` (${note.trim()})` : '';
+  return {
+    ok: true,
+    message: `Đã cấp cho @${player.username}: ${summaryParts}${suffix}`,
+    reward: cleanReward,
+    player: inspected.player,
+    ownerId: player.ownerId,
+    nextGardenState,
+  };
 }
