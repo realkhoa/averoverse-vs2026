@@ -7609,6 +7609,9 @@ describe('Community Events Module (D1 Events & Quests)', () => {
     const solRes = await handleRequest(new Request('https://example.workers.dev/api/solution'), env);
     expect(solRes.status).toBe(200);
     const solJson = (await solRes.json()) as SolutionResponse;
+    expect(findNode(solJson.root, (n) => n.id === 'folder-events')).toBeNull();
+    const pokeFolder = findNode(solJson.root, (n) => n.id === 'folder-pokemon' && n.kind === 'folder');
+    expect(pokeFolder?.children?.map((c) => c.id)).toContain('file-page-events');
     const eventsNode = findNode(solJson.root, (n) => n.id === 'file-page-events');
     expect(eventsNode?.name).toBe('Events.tsx');
 

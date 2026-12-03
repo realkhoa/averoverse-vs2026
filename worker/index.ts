@@ -213,31 +213,6 @@ export function createDefaultSolutionTree(): SolutionNode {
         },
         children: [
           {
-            id: 'folder-events',
-            name: 'Events',
-            kind: 'folder',
-            path: 'src/events',
-            properties: {
-              'Folder Name': 'Events',
-            },
-            children: [
-              {
-                id: 'file-page-events',
-                name: 'Events.tsx',
-                kind: 'file',
-                language: 'tsx',
-                path: 'src/events/Events.tsx',
-                properties: {
-                  'File Name': 'Events.tsx',
-                  'Build Action': 'TypeScriptCompile',
-                  Module: 'AveroVerse.Web.Events',
-                  Encoding: 'UTF-8',
-                },
-                content: `// AveroVerse.Web - Community Events, Beginner Pack & D1 Quests Module\nexport function Events() {\n  return <div className="p-4">Community Events & Quests Terminal</div>;\n}`,
-              },
-            ],
-          },
-          {
             id: 'folder-pages',
             name: 'Pages',
             kind: 'folder',
@@ -368,6 +343,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                   Encoding: 'UTF-8',
                 },
                 content: `// AveroVerse.Web - Fair 1,025 Pokémon Free-Pick & Draft PvP Arena\nexport function PokeArena() {\n  return <pre className="p-4 font-mono">[ POKEARENA // FAIR 6V6 BATTLE & DRAFT TERMINAL ]</pre>;\n}`,
+              },
+              {
+                id: 'file-page-events',
+                name: 'Events.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/events/Events.tsx',
+                properties: {
+                  'File Name': 'Events.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Events',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Community Events, Beginner Pack & D1 Quests Module\nexport function Events() {\n  return <div className="p-4">Community Events & Quests Terminal</div>;\n}`,
               },
             ],
           },

@@ -1,7 +1,7 @@
 # AveroVerse Community Events (`src/events/Events.tsx` & `worker/events.ts`)
 
 ## 1. Overview & Purpose
-The `Events` module adds a live, Cloudflare D1-backed **Events & Quests** tab (`file-page-events`, exposed under `Events/Events.tsx` in Solution Explorer and mobile quick nav). Administrators can store, schedule, toggle, and update gift packs and trackable Quest chains directly in Cloudflare D1 without code deploys, while players claim gifts and quest milestones straight into their `pokemon_trainers` and `garden_states` wallets.
+The `Events` module adds a live, Cloudflare D1-backed **Events & Quests** tab (`file-page-events`, exposed under `Pokemon/Events.tsx` in Solution Explorer and mobile quick nav). Administrators can store, schedule, toggle, and update gift packs and trackable Quest chains directly in Cloudflare D1 without code deploys, while players claim gifts and quest milestones straight into their `pokemon_trainers` and `garden_states` wallets.
 
 ## 2. Prerequisites & Dependencies
 - **Runtime:** React 19, DaisyUI 5, TypeScript 5.x, Cloudflare Worker + D1 SQLite binding (`env.DB`), Vitest 3.x.
