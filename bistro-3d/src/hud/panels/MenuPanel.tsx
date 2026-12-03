@@ -1,6 +1,7 @@
 import {
   computeRestaurantRoiDashboard,
   formatIngredientPortion,
+  getDishMasteryInfo,
   getRestaurantState,
   MAX_ACTIVE_MENU,
   RESTAURANT_DISHES,
@@ -85,6 +86,8 @@ export function MenuPanel() {
           const unlocked = restaurant.unlockedDishes.includes(dish.id);
           const active = restaurant.activeMenu.includes(dish.id);
           const roi = roiMap.get(dish.id);
+          const soldTotal = restaurant.totalDishSales?.[dish.id] ?? roi?.servedTotal ?? 0;
+          const mastery = getDishMasteryInfo(dish.id, soldTotal);
           const currentTier = dish.itemKind === 'food' ? restaurant.stoveTier : restaurant.drinkBarTier;
           const tierOk = currentTier >= dish.requiredTier;
           const canAfford = activeGarden.balanceVnd >= dish.unlockCostVnd;
@@ -104,21 +107,59 @@ export function MenuPanel() {
             >
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-display text-sm font-extrabold">{dish.name}</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-display text-sm font-extrabold truncate">{dish.name}</span>
+                    {mastery.level > 0 && (
+                      <span
+                        className="font-num shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold"
+                        style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
+                        title={`Thông thạo Lv.${mastery.level}/${mastery.maxLevel}: +${mastery.priceBonusPct}% giá bán · +${mastery.tipBonusPct}% Tip`}
+                      >
+                        ★ Lv.{mastery.level}
+                      </span>
+                    )}
+                  </div>
                   <span className="ledger-dots mx-1 h-2 flex-1" />
                   <span className="font-num text-xs font-extrabold shrink-0" style={{ color: 'var(--herb)' }}>
-                    {formatVnd(dish.sellPriceVnd)}
+                    {formatVnd(mastery.effectiveSellPriceVnd)}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-1 font-num text-[10px]" style={{ color: 'var(--ink-muted)' }}>
                   <span>
                     {dish.itemKind === 'food' ? `Bếp T${dish.requiredTier}+` : `Quầy T${dish.requiredTier}+`} · {dish.cookSeconds}s
+                    {mastery.level > 0 && (
+                      <span style={{ color: 'var(--gold-deep)' }}>
+                        {' '}· +{mastery.priceBonusPct}% giá · +{mastery.tipBonusPct}% tip
+                      </span>
+                    )}
                   </span>
                   {roi && (
                     <span>Vốn Market {formatVnd(roi.marketIngredientCostVnd)}</span>
                   )}
                 </div>
+
+                {unlocked && (
+                  <div className="flex items-center gap-2 text-[9px] font-num" style={{ color: 'var(--ink-muted)' }}>
+                    <div
+                      className="h-1.5 flex-1 overflow-hidden rounded-full"
+                      style={{ background: 'var(--paper-bg)', border: '1px solid var(--paper-line)' }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${mastery.progressPct}%`,
+                          background: 'linear-gradient(90deg, var(--gold-deep), var(--gold))',
+                        }}
+                      />
+                    </div>
+                    <span className="shrink-0 font-bold">
+                      {mastery.nextThreshold !== null
+                        ? `Thông thạo ${mastery.sold}/${mastery.nextThreshold}`
+                        : `Thông thạo MAX (${mastery.sold})`}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-1">
                   {Object.entries(dish.ingredients).map(([k, qty]) => (

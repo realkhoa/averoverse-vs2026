@@ -6,6 +6,11 @@ import {
   type RestaurantState,
 } from '@averoverse-restaurant';
 import {
+  BUILD_ASSET_BY_ID,
+  getRotatedFootprint,
+  gridToWorldCenter,
+} from '@averoverse-spatial';
+import {
   BAR_MIX_SLOTS,
   CHEF_COOK_SLOTS,
   interpolateWaiterServePath,
@@ -139,6 +144,30 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
   return poses;
 }
 
+function resolveTableWorldPos(state: RestaurantState, tableNumber: number): Vec3Tuple | null {
+  const item = state.layout?.items?.find(
+    (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable' && it.tableNumber === tableNumber,
+  );
+  if (!item) return null;
+  const spec = BUILD_ASSET_BY_ID[item.assetId];
+  const fp = spec ? getRotatedFootprint(spec.width, spec.depth, item.rotation) : { w: 1, d: 1 };
+  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d);
+  return [center.x, 1.45, center.z];
+}
+
+function resolveRoleWorldPos(
+  state: RestaurantState,
+  role: 'register' | 'diningTable',
+  fallback: Vec3Tuple,
+): Vec3Tuple {
+  const item = state.layout?.items?.find((it) => BUILD_ASSET_BY_ID[it.assetId]?.role === role);
+  if (!item) return fallback;
+  const spec = BUILD_ASSET_BY_ID[item.assetId];
+  const fp = spec ? getRotatedFootprint(spec.width, spec.depth, item.rotation) : { w: 1, d: 1 };
+  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d);
+  return [center.x, 1.5, center.z];
+}
+
 export function diffRestaurantFloatingFx(
   prev: RestaurantState | null,
   next: RestaurantState,
@@ -148,50 +177,65 @@ export function diffRestaurantFloatingFx(
   const events: FloatingFxEvent[] = [];
 
   // Detect newly completed eating tables & revenue burst
+  const finishedTables = prev.tables.filter((pt) => {
+    if (pt.status !== 'eating') return false;
+    const nt = next.tables.find((t) => t.index === pt.index);
+    return nt && (nt.status === 'dirty' || nt.status === 'empty');
+  });
+  const firstFinishedPos =
+    finishedTables.length > 0
+      ? resolveTableWorldPos(next, finishedTables[0].index)
+      : null;
+  const registerFallback = resolveRoleWorldPos(next, 'register', [
+    STATION_ANCHORS.registerDesk[0],
+    1.65,
+    STATION_ANCHORS.registerDesk[2],
+  ]);
+
   const revDelta = next.totalRevenueVnd - prev.totalRevenueVnd;
   if (revDelta > 0) {
-    const finishedTables = prev.tables.filter((pt) => {
-      if (pt.status !== 'eating') return false;
-      const nt = next.tables.find((t) => t.index === pt.index);
-      return nt && nt.status === 'empty';
-    });
-    const anchorPos: Vec3Tuple =
-      finishedTables.length > 0
-        ? [
-            // Anchor near the first finished table or register
-            STATION_ANCHORS.registerDesk[0],
-            1.65,
-            STATION_ANCHORS.registerDesk[2],
-          ]
-        : [STATION_ANCHORS.registerDesk[0], 1.65, STATION_ANCHORS.registerDesk[2]];
-
     events.push({
       id: `fx-money-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'money',
       label: `+${Math.round(revDelta).toLocaleString('en-US')} đ`,
-      position: anchorPos,
+      position: firstFinishedPos ?? registerFallback,
       createdAtMs: nowMs,
       durationMs: 2200,
     });
   }
+
+  // Detect angry-leave tables (waiting_order -> empty without serving)
+  const angryTables = prev.tables.filter((pt) => {
+    if (pt.status !== 'waiting_order') return false;
+    const nt = next.tables.find((t) => t.index === pt.index);
+    return nt && nt.status === 'empty';
+  });
 
   // Detect newly added reviews
   const prevReviewIds = new Set((prev.reviews ?? []).map((r) => r.id));
   const newReviews: RestaurantCustomerReview[] = (next.reviews ?? []).filter(
     (r) => !prevReviewIds.has(r.id),
   );
+  let angryCursor = 0;
+  let happyCursor = 0;
   for (const rev of newReviews.slice(0, 3)) {
     const isAngry = rev.stars <= 1;
+    let pos: Vec3Tuple;
+    if (isAngry) {
+      const tbl = angryTables[angryCursor] ?? angryTables[0];
+      angryCursor += 1;
+      pos = (tbl ? resolveTableWorldPos(next, tbl.index) : null) ?? registerFallback;
+    } else {
+      const tbl = finishedTables[happyCursor] ?? finishedTables[0];
+      happyCursor += 1;
+      pos = (tbl ? resolveTableWorldPos(next, tbl.index) : null) ?? firstFinishedPos ?? registerFallback;
+    }
     events.push({
       id: `fx-rev-${rev.id}`,
       kind: isAngry ? 'angry_leave' : 'star_review',
       label: isAngry ? '💢 Rời quán (-0.1★)' : `${'★'.repeat(rev.stars)} ${rev.customerName}`,
       subLabel: rev.tipVnd > 0 ? `Tip +${rev.tipVnd.toLocaleString('en-US')}đ` : undefined,
-      position: [
-        STATION_ANCHORS.reviewBoard[0] + 0.9,
-        2.3,
-        STATION_ANCHORS.reviewBoard[2],
-      ],
+      position: pos,
       createdAtMs: nowMs,
       durationMs: 2600,
     });
@@ -203,7 +247,7 @@ export function diffRestaurantFloatingFx(
       id: `fx-lvl-${next.level}-${nowMs}`,
       kind: 'level_up',
       label: `🎉 Bistro Lv.${next.level}!`,
-      position: [0, 2.8, 0],
+      position: [0, 2.4, 0],
       createdAtMs: nowMs,
       durationMs: 3200,
     });

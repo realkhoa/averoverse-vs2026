@@ -4,30 +4,34 @@ import {
   BUILD_CATALOG,
   RESALE_REFUND_RATIO,
   SURFACE_CATALOG,
+  WALL_EDGE_CATALOG,
   computeBistroAmbience,
   countPlacedSurfaceUnits,
+  countPlacedWallUnits,
   evaluateRestaurantReadiness,
   normalizeBistroLayout,
   type BuildAssetSpec,
   type BuildCatalogTab,
   type SurfaceCatalogItem,
+  type WallEdgeSpec,
 } from '@averoverse-spatial';
 import {
   AlertTriangle,
   Archive,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Coins,
+  Eye,
   Package,
   Save,
   Sparkles,
   X,
   XCircle,
-  CheckCircle2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useBistroStore } from '../store/useBistroStore';
-import { BuildItemAvatar, SurfaceItemAvatar } from './BuildItemAvatar';
+import { BuildItemAvatar, SurfaceItemAvatar, WallEdgeItemAvatar } from './BuildItemAvatar';
 import { BuildThumbnailStudio } from './BuildThumbnailStudio';
 import { formatVnd } from './format';
 
@@ -50,6 +54,15 @@ type HoveredShopTooltip =
   | {
       kind: 'surface';
       surf: SurfaceCatalogItem;
+      owned: number;
+      placed: number;
+      resalePrice: number;
+      centerX: number;
+      topY: number;
+    }
+  | {
+      kind: 'wall_edge';
+      wall: WallEdgeSpec;
       owned: number;
       placed: number;
       resalePrice: number;
@@ -97,6 +110,8 @@ export function BuildModeHud() {
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
   const saveDraftLayoutToServer = useBistroStore((s) => s.saveDraftLayoutToServer);
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
+  const wallViewMode = useBistroStore((s) => s.wallViewMode);
+  const cycleWallViewMode = useBistroStore((s) => s.cycleWallViewMode);
 
   const [tab, setTab] = useState<ShopHudTab>('kitchen');
   const [hoveredTooltip, setHoveredTooltip] = useState<HoveredShopTooltip | null>(null);
@@ -199,6 +214,11 @@ export function BuildModeHud() {
     [activeLayout],
   );
 
+  const placedWallUnits = useMemo(
+    () => countPlacedWallUnits(activeLayout),
+    [activeLayout],
+  );
+
   if (!buildMode) return null;
 
   const ownedAssets = restaurant.ownedAssets ?? {};
@@ -206,7 +226,16 @@ export function BuildModeHud() {
   const warehouseEntries: Array<
     | { kind: 'asset'; item: BuildAssetSpec; owned: number; placed: number; avail: number }
     | { kind: 'surface'; surf: SurfaceCatalogItem; owned: number; placed: number; avail: number }
+    | { kind: 'wall_edge'; wall: WallEdgeSpec; owned: number; placed: number; avail: number }
   > = [];
+  for (const wall of WALL_EDGE_CATALOG) {
+    const owned = ownedAssets[wall.id] ?? 0;
+    const placed = placedWallUnits[wall.id] ?? 0;
+    const avail = Math.max(0, owned - placed);
+    if (avail > 0) {
+      warehouseEntries.push({ kind: 'wall_edge', wall, owned, placed, avail });
+    }
+  }
   for (const item of BUILD_CATALOG) {
     const owned = ownedAssets[item.id] ?? 0;
     const placed = placedCountByAsset[item.id] ?? 0;
@@ -315,6 +344,28 @@ export function BuildModeHud() {
               <span>Cất kho ({selectedPlacedSpec.name.split('(')[0].trim()})</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={cycleWallViewMode}
+            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold"
+            style={{
+              background: 'var(--paper-card)',
+              color: 'var(--ink-main)',
+              borderColor: 'var(--gold)',
+            }}
+            title="Chế độ hiển thị tường ngăn (Tự động cắt góc / Tường cao / Hạ thấp)"
+          >
+            <Eye className="h-3.5 w-3.5" style={{ color: 'var(--gold-deep)' }} />
+            <span>
+              Tường:{' '}
+              {wallViewMode === 'cutaway'
+                ? 'Cắt góc'
+                : wallViewMode === 'full'
+                  ? 'Đầy đủ'
+                  : 'Hạ thấp'}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -444,6 +495,107 @@ export function BuildModeHud() {
                 }}
                 className="no-scrollbar flex flex-1 items-stretch gap-2 overflow-x-auto px-1 py-1 touch-pan-x"
               >
+              {tab === 'structure' &&
+                WALL_EDGE_CATALOG.map((wall) => {
+                  const owned = ownedAssets[wall.id] ?? 0;
+                  const placed = placedWallUnits[wall.id] ?? 0;
+                  const avail = Math.max(0, owned - placed);
+                  const canBuy = avail > 0 || gardenState.balanceVnd >= wall.priceVnd;
+                  const isSelectedEdge =
+                    selectedBuildTarget?.kind === 'wall_edge' &&
+                    selectedBuildTarget.mode !== 'warehouse' &&
+                    selectedBuildTarget.wallAssetId === wall.id;
+                  const resalePrice = Math.round(wall.priceVnd * RESALE_REFUND_RATIO);
+
+                  return (
+                    <button
+                      key={wall.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedBuildTarget({
+                          kind: 'wall_edge',
+                          wallAssetId: wall.id,
+                          mode: 'buy',
+                        })
+                      }
+                      onMouseEnter={(e) => {
+                        const { centerX, topY } = computeClampedAnchor(e.currentTarget);
+                        setHoveredTooltip({
+                          kind: 'wall_edge',
+                          wall,
+                          owned,
+                          placed,
+                          resalePrice,
+                          centerX,
+                          topY,
+                        });
+                      }}
+                      onMouseLeave={() =>
+                        setHoveredTooltip((curr) =>
+                          curr?.kind === 'wall_edge' && curr.wall.id === wall.id ? null : curr,
+                        )
+                      }
+                      className="paper-card w-40 h-[176px] shrink-0 rounded-xl p-2 flex flex-col justify-between text-left cursor-pointer transition hover:brightness-[1.04] active:scale-[0.98]"
+                      style={cardHighlightStyle(isSelectedEdge)}
+                    >
+                      <div
+                        className="relative flex h-20 w-full shrink-0 items-center justify-center rounded-lg border"
+                        style={{
+                          background: 'rgba(120, 53, 15, 0.08)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <WallEdgeItemAvatar wall={wall} />
+                        <span
+                          className="absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-extrabold uppercase tracking-wide"
+                          style={{
+                            background: 'rgba(14, 116, 144, 0.16)',
+                            color: '#0e7490',
+                          }}
+                        >
+                          Mép ô 1m
+                        </span>
+                        {isSelectedEdge && (
+                          <span
+                            className="absolute right-1 top-1 rounded px-1.5 py-0.5 text-[8px] font-extrabold shadow"
+                            style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
+                          >
+                            Đang vẽ
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className="font-display text-[11px] font-extrabold leading-[14px] line-clamp-2 h-7 overflow-hidden"
+                        style={{ color: 'var(--ink-main)' }}
+                      >
+                        {wall.name}
+                      </div>
+
+                      <div
+                        className="flex h-8 w-full shrink-0 items-center justify-between gap-1 rounded-lg border px-2"
+                        style={{
+                          background: 'var(--paper-bg)',
+                          borderColor: 'var(--paper-line)',
+                        }}
+                      >
+                        <span
+                          className="font-num text-[11px] font-extrabold truncate"
+                          style={{ color: canBuy ? 'var(--gold-deep)' : 'var(--wax)' }}
+                        >
+                          {formatVnd(wall.priceVnd)}
+                        </span>
+                        <span
+                          className="font-num text-[10px] font-bold shrink-0"
+                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                        >
+                          SL {avail}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+
               {tab !== 'surfaces' &&
                 tab !== 'inventory' &&
                 BUILD_CATALOG.filter((item) => item.tab === tab).map((item) => {
@@ -655,10 +807,24 @@ export function BuildModeHud() {
                   </div>
                 ) : (
                   warehouseEntries.map((entry) => {
-                    const id = entry.kind === 'asset' ? entry.item.id : entry.surf.id;
-                    const name = entry.kind === 'asset' ? entry.item.name : entry.surf.name;
+                    const id =
+                      entry.kind === 'asset'
+                        ? entry.item.id
+                        : entry.kind === 'surface'
+                          ? entry.surf.id
+                          : entry.wall.id;
+                    const name =
+                      entry.kind === 'asset'
+                        ? entry.item.name
+                        : entry.kind === 'surface'
+                          ? entry.surf.name
+                          : entry.wall.name;
                     const priceVnd =
-                      entry.kind === 'asset' ? entry.item.priceVnd : entry.surf.priceVnd;
+                      entry.kind === 'asset'
+                        ? entry.item.priceVnd
+                        : entry.kind === 'surface'
+                          ? entry.surf.priceVnd
+                          : entry.wall.priceVnd;
                     const resalePrice = Math.round(priceVnd * RESALE_REFUND_RATIO);
                     const isSelectedWarehouse =
                       (entry.kind === 'asset' &&
@@ -668,7 +834,11 @@ export function BuildModeHud() {
                       (entry.kind === 'surface' &&
                         selectedBuildTarget?.kind === 'surface_unit' &&
                         selectedBuildTarget.mode === 'warehouse' &&
-                        selectedBuildTarget.surfaceId === id);
+                        selectedBuildTarget.surfaceId === id) ||
+                      (entry.kind === 'wall_edge' &&
+                        selectedBuildTarget?.kind === 'wall_edge' &&
+                        selectedBuildTarget.mode === 'warehouse' &&
+                        selectedBuildTarget.wallAssetId === id);
 
                     return (
                       <div
@@ -685,10 +855,20 @@ export function BuildModeHud() {
                               centerX,
                               topY,
                             });
-                          } else {
+                          } else if (entry.kind === 'surface') {
                             setHoveredTooltip({
                               kind: 'surface',
                               surf: entry.surf,
+                              owned: entry.owned,
+                              placed: entry.placed,
+                              resalePrice,
+                              centerX,
+                              topY,
+                            });
+                          } else {
+                            setHoveredTooltip({
+                              kind: 'wall_edge',
+                              wall: entry.wall,
                               owned: entry.owned,
                               placed: entry.placed,
                               resalePrice,
@@ -701,7 +881,8 @@ export function BuildModeHud() {
                           setHoveredTooltip((curr) =>
                             curr &&
                             ((curr.kind === 'asset' && curr.item.id === id) ||
-                              (curr.kind === 'surface' && curr.surf.id === id))
+                              (curr.kind === 'surface' && curr.surf.id === id) ||
+                              (curr.kind === 'wall_edge' && curr.wall.id === id))
                               ? null
                               : curr,
                           )
@@ -716,7 +897,9 @@ export function BuildModeHud() {
                             setSelectedBuildTarget(
                               entry.kind === 'asset'
                                 ? { kind: 'new_asset', assetId: id, mode: 'warehouse' }
-                                : { kind: 'surface_unit', surfaceId: id, mode: 'warehouse' },
+                                : entry.kind === 'surface'
+                                  ? { kind: 'surface_unit', surfaceId: id, mode: 'warehouse' }
+                                  : { kind: 'wall_edge', wallAssetId: id, mode: 'warehouse' },
                             )
                           }
                           className="flex flex-1 flex-col justify-between text-left cursor-pointer"
@@ -730,8 +913,10 @@ export function BuildModeHud() {
                           >
                             {entry.kind === 'asset' ? (
                               <BuildItemAvatar item={entry.item} />
-                            ) : (
+                            ) : entry.kind === 'surface' ? (
                               <SurfaceItemAvatar surf={entry.surf} />
+                            ) : (
+                              <WallEdgeItemAvatar wall={entry.wall} />
                             )}
                             <span
                               className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow"
@@ -855,6 +1040,11 @@ export function BuildModeHud() {
                     💨 Chắn mùi bếp
                   </span>
                 )}
+                {hoveredTooltip.item.auraEffect && (
+                  <span className="rounded bg-violet-500/25 px-1.5 py-0.5 text-violet-200">
+                    {hoveredTooltip.item.auraEffect.label}
+                  </span>
+                )}
                 <span className="rounded bg-white/10 px-1.5 py-0.5 text-amber-100/90">
                   {hoveredTooltip.item.walkable ? '🚶 Đi xuyên' : '🧱 Đặt sàn'}
                 </span>
@@ -866,7 +1056,7 @@ export function BuildModeHud() {
                 <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
               </div>
             </>
-          ) : (
+          ) : hoveredTooltip.kind === 'surface' ? (
             <>
               <div className="flex items-start justify-between gap-2">
                 <div className="font-display text-xs font-extrabold leading-snug text-amber-100">
@@ -891,6 +1081,39 @@ export function BuildModeHud() {
               <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
                 <span>
                   Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đang lát {hoveredTooltip.placed}
+                </span>
+                <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-display text-xs font-extrabold leading-snug text-amber-100">
+                  {hoveredTooltip.wall.name}
+                </div>
+                <span className="font-num shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                  Mép ô 1m
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-amber-50/85">
+                {hoveredTooltip.wall.description}
+              </p>
+              <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-bold">
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
+                  ✨ +{hoveredTooltip.wall.ambiencePoints} Amb
+                </span>
+                {hoveredTooltip.wall.blocksKitchenSmoke && (
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-teal-200">
+                    💨 Chắn mùi bếp
+                  </span>
+                )}
+                <span className="rounded bg-white/10 px-1.5 py-0.5 text-amber-100/90">
+                  {hoveredTooltip.wall.blocksMovement ? '🧱 Chặn đi qua' : '🚪 Cho đi xuyên'}
+                </span>
+              </div>
+              <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
+                <span>
+                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đang đặt {hoveredTooltip.placed}
                 </span>
                 <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
               </div>

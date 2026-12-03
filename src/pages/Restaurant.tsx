@@ -735,17 +735,24 @@ export function Restaurant() {
                             className={`badge badge-xs font-mono ${
                               tbl.status === 'empty'
                                 ? 'badge-ghost'
-                                : tbl.status === 'eating'
-                                  ? 'badge-success'
-                                  : 'badge-warning'
+                                : tbl.status === 'dirty'
+                                  ? 'badge-neutral'
+                                  : tbl.status === 'eating'
+                                    ? 'badge-success'
+                                    : 'badge-warning'
                             }`}
                           >
                             {tbl.status === 'empty' && 'Trống'}
+                            {tbl.status === 'dirty' && 'Bàn bẩn'}
                             {tbl.status === 'waiting_order' && 'Chờ món'}
                             {tbl.status === 'eating' && 'Đang ăn'}
                           </span>
                         </div>
-                        {tbl.customerName ? (
+                        {tbl.status === 'dirty' ? (
+                          <div className="text-[10px] text-warning font-medium">
+                            🧽 Nhân viên đang ra dọn bàn...
+                          </div>
+                        ) : tbl.customerName ? (
                           <>
                             <div className="text-[11px] font-medium flex items-center justify-between gap-1">
                               <span>

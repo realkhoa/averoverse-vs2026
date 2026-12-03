@@ -1,5 +1,5 @@
 import { RUSH_HOUR_WINDOW_MS } from '@averoverse-restaurant';
-import { normalizeBistroLayout } from '@averoverse-spatial';
+import { normalizeBistroLayout, SURFACE_BY_ID } from '@averoverse-spatial';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BistroGraphicsSettings } from '../platform/graphicsConfig';
@@ -71,6 +71,8 @@ export class BistroWorldEngine {
   private pointerDownPos: { x: number; y: number; button: number; pointerId: number } | null = null;
   private lastHoverGridSig = '';
   private lastHoverWallKey: string | null = null;
+  private lastHoverEdgeKey: string | null = null;
+  private lastCamOctant = 999;
   private resizeObserver: ResizeObserver;
   private unsubStore: () => void;
   private disposed = false;
@@ -253,7 +255,14 @@ export class BistroWorldEngine {
     const hideWorldHtml = Boolean(st.cozyMode || st.activeDrawer || st.authModalOpen || st.buildMode);
     const hideFxHtml = Boolean(st.activeDrawer || st.authModalOpen);
 
-    this.environment.syncState(restaurant, activeLayout, st.marketByItem, this.isRushHour);
+    this.environment.syncState(
+      restaurant,
+      activeLayout,
+      st.marketByItem,
+      this.isRushHour,
+      st.wallViewMode,
+      this.camera.position,
+    );
     this.environment.syncOverlays(this.overlays, hideWorldHtml);
 
     const shippingBin = (st.visitingState ?? st.gardenState).shippingBin;
@@ -274,7 +283,9 @@ export class BistroWorldEngine {
       buildRotation: st.buildRotation,
       hoverGridCell: st.hoverGridCell,
       hoverWallKey: st.hoverWallKey,
+      hoverEdgeKey: st.hoverEdgeKey,
       balanceVnd: st.gardenState.balanceVnd,
+      ownedAssets: restaurant.ownedAssets ?? {},
       onRotate: st.rotateBuildTarget,
     });
     this.buildCtrl.syncOverlays(this.overlays);
@@ -313,6 +324,10 @@ export class BistroWorldEngine {
     const st = useBistroStore.getState();
 
     if (st.buildMode) {
+      const isEdgeTool = st.selectedBuildTarget?.kind === 'wall_edge';
+      const isWallpaperTool =
+        st.selectedBuildTarget?.kind === 'surface_unit' &&
+        SURFACE_BY_ID[st.selectedBuildTarget.surfaceId]?.slot === 'wallStyle';
       const targets = this.buildCtrl.getRaycastTargets();
       if (targets.length > 0) {
         const hits = _raycaster.intersectObjects(targets, false);
@@ -320,11 +335,29 @@ export class BistroWorldEngine {
           const hit = hits[0];
           const hitType = hit.object.userData.__buildHit as 'floor' | 'backWall' | 'leftWall';
           if (hitType === 'floor') {
-            const cell = this.buildCtrl.worldPointToGrid(hit.point);
-            const sig = `${cell.gx},${cell.gz}`;
-            if (sig !== this.lastHoverGridSig) {
-              this.lastHoverGridSig = sig;
-              st.setHoverGridCell(cell);
+            if (isEdgeTool) {
+              const ek = this.buildCtrl.hitToEdgeKey(hit.point, 0.44);
+              if (ek !== this.lastHoverEdgeKey) {
+                this.lastHoverEdgeKey = ek;
+                st.setHoverEdgeKey(ek);
+              }
+            } else if (isWallpaperTool) {
+              const wk = this.buildCtrl.hitToWallKey('floor', hit.point, st.draftLayout?.walls);
+              if (wk !== this.lastHoverWallKey) {
+                this.lastHoverWallKey = wk;
+                st.setHoverWallKey(wk);
+              }
+            } else {
+              if (this.lastHoverEdgeKey !== null) {
+                this.lastHoverEdgeKey = null;
+                st.setHoverEdgeKey(null);
+              }
+              const cell = this.buildCtrl.worldPointToGrid(hit.point);
+              const sig = `${cell.gx},${cell.gz}`;
+              if (sig !== this.lastHoverGridSig) {
+                this.lastHoverGridSig = sig;
+                st.setHoverGridCell(cell);
+              }
             }
           } else {
             const wk = this.buildCtrl.hitToWallKey(hitType, hit.point);
@@ -344,6 +377,10 @@ export class BistroWorldEngine {
       if (this.lastHoverWallKey !== null) {
         this.lastHoverWallKey = null;
         st.setHoverWallKey(null);
+      }
+      if (this.lastHoverEdgeKey !== null) {
+        this.lastHoverEdgeKey = null;
+        st.setHoverEdgeKey(null);
       }
       this.canvas.style.cursor = 'grab';
       return;
@@ -398,6 +435,10 @@ export class BistroWorldEngine {
       this.lastHoverWallKey = null;
       st.setHoverWallKey(null);
     }
+    if (this.lastHoverEdgeKey !== null) {
+      this.lastHoverEdgeKey = null;
+      st.setHoverEdgeKey(null);
+    }
     if (this.environment.getHover() !== null || this.stations.getHoveredUid() !== null) {
       this.environment.setHover(null);
       this.stations.setHoveredUid(null);
@@ -423,10 +464,22 @@ export class BistroWorldEngine {
           const hit = hits[0];
           const hitType = hit.object.userData.__buildHit as 'floor' | 'backWall' | 'leftWall';
           if (hitType === 'floor') {
-            const cell = this.buildCtrl.worldPointToGrid(hit.point);
-            st.placeOrMoveAtCell(cell.gx, cell.gz);
+            if (st.selectedBuildTarget.kind === 'wall_edge') {
+              const ek = this.buildCtrl.hitToEdgeKey(hit.point, 0.44);
+              if (ek) st.placeOrRemoveWallEdge(ek);
+            } else if (
+              st.selectedBuildTarget.kind === 'surface_unit' &&
+              SURFACE_BY_ID[st.selectedBuildTarget.surfaceId]?.slot === 'wallStyle'
+            ) {
+              const wk = this.buildCtrl.hitToWallKey('floor', hit.point, st.draftLayout?.walls);
+              if (wk) st.placeWallPanel(wk);
+            } else {
+              const cell = this.buildCtrl.worldPointToGrid(hit.point);
+              st.placeOrMoveAtCell(cell.gx, cell.gz);
+            }
           } else {
-            st.placeWallPanel(this.buildCtrl.hitToWallKey(hitType, hit.point));
+            const wk = this.buildCtrl.hitToWallKey(hitType, hit.point);
+            if (wk) st.placeWallPanel(wk);
           }
         }
         return;
@@ -527,6 +580,38 @@ export class BistroWorldEngine {
     }
 
     this.controls.update();
+
+    if (st.wallViewMode === 'cutaway') {
+      const camLen = Math.hypot(this.camera.position.x, this.camera.position.z) || 1;
+      const octant = Math.round(
+        (Math.atan2(this.camera.position.x / camLen, this.camera.position.z / camLen) * 4) / Math.PI,
+      );
+      if (octant !== this.lastCamOctant) {
+        this.lastCamOctant = octant;
+        const restaurant = selectActiveRestaurant(st);
+        const activeLayout =
+          st.buildMode && st.draftLayout
+            ? st.draftLayout
+            : restaurant.layout?.version === 2
+              ? restaurant.layout
+              : normalizeBistroLayout(restaurant.layout, {
+                  tableCount: restaurant.tableCount,
+                  stoveTier: restaurant.stoveTier,
+                  drinkBarTier: restaurant.drinkBarTier,
+                  fridgeCapacity: restaurant.fridgeCapacity,
+                });
+        if (activeLayout.walls && Object.keys(activeLayout.walls).length > 0) {
+          this.environment.syncState(
+            restaurant,
+            activeLayout,
+            st.marketByItem,
+            this.isRushHour,
+            st.wallViewMode,
+            this.camera.position,
+          );
+        }
+      }
+    }
 
     this.lighting.tick(this.elapsedSec, delta);
     this.stations.tick(this.elapsedSec, delta);

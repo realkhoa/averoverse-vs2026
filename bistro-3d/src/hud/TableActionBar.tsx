@@ -46,15 +46,17 @@ export function TableActionBar() {
   const statusLabel =
     tbl.status === 'empty'
       ? 'Bàn trống'
-      : tbl.status === 'eating'
-        ? `Đang ăn (${tbl.eatRemainingSec.toFixed(0)}s)`
-        : activeOrder?.status === 'queued'
-          ? 'Chờ bếp'
-          : activeOrder?.status === 'cooking'
-            ? 'Đang nấu'
-            : activeOrder?.status === 'ready'
-              ? 'Chờ bưng'
-              : 'Đang bưng';
+      : tbl.status === 'dirty'
+        ? 'Bàn bẩn · Nhân viên đang ra dọn'
+        : tbl.status === 'eating'
+          ? `Đang ăn (${tbl.eatRemainingSec.toFixed(0)}s)`
+          : activeOrder?.status === 'queued'
+            ? 'Chờ bếp'
+            : activeOrder?.status === 'cooking'
+              ? 'Đang nấu'
+              : activeOrder?.status === 'ready'
+                ? 'Chờ bưng'
+                : 'Đang bưng';
 
   const isExpedite = activeOrder?.status === 'ready' || activeOrder?.status === 'serving';
 
@@ -78,6 +80,10 @@ export function TableActionBar() {
 
           {tbl.status === 'empty' ? (
             <span className="text-xs font-bold opacity-80">Đang trống · Sẵn sàng đón khách</span>
+          ) : tbl.status === 'dirty' ? (
+            <span className="text-xs font-bold text-amber-300">
+              🧽 Bàn bẩn · Nhân viên chạy bàn đang tự ra dọn
+            </span>
           ) : (
             <>
               <div className="flex flex-col leading-tight">

@@ -35,11 +35,23 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install bistro-3d dependencies
+        run: npm --prefix bistro-3d ci
+
       - name: Run unit tests
         run: bun run test -- --fileParallelism=false
 
+      - name: Run bistro-3d unit tests
+        run: npm --prefix bistro-3d run test
+
       - name: Build frontend & Worker types
         run: bun run build
+
+      - name: Build & bundle Bistro 3D (/bistro3d/)
+        run: |
+          npm --prefix bistro-3d run build
+          rm -rf dist/bistro3d
+          cp -r bistro-3d/dist dist/bistro3d
 
       - name: Verify Cloudflare secrets
         run: |

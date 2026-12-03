@@ -72,6 +72,21 @@ export type AmbienceCategory =
 
 export type DecorZone = 'kitchen' | 'dining' | 'any';
 
+export interface DecorAuraEffect {
+  radiusTiles: number;
+  /** Multiplier on patience decay for nearby dining tables (e.g. 0.85 = -15% decay) */
+  patienceDecayMult?: number;
+  /** Additive Tip bonus in percentage points for nearby dining tables (e.g. 5 = +5% tip) */
+  tipBonusPct?: number;
+  label: string;
+}
+
+export interface TableDecorAuraBonus {
+  patienceDecayMult: number;
+  tipBonusPct: number;
+  sourceIds: string[];
+}
+
 export interface BuildAssetSpec {
   id: string;
   name: string;
@@ -98,6 +113,8 @@ export interface BuildAssetSpec {
   capacityKg?: number;
   /** Shields adjacent dining tables from kitchen smoke penalty */
   blocksKitchenSmoke?: boolean;
+  /** Spatial buff applied to dining tables within `radiusTiles` */
+  auraEffect?: DecorAuraEffect;
 }
 
 export type DecorCatalogItem = BuildAssetSpec;
@@ -150,7 +167,9 @@ export interface BistroLayoutState {
   surfaces: SurfaceSelection;
   /** Per-tile 1x1 custom floor tiles keyed by "${gx},${gz}" -> SurfaceCatalogItem['id'] */
   floorTiles?: Record<string, string>;
-  /** Per-1m wall segment wallpaper panels keyed by "back:${gx}" or "left:${gz}" -> WallStyleSurfaceId */
+  /** Per-edge interior partitions/doors keyed by "h:${gx},${gz}" or "v:${gx},${gz}" -> InteriorWallAssetId */
+  walls?: Record<string, string>;
+  /** Per-1m wall segment wallpaper panels keyed by "back:${gx}", "left:${gz}", or "edge:${orient}:${gx},${gz}:${side}" -> WallStyleSurfaceId */
   wallPanels?: Record<string, string>;
   /** Optional v1 compatibility views preserved on normalize if callers read them */
   stations?: Record<StationId, PlacedStation>;
@@ -799,6 +818,11 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     assetId: 'decor_lantern_cluster',
     description: 'Đèn lồng treo cao tỏa ánh sáng vàng dịu.',
     maxStackSuggested: 3,
+    auraEffect: {
+      radiusTiles: 2.5,
+      tipBonusPct: 5,
+      label: '🏮 +5% Tip bàn kề cạnh (2.5m)',
+    },
   },
   {
     id: 'brass_floor_lamp',
@@ -815,6 +839,11 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     assetId: 'decor_brass_lamp',
     description: 'Ánh sáng ấm góc bàn ăn tối sang trọng.',
     maxStackSuggested: 2,
+    auraEffect: {
+      radiusTiles: 2.5,
+      tipBonusPct: 5,
+      label: '💡 +5% Tip bàn kề cạnh (2.5m)',
+    },
   },
   {
     id: 'vintage_gramophone',
@@ -831,6 +860,11 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     assetId: 'decor_gramophone',
     description: 'Phát nhạc Jazz nhẹ giúp thực khách thư thái.',
     maxStackSuggested: 1,
+    auraEffect: {
+      radiusTiles: 2.5,
+      patienceDecayMult: 0.85,
+      label: '🎧 -15% tụt kiên nhẫn (2.5m)',
+    },
   },
   {
     id: 'koi_fountain',
@@ -847,6 +881,11 @@ export const BUILD_CATALOG: BuildAssetSpec[] = [
     assetId: 'decor_koi_fountain',
     description: 'Tiếng nước chảy nhẹ nhàng, điểm nhấn cao cấp.',
     maxStackSuggested: 1,
+    auraEffect: {
+      radiusTiles: 2.5,
+      patienceDecayMult: 0.85,
+      label: '⛲ -15% tụt kiên nhẫn (2.5m)',
+    },
   },
   {
     id: 'dessert_display_case',
@@ -1048,6 +1087,88 @@ export const SURFACE_BY_ID: Record<string, SurfaceCatalogItem> = Object.fromEntr
 );
 
 export const DEFAULT_OWNED_SURFACES: string[] = ['oak_plank', 'quarry_slate', 'warm_cream'];
+
+export const BISTRO_EDGE_MARGIN = 0.24;
+
+export type InteriorWallKind = 'solid' | 'half' | 'door' | 'pass_window';
+
+export type InteriorWallAssetId =
+  | 'edge_wall_solid'
+  | 'edge_wall_half'
+  | 'edge_wall_door'
+  | 'edge_wall_pass';
+
+export interface WallEdgeSpec {
+  id: InteriorWallAssetId;
+  kind: InteriorWallKind;
+  name: string;
+  priceVnd: number;
+  ambiencePoints: number;
+  blocksMovement: boolean;
+  blocksKitchenSmoke: boolean;
+  primaryHex: string;
+  accentHex: string;
+  description: string;
+}
+
+export const WALL_EDGE_CATALOG: WallEdgeSpec[] = [
+  {
+    id: 'edge_wall_solid',
+    kind: 'solid',
+    name: 'Tường Ngăn Kín (1m)',
+    priceVnd: 12_000,
+    ambiencePoints: 2,
+    blocksMovement: true,
+    blocksKitchenSmoke: true,
+    primaryHex: '#7b5e47',
+    accentHex: '#f5efe6',
+    description:
+      'Đặt dọc mép ngoài ô 1×1 để chia phòng kín, không tốn ô đi lại. Chắn hoàn toàn mùi bếp và tự động nối góc chữ L/T.',
+  },
+  {
+    id: 'edge_wall_half',
+    kind: 'half',
+    name: 'Vách Lửng Gỗ/Kính (1m)',
+    priceVnd: 10_000,
+    ambiencePoints: 2,
+    blocksMovement: true,
+    blocksKitchenSmoke: true,
+    primaryHex: '#8a5a36',
+    accentHex: '#cbd5e1',
+    description:
+      'Vách ngăn lửng hiện đại đặt trên mép ô, vừa phân khu vừa giữ tầm nhìn thoáng cho không gian quán.',
+  },
+  {
+    id: 'edge_wall_door',
+    kind: 'door',
+    name: 'Khung Cửa Đi (1m)',
+    priceVnd: 18_000,
+    ambiencePoints: 3,
+    blocksMovement: false,
+    blocksKitchenSmoke: true,
+    primaryHex: '#5e3c23',
+    accentHex: '#d97706',
+    description:
+      'Đặt trên mép tường ngăn để tạo lối đi thông suốt cho nhân viên & khách mà vẫn giảm ám mùi bếp.',
+  },
+  {
+    id: 'edge_wall_pass',
+    kind: 'pass_window',
+    name: 'Cửa Sổ Ra Món (1m)',
+    priceVnd: 22_000,
+    ambiencePoints: 4,
+    blocksMovement: true,
+    blocksKitchenSmoke: true,
+    primaryHex: '#6c4a32',
+    accentHex: '#facc15',
+    description:
+      'Đặt giữa khu bếp và Quầy Ra Món (Pass): chặn người đi xuyên nhưng đầu bếp vẫn truyền đĩa qua cửa sổ!',
+  },
+];
+
+export const WALL_EDGE_BY_ID: Record<string, WallEdgeSpec> = Object.fromEntries(
+  WALL_EDGE_CATALOG.map((w) => [w.id, w])
+);
 
 export const DEFAULT_TABLE_COORDS: GridCoord[] = [
   { gx: 7, gz: 2 },
@@ -1251,6 +1372,64 @@ function normalizeFloorTiles(raw?: Record<string, string>): Record<string, strin
   return count > 0 ? out : undefined;
 }
 
+export type ParsedWallPanelKey =
+  | { kind: 'back'; gx: number }
+  | { kind: 'left'; gz: number }
+  | { kind: 'edge'; edgeKey: string; orient: 'h' | 'v'; gx: number; gz: number; side: 'n' | 's' | 'w' | 'e' };
+
+export function parseWallEdgeKey(key: string): { orient: 'h' | 'v'; gx: number; gz: number } | null {
+  if (typeof key !== 'string' || key.length < 5) return null;
+  const colon = key.indexOf(':');
+  if (colon !== 1) return null;
+  const orient = key[0];
+  if (orient !== 'h' && orient !== 'v') return null;
+  const parts = key.slice(2).split(',');
+  if (parts.length !== 2) return null;
+  const gx = Number(parts[0]);
+  const gz = Number(parts[1]);
+  if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
+  return { orient, gx, gz };
+}
+
+export function isValidInteriorWallEdge(key: string): boolean {
+  const parsed = parseWallEdgeKey(key);
+  if (!parsed) return false;
+  if (parsed.orient === 'h') {
+    return parsed.gx >= 0 && parsed.gx < BISTRO_GRID_WIDTH && parsed.gz >= 1 && parsed.gz < BISTRO_GRID_HEIGHT;
+  }
+  return parsed.gx >= 1 && parsed.gx < BISTRO_GRID_WIDTH && parsed.gz >= 0 && parsed.gz < BISTRO_GRID_HEIGHT;
+}
+
+export function parseWallPanelKey(key: string): ParsedWallPanelKey | null {
+  if (typeof key !== 'string') return null;
+  if (key.startsWith('back:')) {
+    const gx = Number(key.slice(5));
+    if (!Number.isInteger(gx) || gx < 0 || gx >= BISTRO_GRID_WIDTH) return null;
+    return { kind: 'back', gx };
+  }
+  if (key.startsWith('left:')) {
+    const gz = Number(key.slice(5));
+    if (!Number.isInteger(gz) || gz < 0 || gz >= BISTRO_GRID_HEIGHT) return null;
+    return { kind: 'left', gz };
+  }
+  if (key.startsWith('edge:')) {
+    const rest = key.slice(5);
+    const lastColon = rest.lastIndexOf(':');
+    if (lastColon <= 0) return null;
+    const edgeKey = rest.slice(0, lastColon);
+    const side = rest.slice(lastColon + 1);
+    const parsed = parseWallEdgeKey(edgeKey);
+    if (!parsed || !isValidInteriorWallEdge(edgeKey)) return null;
+    if (parsed.orient === 'h' && (side === 'n' || side === 's')) {
+      return { kind: 'edge', edgeKey, orient: 'h', gx: parsed.gx, gz: parsed.gz, side };
+    }
+    if (parsed.orient === 'v' && (side === 'w' || side === 'e')) {
+      return { kind: 'edge', edgeKey, orient: 'v', gx: parsed.gx, gz: parsed.gz, side };
+    }
+  }
+  return null;
+}
+
 function normalizeWallPanels(raw?: Record<string, string>): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
@@ -1258,17 +1437,27 @@ function normalizeWallPanels(raw?: Record<string, string>): Record<string, strin
   for (const [k, v] of Object.entries(raw)) {
     const surf = SURFACE_BY_ID[v];
     if (!surf || surf.slot !== 'wallStyle') continue;
-    if (k.startsWith('back:')) {
-      const gx = Number(k.slice(5));
-      if (!Number.isInteger(gx) || gx < 0 || gx >= BISTRO_GRID_WIDTH) continue;
-      out[`back:${gx}`] = surf.id;
-      count++;
-    } else if (k.startsWith('left:')) {
-      const gz = Number(k.slice(5));
-      if (!Number.isInteger(gz) || gz < 0 || gz >= BISTRO_GRID_HEIGHT) continue;
-      out[`left:${gz}`] = surf.id;
-      count++;
-    }
+    const parsed = parseWallPanelKey(k);
+    if (!parsed) continue;
+    if (parsed.kind === 'back') out[`back:${parsed.gx}`] = surf.id;
+    else if (parsed.kind === 'left') out[`left:${parsed.gz}`] = surf.id;
+    else out[`edge:${parsed.edgeKey}:${parsed.side}`] = surf.id;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function normalizeWallEdges(raw?: Record<string, string>): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const spec = WALL_EDGE_BY_ID[v];
+    if (!spec) continue;
+    const parsed = parseWallEdgeKey(k);
+    if (!parsed || !isValidInteriorWallEdge(`${parsed.orient}:${parsed.gx},${parsed.gz}`)) continue;
+    out[`${parsed.orient}:${parsed.gx},${parsed.gz}`] = spec.id;
+    count++;
   }
   return count > 0 ? out : undefined;
 }
@@ -1288,6 +1477,16 @@ export function countPlacedSurfaceUnits(layout: BistroLayoutState): Record<strin
   return counts;
 }
 
+export function countPlacedWallUnits(layout: BistroLayoutState): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (layout.walls) {
+    for (const id of Object.values(layout.walls)) {
+      if (WALL_EDGE_BY_ID[id]) counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
 export function normalizeBistroLayout(
   rawLayout: Partial<BistroLayoutState> | undefined | null,
   hintsInput: number | LegacyLayoutHints = 4
@@ -1301,6 +1500,7 @@ export function normalizeBistroLayout(
 
   const floorTiles = normalizeFloorTiles(rawLayout.floorTiles);
   const wallPanels = normalizeWallPanels(rawLayout.wallPanels);
+  const walls = normalizeWallEdges(rawLayout.walls);
 
   // Case A: Unified v2 layout with `items[]`
   if (Array.isArray(rawLayout.items)) {
@@ -1329,6 +1529,7 @@ export function normalizeBistroLayout(
       surfaces: normalizeSurfaces(rawLayout.surfaces),
       ...(floorTiles ? { floorTiles } : {}),
       ...(wallPanels ? { wallPanels } : {}),
+      ...(walls ? { walls } : {}),
     });
   }
 
@@ -1426,6 +1627,9 @@ export function deriveDefaultOwnedAssetsFromLayout(
   for (const it of layout.items) {
     placed[it.assetId] = (placed[it.assetId] ?? 0) + 1;
   }
+  for (const [wallId, qty] of Object.entries(countPlacedWallUnits(layout))) {
+    placed[wallId] = (placed[wallId] ?? 0) + qty;
+  }
   if (legacyOwnedDecor) {
     for (const [id, qty] of Object.entries(legacyOwnedDecor)) {
       if (!BUILD_ASSET_BY_ID[id]) continue;
@@ -1464,9 +1668,296 @@ export function isInBounds(gx: number, gz: number, w = 1, d = 1): boolean {
   return gx >= 0 && gz >= 0 && gx + w <= BISTRO_GRID_WIDTH && gz + d <= BISTRO_GRID_HEIGHT;
 }
 
+export type SubCellZone = 'center' | 'north' | 'south' | 'west' | 'east';
+
+export interface SubCellHit {
+  gx: number;
+  gz: number;
+  zone: SubCellZone;
+  /** Canonical interior wall edge key ("h:gx,gz" or "v:gx,gz"), or null when in center or outer boundary. */
+  edgeKey: string | null;
+}
+
+/**
+ * Classifies a world XZ hit into a tile's Center zone vs its 4 diagonal mitered Edge bands
+ * (matching the 1-center + 4-outer-edge grid model).
+ */
+export function hitPointToSubCell(
+  x: number,
+  z: number,
+  edgeMargin = BISTRO_EDGE_MARGIN
+): SubCellHit {
+  const { gx, gz } = worldToGrid(x, z);
+  const u = Math.max(0, Math.min(0.999999, x + BISTRO_GRID_WIDTH / 2 - gx));
+  const v = Math.max(0, Math.min(0.999999, z + BISTRO_GRID_HEIGHT / 2 - gz));
+
+  if (u >= edgeMargin && u <= 1 - edgeMargin && v >= edgeMargin && v <= 1 - edgeMargin) {
+    return { gx, gz, zone: 'center', edgeKey: null };
+  }
+
+  const du = u - 0.5;
+  const dv = v - 0.5;
+  let zone: SubCellZone;
+  let candidate: string;
+  if (Math.abs(dv) >= Math.abs(du)) {
+    if (dv < 0) {
+      zone = 'north';
+      candidate = `h:${gx},${gz}`;
+    } else {
+      zone = 'south';
+      candidate = `h:${gx},${gz + 1}`;
+    }
+  } else if (du < 0) {
+    zone = 'west';
+    candidate = `v:${gx},${gz}`;
+  } else {
+    zone = 'east';
+    candidate = `v:${gx + 1},${gz}`;
+  }
+
+  return {
+    gx,
+    gz,
+    zone,
+    edgeKey: isValidInteriorWallEdge(candidate) ? candidate : null,
+  };
+}
+
+export function wallEdgeToWorldCenter(
+  edgeKey: string
+): { x: number; z: number; orient: 'h' | 'v'; gx: number; gz: number } | null {
+  const parsed = parseWallEdgeKey(edgeKey);
+  if (!parsed) return null;
+  if (parsed.orient === 'h') {
+    return {
+      orient: 'h',
+      gx: parsed.gx,
+      gz: parsed.gz,
+      x: parsed.gx + 0.5 - BISTRO_GRID_WIDTH / 2,
+      z: parsed.gz - BISTRO_GRID_HEIGHT / 2,
+    };
+  }
+  return {
+    orient: 'v',
+    gx: parsed.gx,
+    gz: parsed.gz,
+    x: parsed.gx - BISTRO_GRID_WIDTH / 2,
+    z: parsed.gz + 0.5 - BISTRO_GRID_HEIGHT / 2,
+  };
+}
+
+export function edgeKeyBetweenCoords(ax: number, az: number, bx: number, bz: number): string | null {
+  const dx = bx - ax;
+  const dz = bz - az;
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return null;
+  if (dx === 1) return `v:${bx},${az}`;
+  if (dx === -1) return `v:${ax},${az}`;
+  if (dz === 1) return `h:${ax},${bz}`;
+  return `h:${ax},${az}`;
+}
+
+export function hasBlockingWallBetween(
+  blockedEdges: ReadonlySet<string> | undefined,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): boolean {
+  if (!blockedEdges || blockedEdges.size === 0) return false;
+  const dx = bx - ax;
+  const dz = bz - az;
+  if (dx === 0 && dz === 0) return false;
+  if (Math.abs(dx) + Math.abs(dz) === 1) {
+    const k = edgeKeyBetweenCoords(ax, az, bx, bz);
+    return k !== null && blockedEdges.has(k);
+  }
+  if (Math.abs(dx) === 1 && Math.abs(dz) === 1) {
+    const k1 = edgeKeyBetweenCoords(ax, az, bx, az);
+    const k2 = edgeKeyBetweenCoords(ax, az, ax, bz);
+    const k3 = edgeKeyBetweenCoords(bx, az, bx, bz);
+    const k4 = edgeKeyBetweenCoords(ax, bz, bx, bz);
+    return (
+      (k1 !== null && blockedEdges.has(k1)) ||
+      (k2 !== null && blockedEdges.has(k2)) ||
+      (k3 !== null && blockedEdges.has(k3)) ||
+      (k4 !== null && blockedEdges.has(k4))
+    );
+  }
+  return false;
+}
+
+export const CONNECT_BIT_N = 1;
+export const CONNECT_BIT_E = 2;
+export const CONNECT_BIT_S = 4;
+export const CONNECT_BIT_W = 8;
+
+/**
+ * 4-bit N/E/S/W connected-texture mask (`0..15`) for tile `(gx, gz)`.
+ * A neighbor bit is set when it carries the identical surface ID AND no edge wall splits them.
+ */
+export function computeFloorConnectedMask(
+  gx: number,
+  gz: number,
+  surfaceId: string,
+  getTileSurface: (x: number, z: number) => string | null,
+  blockedEdges?: ReadonlySet<string>
+): number {
+  let mask = 0;
+  if (gz > 0 && getTileSurface(gx, gz - 1) === surfaceId && !blockedEdges?.has(`h:${gx},${gz}`)) {
+    mask |= CONNECT_BIT_N;
+  }
+  if (
+    gx + 1 < BISTRO_GRID_WIDTH &&
+    getTileSurface(gx + 1, gz) === surfaceId &&
+    !blockedEdges?.has(`v:${gx + 1},${gz}`)
+  ) {
+    mask |= CONNECT_BIT_E;
+  }
+  if (
+    gz + 1 < BISTRO_GRID_HEIGHT &&
+    getTileSurface(gx, gz + 1) === surfaceId &&
+    !blockedEdges?.has(`h:${gx},${gz + 1}`)
+  ) {
+    mask |= CONNECT_BIT_S;
+  }
+  if (gx > 0 && getTileSurface(gx - 1, gz) === surfaceId && !blockedEdges?.has(`v:${gx},${gz}`)) {
+    mask |= CONNECT_BIT_W;
+  }
+  return mask;
+}
+
 // ---------------------------------------------------------------------------
 // Multi-Unit Collider Grid & Derived Capabilities
 // ---------------------------------------------------------------------------
+
+export interface InteractTileSpec {
+  gx: number;
+  gz: number;
+  kind: 'front' | 'passPickup' | 'passDrop' | 'perimeter';
+  facingRad: number;
+  /** Adjacent footprint tile of the station/table touching this slot. */
+  fromGx?: number;
+  fromGz?: number;
+}
+
+/**
+ * Returns the unit grid direction of an item's local +Z ("front") edge after rotation.
+ * Matches Three.js `rotation.y = -(rotation * Math.PI) / 180`.
+ */
+export function getFrontDirection(rotation: GridRotation): { dx: number; dz: number } {
+  if (rotation === 90) return { dx: -1, dz: 0 };
+  if (rotation === 180) return { dx: 0, dz: -1 };
+  if (rotation === 270) return { dx: 1, dz: 0 };
+  return { dx: 0, dz: 1 };
+}
+
+function getEdgeCoordsForDir(
+  gx: number,
+  gz: number,
+  w: number,
+  d: number,
+  dir: { dx: number; dz: number }
+): Array<{ gx: number; gz: number; fromGx: number; fromGz: number }> {
+  const out: Array<{ gx: number; gz: number; fromGx: number; fromGz: number }> = [];
+  if (dir.dz === 1) {
+    for (let dx = 0; dx < w; dx++) out.push({ gx: gx + dx, gz: gz + d, fromGx: gx + dx, fromGz: gz + d - 1 });
+  } else if (dir.dz === -1) {
+    for (let dx = 0; dx < w; dx++) out.push({ gx: gx + dx, gz: gz - 1, fromGx: gx + dx, fromGz: gz });
+  } else if (dir.dx === 1) {
+    for (let dz = 0; dz < d; dz++) out.push({ gx: gx + w, gz: gz + dz, fromGx: gx + w - 1, fromGz: gz + dz });
+  } else {
+    for (let dz = 0; dz < d; dz++) out.push({ gx: gx - 1, gz: gz + dz, fromGx: gx, fromGz: gz + dz });
+  }
+  return out;
+}
+
+/**
+ * Computes the expected standing/interaction slots (centered on each adjacent 1x1 tile)
+ * for a placed item or ghost preview based on its role, rotated footprint, and facing.
+ * - `stove`, `drinkBar`, `fridge`, `shippingBin`, `register`: front face only (`+Z` rotated).
+ * - `passCounter`: front face (`passPickup` for waiters) + back face (`passDrop` for chefs).
+ * - `diningTable`: front seat first + open perimeter sides for waiters/cleaners.
+ */
+export function getExpectedInteractSlotsForItem(
+  role: BuildAssetRole,
+  gx: number,
+  gz: number,
+  w: number,
+  d: number,
+  rotation: GridRotation
+): InteractTileSpec[] {
+  const front = getFrontDirection(rotation);
+  const faceFrontInward = Math.atan2(-front.dx, -front.dz);
+  const back = { dx: -front.dx, dz: -front.dz };
+  const faceBackInward = Math.atan2(front.dx, front.dz);
+
+  if (
+    role === 'stove' ||
+    role === 'drinkBar' ||
+    role === 'fridge' ||
+    role === 'shippingBin' ||
+    role === 'register'
+  ) {
+    return getEdgeCoordsForDir(gx, gz, w, d, front).map((c) => ({
+      gx: c.gx,
+      gz: c.gz,
+      fromGx: c.fromGx,
+      fromGz: c.fromGz,
+      kind: 'front',
+      facingRad: faceFrontInward,
+    }));
+  }
+
+  if (role === 'passCounter') {
+    const pickup = getEdgeCoordsForDir(gx, gz, w, d, front).map((c) => ({
+      gx: c.gx,
+      gz: c.gz,
+      fromGx: c.fromGx,
+      fromGz: c.fromGz,
+      kind: 'passPickup' as const,
+      facingRad: faceFrontInward,
+    }));
+    const drop = getEdgeCoordsForDir(gx, gz, w, d, back).map((c) => ({
+      gx: c.gx,
+      gz: c.gz,
+      fromGx: c.fromGx,
+      fromGz: c.fromGz,
+      kind: 'passDrop' as const,
+      facingRad: faceBackInward,
+    }));
+    return [...pickup, ...drop];
+  }
+
+  if (role === 'diningTable') {
+    const out: InteractTileSpec[] = [];
+    const seen = new Set<string>();
+    const dirs: { dx: number; dz: number }[] = [
+      front,
+      back,
+      { dx: -front.dz, dz: front.dx },
+      { dx: front.dz, dz: -front.dx },
+    ];
+    for (const dir of dirs) {
+      const fRad = Math.atan2(-dir.dx, -dir.dz);
+      for (const c of getEdgeCoordsForDir(gx, gz, w, d, dir)) {
+        const k = `${c.gx},${c.gz}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({
+          gx: c.gx,
+          gz: c.gz,
+          fromGx: c.fromGx,
+          fromGz: c.fromGz,
+          kind: 'perimeter',
+          facingRad: fRad,
+        });
+      }
+    }
+    return out;
+  }
+
+  return [];
+}
 
 export interface ColliderGrid {
   width: number;
@@ -1477,6 +1968,32 @@ export interface ColliderGrid {
   roleInteractTiles: Record<BuildAssetRole, GridCoord[]>;
   stationInteractTiles: Record<StationId, GridCoord[]>;
   tableInteractTiles: Record<number, GridCoord[]>;
+  /** Waiter-facing side of Pass Counters (`+Z` front rotated). */
+  passPickupTiles: GridCoord[];
+  /** Chef-facing side of Pass Counters (`-Z` back rotated). */
+  passDropTiles: GridCoord[];
+  /** Inward-facing radian angle per role interact tile (`"${gx},${gz}"`). */
+  roleTileFacing: Record<BuildAssetRole, Record<string, number>>;
+  passPickupFacing: Record<string, number>;
+  passDropFacing: Record<string, number>;
+  /** Placed interior wall edges (`"h:gx,gz"` / `"v:gx,gz"`) -> WallEdgeSpec['id'] */
+  wallEdges: Record<string, string>;
+  wallKinds: Record<string, InteriorWallKind>;
+  /** Edge keys that block agent movement (`solid`, `half`, `pass_window`). */
+  blockedEdges: Set<string>;
+}
+
+function isInteractionBlockedByWall(
+  edgeKey: string | null,
+  role: BuildAssetRole,
+  wallKinds: Record<string, InteriorWallKind>
+): boolean {
+  if (!edgeKey) return false;
+  const kind = wallKinds[edgeKey];
+  if (!kind) return false;
+  if (kind === 'door') return false;
+  if (kind === 'pass_window' && role === 'passCounter') return false;
+  return true;
 }
 
 function createEmptyRoleRecord<T>(factory: () => T): Record<BuildAssetRole, T> {
@@ -1502,6 +2019,22 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     Array.from({ length: BISTRO_GRID_WIDTH }, () => null)
   );
 
+  // 0. Resolve interior edge walls (`walls`) into blockedEdges + wallKinds
+  const wallEdges: Record<string, string> = {};
+  const wallKinds: Record<string, InteriorWallKind> = {};
+  const blockedEdges = new Set<string>();
+  if (layout.walls) {
+    for (const [edgeKey, wallAssetId] of Object.entries(layout.walls)) {
+      const spec = WALL_EDGE_BY_ID[wallAssetId];
+      if (!spec || !isValidInteriorWallEdge(edgeKey)) continue;
+      wallEdges[edgeKey] = spec.id;
+      wallKinds[edgeKey] = spec.kind;
+      if (spec.blocksMovement) {
+        blockedEdges.add(edgeKey);
+      }
+    }
+  }
+
   // 1. Stamp all solid items onto grid
   for (const item of layout.items) {
     const spec = BUILD_ASSET_BY_ID[item.assetId];
@@ -1522,11 +2055,18 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     }
   }
 
-  // 2. Compute interactable tiles per placed item and aggregated by role
+  // 2. Compute directional interactable tiles per placed item and aggregated by role
   const itemInteractTiles: Record<string, GridCoord[]> = {};
   const roleInteractTiles: Record<BuildAssetRole, GridCoord[]> = createEmptyRoleRecord(() => []);
   const roleSeen: Record<BuildAssetRole, Set<string>> = createEmptyRoleRecord(() => new Set<string>());
+  const roleTileFacing: Record<BuildAssetRole, Record<string, number>> = createEmptyRoleRecord(() => ({}));
   const tableInteractTiles: Record<number, GridCoord[]> = {};
+  const passPickupTiles: GridCoord[] = [];
+  const passDropTiles: GridCoord[] = [];
+  const passPickupSeen = new Set<string>();
+  const passDropSeen = new Set<string>();
+  const passPickupFacing: Record<string, number> = {};
+  const passDropFacing: Record<string, number> = {};
 
   for (const item of layout.items) {
     const spec = BUILD_ASSET_BY_ID[item.assetId];
@@ -1535,27 +2075,76 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     const list: GridCoord[] = [];
     const seen = new Set<string>();
 
-    const tryAdd = (gx: number, gz: number) => {
-      if (!isInBounds(gx, gz) || cells[gz][gx] === 'SOLID') return;
-      const key = `${gx},${gz}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      cells[gz][gx] = 'INTERACT';
-      const coord = { gx, gz };
-      list.push(coord);
+    const expectedSlots = getExpectedInteractSlotsForItem(
+      spec.role,
+      item.gx,
+      item.gz,
+      w,
+      d,
+      item.rotation
+    );
+
+    for (const slot of expectedSlots) {
+      if (!isInBounds(slot.gx, slot.gz) || cells[slot.gz][slot.gx] === 'SOLID') continue;
+      if (typeof slot.fromGx === 'number' && typeof slot.fromGz === 'number') {
+        const edgeK = edgeKeyBetweenCoords(slot.fromGx, slot.fromGz, slot.gx, slot.gz);
+        if (isInteractionBlockedByWall(edgeK, spec.role, wallKinds)) continue;
+      }
+      const key = `${slot.gx},${slot.gz}`;
+      cells[slot.gz][slot.gx] = 'INTERACT';
+      const coord = { gx: slot.gx, gz: slot.gz };
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(coord);
+      }
       if (!roleSeen[spec.role].has(key)) {
         roleSeen[spec.role].add(key);
         roleInteractTiles[spec.role].push(coord);
+        roleTileFacing[spec.role][key] = slot.facingRad;
       }
-    };
-
-    for (let dx = 0; dx < w; dx++) {
-      tryAdd(item.gx + dx, item.gz + d);
-      tryAdd(item.gx + dx, item.gz - 1);
+      if (slot.kind === 'passPickup' && !passPickupSeen.has(key)) {
+        passPickupSeen.add(key);
+        passPickupTiles.push(coord);
+        passPickupFacing[key] = slot.facingRad;
+      } else if (slot.kind === 'passDrop' && !passDropSeen.has(key)) {
+        passDropSeen.add(key);
+        passDropTiles.push(coord);
+        passDropFacing[key] = slot.facingRad;
+      }
     }
-    for (let dz = 0; dz < d; dz++) {
-      tryAdd(item.gx - 1, item.gz + dz);
-      tryAdd(item.gx + w, item.gz + dz);
+
+    // Legacy fallback: if a storage/bin/register item was placed flush against a wall with 0 open front tiles,
+    // fall back to open perimeter tiles so legacy saves stay OPEN while Build Mode previews the red front X.
+    if (
+      list.length === 0 &&
+      (spec.role === 'fridge' || spec.role === 'shippingBin' || spec.role === 'register')
+    ) {
+      const front = getFrontDirection(item.rotation);
+      const fallbackDirs = [
+        { dx: -front.dx, dz: -front.dz },
+        { dx: -front.dz, dz: front.dx },
+        { dx: front.dz, dz: -front.dx },
+      ];
+      for (const dir of fallbackDirs) {
+        const fRad = Math.atan2(-dir.dx, -dir.dz);
+        for (const c of getEdgeCoordsForDir(item.gx, item.gz, w, d, dir)) {
+          if (!isInBounds(c.gx, c.gz) || cells[c.gz][c.gx] === 'SOLID') continue;
+          const edgeK = edgeKeyBetweenCoords(c.fromGx, c.fromGz, c.gx, c.gz);
+          if (isInteractionBlockedByWall(edgeK, spec.role, wallKinds)) continue;
+          const key = `${c.gx},${c.gz}`;
+          cells[c.gz][c.gx] = 'INTERACT';
+          const coord = { gx: c.gx, gz: c.gz };
+          if (!seen.has(key)) {
+            seen.add(key);
+            list.push(coord);
+          }
+          if (!roleSeen[spec.role].has(key)) {
+            roleSeen[spec.role].add(key);
+            roleInteractTiles[spec.role].push(coord);
+            roleTileFacing[spec.role][key] = fRad;
+          }
+        }
+      }
     }
 
     itemInteractTiles[item.uid] = list;
@@ -1582,6 +2171,14 @@ export function buildColliderGrid(rawLayout: BistroLayoutState): ColliderGrid {
     roleInteractTiles,
     stationInteractTiles,
     tableInteractTiles,
+    passPickupTiles,
+    passDropTiles,
+    roleTileFacing,
+    passPickupFacing,
+    passDropFacing,
+    wallEdges,
+    wallKinds,
+    blockedEdges,
   };
 }
 
@@ -1659,6 +2256,11 @@ export function findPathAStar(
         if (grid.cells[curr.gz][nx] === 'SOLID' || grid.cells[nz][curr.gx] === 'SOLID') {
           continue;
         }
+        if (hasBlockingWallBetween(grid.blockedEdges, curr.gx, curr.gz, nx, nz)) {
+          continue;
+        }
+      } else if (hasBlockingWallBetween(grid.blockedEdges, curr.gx, curr.gz, nx, nz)) {
+        continue;
       }
 
       const nKey = key(nx, nz);
@@ -1682,7 +2284,80 @@ export function findPathAStar(
   return [];
 }
 
+function segmentsIntersect2D(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number
+): boolean {
+  const rX = bx - ax;
+  const rZ = bz - az;
+  const sX = dx - cx;
+  const sZ = dz - cz;
+  const denom = rX * sZ - rZ * sX;
+  const qpx = cx - ax;
+  const qpz = cz - az;
+  if (Math.abs(denom) < 1e-7) {
+    // Collinear or parallel
+    if (Math.abs(qpx * rZ - qpz * rX) > 1e-5) return false;
+    const rr = rX * rX + rZ * rZ;
+    if (rr < 1e-7) return false;
+    const t0 = (qpx * rX + qpz * rZ) / rr;
+    const t1 = t0 + (sX * rX + sZ * rZ) / rr;
+    return Math.max(0, Math.min(t0, t1)) <= Math.min(1, Math.max(t0, t1));
+  }
+  const t = (qpx * sZ - qpz * sX) / denom;
+  const u = (qpx * rZ - qpz * rX) / denom;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+
 function hasLineOfSight(grid: ColliderGrid, a: GridCoord, b: GridCoord): boolean {
+  const ax = a.gx + 0.5;
+  const az = a.gz + 0.5;
+  const bx = b.gx + 0.5;
+  const bz = b.gz + 0.5;
+
+  if (grid.blockedEdges.size > 0) {
+    const pad = 0.14;
+    for (const edgeKey of grid.blockedEdges) {
+      const parsed = parseWallEdgeKey(edgeKey);
+      if (!parsed) continue;
+      if (parsed.orient === 'h') {
+        if (
+          segmentsIntersect2D(
+            ax,
+            az,
+            bx,
+            bz,
+            parsed.gx - pad,
+            parsed.gz,
+            parsed.gx + 1 + pad,
+            parsed.gz
+          )
+        ) {
+          return false;
+        }
+      } else if (
+        segmentsIntersect2D(
+          ax,
+          az,
+          bx,
+          bz,
+          parsed.gx,
+          parsed.gz - pad,
+          parsed.gx,
+          parsed.gz + 1 + pad
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+
   const steps = Math.max(Math.abs(b.gx - a.gx), Math.abs(b.gz - a.gz)) * 3;
   if (steps === 0) return true;
   for (let i = 1; i <= steps; i++) {
@@ -1941,6 +2616,7 @@ export function validateBistroLayout(
         const nx = c.gx + dir.dx;
         const nz = c.gz + dir.dz;
         if (!isInBounds(nx, nz) || grid.cells[nz][nx] === 'SOLID') continue;
+        if (hasBlockingWallBetween(grid.blockedEdges, c.gx, c.gz, nx, nz)) continue;
         const k = `${nx},${nz}`;
         if (!reachableTiles.has(k)) {
           reachableTiles.add(k);
@@ -1964,7 +2640,12 @@ export function validateBistroLayout(
     }
   }
 
-  // A* distances across multi-unit interact lists
+  const passChefTargets =
+    grid.passDropTiles.length > 0 ? grid.passDropTiles : grid.roleInteractTiles.passCounter;
+  const passWaiterTargets =
+    grid.passPickupTiles.length > 0 ? grid.passPickupTiles : grid.roleInteractTiles.passCounter;
+
+  // A* distances across multi-unit interact lists (chef drops at back, waiter picks up at front)
   const fridgeToStove = findBestPathBetweenInteractLists(
     grid,
     grid.roleInteractTiles.fridge,
@@ -1978,12 +2659,12 @@ export function validateBistroLayout(
   const stoveToPass = findBestPathBetweenInteractLists(
     grid,
     grid.roleInteractTiles.stove,
-    grid.roleInteractTiles.passCounter
+    passChefTargets
   );
   const drinkBarToPass = findBestPathBetweenInteractLists(
     grid,
     grid.roleInteractTiles.drinkBar,
-    grid.roleInteractTiles.passCounter
+    passChefTargets
   );
 
   const passToTableTiles: Record<number, number> = {};
@@ -1994,7 +2675,7 @@ export function validateBistroLayout(
   for (const tbl of placedTables) {
     if (typeof tbl.tableNumber !== 'number') continue;
     const tTiles = grid.tableInteractTiles[tbl.tableNumber] ?? [];
-    const passRes = findBestPathBetweenInteractLists(grid, grid.roleInteractTiles.passCounter, tTiles);
+    const passRes = findBestPathBetweenInteractLists(grid, passWaiterTargets, tTiles);
     const entRes = findBestPathBetweenInteractLists(grid, [ENTRANCE_TILE], tTiles);
     passToTableTiles[tbl.tableNumber] = Number(passRes.distanceTiles.toFixed(2));
     if (passRes.path.length > 0) {
@@ -2114,7 +2795,9 @@ export function evaluateRestaurantReadiness(
           ? 'Chưa đặt Quầy Ra Món để chuyển đồ ăn'
           : !isRoleReachable('passCounter')
             ? 'Quầy Ra Món đang bị chặn lối'
-            : `${capacities.passCounterCount} quầy trung chuyển`,
+            : validation.grid.passDropTiles.length === 0 || validation.grid.passPickupTiles.length === 0
+              ? 'Nên chừa trống cả mặt Bếp (đặt món) và mặt Sảnh (lấy món)'
+              : `${capacities.passCounterCount} quầy trung chuyển (2 mặt Bếp/Sảnh)`,
       suggestedRole: 'passCounter',
     },
     {
@@ -2300,7 +2983,14 @@ export function computeBistroAmbience(
     if (!surf) continue;
     customTileBonus += Math.min(3, Math.ceil((unitQty * surf.ambiencePoints) / 16));
   }
-  rawCat.surfaces += Math.min(8, customTileBonus);
+  const wallEdgeUnits = countPlacedWallUnits(layout);
+  let wallEdgeBonus = 0;
+  for (const [wallId, qty] of Object.entries(wallEdgeUnits)) {
+    const wall = WALL_EDGE_BY_ID[wallId];
+    if (!wall) continue;
+    wallEdgeBonus += Math.min(4, Math.ceil((qty * wall.ambiencePoints) / 4));
+  }
+  rawCat.surfaces += Math.min(8, customTileBonus) + Math.min(4, wallEdgeBonus);
 
   // 2. All placed assets contribute Ambience with strict duplicate decay (100% -> 50% -> 20% -> 0%)
   // Tables have gentler diminishing allowance up to 6 identical tables so scaling seating isn't punished unfairly
@@ -2308,15 +2998,20 @@ export function computeBistroAmbience(
   let diminishingItemsCount = 0;
   let decorCount = 0;
 
-  const stoves: Array<{ cx: number; cz: number }> = [];
-  const tables: Array<{ cx: number; cz: number }> = [];
+  const stoves: Array<{ cx: number; cz: number; gx: number; gz: number }> = [];
+  const tables: Array<{ cx: number; cz: number; gx: number; gz: number }> = [];
   const blockers: Array<{ cx: number; cz: number }> = [];
 
   for (const placed of layout.items) {
     const spec = BUILD_ASSET_BY_ID[placed.assetId];
     if (!spec) continue;
     const fp = getRotatedFootprint(spec.width, spec.depth, placed.rotation);
-    const center = { cx: placed.gx + fp.w / 2, cz: placed.gz + fp.d / 2 };
+    const center = {
+      cx: placed.gx + fp.w / 2,
+      cz: placed.gz + fp.d / 2,
+      gx: placed.gx,
+      gz: placed.gz,
+    };
 
     if (spec.role === 'stove') stoves.push(center);
     if (spec.role === 'diningTable') tables.push(center);
@@ -2336,14 +3031,63 @@ export function computeBistroAmbience(
     rawCat[spec.category] += spec.ambiencePoints * mult;
   }
 
-  // 3. Kitchen Smoke Rule: stoves placed right next to dining tables without a range_hood or half-wall suffer -3
+  // 3. Kitchen Smoke Rule: stoves near dining tables suffer -3 unless a range_hood/half-wall is nearby
+  //    or interior edge walls block smoke propagation between the stove and dining tables.
+  const wallEdges = layout.walls ?? {};
+  const isSmokeBlockedEdge = (edgeKey: string | null): 'open' | 'door' | 'blocked' => {
+    if (!edgeKey) return 'open';
+    const wId = wallEdges[edgeKey];
+    if (!wId) return 'open';
+    const spec = WALL_EDGE_BY_ID[wId];
+    if (!spec || !spec.blocksKitchenSmoke) return 'open';
+    return spec.kind === 'door' ? 'door' : 'blocked';
+  };
+  const computeSmokeSpreadTiles = (sx: number, sz: number): Set<string> => {
+    const maxCost = 3;
+    const bestCost = new Map<string, number>([[`${sx},${sz}`, 0]]);
+    const queue: Array<{ gx: number; gz: number; cost: number }> = [{ gx: sx, gz: sz, cost: 0 }];
+    const dirs = [
+      { dx: 1, dz: 0 },
+      { dx: -1, dz: 0 },
+      { dx: 0, dz: 1 },
+      { dx: 0, dz: -1 },
+    ];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const dir of dirs) {
+        const nx = cur.gx + dir.dx;
+        const nz = cur.gz + dir.dz;
+        if (!isInBounds(nx, nz)) continue;
+        const edgeState = isSmokeBlockedEdge(edgeKeyBetweenCoords(cur.gx, cur.gz, nx, nz));
+        if (edgeState === 'blocked') continue;
+        const stepCost = edgeState === 'door' ? 3 : 1;
+        const nextCost = cur.cost + stepCost;
+        if (nextCost > maxCost) continue;
+        const nKey = `${nx},${nz}`;
+        if (nextCost < (bestCost.get(nKey) ?? Infinity)) {
+          bestCost.set(nKey, nextCost);
+          queue.push({ gx: nx, gz: nz, cost: nextCost });
+        }
+      }
+    }
+    return new Set(bestCost.keys());
+  };
+
   let smokePenaltyPoints = 0;
   for (const st of stoves) {
-    const nearTable = tables.some((tb) => Math.hypot(tb.cx - st.cx, tb.cz - st.cz) <= 2.1);
-    if (nearTable) {
+    const nearbyTables = tables.filter((tb) => Math.hypot(tb.cx - st.cx, tb.cz - st.cz) <= 2.1);
+    if (nearbyTables.length > 0) {
       const hasVentilation = blockers.some((bl) => Math.hypot(bl.cx - st.cx, bl.cz - st.cz) <= 1.8);
       if (!hasVentilation) {
-        smokePenaltyPoints += 3;
+        const hasWalls = Object.keys(wallEdges).length > 0;
+        if (!hasWalls) {
+          smokePenaltyPoints += 3;
+        } else {
+          const smokeReachable = computeSmokeSpreadTiles(st.gx, st.gz);
+          if (nearbyTables.some((tb) => smokeReachable.has(`${tb.gx},${tb.gz}`))) {
+            smokePenaltyPoints += 3;
+          }
+        }
       }
     }
   }
@@ -2408,6 +3152,72 @@ export function computeBistroAmbience(
   };
 }
 
+/**
+ * Computes per-table spatial buffs granted by nearby Functional Decor items (`auraEffect`).
+ * Deduplicates by distinct decor `assetId` per table so spamming identical decor never stacks infinitely:
+ *  - Calm sources (`patienceDecayMult`): 1 source -> 0.85, 2+ distinct sources -> 0.80 floor.
+ *  - Lighting Tip sources (`tipBonusPct`): +5% per distinct source, capped at +10% per table.
+ */
+export function computeTableDecorAuras(
+  rawLayout: BistroLayoutState,
+): Record<number, TableDecorAuraBonus> {
+  const layout = Array.isArray(rawLayout.items) ? rawLayout : normalizeBistroLayout(rawLayout);
+  const tables: Array<{ tableNumber: number; cx: number; cz: number }> = [];
+  const auraDecor: Array<{ assetId: string; cx: number; cz: number; aura: DecorAuraEffect }> = [];
+
+  let fallbackTableSeq = 0;
+  for (const item of layout.items) {
+    const spec = BUILD_ASSET_BY_ID[item.assetId];
+    if (!spec) continue;
+    const fp = getRotatedFootprint(spec.width, spec.depth, item.rotation);
+    const cx = item.gx + fp.w * 0.5;
+    const cz = item.gz + fp.d * 0.5;
+    if (spec.role === 'diningTable') {
+      fallbackTableSeq += 1;
+      tables.push({ tableNumber: item.tableNumber ?? fallbackTableSeq, cx, cz });
+    } else if (spec.auraEffect) {
+      auraDecor.push({ assetId: item.assetId, cx, cz, aura: spec.auraEffect });
+    }
+  }
+
+  const result: Record<number, TableDecorAuraBonus> = {};
+  if (auraDecor.length === 0 || tables.length === 0) return result;
+
+  for (const tb of tables) {
+    const seenIds = new Set<string>();
+    let calmSources = 0;
+    let bestSingleCalm = 1;
+    let tipBonusPct = 0;
+
+    for (const dec of auraDecor) {
+      if (seenIds.has(dec.assetId)) continue;
+      const dist = Math.hypot(tb.cx - dec.cx, tb.cz - dec.cz);
+      if (dist <= dec.aura.radiusTiles + 0.001) {
+        seenIds.add(dec.assetId);
+        if (typeof dec.aura.patienceDecayMult === 'number' && dec.aura.patienceDecayMult < 1) {
+          calmSources += 1;
+          bestSingleCalm = Math.min(bestSingleCalm, dec.aura.patienceDecayMult);
+        }
+        if (typeof dec.aura.tipBonusPct === 'number' && dec.aura.tipBonusPct > 0) {
+          tipBonusPct += dec.aura.tipBonusPct;
+        }
+      }
+    }
+
+    if (seenIds.size > 0) {
+      const patienceDecayMult =
+        calmSources >= 2 ? Math.max(0.8, bestSingleCalm - 0.05) : calmSources === 1 ? bestSingleCalm : 1;
+      result[tb.tableNumber] = {
+        patienceDecayMult,
+        tipBonusPct: Math.min(10, tipBonusPct),
+        sourceIds: Array.from(seenIds),
+      };
+    }
+  }
+
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Multi-Agent Multi-Unit Bistro Simulator (Shared by 2D & 3D)
 // ---------------------------------------------------------------------------
@@ -2428,12 +3238,17 @@ export interface SimOrderInput {
   dishName: string;
   station: 'stove' | 'drinkBar';
   tableNumber: number;
-  status: 'WAITING_COOK' | 'COOKING' | 'READY_TO_SERVE' | 'EATING' | 'SERVED';
+  status: 'WAITING_COOK' | 'COOKING' | 'WAITING_SERVE' | 'READY_TO_SERVE' | 'EATING' | 'SERVED';
   assignedStaffId?: string | null;
   cookProgressSec: number;
   cookDurationSec: number;
   serveProgressSec?: number;
   serveDurationSec?: number;
+}
+
+export interface SimDirtyTableInput {
+  tableNumber: number;
+  cleaningWaiterId?: string | null;
 }
 
 export type AgentVisualState =
@@ -2444,6 +3259,8 @@ export type AgentVisualState =
   | 'TO_PASS'
   | 'TO_TABLE'
   | 'SERVING'
+  | 'TO_CLEAN'
+  | 'CLEANING'
   | 'ENTERING'
   | 'SEATED'
   | 'LEAVING';
@@ -2483,6 +3300,15 @@ export class BistroAgentSimulator {
     for (const agent of this.agents.values()) {
       agent.path = [];
       agent.pathCursor = 0;
+      if (agent.kind === 'CUSTOMER' && agent.state === 'SEATED' && typeof agent.tableNumber === 'number') {
+        const seatPose = this.getTableSeatPose(agent.tableNumber);
+        if (seatPose) {
+          agent.seatWorldPos = seatPose.seatPos;
+          agent.seatFacingRad = seatPose.facingRad;
+          agent.facingRad = seatPose.facingRad;
+          continue;
+        }
+      }
       const curGrid = worldToGrid(agent.x, agent.z);
       if (this.grid.cells[curGrid.gz][curGrid.gx] === 'SOLID') {
         const nearest = this.findNearestWalkable(curGrid);
@@ -2516,16 +3342,27 @@ export class BistroAgentSimulator {
     return ENTRANCE_TILE;
   }
 
-  private pickNearestInteractTile(from: GridCoord, candidates: GridCoord[]): GridCoord | null {
+  private pickNearestInteractTile(
+    from: GridCoord,
+    candidates: GridCoord[],
+    claimedTiles?: Set<string>
+  ): GridCoord | null {
     if (candidates.length === 0) return null;
-    let best = candidates[0];
+    const unclaimed = claimedTiles
+      ? candidates.filter((c) => !claimedTiles.has(`${c.gx},${c.gz}`))
+      : candidates;
+    const pool = unclaimed.length > 0 ? unclaimed : candidates;
+    let best = pool[0];
     let bestDist = Infinity;
-    for (const c of candidates) {
+    for (const c of pool) {
       const d = Math.hypot(c.gx - from.gx, c.gz - from.gz);
       if (d < bestDist) {
         bestDist = d;
         best = c;
       }
+    }
+    if (claimedTiles) {
+      claimedTiles.add(`${best.gx},${best.gz}`);
     }
     return best;
   }
@@ -2546,7 +3383,13 @@ export class BistroAgentSimulator {
     }
     const start = this.findNearestWalkable(worldToGrid(agent.x, agent.z));
     const currentLast = agent.path[agent.path.length - 1];
-    if (currentLast && currentLast.gx === target.gx && currentLast.gz === target.gz && agent.path.length > 0) {
+    if (
+      currentLast &&
+      currentLast.gx === target.gx &&
+      currentLast.gz === target.gz &&
+      agent.path.length > 0 &&
+      agent.pathCursor < agent.path.length
+    ) {
       return;
     }
     const path = findPathAStar(this.grid, start, target);
@@ -2557,10 +3400,15 @@ export class BistroAgentSimulator {
   public step(
     dt: number,
     staffOnDuty: SimStaffMemberInput[],
-    orders: SimOrderInput[]
+    orders: SimOrderInput[],
+    dirtyTables: SimDirtyTableInput[] = []
   ): void {
     const safeDt = Math.min(0.25, Math.max(0.008, dt));
     const activeIds = new Set<string>();
+    const activeStaffIds = new Set(staffOnDuty.map((s) => s.id));
+    const claimedOrderIds = new Set<string>();
+    const claimedDirtyTables = new Set<number>();
+    const claimedStationTiles = new Set<string>();
 
     staffOnDuty.forEach((staff, idx) => {
       const key = `staff:${staff.id}`;
@@ -2588,10 +3436,20 @@ export class BistroAgentSimulator {
         this.agents.set(key, agent);
       }
 
-      this.assignStaffTarget(agent, staff, idx, orders);
+      this.assignStaffTarget(
+        agent,
+        staff,
+        idx,
+        orders,
+        dirtyTables,
+        activeStaffIds,
+        claimedOrderIds,
+        claimedDirtyTables,
+        claimedStationTiles
+      );
       const speed =
         (staff.role === 'WAITER' ? BASE_WAITER_WALK_SPEED_TILES_PER_SEC : BASE_CHEF_WALK_SPEED_TILES_PER_SEC) *
-        Math.max(0.75, Math.min(1.6, staff.workSpeed));
+        Math.max(0.8, Math.min(2.2, staff.workSpeed));
       this.advanceAgentMovement(agent, safeDt, speed);
     });
 
@@ -2609,6 +3467,23 @@ export class BistroAgentSimulator {
       activeIds.add(custKey);
 
       let agent = this.agents.get(custKey);
+      if (!agent) {
+        for (const [oldKey, existing] of Array.from(this.agents.entries())) {
+          if (
+            existing.kind === 'CUSTOMER' &&
+            existing.state !== 'LEAVING' &&
+            existing.tableNumber === tableNum
+          ) {
+            this.agents.delete(oldKey);
+            existing.id = custKey;
+            existing.label = order.customerName;
+            existing.assignedOrderId = order.id;
+            this.agents.set(custKey, existing);
+            agent = existing;
+            break;
+          }
+        }
+      }
       if (!agent) {
         agent = {
           id: custKey,
@@ -2634,35 +3509,42 @@ export class BistroAgentSimulator {
       agent.tableNumber = tableNum;
       agent.leaveElapsedSec = 0;
 
-      const tTiles = this.grid.tableInteractTiles[tableNum] ?? [];
-      const curGrid = worldToGrid(agent.x, agent.z);
-      const targetTile = this.pickNearestInteractTile(curGrid, tTiles);
-      if (targetTile) {
-        const wc = gridToWorldCenter(targetTile.gx, targetTile.gz);
-        const distToTile = Math.hypot(agent.x - wc.x, agent.z - wc.z);
-        const seatThreshold = agent.state === 'SEATED' ? 0.45 : 0.28;
-        if (distToTile < seatThreshold) {
-          agent.state = 'SEATED';
-          agent.path = [];
-          agent.pathCursor = 0;
-          const seatPose = this.getTableSeatPose(tableNum);
-          if (seatPose) {
-            agent.seatWorldPos = seatPose.seatPos;
-            agent.seatFacingRad = seatPose.facingRad;
-            agent.facingRad = seatPose.facingRad;
-          } else {
-            const tableWorld = this.getTableWorldPos(tableNum);
-            if (tableWorld) {
-              agent.facingRad = Math.atan2(tableWorld.x - agent.x, tableWorld.z - agent.z);
+      const seatPose = this.getTableSeatPose(tableNum);
+      if (agent.state === 'SEATED' && seatPose) {
+        agent.path = [];
+        agent.pathCursor = 0;
+        agent.seatWorldPos = seatPose.seatPos;
+        agent.seatFacingRad = seatPose.facingRad;
+        agent.facingRad = seatPose.facingRad;
+      } else {
+        const tTiles = this.grid.tableInteractTiles[tableNum] ?? [];
+        const curGrid = worldToGrid(agent.x, agent.z);
+        const targetTile = this.pickNearestInteractTile(curGrid, tTiles);
+        if (targetTile) {
+          const wc = gridToWorldCenter(targetTile.gx, targetTile.gz);
+          const distToTile = Math.hypot(agent.x - wc.x, agent.z - wc.z);
+          if (distToTile < 0.42) {
+            agent.state = 'SEATED';
+            agent.path = [];
+            agent.pathCursor = 0;
+            if (seatPose) {
+              agent.seatWorldPos = seatPose.seatPos;
+              agent.seatFacingRad = seatPose.facingRad;
+              agent.facingRad = seatPose.facingRad;
+            } else {
+              const tableWorld = this.getTableWorldPos(tableNum);
+              if (tableWorld) {
+                agent.facingRad = Math.atan2(tableWorld.x - agent.x, tableWorld.z - agent.z);
+              }
             }
+          } else {
+            agent.state = 'ENTERING';
+            agent.seatWorldPos = null;
+            this.setTarget(agent, targetTile);
           }
-        } else {
-          agent.state = 'ENTERING';
-          agent.seatWorldPos = null;
-          this.setTarget(agent, targetTile);
         }
+        this.advanceAgentMovement(agent, safeDt, 2.2);
       }
-      this.advanceAgentMovement(agent, safeDt, 2.2);
     }
 
     for (const [id, agent] of Array.from(this.agents.entries())) {
@@ -2723,33 +3605,81 @@ export class BistroAgentSimulator {
       const regTiles = this.grid.roleInteractTiles.register;
       if (regTiles.length > 0) return regTiles[idx % regTiles.length];
     }
-    const passTiles = this.grid.roleInteractTiles.passCounter;
+    const passTiles =
+      this.grid.passPickupTiles.length > 0
+        ? this.grid.passPickupTiles
+        : this.grid.roleInteractTiles.passCounter;
     if (passTiles.length > 0) return passTiles[idx % passTiles.length];
     return ENTRANCE_TILE;
+  }
+
+  private getPassChefTiles(): GridCoord[] {
+    return this.grid.passDropTiles.length > 0
+      ? this.grid.passDropTiles
+      : this.grid.roleInteractTiles.passCounter;
+  }
+
+  private getPassWaiterTiles(): GridCoord[] {
+    return this.grid.passPickupTiles.length > 0
+      ? this.grid.passPickupTiles
+      : this.grid.roleInteractTiles.passCounter;
+  }
+
+  private faceInteractTileIfArrived(
+    agent: SimulatedAgent,
+    target: GridCoord | null,
+    facingMap: Record<string, number>,
+    threshold = 0.38
+  ): void {
+    if (!target) return;
+    const wc = gridToWorldCenter(target.gx, target.gz);
+    if (Math.hypot(agent.x - wc.x, agent.z - wc.z) < threshold) {
+      const fRad = facingMap[`${target.gx},${target.gz}`];
+      if (typeof fRad === 'number') {
+        agent.facingRad = fRad;
+      }
+    }
   }
 
   private assignStaffTarget(
     agent: SimulatedAgent,
     staff: SimStaffMemberInput,
     staffIdx: number,
-    orders: SimOrderInput[]
+    orders: SimOrderInput[],
+    dirtyTables: SimDirtyTableInput[],
+    activeStaffIds: Set<string>,
+    claimedOrderIds: Set<string>,
+    claimedDirtyTables: Set<number>,
+    claimedStationTiles: Set<string>
   ): void {
     const curGrid = worldToGrid(agent.x, agent.z);
 
     if (staff.role === 'CHEF') {
       const activeCook =
-        orders.find((o) => o.status === 'COOKING' && o.assignedStaffId === staff.id) ??
-        orders.find((o) => o.status === 'COOKING');
+        orders.find(
+          (o) => o.status === 'COOKING' && o.assignedStaffId === staff.id && !claimedOrderIds.has(o.id)
+        ) ??
+        orders.find(
+          (o) =>
+            o.status === 'COOKING' &&
+            (!o.assignedStaffId || !activeStaffIds.has(o.assignedStaffId)) &&
+            !claimedOrderIds.has(o.id)
+        );
 
       if (!activeCook) {
         agent.state = 'IDLE';
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
-        const home = this.getDefaultHomeTile('CHEF', staffIdx);
+        const stoveTiles = this.getUnitInteractTiles('stove', staffIdx);
+        const home =
+          this.pickNearestInteractTile(curGrid, stoveTiles, claimedStationTiles) ??
+          this.getDefaultHomeTile('CHEF', staffIdx);
+        this.faceInteractTileIfArrived(agent, home, this.grid.roleTileFacing.stove);
         this.setTarget(agent, home);
         return;
       }
 
+      claimedOrderIds.add(activeCook.id);
       agent.assignedOrderId = activeCook.id;
       const ratio =
         activeCook.cookDurationSec > 0 ? activeCook.cookProgressSec / activeCook.cookDurationSec : 0.5;
@@ -2757,24 +3687,43 @@ export class BistroAgentSimulator {
       if (ratio < 0.22) {
         agent.state = 'TO_FRIDGE';
         agent.carryingDishName = null;
-        const target = this.pickNearestInteractTile(curGrid, this.grid.roleInteractTiles.fridge);
+        const target = this.pickNearestInteractTile(
+          curGrid,
+          this.grid.roleInteractTiles.fridge,
+          claimedStationTiles
+        );
+        this.faceInteractTileIfArrived(agent, target, this.grid.roleTileFacing.fridge);
         this.setTarget(agent, target);
       } else if (ratio < 0.85) {
         const stationRole: BuildAssetRole =
           activeCook.station === 'drinkBar' ? 'drinkBar' : 'stove';
         const stationTiles = this.getUnitInteractTiles(stationRole, staffIdx);
-        const target = this.pickNearestInteractTile(curGrid, stationTiles);
+        const target = this.pickNearestInteractTile(curGrid, stationTiles, claimedStationTiles);
         if (target) {
           const wc = gridToWorldCenter(target.gx, target.gz);
           const atStation = Math.hypot(agent.x - wc.x, agent.z - wc.z) < 0.35;
           agent.state = atStation ? 'COOKING' : 'TO_STATION';
           agent.carryingDishName = atStation ? null : activeCook.dishName;
+          if (atStation) {
+            this.faceInteractTileIfArrived(agent, target, this.grid.roleTileFacing[stationRole]);
+          }
           this.setTarget(agent, target);
         }
       } else {
         agent.state = 'TO_PASS';
         agent.carryingDishName = activeCook.dishName;
-        const target = this.pickNearestInteractTile(curGrid, this.grid.roleInteractTiles.passCounter);
+        const target = this.pickNearestInteractTile(
+          curGrid,
+          this.getPassChefTiles(),
+          claimedStationTiles
+        );
+        this.faceInteractTileIfArrived(
+          agent,
+          target,
+          this.grid.passDropTiles.length > 0
+            ? this.grid.passDropFacing
+            : this.grid.roleTileFacing.passCounter
+        );
         this.setTarget(agent, target);
       }
       return;
@@ -2782,36 +3731,98 @@ export class BistroAgentSimulator {
 
     if (staff.role === 'WAITER') {
       const readyOrder =
-        orders.find((o) => o.status === 'READY_TO_SERVE' && o.assignedStaffId === staff.id) ??
-        orders.find((o) => o.status === 'READY_TO_SERVE');
+        orders.find(
+          (o) =>
+            o.status === 'READY_TO_SERVE' &&
+            o.assignedStaffId === staff.id &&
+            !claimedOrderIds.has(o.id)
+        ) ??
+        orders.find(
+          (o) =>
+            o.status === 'READY_TO_SERVE' &&
+            (!o.assignedStaffId || !activeStaffIds.has(o.assignedStaffId)) &&
+            !claimedOrderIds.has(o.id)
+        );
 
       if (!readyOrder) {
+        const dirtyTarget =
+          dirtyTables.find(
+            (d) => d.cleaningWaiterId === staff.id && !claimedDirtyTables.has(d.tableNumber)
+          ) ??
+          dirtyTables.find(
+            (d) =>
+              (!d.cleaningWaiterId || !activeStaffIds.has(d.cleaningWaiterId)) &&
+              !claimedDirtyTables.has(d.tableNumber)
+          );
+        if (dirtyTarget) {
+          claimedDirtyTables.add(dirtyTarget.tableNumber);
+          agent.assignedOrderId = null;
+          agent.tableNumber = dirtyTarget.tableNumber;
+          agent.carryingDishName = null;
+          const tTiles = this.grid.tableInteractTiles[dirtyTarget.tableNumber] ?? [];
+          const target = this.pickNearestInteractTile(curGrid, tTiles, claimedStationTiles);
+          if (target) {
+            const wc = gridToWorldCenter(target.gx, target.gz);
+            const atTable = Math.hypot(agent.x - wc.x, agent.z - wc.z) < 0.42;
+            agent.state = atTable ? 'CLEANING' : 'TO_CLEAN';
+            if (atTable) {
+              const tw = this.getTableWorldPos(dirtyTarget.tableNumber);
+              if (tw) {
+                agent.facingRad = Math.atan2(tw.x - agent.x, tw.z - agent.z);
+              }
+            }
+            this.setTarget(agent, target);
+            return;
+          }
+        }
+
         agent.state = 'IDLE';
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
-        const home = this.getDefaultHomeTile('WAITER', staffIdx);
+        const passTiles = this.getPassWaiterTiles();
+        const home =
+          this.pickNearestInteractTile(curGrid, passTiles, claimedStationTiles) ??
+          this.getDefaultHomeTile('WAITER', staffIdx);
+        this.faceInteractTileIfArrived(
+          agent,
+          home,
+          this.grid.passPickupTiles.length > 0
+            ? this.grid.passPickupFacing
+            : this.grid.roleTileFacing.passCounter
+        );
         this.setTarget(agent, home);
         return;
       }
 
+      claimedOrderIds.add(readyOrder.id);
       agent.assignedOrderId = readyOrder.id;
       agent.tableNumber = readyOrder.tableNumber;
       const serveProg = readyOrder.serveProgressSec ?? 0;
       const serveDur = readyOrder.serveDurationSec ?? 3.5;
       const ratio = serveDur > 0 ? serveProg / serveDur : 0.5;
+      const passTarget = this.pickNearestInteractTile(curGrid, this.getPassWaiterTiles());
+      const passWorld = passTarget ? gridToWorldCenter(passTarget.gx, passTarget.gz) : null;
+      const distToPass = passWorld ? Math.hypot(agent.x - passWorld.x, agent.z - passWorld.z) : 0;
 
-      if (ratio < 0.25) {
+      if (ratio < 0.12 && passTarget && distToPass > 1.1) {
+        claimedStationTiles.add(`${passTarget.gx},${passTarget.gz}`);
         agent.state = 'TO_PASS';
         agent.carryingDishName = null;
-        const target = this.pickNearestInteractTile(curGrid, this.grid.roleInteractTiles.passCounter);
-        this.setTarget(agent, target);
+        this.setTarget(agent, passTarget);
       } else {
         const tTiles = this.grid.tableInteractTiles[readyOrder.tableNumber] ?? [];
-        const target = this.pickNearestInteractTile(curGrid, tTiles);
+        const target = this.pickNearestInteractTile(curGrid, tTiles, claimedStationTiles);
         agent.carryingDishName = readyOrder.dishName;
         if (target) {
           const wc = gridToWorldCenter(target.gx, target.gz);
-          agent.state = Math.hypot(agent.x - wc.x, agent.z - wc.z) < 0.35 ? 'SERVING' : 'TO_TABLE';
+          const atTable = Math.hypot(agent.x - wc.x, agent.z - wc.z) < 0.42;
+          agent.state = atTable ? 'SERVING' : 'TO_TABLE';
+          if (atTable) {
+            const tw = this.getTableWorldPos(readyOrder.tableNumber);
+            if (tw) {
+              agent.facingRad = Math.atan2(tw.x - agent.x, tw.z - agent.z);
+            }
+          }
           this.setTarget(agent, target);
         }
       }

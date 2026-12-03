@@ -8,6 +8,7 @@ import {
   BistroAgentSimulator,
   gridToWorldCenter,
   type BistroLayoutState,
+  type SimDirtyTableInput,
   type SimOrderInput,
   type SimStaffMemberInput,
 } from '@averoverse-spatial';
@@ -29,7 +30,7 @@ import {
   makeMesh,
   NOOP_RAYCAST,
 } from './ThreePool';
-import type { OverlayConfig, WorldOverlayManager } from './WorldOverlayManager';
+import { elFloatingIcon, type OverlayConfig, type WorldOverlayManager } from './WorldOverlayManager';
 
 /**
  * @file bistro-3d/src/engine/AgentsAndFxLayer.ts
@@ -48,7 +49,7 @@ interface StaffActorRecord {
   currentYaw: number;
   cancelGlb?: () => void;
   cancelDishGlb?: () => void;
-  orderMode: 'cook' | 'mix' | 'carry' | 'idle';
+  orderMode: 'cook' | 'mix' | 'carry' | 'clean' | 'idle';
   progress01: number;
   unpaid: boolean;
 }
@@ -114,9 +115,10 @@ export class AgentsAndFxLayer {
   readonly customerHitRoots: THREE.Object3D[] = [];
 
   private sim: BistroAgentSimulator | null = null;
-  private lastLayoutRef: BistroLayoutState | null = null;
+  private lastLayoutSig = '';
   private staffInputs: SimStaffMemberInput[] = [];
   private orderInputs: SimOrderInput[] = [];
+  private dirtyTableInputs: SimDirtyTableInput[] = [];
 
   private readonly staffActors = new Map<string, StaffActorRecord>();
   private readonly customerActors = new Map<string, CustomerActorRecord>();
@@ -135,13 +137,23 @@ export class AgentsAndFxLayer {
     this.showDebugPaths = showDebugPaths;
     this.buildMode = buildMode;
 
+    const layoutSig = layout.items
+      .map((it) => `${it.uid}:${it.assetId}:${it.gx},${it.gz}:${it.rotation}:${it.tableNumber ?? ''}`)
+      .join('|');
     if (!this.sim) {
       this.sim = new BistroAgentSimulator(layout);
-      this.lastLayoutRef = layout;
-    } else if (this.lastLayoutRef !== layout) {
-      this.lastLayoutRef = layout;
+      this.lastLayoutSig = layoutSig;
+    } else if (this.lastLayoutSig !== layoutSig) {
+      this.lastLayoutSig = layoutSig;
       this.sim.setLayout(layout);
     }
+
+    this.dirtyTableInputs = restaurant.tables
+      .filter((t) => t.status === 'dirty')
+      .map((t) => ({
+        tableNumber: t.index,
+        cleaningWaiterId: t.cleaningWaiterId ?? null,
+      }));
 
     const assignedStaff = restaurant.staffRoster.filter((s) => s.assigned);
     this.staffInputs = assignedStaff.map((s) => ({
@@ -166,10 +178,12 @@ export class AgentsAndFxLayer {
             ? 'WAITING_COOK'
             : o.status === 'cooking'
               ? 'COOKING'
-              : o.status === 'eating'
-                ? 'EATING'
-                : 'READY_TO_SERVE',
-        assignedStaffId: o.status === 'cooking' ? o.chefId : o.waiterId,
+              : o.status === 'ready'
+                ? 'WAITING_SERVE'
+                : o.status === 'eating'
+                  ? 'EATING'
+                  : 'READY_TO_SERVE',
+        assignedStaffId: o.status === 'cooking' ? o.chefId : o.status === 'serving' ? o.waiterId : null,
         cookProgressSec: o.cookProgressSec,
         cookDurationSec: o.cookDurationSec,
         serveProgressSec: o.serveProgressSec,
@@ -183,8 +197,14 @@ export class AgentsAndFxLayer {
 
     for (const member of assignedStaff) {
       seenStaff.add(member.id);
-      const ord = member.busyOrderId ? orderById.get(member.busyOrderId) : undefined;
-      let orderMode: 'cook' | 'mix' | 'carry' | 'idle' = 'idle';
+      const ord =
+        (member.busyOrderId ? orderById.get(member.busyOrderId) : undefined) ??
+        restaurant.orders.find((o) =>
+          member.role === 'chef'
+            ? o.status === 'cooking' && o.chefId === member.id
+            : o.status === 'serving' && o.waiterId === member.id,
+        );
+      let orderMode: 'cook' | 'mix' | 'carry' | 'clean' | 'idle' = 'idle';
       let progress01 = 0;
       if (ord) {
         const dish = RESTAURANT_DISHES[ord.dishId];
@@ -196,6 +216,8 @@ export class AgentsAndFxLayer {
           const dur = ord.serveDurationSec ?? 2.8;
           progress01 = dur > 0 ? Math.min(1, ord.serveProgressSec / dur) : 0;
         }
+      } else if (member.role === 'waiter' && member.busyOrderId?.startsWith('clean:')) {
+        orderMode = 'clean';
       }
       this.upsertStaffActor(member, ord?.dishId ?? null, orderMode, progress01);
     }
@@ -219,7 +241,7 @@ export class AgentsAndFxLayer {
   private upsertStaffActor(
     member: RestaurantStaffMember,
     activeDishId: string | null,
-    orderMode: 'cook' | 'mix' | 'carry' | 'idle',
+    orderMode: 'cook' | 'mix' | 'carry' | 'clean' | 'idle',
     progress01: number,
   ): void {
     const assetId = (member.templateId || (member.role === 'chef' ? 'chef_n_minh' : 'waiter_n_an')) as StaffAssetId;
@@ -295,7 +317,7 @@ export class AgentsAndFxLayer {
     const sim = this.sim;
     if (!sim) return;
 
-    sim.step(delta, this.staffInputs, this.orderInputs);
+    sim.step(delta, this.staffInputs, this.orderInputs, this.dirtyTableInputs);
     const agents = sim.getAgents();
 
     // 1. Update Staff transforms at 60 FPS
@@ -303,8 +325,14 @@ export class AgentsAndFxLayer {
       const agent = agents.find((a) => a.id === `staff:${rec.id}`);
       if (!agent) continue;
 
+      if (agent.state === 'TO_CLEAN' || agent.state === 'CLEANING') {
+        rec.orderMode = 'clean';
+      } else if (agent.state === 'TO_TABLE' || agent.state === 'SERVING') {
+        rec.orderMode = 'carry';
+      }
+
       let bobY = 0;
-      if (agent.state === 'COOKING' || agent.state === 'SERVING') {
+      if (agent.state === 'COOKING' || agent.state === 'SERVING' || agent.state === 'CLEANING') {
         bobY = Math.abs(Math.sin(elapsedSec * 9)) * 0.06;
       } else if (agent.path.length > 1) {
         bobY = Math.abs(Math.sin(agent.bobPhase)) * 0.06;
@@ -404,6 +432,12 @@ export class AgentsAndFxLayer {
       const targetYaw =
         seatedNow && agent.seatFacingRad !== undefined ? agent.seatFacingRad : agent.facingRad;
 
+      if (seatedNow) {
+        rec.bodySlot.position.y = Math.sin(elapsedSec * 3.2 + (agent.tableNumber ?? 1)) * 0.014;
+      } else if (rec.bodySlot.position.y !== 0) {
+        rec.bodySlot.position.y = 0;
+      }
+
       if (!rec.hasSnapped) {
         rec.hasSnapped = true;
         rec.root.position.set(targetX, targetY, targetZ);
@@ -470,40 +504,32 @@ export class AgentsAndFxLayer {
     } else {
       const agentConfigs: OverlayConfig[] = [];
       for (const rec of this.staffActors.values()) {
-        if (rec.orderMode !== 'cook' && rec.orderMode !== 'mix' && !rec.unpaid) continue;
-        const pct = Math.round(rec.progress01 * 100);
+        const icon = rec.unpaid
+          ? '💤'
+          : rec.orderMode === 'carry'
+            ? '🍽️'
+            : rec.orderMode === 'clean'
+              ? '🧹'
+              : rec.orderMode === 'mix'
+                ? '🍹'
+                : rec.orderMode === 'cook'
+                  ? '🔥'
+                  : '';
+        if (!icon) continue;
         agentConfigs.push({
           key: `agent:${rec.id}`,
           anchorObj: rec.root,
-          localOffset: [0, 1.82, 0],
+          localOffset: [0, 1.56, 0],
           distanceFactor: 14,
           zIndexRange: [10, 1],
-          contentSig: `st:${rec.unpaid ? 'u' : rec.orderMode}:${pct}`,
+          contentSig: `st:${icon}`,
           renderContent: (el) => {
             el.innerHTML = '';
-            const wrap = document.createElement('div');
-            wrap.className =
-              'rounded-lg bg-[#25160e]/90 border border-amber-400/50 px-1.5 py-0.5 text-[9px] text-amber-100 whitespace-nowrap shadow';
-            if (rec.unpaid) {
-              const sp = document.createElement('span');
-              sp.className = 'text-red-300 font-bold';
-              sp.textContent = '💤 0.5x';
-              wrap.appendChild(sp);
-            } else {
-              const row = document.createElement('div');
-              row.className = 'flex items-center gap-1 font-mono';
-              const icon = document.createElement('span');
-              icon.textContent = rec.orderMode === 'mix' ? '🍹' : '🔥';
-              const track = document.createElement('div');
-              track.className = 'w-8 h-1.5 bg-black/50 rounded-full overflow-hidden';
-              const bar = document.createElement('div');
-              bar.className = 'h-full bg-amber-400';
-              bar.style.width = `${pct}%`;
-              track.appendChild(bar);
-              row.append(icon, track);
-              wrap.appendChild(row);
-            }
-            el.appendChild(wrap);
+            el.appendChild(
+              elFloatingIcon(icon, {
+                sizePx: 16,
+              }),
+            );
           },
         });
       }

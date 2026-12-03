@@ -2,12 +2,15 @@ import {
   BUILD_CATALOG,
   SURFACE_BY_ID,
   SURFACE_CATALOG,
+  WALL_EDGE_BY_ID,
+  WALL_EDGE_CATALOG,
   type BuildCatalogTab,
 } from '@averoverse-spatial';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import {
   createFloorTilePreviewGroup,
+  createWallEdgePreviewGroup,
   createWallpaperPreviewGroup,
   mountBuildAssetModel,
 } from '../engine/ProceduralFactories';
@@ -21,6 +24,7 @@ import { clearChildSubtrees } from '../engine/ThreePool';
  */
 
 const SURFACE_KEY_PREFIX = 'surface:';
+const WALLEDGE_KEY_PREFIX = 'walledge:';
 const THUMBNAIL_CACHE = new Map<string, string>();
 const FAILED_IDS = new Set<string>();
 const listeners = new Set<() => void>();
@@ -52,6 +56,11 @@ export function useSurface3DThumbnail(surfaceId: string): string | null {
   return THUMBNAIL_CACHE.get(`${SURFACE_KEY_PREFIX}${surfaceId}`) ?? null;
 }
 
+export function useWallEdge3DThumbnail(wallId: string): string | null {
+  useSyncExternalStore(subscribe, getSnapshotVersion, getSnapshotVersion);
+  return THUMBNAIL_CACHE.get(`${WALLEDGE_KEY_PREFIX}${wallId}`) ?? null;
+}
+
 const ISO_VIEW_DIR = new THREE.Vector3(1.0, 0.85, 1.15).normalize();
 
 function hasWebGLSupport(): boolean {
@@ -81,9 +90,17 @@ function collectPendingKeys(
       pushIfNeeded(`${SURFACE_KEY_PREFIX}${surf.id}`);
     }
   } else {
+    if (activeTab === 'structure') {
+      for (const wall of WALL_EDGE_CATALOG) {
+        pushIfNeeded(`${WALLEDGE_KEY_PREFIX}${wall.id}`);
+      }
+    }
     for (const item of BUILD_CATALOG) {
       if (item.tab === activeTab) pushIfNeeded(item.id);
     }
+  }
+  for (const wall of WALL_EDGE_CATALOG) {
+    pushIfNeeded(`${WALLEDGE_KEY_PREFIX}${wall.id}`);
   }
   for (const item of BUILD_CATALOG) {
     pushIfNeeded(item.id);
@@ -169,6 +186,11 @@ export function BuildThumbnailStudio({
                 ? createWallpaperPreviewGroup(surf)
                 : createFloorTilePreviewGroup(surf),
             );
+          }
+        } else if (targetKey.startsWith(WALLEDGE_KEY_PREFIX)) {
+          const wall = WALL_EDGE_BY_ID[targetKey.slice(WALLEDGE_KEY_PREFIX.length)];
+          if (wall) {
+            holder.add(createWallEdgePreviewGroup(wall));
           }
         } else {
           cancelSlot = mountBuildAssetModel(holder, { catalogAssetId: targetKey });
