@@ -1,7 +1,13 @@
 # AveroVerse PokeArena (`src/pokemon/PokeArena.tsx` & `src/pokemon/arena/`)
 
 ## 1. Overview & Purpose
-`PokeArena` is a standalone, 100%-fair competitive Pokémon Teambuilder, Draft Board, and Simultaneous-Turn Battle Arena inside the Visual Studio 2026 `Pokemon` folder (`src/pokemon/`). Unlike progression PvE in `PokemonGame.tsx`, players can freely assemble teams of 3 or 6 from **all 1,025 Pokémon**, save/share custom Team Presets, and configure symmetric or asymmetric Fairness Rules across Solo vs AI, Local 2P, and Online PvP WebSocket rooms (`POKEMON_ARENA` Durable Object).
+`PokeArena` is a standalone, 100%-fair competitive Pokémon Teambuilder, Draft Board, and Simultaneous-Turn Battle Arena inside the Visual Studio 2026 `Pokemon` folder (`src/pokemon/`). By default it implements **Official Pokémon Champions Ranked Battles — Regulation Set M-D** (`https://news.pokemon-home.com/en/page/878.html`, Dec 2, 2026 02:00 UTC – Mar 3, 2027 01:59 UTC), while also letting players switch to `Custom (All 1,025 Pokémon)` mode to build teams of 3 or 6 from **all 1,025 Pokémon**, save/share custom Team Presets, and configure symmetric or asymmetric Fairness Rules across Solo vs AI, Local 2P, and Online PvP WebSocket rooms (`POKEMON_ARENA` Durable Object).
+
+### Official Regulation Set M-D Specification (`src/pokemon/pokeArenaRegulations.ts`)
+- **Eligible Pokémon (`254` unique National Dex species / `288` forms):** Validated on both client Teambuilder/Draft and server DO (`REG_M_D_ELIGIBLE_DEX_IDS`), including newly added **Heatran (#485)**, **Dondozo (#977)**, **Tatsugiri (#978)**, and **Greninja (#658) with Battle Bond** (cannot change away from Battle Bond in ranked, triggers `+1 ATK/SPA/SPE` once per match on KO).
+- **Mechanics:** **Mega Evolution** permitted once per battle (`megaUsed` flag tracked per fighter), newly unlocking **Mega Latias**, **Mega Latios**, **Mega Heatran**, and **Mega Tatsugiri**. Terastallization is disabled under Regulation M-D.
+- **Eligible Held Items (`178` official items + `Item Clause`):** Duplicate held items are prohibited (`REG_M_D_ELIGIBLE_HELD_ITEMS`), including Berries, Choice/Life/Flame/Toxic Orbs, Iron Ball, Leek (`stick` alias normalized), and M-D Mega Stones (`latiasite`, `latiosite`, `heatranite`, `tatsugirinite`, etc.).
+- **Official Match Clocks:** Total Time `20m` (`1200s`), Player Time `7m` (`420s`), Turn Time `45s`, Team Preview `90s`.
 
 ## 2. Prerequisites & Dependencies
 - **Runtime:** Bun >= 1.x (or Node 20+), React 19, TypeScript 5.x, Vitest 3.x.

@@ -5,12 +5,19 @@
 
 import type {
   PokeArenaDraftStep,
+  PokeArenaRegulationId,
   PokeArenaRuleConfig,
   PokeArenaSameTierFilter,
   PokeArenaSlotConfig,
   PokeArenaTier,
 } from '../../shared/pokeArenaTypes';
 import type { PokemonOwnedInstance, PokemonStatSpread } from '../../shared/types';
+import {
+  isHeldItemEligibleInRegulation,
+  isPokemonEligibleInRegulation,
+  normalizeArenaHeldItemKey,
+  POKEARENA_REGULATIONS,
+} from './pokeArenaRegulations';
 import {
   computeScaledStats,
   LEGENDARY_DEX_IDS,
@@ -121,12 +128,13 @@ export const POKEARENA_EV_PRESETS: ReadonlyArray<{
   { id: 'balanced', label: 'Balanced All-Round', evs: { hp: 100, atk: 100, def: 80, spa: 100, spd: 80, spe: 50 } },
 ];
 
-/** @brief Default symmetric OU 6v6 fairness configuration. */
+/** @brief Default official Regulation Set M-D (Pokémon Champions Ranked Battles) fairness configuration. */
 export const DEFAULT_POKEARENA_RULES: PokeArenaRuleConfig = {
+  regulation: 'reg_m_d',
   teamSize: 6,
   bestOf: 1,
   levelCap: 50,
-  tierMode: 'same_tier',
+  tierMode: 'free_open',
   sameTier: 'OU',
   tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
   bstBudget: 3000,
@@ -139,13 +147,16 @@ export const DEFAULT_POKEARENA_RULES: PokeArenaRuleConfig = {
   bansPerSide: 1,
   allowMirrorPicks: false,
   sharedPoolSize: 18,
-  turnTimerSec: 30,
+  turnTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.turnTimeSec,
+  previewTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.previewTimeSec,
+  playerTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.playerTimeSec,
+  totalTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.totalTimeSec,
   speciesClause: true,
   itemClause: true,
-  sleepClause: true,
+  sleepClause: false,
   openTeamSheet: true,
   allowMega: true,
-  allowTera: true,
+  allowTera: false,
 };
 
 /**
@@ -176,6 +187,7 @@ export function classifyArenaTier(
  * @return Clamped and normalized {@link PokeArenaRuleConfig}.
  */
 export function sanitizeRuleConfig(raw: Partial<PokeArenaRuleConfig> | undefined): PokeArenaRuleConfig {
+  const regulation: PokeArenaRegulationId = raw?.regulation === 'custom' ? 'custom' : 'reg_m_d';
   const teamSize: 3 | 6 = raw?.teamSize === 3 ? 3 : 6;
   const bestOf: 1 | 3 = raw?.bestOf === 3 ? 3 : 1;
   const levelCap: 50 | 100 = raw?.levelCap === 100 ? 100 : 50;
@@ -186,7 +198,8 @@ export function sanitizeRuleConfig(raw: Partial<PokeArenaRuleConfig> | undefined
     'asymmetric_tier',
     'free_open',
   ];
-  const tierMode = raw?.tierMode && validModes.includes(raw.tierMode) ? raw.tierMode : 'same_tier';
+  const defaultTierMode = regulation === 'reg_m_d' ? 'free_open' : 'same_tier';
+  const tierMode = raw?.tierMode && validModes.includes(raw.tierMode) ? raw.tierMode : defaultTierMode;
   const validBrackets: PokeArenaSameTierFilter[] = ['UBER', 'OU', 'UU', 'NU', 'LC', 'STANDARD'];
   const cleanBracket = (b: PokeArenaSameTierFilter | undefined, fallback: PokeArenaSameTierFilter): PokeArenaSameTierFilter =>
     b && validBrackets.includes(b) ? b : fallback;
@@ -240,11 +253,27 @@ export function sanitizeRuleConfig(raw: Partial<PokeArenaRuleConfig> | undefined
   const bansPerSide: 0 | 1 | 2 | 3 =
     bansRaw <= 0 ? 0 : bansRaw === 1 ? 1 : bansRaw === 2 ? 2 : 3;
 
-  const timerRaw = Number(raw?.turnTimerSec ?? 30);
+  const regTimers = POKEARENA_REGULATIONS[regulation].timers;
+  const timerRaw = Number(raw?.turnTimerSec ?? regTimers.turnTimeSec);
   const turnTimerSec: 0 | 30 | 45 | 60 =
     timerRaw === 0 ? 0 : timerRaw <= 30 ? 30 : timerRaw <= 45 ? 45 : 60;
 
+  const previewRaw = Number(raw?.previewTimerSec ?? regTimers.previewTimeSec);
+  const previewTimerSec: 0 | 45 | 60 | 90 =
+    previewRaw === 0 ? 0 : previewRaw <= 45 ? 45 : previewRaw <= 60 ? 60 : 90;
+
+  const playerRaw = Number(raw?.playerTimerSec ?? regTimers.playerTimeSec);
+  const playerTimerSec: 0 | 300 | 420 | 600 =
+    playerRaw === 0 ? 0 : playerRaw <= 300 ? 300 : playerRaw <= 420 ? 420 : 600;
+
+  const totalRaw = Number(raw?.totalTimerSec ?? regTimers.totalTimeSec);
+  const totalTimerSec: 0 | 900 | 1200 | 1800 =
+    totalRaw === 0 ? 0 : totalRaw <= 900 ? 900 : totalRaw <= 1200 ? 1200 : 1800;
+
+  const isRegMd = regulation === 'reg_m_d';
+
   return {
+    regulation,
     teamSize,
     bestOf,
     levelCap,
@@ -262,12 +291,15 @@ export function sanitizeRuleConfig(raw: Partial<PokeArenaRuleConfig> | undefined
     allowMirrorPicks: Boolean(raw?.allowMirrorPicks),
     sharedPoolSize: Math.max(teamSize * 2, Math.min(36, Math.round(Number(raw?.sharedPoolSize ?? 18)))),
     turnTimerSec,
+    previewTimerSec,
+    playerTimerSec,
+    totalTimerSec,
     speciesClause: raw?.speciesClause ?? true,
-    itemClause: raw?.itemClause ?? true,
-    sleepClause: raw?.sleepClause ?? true,
+    itemClause: isRegMd ? true : (raw?.itemClause ?? true),
+    sleepClause: raw?.sleepClause ?? (isRegMd ? false : true),
     openTeamSheet: raw?.openTeamSheet ?? true,
-    allowMega: raw?.allowMega ?? true,
-    allowTera: raw?.allowTera ?? true,
+    allowMega: isRegMd ? true : (raw?.allowMega ?? true),
+    allowTera: isRegMd ? false : (raw?.allowTera ?? true),
   };
 }
 
@@ -501,6 +533,12 @@ export function validateArenaTeam(
 
     errors.push(...validateSlotStatsAndMoves(slot, label));
 
+    if (!isPokemonEligibleInRegulation(slot.dexId, rules.regulation)) {
+      errors.push(`${slot.name} không nằm trong danh sách Pokémon hợp lệ của ${POKEARENA_REGULATIONS[rules.regulation].shortLabel}.`);
+    }
+    if (slot.heldItem && !isHeldItemEligibleInRegulation(slot.heldItem, rules.regulation)) {
+      errors.push(`Item "${slot.heldItem}" không được phép dùng trong ${POKEARENA_REGULATIONS[rules.regulation].shortLabel}.`);
+    }
     if (bannedSet.has(slot.dexId)) {
       errors.push(`${slot.name} đã bị Cấm (Ban) trong trận này.`);
     }
@@ -514,10 +552,11 @@ export function validateArenaTeam(
       seenSpecies.add(slot.dexId);
     }
     if (rules.itemClause && slot.heldItem) {
-      if (seenItems.has(slot.heldItem)) {
+      const normItem = normalizeArenaHeldItemKey(slot.heldItem);
+      if (seenItems.has(normItem)) {
         errors.push(`Item Clause: trùng Held Item "${slot.heldItem}".`);
       }
-      seenItems.add(slot.heldItem);
+      seenItems.add(normItem);
     }
 
     if (rules.monoType !== 'none') {
@@ -585,6 +624,18 @@ export function validateSingleDraftPick(
   if (currentPicks.length >= rules.teamSize) {
     return { ok: false, reason: 'Đội đã đủ số lượng thành viên.' };
   }
+  if (!isPokemonEligibleInRegulation(candidate.dexId, rules.regulation)) {
+    return {
+      ok: false,
+      reason: `${candidate.name} không thuộc Eligible Pokémon của ${POKEARENA_REGULATIONS[rules.regulation].shortLabel}.`,
+    };
+  }
+  if (candidate.heldItem && !isHeldItemEligibleInRegulation(candidate.heldItem, rules.regulation)) {
+    return {
+      ok: false,
+      reason: `Held Item "${candidate.heldItem}" không hợp lệ trong ${POKEARENA_REGULATIONS[rules.regulation].shortLabel}.`,
+    };
+  }
   if (bannedDexIds.includes(candidate.dexId)) {
     return { ok: false, reason: `${candidate.name} đã bị Ban.` };
   }
@@ -597,7 +648,12 @@ export function validateSingleDraftPick(
   if (rules.speciesClause && currentPicks.some((p) => p.dexId === candidate.dexId)) {
     return { ok: false, reason: `Species Clause: không được chọn trùng ${candidate.name}.` };
   }
-  if (rules.itemClause && candidate.heldItem && currentPicks.some((p) => p.heldItem === candidate.heldItem)) {
+  const candNormItem = candidate.heldItem ? normalizeArenaHeldItemKey(candidate.heldItem) : '';
+  if (
+    rules.itemClause &&
+    candNormItem &&
+    currentPicks.some((p) => p.heldItem && normalizeArenaHeldItemKey(p.heldItem) === candNormItem)
+  ) {
     return { ok: false, reason: `Item Clause: trùng item ${candidate.heldItem}.` };
   }
 

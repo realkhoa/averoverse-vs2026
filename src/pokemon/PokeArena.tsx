@@ -155,9 +155,11 @@ export function PokeArena({ currentUser, onNotify }: PokeArenaProps) {
       setCatalog(loaded);
       const seeded = ensureStarterPresets(loaded);
       setPresets(seeded);
-      const defaultP = seeded[0]?.slots ?? generateFairTeamForRules(loaded, DEFAULT_POKEARENA_RULES, 1);
-      setLocalSeat1Team((prev) => (prev.length > 0 ? prev : defaultP));
-      setOnlineDraftTeam((prev) => (prev.length > 0 ? prev : defaultP));
+      const defaultSeat1 =
+        seeded.find((p) => validateArenaTeam(p.slots, DEFAULT_POKEARENA_RULES, 1).valid)?.slots ??
+        generateFairTeamForRules(loaded, DEFAULT_POKEARENA_RULES, 1);
+      setLocalSeat1Team((prev) => (prev.length > 0 ? prev : defaultSeat1));
+      setOnlineDraftTeam((prev) => (prev.length > 0 ? prev : defaultSeat1));
       setLocalSeat2Team((prev) =>
         prev.length > 0 ? prev : generateFairTeamForRules(loaded, DEFAULT_POKEARENA_RULES, 2),
       );
@@ -611,7 +613,12 @@ export function PokeArena({ currentUser, onNotify }: PokeArenaProps) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex items-center gap-1.5 font-bold text-primary">
             <UiIcon icon={Swords} ascii="[ARENA]" className="h-4 w-4" />
-            <span>POKEARENA // 1,025 FREE-PICK &amp; FAIR DRAFT</span>
+            <span>
+              POKEARENA //{' '}
+              {activeRules.regulation === 'reg_m_d'
+                ? 'REGULATION SET M-D (CHAMPIONS)'
+                : 'CUSTOM 1,025 FREE-PICK'}
+            </span>
           </span>
 
           <div className="join">

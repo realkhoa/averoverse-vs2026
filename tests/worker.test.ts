@@ -7162,6 +7162,72 @@ describe('PokeArena Module (Solution Explorer & PokemonArenaDO)', () => {
     const roomData = (await roomRes.json()) as { room: PokeArenaRoomSnapshot };
     expect(roomData.room.roomId).toBe('ARENA01');
     expect(roomData.room.phase).toBe('lobby');
+    expect(roomData.room.rules.regulation).toBe('reg_m_d');
+    expect(roomData.room.rules.turnTimerSec).toBe(45);
+    expect(roomData.room.rules.previewTimerSec).toBe(90);
+    expect(roomData.room.rules.playerTimerSec).toBe(420);
+    expect(roomData.room.rules.totalTimerSec).toBe(1200);
+    expect(roomData.room.rules.allowMega).toBe(true);
+    expect(roomData.room.rules.allowTera).toBe(false);
+    expect(roomData.room.rules.itemClause).toBe(true);
+  });
+
+  it('enforces Regulation Set M-D species/item validation and official match clocks server-side', async () => {
+    const { roomDo, attachSocket } = createArenaHarness();
+    await roomDo.fetch(new Request('https://example.workers.dev/api/pokearena/room?room=REGMD1'));
+
+    const p1 = attachSocket('md-1', 'ChampRed', 'spectator');
+    const p2 = attachSocket('md-2', 'ChampBlue', 'spectator');
+    await p1.sendCmd({ type: 'arena_join_seat', seat: 1 });
+    await p2.sendCmd({ type: 'arena_join_seat', seat: 2 });
+
+    await p1.sendCmd({
+      type: 'arena_update_rules',
+      rules: { ...DEFAULT_POKEARENA_RULES, teamSize: 3 },
+    });
+
+    // Reject Mewtwo (ineligible under Reg M-D) when readying up
+    await p1.sendCmd({
+      type: 'arena_submit_team',
+      slots: [
+        buildTestSlot('bad-1', 150, 'mewtwo', 'UBER', 680, 'leftovers'),
+        buildTestSlot('bad-2', 485, 'heatran', 'UBER', 600, 'heatranite'),
+        buildTestSlot('bad-3', 978, 'tatsugiri', 'UU', 475, 'tatsugirinite'),
+      ],
+    });
+    await p1.sendCmd({ type: 'arena_set_ready', ready: true });
+    expect(p1.sent.some((ev) => ev.type === 'arena_error')).toBe(true);
+
+    // Legal Regulation Set M-D squads pass server validation
+    await p1.sendCmd({
+      type: 'arena_submit_team',
+      slots: [
+        buildTestSlot('md1-a', 485, 'heatran', 'UBER', 600, 'heatranite'),
+        buildTestSlot('md1-b', 978, 'tatsugiri', 'UU', 475, 'tatsugirinite'),
+        buildTestSlot('md1-c', 658, 'greninja', 'OU', 530, 'focus-sash'),
+      ],
+    });
+    await p2.sendCmd({
+      type: 'arena_submit_team',
+      slots: [
+        buildTestSlot('md2-a', 380, 'latias', 'UBER', 600, 'latiasite'),
+        buildTestSlot('md2-b', 381, 'latios', 'UBER', 600, 'latiosite'),
+        buildTestSlot('md2-c', 977, 'dondozo', 'OU', 530, 'leftovers'),
+      ],
+    });
+
+    await p1.sendCmd({ type: 'arena_set_ready', ready: true });
+    await p2.sendCmd({ type: 'arena_set_ready', ready: true });
+    await p1.sendCmd({ type: 'arena_start' });
+
+    const lastSyncP1 = [...p1.sent].reverse().find((ev) => ev.type === 'arena_room_sync') as Extract<
+      PokeArenaServerEvent,
+      { type: 'arena_room_sync' }
+    >;
+    expect(lastSyncP1.room.phase).toBe('battle');
+    expect(lastSyncP1.room.battle?.phase).toBe('preview');
+    expect(lastSyncP1.room.battle?.p1.remainingPlayerTimeMs).toBe(420_000);
+    expect(lastSyncP1.room.deadlineMs).not.toBeNull();
   });
 
   it('masks Blind Preset teams, hides uncommitted battle actions, and arbitrates Snake Draft turns', async () => {
@@ -7177,6 +7243,7 @@ describe('PokeArena Module (Solution Explorer & PokemonArenaDO)', () => {
       type: 'arena_update_rules',
       rules: {
         ...DEFAULT_POKEARENA_RULES,
+        regulation: 'custom',
         teamSize: 3,
         tierMode: 'same_tier',
         sameTier: 'STANDARD',
@@ -7241,6 +7308,7 @@ describe('PokeArena Module (Solution Explorer & PokemonArenaDO)', () => {
       type: 'arena_update_rules',
       rules: {
         ...DEFAULT_POKEARENA_RULES,
+        regulation: 'custom',
         teamSize: 3,
         tierMode: 'free_open',
         draftMode: 'snake_draft',

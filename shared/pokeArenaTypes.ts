@@ -17,6 +17,9 @@ import type {
 /** @brief Competitive power bracket assigned automatically across all 1,025 Pokémon. */
 export type PokeArenaTier = 'UBER' | 'OU' | 'UU' | 'NU' | 'LC';
 
+/** @brief Official ruleset regulation preset or full 1,025-Pokémon sandbox mode. */
+export type PokeArenaRegulationId = 'reg_m_d' | 'custom';
+
 /** @brief Arena session mode (Real-time online room, Solo vs AI, or Local 2-Player sandbox). */
 export type PokeArenaPlayMode = 'online' | 'ai' | 'local2p';
 
@@ -45,6 +48,8 @@ export type PokeArenaSameTierFilter = PokeArenaTier | 'STANDARD';
  * @brief Complete symmetric & asymmetric fairness configuration governing teambuilding, drafting, and battle.
  */
 export interface PokeArenaRuleConfig {
+  /** Official tournament regulation (`'reg_m_d'`) or full 1,025-Pokémon `'custom'` sandbox. */
+  regulation: PokeArenaRegulationId;
   /** Number of Pokémon per team (`6` standard or `3` fast match). */
   teamSize: 3 | 6;
   /** Series length (`1` = single match, `3` = Best-of-3 with first-pick auto-swap). */
@@ -77,8 +82,14 @@ export interface PokeArenaRuleConfig {
   allowMirrorPicks: boolean;
   /** Number of balanced candidates generated for `shared_random_pool` draft. */
   sharedPoolSize: number;
-  /** Turn/pick timer limit in seconds (`0` disables timer). */
+  /** Turn/pick timer limit in seconds (`0` disables timer; Reg M-D = `45`). */
   turnTimerSec: 0 | 30 | 45 | 60;
+  /** Team Preview timer limit in seconds (`0` uses turn timer; Reg M-D = `90`). */
+  previewTimerSec: 0 | 45 | 60 | 90;
+  /** Per-player match bank clock in seconds (`0` disables; Reg M-D = `420` / 7 min). */
+  playerTimerSec: 0 | 300 | 420 | 600;
+  /** Total match duration limit in seconds (`0` disables; Reg M-D = `1200` / 20 min). */
+  totalTimerSec: 0 | 900 | 1200 | 1800;
   /** Disallows duplicate Pokédex species within the same team. */
   speciesClause: boolean;
   /** Disallows duplicate Held Items within the same team. */
@@ -175,6 +186,10 @@ export interface PokeArenaFighterState {
   activeIndex: number;
   leadChosen: boolean;
   needsForcedSwitch: boolean;
+  megaUsed: boolean;
+  megaUid: string | null;
+  battleBondUsed?: boolean;
+  remainingPlayerTimeMs?: number;
   teraUsed: boolean;
   teraUid: string | null;
   teraType: string | null;
@@ -192,6 +207,8 @@ export interface PokeArenaBattleState {
   phase: 'preview' | 'battle' | 'finished';
   turn: number;
   winnerSeat: 1 | 2 | null;
+  startedAtMs?: number;
+  turnStartedAtMs?: number;
   weather: PokemonWeather;
   weatherTurns: number;
   terrain: PokemonTerrain;

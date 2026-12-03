@@ -6,6 +6,7 @@
  */
 
 import type {
+  PokeArenaRegulationId,
   PokeArenaRuleConfig,
   PokeArenaSlotConfig,
   PokeArenaTeamPreset,
@@ -14,11 +15,19 @@ import type {
 import type { PokemonBattleMove, PokemonStatSpread } from '../../shared/types';
 import { ALL_POKEMON_TYPES, type PokemonType } from './pokedexData';
 import {
+  isHeldItemEligibleInRegulation,
+  isPokemonEligibleInRegulation,
+  normalizeArenaHeldItemKey,
+  REG_M_D_NEWLY_ALLOWED_MEGAS,
+} from './pokeArenaRegulations';
+import {
   classifyArenaTier,
+  DEFAULT_POKEARENA_RULES,
   doesSpeciesMatchBracket,
   POKEARENA_TIER_ORDER,
   sanitizeEvSpread,
   sanitizeIvSpread,
+  sanitizeRuleConfig,
   sumBaseStats,
   validateSingleDraftPick,
 } from './pokeArenaTiers';
@@ -86,6 +95,35 @@ const FALLBACK_HELD_ITEM_PRIORITY = [
   'muscle-band',
   'wise-glasses',
 ];
+
+const EXTRA_ARENA_HELD_ITEMS: ReadonlyArray<{
+  key: string;
+  name: string;
+  description: string;
+}> = [
+  {
+    key: 'flame-orb',
+    name: 'Flame Orb',
+    description: 'Inflicts Burn at the end of turn in battle (Guts / Facade synergy).',
+  },
+  {
+    key: 'toxic-orb',
+    name: 'Toxic Orb',
+    description: 'Inflicts Badly Poisoned at the end of turn (Poison Heal / Facade synergy).',
+  },
+  {
+    key: 'iron-ball',
+    name: 'Iron Ball',
+    description: 'Halves Speed and grounds Flying/Levitate holders (Trick / Fling / Gyro Ball).',
+  },
+  {
+    key: 'leek',
+    name: 'Leek',
+    description: 'Raises critical-hit ratio by +2 stages for Farfetch’d and Sirfetch’d.',
+  },
+];
+
+const EXTRA_HELD_ITEM_SET = new Set(EXTRA_ARENA_HELD_ITEMS.map((item) => item.key));
 
 const UTILITY_GOOD_MOVES = new Set([
   'protect',
@@ -241,6 +279,11 @@ export async function loadArenaDexCatalog(): Promise<PokeArenaCatalogEntry[]> {
             ALL_POKEMON_TYPES.includes(t as PokemonType),
           );
 
+          const rawAbilities = (rec.ab ?? []).map((a) => ({ name: a.n, isHidden: a.h === 1 }));
+          if (rec.id === 658 && !rawAbilities.some((a) => a.name === 'battle-bond')) {
+            rawAbilities.push({ name: 'battle-bond', isHidden: true });
+          }
+
           return {
             id: rec.id,
             name: rec.n,
@@ -250,7 +293,7 @@ export async function loadArenaDexCatalog(): Promise<PokeArenaCatalogEntry[]> {
             tier: classifyArenaTier(rec.id, bst, isFirstStage),
             isFirstStage,
             gen: resolvePokemonGeneration(rec.id),
-            abilities: (rec.ab ?? []).map((a) => ({ name: a.n, isHidden: a.h === 1 })),
+            abilities: rawAbilities,
             learnsetMoveNames: Array.from(learnsetSet),
           };
         })
@@ -261,23 +304,45 @@ export async function loadArenaDexCatalog(): Promise<PokeArenaCatalogEntry[]> {
 }
 
 /**
- * @brief Lists all competitive Held Items available in PokeArena Teambuilder.
- * @return Ordered list of Held Items prioritizing top competitive options.
+ * @brief Lists competitive Held Items (and equippable Berries) available in PokeArena Teambuilder, filtered by active regulation when supplied.
+ * @param rules Optional PokeArena rule config restricting to Official Regulation Set M-D items.
+ * @return Ordered list of Held Items prioritizing top competitive options and `[NEW M-D]` Mega Stones.
  */
-export function getArenaHeldItemOptions(): Array<{
+export function getArenaHeldItemOptions(rules?: PokeArenaRuleConfig): Array<{
   key: string;
   name: string;
   description: string;
 }> {
-  const allHeld = Object.values(BAG_ITEM_CATALOG)
-    .filter((spec) => spec.kind === 'held')
-    .map((spec) => ({
-      key: spec.key,
-      name: spec.name,
-      description: spec.description,
-    }));
+  const seenKeys = new Set<string>();
+  const combined: Array<{ key: string; name: string; description: string }> = [];
 
-  return allHeld.sort((a, b) => {
+  for (const extra of EXTRA_ARENA_HELD_ITEMS) {
+    seenKeys.add(extra.key);
+    combined.push({ ...extra });
+  }
+
+  for (const spec of Object.values(BAG_ITEM_CATALOG)) {
+    if (spec.kind !== 'held' && spec.kind !== 'berry') continue;
+    if (spec.key === 'stick' && seenKeys.has('leek')) continue;
+    if (seenKeys.has(spec.key)) continue;
+    seenKeys.add(spec.key);
+    const isNewMega = REG_M_D_NEWLY_ALLOWED_MEGAS.has(spec.key);
+    combined.push({
+      key: spec.key,
+      name: isNewMega ? `${spec.name} [NEW M-D]` : spec.name,
+      description: isNewMega ? `[Regulation M-D New Mega] ${spec.description}` : spec.description,
+    });
+  }
+
+  const filtered =
+    rules?.regulation === 'reg_m_d'
+      ? combined.filter((item) => isHeldItemEligibleInRegulation(item.key, 'reg_m_d'))
+      : combined;
+
+  return filtered.sort((a, b) => {
+    const aNew = REG_M_D_NEWLY_ALLOWED_MEGAS.has(a.key) ? 0 : 1;
+    const bNew = REG_M_D_NEWLY_ALLOWED_MEGAS.has(b.key) ? 0 : 1;
+    if (aNew !== bNew) return aNew - bNew;
     const ia = FALLBACK_HELD_ITEM_PRIORITY.indexOf(a.key);
     const ib = FALLBACK_HELD_ITEM_PRIORITY.indexOf(b.key);
     if (ia >= 0 && ib >= 0) return ia - ib;
@@ -413,8 +478,10 @@ export function createDefaultSlotForEntry(
     uid?: string;
     excludedItems?: ReadonlySet<string>;
     allowMegaStone?: boolean;
+    regulation?: PokeArenaRegulationId;
   },
 ): PokeArenaSlotConfig {
+  const reg: PokeArenaRegulationId = opts?.regulation ?? 'custom';
   const { atk, spa, def, spd, spe } = entry.baseStats;
   const maxOff = Math.max(atk, spa);
   const maxDef = Math.max(def, spd);
@@ -451,12 +518,16 @@ export function createDefaultSlotForEntry(
   });
   const ability = sortedAbilities[0]?.name ?? entry.abilities[0]?.name ?? '';
 
-  // Pick synergistic Held Item avoiding Item Clause collisions when requested
-  const excluded = opts?.excludedItems ?? new Set<string>();
+  // Pick synergistic Held Item avoiding Item Clause collisions & honoring active Regulation
+  const excluded = new Set(
+    Array.from(opts?.excludedItems ?? []).map((itemKey) => normalizeArenaHeldItemKey(itemKey)),
+  );
   const itemCandidates: string[] = [];
   if (opts?.allowMegaStone !== false) {
     const megaKey = findMatchingMegaStoneKey(entry.name);
-    if (megaKey) itemCandidates.push(megaKey);
+    if (megaKey && isHeldItemEligibleInRegulation(megaKey, reg)) {
+      itemCandidates.push(megaKey);
+    }
   }
   if (isTank) {
     itemCandidates.push('leftovers', 'rocky-helmet', 'assault-vest', 'sitrus-berry', 'lum-berry');
@@ -465,10 +536,18 @@ export function createDefaultSlotForEntry(
   } else {
     itemCandidates.push('life-orb', 'choice-specs', 'focus-sash', 'choice-scarf', 'wise-glasses', 'expert-belt');
   }
-  const allHeld = getArenaHeldItemOptions().map((x) => x.key);
+  const allHeld = getArenaHeldItemOptions(
+    reg === 'reg_m_d' ? { ...DEFAULT_POKEARENA_RULES, regulation: 'reg_m_d' } : undefined,
+  ).map((x) => x.key);
+  const isKnownItem = (k: string) => Boolean(BAG_ITEM_CATALOG[k] || EXTRA_HELD_ITEM_SET.has(k));
   const pickedItem =
-    itemCandidates.find((k) => BAG_ITEM_CATALOG[k] && !excluded.has(k)) ??
-    allHeld.find((k) => !excluded.has(k)) ??
+    itemCandidates.find(
+      (k) =>
+        isKnownItem(k) &&
+        isHeldItemEligibleInRegulation(k, reg) &&
+        !excluded.has(normalizeArenaHeldItemKey(k)),
+    ) ??
+    allHeld.find((k) => isHeldItemEligibleInRegulation(k, reg) && !excluded.has(normalizeArenaHeldItemKey(k))) ??
     'leftovers';
 
   const uid =
@@ -509,6 +588,7 @@ function filterEntriesForRules(
   chosenMonoType?: string,
 ): PokeArenaCatalogEntry[] {
   return catalog.filter((entry) => {
+    if (!isPokemonEligibleInRegulation(entry.id, rules.regulation)) return false;
     if (rules.monoType !== 'none') {
       const targetType = rules.monoType === 'any_single' ? chosenMonoType : rules.monoType;
       if (targetType && !entry.types.includes(targetType as PokemonType)) return false;
@@ -558,6 +638,7 @@ export function generateFairTeamForRules(
       const count = catalog.filter(
         (e) =>
           !excludedDexIds.has(e.id) &&
+          isPokemonEligibleInRegulation(e.id, rules.regulation) &&
           e.types.includes(t) &&
           (rules.tierMode === 'same_tier'
             ? doesSpeciesMatchBracket({ dexId: e.id, tier: e.tier }, rules.sameTier)
@@ -573,6 +654,7 @@ export function generateFairTeamForRules(
   const basePool = filterEntriesForRules(catalog, rules, seat, chosenMono).filter(
     (e) => !excludedDexIds.has(e.id),
   );
+  const regCatalog = catalog.filter((e) => isPokemonEligibleInRegulation(e.id, rules.regulation));
   const usedItems = new Set<string>();
   const pickedIds = new Set<number>();
   const out: PokeArenaSlotConfig[] = [];
@@ -582,9 +664,10 @@ export function generateFairTeamForRules(
       uid: `fair-s${seat}-${out.length}-${entry.id}-${Math.floor(rng() * 1e6).toString(36)}`,
       excludedItems: rules.itemClause ? usedItems : undefined,
       allowMegaStone: rules.allowMega,
+      regulation: rules.regulation,
     });
     if (rules.speciesClause) pickedIds.add(entry.id);
-    if (rules.itemClause && slot.heldItem) usedItems.add(slot.heldItem);
+    if (rules.itemClause && slot.heldItem) usedItems.add(normalizeArenaHeldItemKey(slot.heldItem));
     out.push(slot);
   };
 
@@ -596,7 +679,7 @@ export function generateFairTeamForRules(
         basePool.filter((e) => e.tier === tier && (!rules.speciesClause || !pickedIds.has(e.id))),
       );
       const strongerFallback = shuffle(
-        catalog.filter((e) => e.tier === tier && !excludedDexIds.has(e.id)),
+        regCatalog.filter((e) => e.tier === tier && !excludedDexIds.has(e.id)),
       );
       const source = tierCandidates.length >= need ? tierCandidates : strongerFallback;
       for (let i = 0; i < need && source[i]; i += 1) {
@@ -618,7 +701,7 @@ export function generateFairTeamForRules(
             e.bst <= maxAllowed &&
             (!rules.speciesClause || !pickedIds.has(e.id)),
         ) ??
-        [...catalog]
+        [...regCatalog]
           .sort((a, b) => a.bst - b.bst)
           .find((e) => !excludedDexIds.has(e.id) && (!rules.speciesClause || !pickedIds.has(e.id)));
       if (!candidate) break;
@@ -628,7 +711,7 @@ export function generateFairTeamForRules(
     return out;
   }
 
-  const shuffled = shuffle(basePool.length >= rules.teamSize ? basePool : catalog);
+  const shuffled = shuffle(basePool.length >= rules.teamSize ? basePool : regCatalog);
   for (const candidate of shuffled) {
     if (out.length >= rules.teamSize) break;
     if (rules.speciesClause && pickedIds.has(candidate.id)) continue;
@@ -666,7 +749,9 @@ export function generateSharedDraftPool(
       const needPerSide = rules.tierSlots[tier];
       if (needPerSide <= 0) continue;
       const buffer = Math.max(needPerSide * 2 + rules.bansPerSide, Math.ceil((needPerSide / rules.teamSize) * targetSize));
-      const candidates = shuffle(catalog.filter((e) => e.tier === tier));
+      const candidates = shuffle(
+        catalog.filter((e) => isPokemonEligibleInRegulation(e.id, rules.regulation) && e.tier === tier),
+      );
       for (let i = 0; i < buffer && candidates[i]; i += 1) {
         picked.set(candidates[i]!.id, candidates[i]!);
       }
@@ -675,6 +760,7 @@ export function generateSharedDraftPool(
     const monoFilter = rules.monoType !== 'none' && rules.monoType !== 'any_single' ? rules.monoType : undefined;
     const poolCandidates = shuffle(
       catalog.filter((e) => {
+        if (!isPokemonEligibleInRegulation(e.id, rules.regulation)) return false;
         if (monoFilter && !e.types.includes(monoFilter as PokemonType)) return false;
         if (rules.tierMode === 'same_tier') {
           return doesSpeciesMatchBracket({ dexId: e.id, tier: e.tier }, rules.sameTier);
@@ -692,6 +778,7 @@ export function generateSharedDraftPool(
     createDefaultSlotForEntry(entry, {
       uid: `pool-${idx}-${entry.id}`,
       allowMegaStone: rules.allowMega,
+      regulation: rules.regulation,
     }),
   );
 }
@@ -721,6 +808,7 @@ export function pickAiDraftBan(
   const pool = catalog
     .filter((e) => {
       if (banSet.has(e.id)) return false;
+      if (!isPokemonEligibleInRegulation(e.id, rules.regulation)) return false;
       if (rules.tierMode === 'same_tier') {
         return doesSpeciesMatchBracket({ dexId: e.id, tier: e.tier }, rules.sameTier);
       }
@@ -757,17 +845,20 @@ export function pickAiDraftPick(
   sharedPool?: readonly PokeArenaSlotConfig[],
   rng: () => number = Math.random,
 ): PokeArenaSlotConfig | null {
-  const usedItems = new Set(currentPicks.map((p) => p.heldItem).filter(Boolean));
+  const usedItems = new Set(
+    currentPicks.map((p) => (p.heldItem ? normalizeArenaHeldItemKey(p.heldItem) : '')).filter(Boolean),
+  );
   const sharedIds = sharedPool && sharedPool.length > 0 ? new Set(sharedPool.map((s) => s.dexId)) : undefined;
 
   if (sharedPool && sharedPool.length > 0) {
+    const legalHeldOpts = getArenaHeldItemOptions(rules);
     const validShared = sharedPool
       .map((tpl) => ({
         ...tpl,
         uid: `ai-draft-${aiSeat}-${currentPicks.length}-${tpl.dexId}`,
         heldItem:
-          rules.itemClause && usedItems.has(tpl.heldItem)
-            ? getArenaHeldItemOptions().find((h) => !usedItems.has(h.key))?.key ?? 'leftovers'
+          rules.itemClause && usedItems.has(normalizeArenaHeldItemKey(tpl.heldItem))
+            ? legalHeldOpts.find((h) => !usedItems.has(normalizeArenaHeldItemKey(h.key)))?.key ?? 'leftovers'
             : tpl.heldItem,
       }))
       .filter((c) => validateSingleDraftPick(c, currentPicks, rules, aiSeat, opponentPicks, bannedDexIds, sharedIds).ok)
@@ -778,6 +869,7 @@ export function pickAiDraftPick(
   // Sort high-BST legal species first with random jitter among top candidates
   const legalEntries = catalog
     .filter((entry) => {
+      if (!isPokemonEligibleInRegulation(entry.id, rules.regulation)) return false;
       if (bannedDexIds.includes(entry.id)) return false;
       if (!rules.allowMirrorPicks && opponentPicks.some((p) => p.dexId === entry.id)) return false;
       if (rules.speciesClause && currentPicks.some((p) => p.dexId === entry.id)) return false;
@@ -791,6 +883,7 @@ export function pickAiDraftPick(
       uid: `ai-draft-${aiSeat}-${currentPicks.length}-${entry.id}`,
       excludedItems: rules.itemClause ? usedItems : undefined,
       allowMegaStone: rules.allowMega,
+      regulation: rules.regulation,
     });
     if (validateSingleDraftPick(candidate, currentPicks, rules, aiSeat, opponentPicks, bannedDexIds).ok) {
       validSlots.push(candidate);
@@ -913,26 +1006,33 @@ export function importPresetJson(rawJson: string): PokeArenaTeamPreset {
  */
 export function ensureStarterPresets(catalog: readonly PokeArenaCatalogEntry[]): PokeArenaTeamPreset[] {
   const existing = loadArenaPresets();
-  if (existing.length > 0 || catalog.length === 0) return existing;
+  if (catalog.length === 0) return existing;
 
   const byId = new Map(catalog.map((e) => [e.id, e]));
   const buildNamed = (
     id: string,
     name: string,
     notes: string,
-    dexIds: number[],
+    specs: Array<{ dexId: number; item?: string; ability?: string }>,
+    regulation: PokeArenaRegulationId = 'custom',
   ): PokeArenaTeamPreset => {
     const usedItems = new Set<string>();
     const slots: PokeArenaSlotConfig[] = [];
-    for (const dexId of dexIds) {
-      const entry = byId.get(dexId);
+    for (const spec of specs) {
+      const entry = byId.get(spec.dexId);
       if (!entry) continue;
-      const slot = createDefaultSlotForEntry(entry, {
+      const baseSlot = createDefaultSlotForEntry(entry, {
         uid: `${id}-${entry.id}`,
         excludedItems: usedItems,
         allowMegaStone: true,
+        regulation,
       });
-      if (slot.heldItem) usedItems.add(slot.heldItem);
+      const slot: PokeArenaSlotConfig = {
+        ...baseSlot,
+        heldItem: spec.item ?? baseSlot.heldItem,
+        ability: spec.ability ?? baseSlot.ability,
+      };
+      if (slot.heldItem) usedItems.add(normalizeArenaHeldItemKey(slot.heldItem));
       slots.push(slot);
     }
     return {
@@ -945,74 +1045,69 @@ export function ensureStarterPresets(catalog: readonly PokeArenaCatalogEntry[]):
     };
   };
 
+  const regMdStarter = buildNamed(
+    'starter-reg-m-d',
+    'Reg M-D Champions — Mega Heatran & Tatsugiri',
+    'Official Regulation Set M-D (02/12/2026 - 03/03/2027): Mega Heatran, Mega Tatsugiri, Mega Latios, Dondozo, Battle Bond Greninja, Incineroar',
+    [
+      { dexId: 485, item: 'heatranite' },
+      { dexId: 978, item: 'tatsugirinite' },
+      { dexId: 381, item: 'latiosite' },
+      { dexId: 977, item: 'leftovers' },
+      { dexId: 658, item: 'focus-sash', ability: 'battle-bond' },
+      { dexId: 727, item: 'assault-vest' },
+    ],
+    'reg_m_d',
+  );
+
+  if (existing.length > 0) {
+    if (!existing.some((p) => p.id === 'starter-reg-m-d') && regMdStarter.slots.length === 6) {
+      const next = [regMdStarter, ...existing];
+      saveArenaPresets(next);
+      return next;
+    }
+    return existing;
+  }
+
   const starters: PokeArenaTeamPreset[] = [
+    regMdStarter,
     buildNamed(
       'starter-ou-6',
       'OU Balanced 6 (Lv.50)',
       '6 Pokémon OU cân bằng công-thủ, tuân thủ Species & Item Clause',
-      [6, 94, 130, 143, 212, 448],
+      [6, 94, 130, 143, 212, 448].map((dexId) => ({ dexId })),
     ),
     buildNamed(
       'starter-uber-6',
       'Uber Legends 6',
-      'Đội hình huyền thoại & Pseudo-Legend cho phòng UBER',
-      [150, 384, 445, 382, 383, 888],
-    ),
-    buildNamed(
-      'starter-mix-3000',
-      'Fair Mix 3000 (1 UBER · 2 OU · 2 UU · 1 NU)',
-      'Đội hình đa hạng cân bằng tổng BST <= 3,000',
-      [150, 94, 448, 25, 197, 131].map((id) => {
-        // Ensure valid Slot Parity mix using OU/UU/NU/UBER species present
-        const e = byId.get(id);
-        return e ? id : 25;
-      }),
+      'Đội hình huyền thoại & Pseudo-Legend cho phòng Custom UBER',
+      [150, 384, 445, 382, 383, 888].map((dexId) => ({ dexId })),
     ),
   ];
 
-  // Replace mix preset cleanly using exact generator for Slot Parity (1 UBER + 2 OU + 2 UU + 1 NU)
+  // Add balanced Slot Parity mix preset cleanly via generator
   const fairSlots = generateFairTeamForRules(
     catalog,
-    {
-      ...({
-        teamSize: 6,
-        bestOf: 1,
-        levelCap: 50,
-        tierMode: 'slot_parity',
-        sameTier: 'OU',
-        tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
-        bstBudget: 3000,
-        seat1Tier: 'UBER',
-        seat2Tier: 'UU',
-        autoLevelHandicap: true,
-        monoType: 'none',
-        draftMode: 'blind_preset',
-        firstPickPolicy: 'coin_flip',
-        bansPerSide: 1,
-        allowMirrorPicks: false,
-        sharedPoolSize: 18,
-        turnTimerSec: 30,
-        speciesClause: true,
-        itemClause: true,
-        sleepClause: true,
-        openTeamSheet: true,
-        allowMega: true,
-        allowTera: true,
-      } satisfies PokeArenaRuleConfig),
-    },
+    sanitizeRuleConfig({
+      regulation: 'custom',
+      teamSize: 6,
+      tierMode: 'slot_parity',
+      tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
+      bstBudget: 3000,
+    }),
     1,
     new Set(),
     () => 0.25,
   );
   if (fairSlots.length === 6) {
-    starters[2] = {
+    starters.push({
       id: 'starter-mix-parity',
       name: 'Fair Mix (1 UBER · 2 OU · 2 UU · 1 NU)',
-      notes: 'Khớp chuẩn Slot Parity & BST Budget <= 3,000',
+      notes: 'Khớp chuẩn Custom Slot Parity & BST Budget <= 3,000',
       teamSize: 6,
       slots: fairSlots,
       updatedAtMs: Date.now(),
-    };
+    });
   }
 
   saveArenaPresets(starters);

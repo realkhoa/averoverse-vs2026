@@ -123,11 +123,20 @@ export function PokeArenaBattleView({
   const oppAscii = useArenaAsciiSprite(oppMon?.dexId, 26);
 
   const remainSec = deadlineMs ? Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000)) : null;
+  const totalRemainSec =
+    rules.totalTimerSec > 0 && battle.startedAtMs
+      ? Math.max(0, Math.ceil((battle.startedAtMs + rules.totalTimerSec * 1000 - nowMs) / 1000))
+      : null;
+  const playerRemainSec =
+    you.remainingPlayerTimeMs !== undefined
+      ? Math.max(0, Math.ceil(you.remainingPlayerTimeMs / 1000))
+      : null;
+  const formatClock = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   const canControl = viewerRole !== 'spectator' && battle.phase !== 'finished';
   const youHasPending = Boolean(you.pendingAction);
   const oppHasPending = Boolean(opp.pendingAction);
-  const megaEligible = Boolean(rules.allowMega && youMon && !youMon.isMega && getMatchingMegaStone(youMon));
+  const megaEligible = Boolean(rules.allowMega && !you.megaUsed && youMon && !youMon.isMega && getMatchingMegaStone(youMon));
   const teraEligible = Boolean(rules.allowTera && youMon && !you.teraUsed && youMon.hp > 0);
 
   const youBadges = useMemo(
@@ -205,6 +214,14 @@ export function PokeArenaBattleView({
                 ? `WINNER: SEAT ${battle.winnerSeat}`
                 : `TURN ${battle.turn}`}
           </span>
+          {rules.regulation === 'reg_m_d' && (
+            <span className="badge badge-xs badge-primary font-mono">REG M-D</span>
+          )}
+          {rules.allowMega && (
+            <span className={`badge badge-xs font-mono ${you.megaUsed ? 'badge-ghost opacity-65' : 'badge-secondary'}`}>
+              MEGA {you.megaUsed ? '0/1' : '1/1'}
+            </span>
+          )}
           {battle.weather !== 'none' && (
             <span className="badge badge-xs badge-warning font-mono">
               WEATHER: {battle.weather.toUpperCase()} ({battle.weatherTurns})
@@ -237,6 +254,16 @@ export function PokeArenaBattleView({
             </div>
           )}
 
+          {playerRemainSec !== null && battle.phase !== 'finished' && (
+            <span className="badge badge-xs badge-outline font-mono" title="Player Time còn lại">
+              YOU {formatClock(playerRemainSec)}
+            </span>
+          )}
+          {totalRemainSec !== null && battle.phase !== 'finished' && (
+            <span className="badge badge-xs badge-ghost font-mono" title="Total Match Time còn lại">
+              ALL {formatClock(totalRemainSec)}
+            </span>
+          )}
           {remainSec !== null && battle.phase !== 'finished' && (
             <span className={`badge badge-sm font-mono font-bold ${remainSec <= 8 ? 'badge-error' : 'badge-ghost'}`}>
               {remainSec}s

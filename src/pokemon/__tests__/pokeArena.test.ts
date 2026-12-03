@@ -1,6 +1,6 @@
 /**
  * @file src/pokemon/__tests__/pokeArena.test.ts
- * @brief Unit tests covering 1,025-Pokémon PokeArena tier classification, fairness validators, draft sequences, presets, AI, and simultaneous battle resolution.
+ * @brief Unit tests covering Regulation Set M-D, 1,025-Pokémon tier classification, fairness validators, draft sequences, presets, AI, Battle Bond, 1x Mega limit, and held items.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -13,15 +13,24 @@ import {
 } from '../pokeArenaBattleEngine';
 import {
   createDefaultSlotForEntry,
+  ensureStarterPresets,
   exportPresetJson,
   generateFairTeamForRules,
   generateSharedDraftPool,
+  getArenaHeldItemOptions,
   importPresetJson,
   loadArenaDexCatalog,
   pickAiDraftBan,
   pickAiDraftPick,
   resolveArenaMove,
 } from '../pokeArenaBuilder';
+import {
+  isHeldItemEligibleInRegulation,
+  isPokemonEligibleInRegulation,
+  POKEARENA_REGULATIONS,
+  REG_M_D_ELIGIBLE_DEX_IDS,
+  REG_M_D_ELIGIBLE_HELD_ITEMS,
+} from '../pokeArenaRegulations';
 import {
   buildDraftSequence,
   classifyArenaTier,
@@ -49,19 +58,243 @@ function createSeededRng(seed: number): () => number {
 }
 
 /**
- * @brief Creates a customized rule config overriding `DEFAULT_POKEARENA_RULES`.
+ * @brief Creates a customized rule config (defaults to `custom` sandbox unless `regulation` is specified).
  * @param overrides Partial rule fields.
  * @return Sanitized {@link PokeArenaRuleConfig}.
  */
 function makeRules(overrides: Partial<PokeArenaRuleConfig>): PokeArenaRuleConfig {
   return sanitizeRuleConfig({
     ...DEFAULT_POKEARENA_RULES,
+    regulation: overrides.regulation ?? 'custom',
     ...overrides,
     tierSlots: overrides.tierSlots ?? { ...DEFAULT_POKEARENA_RULES.tierSlots },
   });
 }
 
-describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
+describe('PokeArena Regulation Set M-D (Official Pokémon Champions Rules)', () => {
+  it('enforces the exact 254 eligible species, 178 items, new Mega Stones, Battle Bond Greninja, and official timers', async () => {
+    expect(REG_M_D_ELIGIBLE_DEX_IDS.size).toBe(254);
+    expect(REG_M_D_ELIGIBLE_HELD_ITEMS.size).toBe(178);
+    expect(POKEARENA_REGULATIONS.reg_m_d.sourceUrl).toBe('https://news.pokemon-home.com/en/page/878.html');
+
+    // Official default configuration matches Regulation Set M-D
+    expect(DEFAULT_POKEARENA_RULES.regulation).toBe('reg_m_d');
+    expect(DEFAULT_POKEARENA_RULES.turnTimerSec).toBe(45);
+    expect(DEFAULT_POKEARENA_RULES.previewTimerSec).toBe(90);
+    expect(DEFAULT_POKEARENA_RULES.playerTimerSec).toBe(420);
+    expect(DEFAULT_POKEARENA_RULES.totalTimerSec).toBe(1200);
+    expect(DEFAULT_POKEARENA_RULES.itemClause).toBe(true);
+    expect(DEFAULT_POKEARENA_RULES.allowMega).toBe(true);
+    expect(DEFAULT_POKEARENA_RULES.allowTera).toBe(false);
+
+    // Eligibility checks
+    expect(isPokemonEligibleInRegulation(485, 'reg_m_d')).toBe(true); // Heatran
+    expect(isPokemonEligibleInRegulation(977, 'reg_m_d')).toBe(true); // Dondozo
+    expect(isPokemonEligibleInRegulation(978, 'reg_m_d')).toBe(true); // Tatsugiri
+    expect(isPokemonEligibleInRegulation(380, 'reg_m_d')).toBe(true); // Latias
+    expect(isPokemonEligibleInRegulation(381, 'reg_m_d')).toBe(true); // Latios
+    expect(isPokemonEligibleInRegulation(658, 'reg_m_d')).toBe(true); // Greninja
+    expect(isPokemonEligibleInRegulation(150, 'reg_m_d')).toBe(false); // Mewtwo excluded in Reg M-D
+    expect(isPokemonEligibleInRegulation(150, 'custom')).toBe(true);
+
+    expect(isHeldItemEligibleInRegulation('heatranite', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('tatsugirinite', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('latiasite', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('latiosite', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('flame-orb', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('toxic-orb', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('iron-ball', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('leek', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('stick', 'reg_m_d')).toBe(true);
+    expect(isHeldItemEligibleInRegulation('booster-energy', 'reg_m_d')).toBe(false);
+
+    const regItems = getArenaHeldItemOptions(DEFAULT_POKEARENA_RULES);
+    expect(regItems).toHaveLength(178);
+
+    const catalog = await loadArenaDexCatalog();
+    const byId = new Map(catalog.map((e) => [e.id, e]));
+
+    // Greninja supports Battle Bond in Reg M-D
+    const greninja = byId.get(658)!;
+    expect(greninja.abilities.some((a) => a.name === 'battle-bond')).toBe(true);
+
+    // Starter Reg M-D Champions preset validates 100%
+    const starters = ensureStarterPresets(catalog);
+    const mdPreset = starters.find((p) => p.id === 'starter-reg-m-d');
+    expect(mdPreset).toBeDefined();
+    expect(mdPreset!.slots).toHaveLength(6);
+    expect(validateArenaTeam(mdPreset!.slots, DEFAULT_POKEARENA_RULES, 1).valid).toBe(true);
+
+    // Rejects Mewtwo or ineligible held item or stick+leek alias duplicate in Reg M-D
+    const mewtwo = createDefaultSlotForEntry(byId.get(150)!, { uid: 'illegal-mewtwo' });
+    expect(
+      validateArenaTeam([mewtwo, ...mdPreset!.slots.slice(1)], DEFAULT_POKEARENA_RULES, 1).valid,
+    ).toBe(false);
+
+    const badItemTeam = mdPreset!.slots.map((s, idx) =>
+      idx === 0 ? { ...s, heldItem: 'booster-energy' } : s,
+    );
+    expect(validateArenaTeam(badItemTeam, DEFAULT_POKEARENA_RULES, 1).valid).toBe(false);
+
+    const aliasDupTeam = mdPreset!.slots.map((s, idx) =>
+      idx === 0 ? { ...s, heldItem: 'stick' } : idx === 1 ? { ...s, heldItem: 'leek' } : s,
+    );
+    expect(validateArenaTeam(aliasDupTeam, DEFAULT_POKEARENA_RULES, 1).valid).toBe(false);
+  });
+
+  it('enforces single Mega Evolution per battle, Battle Bond +1 ATK/SPA/SPE on KO, Flame/Toxic Orb, and Iron Ball speed halving', async () => {
+    const catalog = await loadArenaDexCatalog();
+    const byId = new Map(catalog.map((e) => [e.id, e]));
+    const rules = DEFAULT_POKEARENA_RULES;
+
+    const charizardSlot: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(6)!, { uid: 'zard-mega', regulation: 'reg_m_d' }),
+      heldItem: 'charizardite-x',
+      moves: [resolveArenaMove('flare-blitz'), resolveArenaMove('dragon-claw')],
+    };
+    const heatranSlot: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(485)!, { uid: 'heatran-mega', regulation: 'reg_m_d' }),
+      heldItem: 'heatranite',
+      moves: [resolveArenaMove('magma-storm'), resolveArenaMove('flash-cannon')],
+    };
+    const greninjaSlot: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(658)!, { uid: 'gren-bb', regulation: 'reg_m_d' }),
+      ability: 'battle-bond',
+      heldItem: 'focus-sash',
+      evs: { hp: 0, atk: 0, def: 0, spa: 252, spd: 0, spe: 252 },
+      moves: [resolveArenaMove('hydro-pump'), resolveArenaMove('dark-pulse')],
+    };
+    const machampSlot: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(68)!, { uid: 'champ-orb', regulation: 'reg_m_d' }),
+      heldItem: 'flame-orb',
+      moves: [resolveArenaMove('close-combat')],
+    };
+    const gliscorSlot: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(472)!, { uid: 'glisc-orb', regulation: 'reg_m_d' }),
+      ability: 'hyper-cutter',
+      heldItem: 'toxic-orb',
+      types: ['normal'], // normal non-poison/steel to ensure Toxic Orb poisons cleanly
+      moves: [resolveArenaMove('earthquake')],
+    };
+    const pikachuFast: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(25)!, { uid: 'pika-a', regulation: 'reg_m_d' }),
+      heldItem: 'light-ball',
+      moves: [resolveArenaMove('tackle')],
+      evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 252 },
+    };
+    const pikachuIronBall: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(25)!, { uid: 'pika-iron', regulation: 'reg_m_d' }),
+      heldItem: 'iron-ball',
+      moves: [resolveArenaMove('tackle')],
+      evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 252 },
+    };
+    const karpWeak1: PokeArenaSlotConfig = {
+      ...createDefaultSlotForEntry(byId.get(129)!, { uid: 'magi-1' }),
+      heldItem: 'oran-berry',
+      moves: [resolveArenaMove('splash')],
+    };
+
+    // 1. Only ONE Mega Evolution per battle per side
+    let megaBattle = createArenaBattleState({
+      rules: { ...rules, teamSize: 3 },
+      seat1OwnerId: 's1',
+      seat1DisplayName: 'Trainer 1',
+      seat1Slots: [charizardSlot, heatranSlot, greninjaSlot],
+      seat2OwnerId: 's2',
+      seat2DisplayName: 'Trainer 2',
+      seat2Slots: [machampSlot, gliscorSlot, pikachuIronBall],
+    });
+    megaBattle = submitArenaBattleAction(megaBattle, 1, { type: 'lead', partyIndex: 0 }, rules).state;
+    megaBattle = submitArenaBattleAction(megaBattle, 2, { type: 'lead', partyIndex: 0 }, rules).state;
+
+    // Charizard Mega Evolves cleanly on Turn 1; Machamp triggers Flame Orb at EOT
+    megaBattle = submitArenaBattleAction(
+      megaBattle,
+      1,
+      { type: 'move', moveIndex: 1, useMega: true },
+      rules,
+      () => 0.99,
+    ).state;
+    megaBattle = submitArenaBattleAction(
+      megaBattle,
+      2,
+      { type: 'move', moveIndex: 0 },
+      rules,
+      () => 0.99,
+    ).state;
+    expect(megaBattle.p1.megaUsed).toBe(true);
+    expect(megaBattle.p1.party[0]?.isMega).toBe(true);
+    expect(megaBattle.p2.party[0]?.status).toBe('burn');
+
+    // Switch Heatran in and try a second Mega Evolution -> blocked because megaUsed is already true!
+    if (megaBattle.phase === 'battle' && !megaBattle.p1.needsForcedSwitch && !megaBattle.p2.needsForcedSwitch) {
+      megaBattle = submitArenaBattleAction(megaBattle, 1, { type: 'switch', partyIndex: 1 }, rules).state;
+      megaBattle = submitArenaBattleAction(megaBattle, 2, { type: 'switch', partyIndex: 1 }, rules).state;
+      megaBattle = submitArenaBattleAction(
+        megaBattle,
+        1,
+        { type: 'move', moveIndex: 0, useMega: true },
+        rules,
+        () => 0.99,
+      ).state;
+      megaBattle = submitArenaBattleAction(
+        megaBattle,
+        2,
+        { type: 'move', moveIndex: 0 },
+        rules,
+        () => 0.99,
+      ).state;
+      expect(megaBattle.p1.party[1]?.isMega).toBeFalsy();
+      expect(megaBattle.p2.party[1]?.status).toBe('toxic');
+    }
+
+    // 2. Battle Bond triggers +1 ATK/SPA/SPE once on KO + Iron Ball slows equal Pikachu
+    const tinyKarp: PokeArenaSlotConfig = {
+      ...karpWeak1,
+      baseStats: { hp: 5, atk: 5, def: 5, spa: 5, spd: 5, spe: 5 },
+    };
+    let bbBattle = createArenaBattleState({
+      rules: makeRules({ regulation: 'custom', teamSize: 3 }),
+      seat1OwnerId: 's1',
+      seat1DisplayName: 'GrenUser',
+      seat1Slots: [greninjaSlot, pikachuFast, charizardSlot],
+      seat2OwnerId: 's2',
+      seat2DisplayName: 'Target',
+      seat2Slots: [tinyKarp, pikachuIronBall, karpWeak1],
+    });
+    bbBattle = submitArenaBattleAction(bbBattle, 1, { type: 'lead', partyIndex: 0 }, rules).state;
+    bbBattle = submitArenaBattleAction(bbBattle, 2, { type: 'lead', partyIndex: 0 }, rules).state;
+    bbBattle = submitArenaBattleAction(bbBattle, 1, { type: 'move', moveIndex: 0 }, rules, () => 0.5).state;
+    bbBattle = submitArenaBattleAction(bbBattle, 2, { type: 'move', moveIndex: 0 }, rules, () => 0.5).state;
+    expect(bbBattle.p1.battleBondUsed).toBe(true);
+    expect(bbBattle.p1.stages.atk).toBe(1);
+    expect(bbBattle.p1.stages.spa).toBe(1);
+    expect(bbBattle.p1.stages.spe).toBe(1);
+
+    // Iron Ball Pikachu (halved speed) moves AFTER normal Pikachu even when RNG favors P2 on tie
+    let ironBattle = createArenaBattleState({
+      rules: makeRules({ regulation: 'custom', teamSize: 3 }),
+      seat1OwnerId: 's1',
+      seat1DisplayName: 'FastPika',
+      seat1Slots: [pikachuFast, charizardSlot, heatranSlot],
+      seat2OwnerId: 's2',
+      seat2DisplayName: 'IronPika',
+      seat2Slots: [pikachuIronBall, charizardSlot, heatranSlot],
+    });
+    ironBattle = submitArenaBattleAction(ironBattle, 1, { type: 'lead', partyIndex: 0 }, rules).state;
+    ironBattle = submitArenaBattleAction(ironBattle, 2, { type: 'lead', partyIndex: 0 }, rules).state;
+    ironBattle = submitArenaBattleAction(ironBattle, 1, { type: 'move', moveIndex: 0 }, rules, () => 0.99).state;
+    ironBattle = submitArenaBattleAction(ironBattle, 2, { type: 'move', moveIndex: 0 }, rules, () => 0.99).state;
+    const ironLogs = ironBattle.logs.slice(0, 5).join('\n');
+    const fastPos = ironLogs.indexOf('FastPika');
+    const slowPos = ironLogs.indexOf('IronPika');
+    expect(fastPos).toBeGreaterThan(-1);
+    expect(slowPos).toBeGreaterThan(-1);
+    expect(slowPos).toBeLessThan(fastPos); // slowPos closer to front because IronPika attacked second
+  });
+});
+
+describe('PokeArena 1,025 Catalog & Custom Tier Fairness', () => {
   it('loads all 1,025 Pokédex species and distributes them cleanly across UBER/OU/UU/NU/LC', async () => {
     const catalog = await loadArenaDexCatalog();
     expect(catalog).toHaveLength(1025);
@@ -90,7 +323,7 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
     const rng = createSeededRng(42);
 
     // 1. Same Tier (OU)
-    const ouRules = makeRules({ tierMode: 'same_tier', sameTier: 'OU', teamSize: 6 });
+    const ouRules = makeRules({ regulation: 'custom', tierMode: 'same_tier', sameTier: 'OU', teamSize: 6 });
     const ouTeam = generateFairTeamForRules(catalog, ouRules, 1, new Set(), rng);
     expect(ouTeam).toHaveLength(6);
     expect(validateArenaTeam(ouTeam, ouRules, 1).valid).toBe(true);
@@ -98,11 +331,12 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
     // Injecting an UBER legendary into a STANDARD/OU room fails validation
     const mewtwo = createDefaultSlotForEntry(byId.get(150)!, { uid: 'test-mewtwo' });
     const illegalOu = [mewtwo, ...ouTeam.slice(1)];
-    const standardRules = makeRules({ tierMode: 'same_tier', sameTier: 'STANDARD', teamSize: 6 });
+    const standardRules = makeRules({ regulation: 'custom', tierMode: 'same_tier', sameTier: 'STANDARD', teamSize: 6 });
     expect(validateArenaTeam(illegalOu, standardRules, 1).valid).toBe(false);
 
     // 2. Slot Parity (symmetric tier counts)
     const parityRules = makeRules({
+      regulation: 'custom',
       tierMode: 'slot_parity',
       teamSize: 6,
       tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
@@ -113,19 +347,20 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
     expect(parityCheck.tierCounts).toEqual({ UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 });
 
     // 3. BST Budget (max 2400 across 6 slots)
-    const budgetRules = makeRules({ tierMode: 'bst_budget', teamSize: 6, bstBudget: 2400 });
+    const budgetRules = makeRules({ regulation: 'custom', tierMode: 'bst_budget', teamSize: 6, bstBudget: 2400 });
     const budgetTeam = generateFairTeamForRules(catalog, budgetRules, 1, new Set(), createSeededRng(99));
     const budgetCheck = validateArenaTeam(budgetTeam, budgetRules, 1);
     expect(budgetCheck.valid).toBe(true);
     expect(budgetCheck.totalBst).toBeLessThanOrEqual(2400);
 
     // Exceeding BST budget fails
-    const uberRules = makeRules({ tierMode: 'same_tier', sameTier: 'UBER', teamSize: 6 });
+    const uberRules = makeRules({ regulation: 'custom', tierMode: 'same_tier', sameTier: 'UBER', teamSize: 6 });
     const uberTeam = generateFairTeamForRules(catalog, uberRules, 1, new Set(), createSeededRng(101));
     expect(validateArenaTeam(uberTeam, budgetRules, 1).valid).toBe(false);
 
     // 4. Asymmetric Tier + Auto Level Handicap
     const asymRules = makeRules({
+      regulation: 'custom',
       tierMode: 'asymmetric_tier',
       seat1Tier: 'UBER',
       seat2Tier: 'UU',
@@ -137,6 +372,7 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
 
     // 5. Mono-Type, Species Clause, Item Clause, and EV cap
     const monoFireRules = makeRules({
+      regulation: 'custom',
       tierMode: 'free_open',
       teamSize: 3,
       monoType: 'fire',
@@ -170,6 +406,7 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
   it('builds Snake Draft 1-2-2-2-2-2-1 with Bans and enforces validateSingleDraftPick', async () => {
     const catalog = await loadArenaDexCatalog();
     const draftRules = makeRules({
+      regulation: 'custom',
       teamSize: 6,
       draftMode: 'snake_draft',
       bansPerSide: 1,
@@ -196,7 +433,7 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
       'pick:1',
     ]);
 
-    const altRules = makeRules({ teamSize: 3, draftMode: 'alternating_draft', bansPerSide: 0 });
+    const altRules = makeRules({ regulation: 'custom', teamSize: 3, draftMode: 'alternating_draft', bansPerSide: 0 });
     expect(buildDraftSequence(altRules, 2).map((s) => s.seat)).toEqual([2, 1, 2, 1, 2, 1]);
 
     // Shared Pool + AI Draft picks obey quotas, bans, and uniqueness
@@ -221,7 +458,7 @@ describe('PokeArena 1,025 Catalog & Tier Fairness', () => {
 
   it('round-trips saved Team Presets via JSON import/export', async () => {
     const catalog = await loadArenaDexCatalog();
-    const rules = makeRules({ teamSize: 3, tierMode: 'free_open' });
+    const rules = makeRules({ regulation: 'custom', teamSize: 3, tierMode: 'free_open' });
     const slots = generateFairTeamForRules(catalog, rules, 1, new Set(), createSeededRng(88));
     const preset: PokeArenaTeamPreset = {
       id: 'preset-test-1',
@@ -271,6 +508,7 @@ describe('PokeArena Simultaneous Battle Engine', () => {
     };
 
     const rules = makeRules({
+      regulation: 'custom',
       teamSize: 3,
       levelCap: 50,
       tierMode: 'free_open',
@@ -337,17 +575,15 @@ describe('PokeArena Simultaneous Battle Engine', () => {
     const joltMovePos = turnOneSummary.indexOf('JOLTEON dùng thunderbolt');
     expect(pikaMovePos).toBeGreaterThan(-1);
     expect(joltMovePos).toBeGreaterThan(-1);
-    expect(joltMovePos).toBeLessThan(pikaMovePos); // logs are prepended newest-first, so earlier action sits further down unless same batch -> jolt executed AFTER pika!
+    expect(joltMovePos).toBeLessThan(pikaMovePos);
 
     // Switch to Parasect & put Jolteon to sleep, then switch opponent to Magikarp and verify Sleep Clause blocks second sleep
     battle = submitArenaBattleAction(battle, 1, { type: 'switch', partyIndex: 1 }, rules).state;
     battle = submitArenaBattleAction(battle, 2, { type: 'move', moveIndex: 0 }, rules, () => 0.99).state;
-    // Now Parasect uses Spore on Jolteon while Jolteon switches to Magikarp? Better put Jolteon to sleep cleanly first:
     battle = submitArenaBattleAction(battle, 1, { type: 'move', moveIndex: 0 }, rules, () => 0.99).state;
     battle = submitArenaBattleAction(battle, 2, { type: 'move', moveIndex: 1 }, rules, () => 0.99).state;
     expect(battle.p2.party[0]?.status).toBe('sleep');
 
-    // Jolteon switches to Magikarp; Parasect uses Spore -> Sleep Clause prevents second sleeping target
     battle = submitArenaBattleAction(battle, 2, { type: 'switch', partyIndex: 1 }, rules).state;
     battle = submitArenaBattleAction(battle, 1, { type: 'move', moveIndex: 0 }, rules, () => 0.99).state;
     expect(battle.p2.party[1]?.status ?? 'none').toBe('none');

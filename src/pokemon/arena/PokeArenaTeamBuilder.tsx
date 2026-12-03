@@ -24,6 +24,10 @@ import type {
 import type { PokemonStatSpread } from '../../../shared/types';
 import { ALL_POKEMON_TYPES, formatDexId, formatPokemonName, getFallbackAsciiPortrait, type PokemonType } from '../pokedexData';
 import {
+  isPokemonEligibleInRegulation,
+  REG_M_D_NEWLY_ALLOWED_MEGA_DEX_IDS,
+} from '../pokeArenaRegulations';
+import {
   createDefaultSlotForEntry,
   deleteArenaPreset,
   exportPresetJson,
@@ -110,7 +114,7 @@ export function PokeArenaTeamBuilder({
   const [presetMsg, setPresetMsg] = useState<string | null>(null);
 
   const catalogById = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
-  const heldItemOptions = useMemo(() => getArenaHeldItemOptions(), []);
+  const heldItemOptions = useMemo(() => getArenaHeldItemOptions(rules), [rules]);
   const natureOptions = useMemo(() => getArenaNatureOptions(), []);
   const effectiveLevel = computeEffectiveLevelForSeat(rules, seat);
 
@@ -135,6 +139,9 @@ export function PokeArenaTeamBuilder({
       if (typeFilter !== 'ALL' && !entry.types.includes(typeFilter)) return false;
       if (genFilter !== 'ALL' && entry.gen !== genFilter) return false;
       if (onlyLegalFilter) {
+        if (!isPokemonEligibleInRegulation(entry.id, rules.regulation)) {
+          return false;
+        }
         if (rules.monoType !== 'none' && rules.monoType !== 'any_single' && !entry.types.includes(rules.monoType as PokemonType)) {
           return false;
         }
@@ -176,6 +183,7 @@ export function PokeArenaTeamBuilder({
     const built = createDefaultSlotForEntry(entry, {
       excludedItems: rules.itemClause ? usedItems : undefined,
       allowMegaStone: rules.allowMega,
+      regulation: rules.regulation,
     });
     if (team.length < rules.teamSize) {
       const next = [...team, built];
@@ -507,7 +515,7 @@ export function PokeArenaTeamBuilder({
                   setPage(0);
                 }}
               />
-              <span>Chỉ hiện hợp Tier/Mono-Type</span>
+              <span>Chỉ hiện hợp {rules.regulation === 'reg_m_d' ? 'Reg M-D' : 'Tier/Mono-Type'}</span>
             </label>
           </div>
 
@@ -609,8 +617,16 @@ export function PokeArenaTeamBuilder({
                 className="flex items-center justify-between rounded-sm border border-base-300 bg-base-100 px-2 py-1.5 text-left hover:border-primary/70 hover:bg-primary/5 disabled:opacity-50"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-[11px] truncate">
-                    {formatDexId(entry.id)} {formatPokemonName(entry.name)}
+                  <div className="font-bold text-[11px] truncate flex items-center gap-1">
+                    <span>
+                      {formatDexId(entry.id)} {formatPokemonName(entry.name)}
+                    </span>
+                    {REG_M_D_NEWLY_ALLOWED_MEGA_DEX_IDS.has(entry.id) && (
+                      <span className="badge badge-xs badge-secondary text-[8px] px-1">NEW MEGA</span>
+                    )}
+                    {entry.id === 658 && (
+                      <span className="badge badge-xs badge-info text-[8px] px-1">BOND</span>
+                    )}
                   </div>
                   <div className="text-[9px] opacity-75">
                     {entry.types.map((t) => t.toUpperCase()).join('/')} · G{entry.gen}
@@ -733,9 +749,11 @@ export function PokeArenaTeamBuilder({
                 </label>
 
                 <label className="space-y-0.5">
-                  <span className="text-[9px] opacity-75">Tera Type</span>
+                  <span className="text-[9px] opacity-75">
+                    Tera Type {!rules.allowTera ? '(Tắt ở Reg M-D)' : ''}
+                  </span>
                   <select
-                    disabled={!editable}
+                    disabled={!editable || !rules.allowTera}
                     value={activeSlot.teraType}
                     onChange={(e) => updateActiveSlot((s) => ({ ...s, teraType: e.target.value }))}
                     className="select select-xs w-full h-6 min-h-0 border-base-300 bg-base-100 text-[10px]"

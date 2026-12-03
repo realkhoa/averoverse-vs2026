@@ -13,6 +13,10 @@ import type {
 } from '../../../shared/pokeArenaTypes';
 import { ALL_POKEMON_TYPES, formatDexId, formatPokemonName, type PokemonType } from '../pokedexData';
 import {
+  isPokemonEligibleInRegulation,
+  REG_M_D_NEWLY_ALLOWED_MEGA_DEX_IDS,
+} from '../pokeArenaRegulations';
+import {
   createDefaultSlotForEntry,
   getArenaHeldItemOptions,
   getArenaNatureOptions,
@@ -90,7 +94,7 @@ export function PokeArenaDraftBoard({
   const currentStep = draft.sequence[draft.stepCursor] ?? null;
   const draftComplete = currentStep === null;
   const catalogById = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
-  const heldItems = useMemo(() => getArenaHeldItemOptions(), []);
+  const heldItems = useMemo(() => getArenaHeldItemOptions(rules), [rules]);
   const natureOpts = useMemo(() => getArenaNatureOptions(), []);
 
   const canActCurrentStep = useMemo(() => {
@@ -134,6 +138,7 @@ export function PokeArenaDraftBoard({
 
     return source
       .filter((entry) => {
+        if (!isPokemonEligibleInRegulation(entry.id, rules.regulation)) return false;
         if (tierFilter !== 'ALL' && entry.tier !== tierFilter) return false;
         if (typeFilter !== 'ALL' && !entry.types.includes(typeFilter)) return false;
         if (!q) return true;
@@ -155,6 +160,7 @@ export function PokeArenaDraftBoard({
           createDefaultSlotForEntry(entry, {
             excludedItems: rules.itemClause ? usedItemsForSeat : undefined,
             allowMegaStone: rules.allowMega,
+            regulation: rules.regulation,
           });
         const check = validateSingleDraftPick(
           probeSlot,
@@ -410,6 +416,7 @@ export function PokeArenaDraftBoard({
                       createDefaultSlotForEntry(entry, {
                         excludedItems: rules.itemClause ? usedItemsForSeat : undefined,
                         allowMegaStone: rules.allowMega,
+                        regulation: rules.regulation,
                       });
                     onPick(currentStep.seat, {
                       ...slot,
@@ -426,8 +433,16 @@ export function PokeArenaDraftBoard({
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-[11px] truncate">
-                    {formatDexId(entry.id)} {formatPokemonName(entry.name)}
+                  <div className="font-bold text-[11px] truncate flex items-center gap-1">
+                    <span>
+                      {formatDexId(entry.id)} {formatPokemonName(entry.name)}
+                    </span>
+                    {REG_M_D_NEWLY_ALLOWED_MEGA_DEX_IDS.has(entry.id) && (
+                      <span className="badge badge-xs badge-secondary text-[8px] px-1">NEW MEGA</span>
+                    )}
+                    {entry.id === 658 && (
+                      <span className="badge badge-xs badge-info text-[8px] px-1">BOND</span>
+                    )}
                   </div>
                   <div className="text-[9px] opacity-75 truncate">
                     {entry.types.map((t) => t.toUpperCase()).join('/')} · [{entry.tier}] {entry.bst}

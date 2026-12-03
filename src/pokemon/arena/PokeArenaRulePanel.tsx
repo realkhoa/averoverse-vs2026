@@ -12,6 +12,7 @@ import type {
   PokeArenaTierRuleMode,
 } from '../../../shared/pokeArenaTypes';
 import { ALL_POKEMON_TYPES } from '../pokedexData';
+import { POKEARENA_REGULATIONS } from '../pokeArenaRegulations';
 import {
   computeEffectiveLevelForSeat,
   DEFAULT_POKEARENA_RULES,
@@ -51,75 +52,193 @@ export function PokeArenaRulePanel({ rules, editable, onChange }: PokeArenaRuleP
   };
 
   const applyQuickTemplate = (presetKey: string) => {
-    if (presetKey === 'ou_blind') {
-      onChange(sanitizeRuleConfig({ ...DEFAULT_POKEARENA_RULES, tierMode: 'same_tier', sameTier: 'OU', draftMode: 'blind_preset' }));
-    } else if (presetKey === 'snake_ou') {
+    if (presetKey === 'reg_md_official') {
       onChange(
         sanitizeRuleConfig({
           ...DEFAULT_POKEARENA_RULES,
-          tierMode: 'same_tier',
-          sameTier: 'OU',
+          regulation: 'reg_m_d',
+          tierMode: 'free_open',
+          draftMode: 'blind_preset',
+        }),
+      );
+    } else if (presetKey === 'reg_md_snake') {
+      onChange(
+        sanitizeRuleConfig({
+          ...DEFAULT_POKEARENA_RULES,
+          regulation: 'reg_m_d',
+          tierMode: 'free_open',
           draftMode: 'snake_draft',
           firstPickPolicy: 'coin_flip',
           bansPerSide: 2,
           allowMirrorPicks: false,
         }),
       );
+    } else if (presetKey === 'ou_blind') {
+      onChange(
+        sanitizeRuleConfig({
+          ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
+          tierMode: 'same_tier',
+          sameTier: 'OU',
+          draftMode: 'blind_preset',
+          allowTera: true,
+        }),
+      );
+    } else if (presetKey === 'snake_ou') {
+      onChange(
+        sanitizeRuleConfig({
+          ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
+          tierMode: 'same_tier',
+          sameTier: 'OU',
+          draftMode: 'snake_draft',
+          firstPickPolicy: 'coin_flip',
+          bansPerSide: 2,
+          allowMirrorPicks: false,
+          allowTera: true,
+        }),
+      );
     } else if (presetKey === 'slot_parity') {
       onChange(
         sanitizeRuleConfig({
           ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
           tierMode: 'slot_parity',
           tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
           draftMode: 'snake_draft',
           bansPerSide: 1,
+          allowTera: true,
         }),
       );
     } else if (presetKey === 'bst_budget') {
       onChange(
         sanitizeRuleConfig({
           ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
           tierMode: 'bst_budget',
           bstBudget: 3000,
           draftMode: 'blind_preset',
+          allowTera: true,
         }),
       );
     } else if (presetKey === 'shared_pool') {
       onChange(
         sanitizeRuleConfig({
           ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
           tierMode: 'slot_parity',
           tierSlots: { UBER: 1, OU: 2, UU: 2, NU: 1, LC: 0 },
           draftMode: 'shared_random_pool',
           sharedPoolSize: 20,
           bansPerSide: 1,
           allowMirrorPicks: false,
+          allowTera: true,
         }),
       );
     } else if (presetKey === 'asym_handicap') {
       onChange(
         sanitizeRuleConfig({
           ...DEFAULT_POKEARENA_RULES,
+          regulation: 'custom',
           tierMode: 'asymmetric_tier',
           seat1Tier: 'UBER',
           seat2Tier: 'UU',
           autoLevelHandicap: true,
           draftMode: 'blind_preset',
+          allowTera: true,
         }),
       );
     }
   };
 
+  const isRegMd = rules.regulation === 'reg_m_d';
+  const regSpec = POKEARENA_REGULATIONS[rules.regulation];
   const slotSum = POKEARENA_TIER_ORDER.reduce((s, t) => s + rules.tierSlots[t], 0);
   const lv1 = computeEffectiveLevelForSeat(rules, 1);
   const lv2 = computeEffectiveLevelForSeat(rules, 2);
 
   return (
     <div className="rounded-sm border border-base-300 bg-base-200/35 p-3 space-y-2.5 text-xs">
+      {/* Official Regulation Switch & Status Banner */}
+      <div className="rounded-sm border border-primary/35 bg-base-100 p-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-0.5 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`badge badge-xs font-bold ${isRegMd ? 'badge-primary' : 'badge-warning'}`}>
+              {regSpec.shortLabel.toUpperCase()}
+            </span>
+            <span className="font-bold text-[11px] truncate">{regSpec.name}</span>
+            {regSpec.sourceUrl && (
+              <a
+                href={regSpec.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="link link-info text-[10px]"
+              >
+                [Nguồn chính thức]
+              </a>
+            )}
+          </div>
+          <div className="text-[10px] opacity-80 leading-snug">{regSpec.summary}</div>
+        </div>
+
+        <div className="join shrink-0">
+          <button
+            type="button"
+            disabled={!editable}
+            onClick={() =>
+              onChange(
+                sanitizeRuleConfig({
+                  ...rules,
+                  regulation: 'reg_m_d',
+                  tierMode: 'free_open',
+                  turnTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.turnTimeSec,
+                  previewTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.previewTimeSec,
+                  playerTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.playerTimeSec,
+                  totalTimerSec: POKEARENA_REGULATIONS.reg_m_d.timers.totalTimeSec,
+                  itemClause: true,
+                  allowMega: true,
+                  allowTera: false,
+                }),
+              )
+            }
+            className={`btn btn-xs join-item h-6 min-h-0 px-2 text-[10px] ${
+              isRegMd ? 'btn-primary' : 'btn-ghost border border-base-300'
+            }`}
+          >
+            Reg Set M-D
+          </button>
+          <button
+            type="button"
+            disabled={!editable}
+            onClick={() =>
+              onChange(
+                sanitizeRuleConfig({
+                  ...rules,
+                  regulation: 'custom',
+                  turnTimerSec: 30,
+                  previewTimerSec: 0,
+                  playerTimerSec: 0,
+                  totalTimerSec: 0,
+                  allowTera: true,
+                  sleepClause: true,
+                }),
+              )
+            }
+            className={`btn btn-xs join-item h-6 min-h-0 px-2 text-[10px] ${
+              !isRegMd ? 'btn-warning' : 'btn-ghost border border-base-300'
+            }`}
+          >
+            Custom (1,025 Dex)
+          </button>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-bold text-primary">FAIRNESS RULESET &amp; DRAFT OPTIONS</span>
         <div className="flex flex-wrap gap-1">
           {[
+            { k: 'reg_md_official', label: 'Reg M-D Official' },
+            { k: 'reg_md_snake', label: 'Reg M-D Snake Draft' },
             { k: 'ou_blind', label: 'OU 6v6 Blind' },
             { k: 'snake_ou', label: 'Snake Draft (1-2-2)' },
             { k: 'slot_parity', label: 'Khác Tier (Đối xứng)' },
@@ -444,26 +563,79 @@ export function PokeArenaRulePanel({ rules, editable, onChange }: PokeArenaRuleP
             </label>
           </div>
 
+          <div className="grid grid-cols-3 gap-1">
+            <label className="space-y-0.5">
+              <span className="text-[9px] opacity-75">Preview</span>
+              <select
+                disabled={!editable}
+                value={rules.previewTimerSec}
+                onChange={(e) =>
+                  update({ previewTimerSec: Number(e.target.value) as 0 | 45 | 60 | 90 })
+                }
+                className="select select-xs w-full h-6 min-h-0 border-base-300 text-[10px]"
+              >
+                <option value={90}>90s (M-D)</option>
+                <option value={60}>60s</option>
+                <option value={45}>45s</option>
+                <option value={0}>Theo Turn</option>
+              </select>
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[9px] opacity-75">Player Clock</span>
+              <select
+                disabled={!editable}
+                value={rules.playerTimerSec}
+                onChange={(e) =>
+                  update({ playerTimerSec: Number(e.target.value) as 0 | 300 | 420 | 600 })
+                }
+                className="select select-xs w-full h-6 min-h-0 border-base-300 text-[10px]"
+              >
+                <option value={420}>7m (M-D)</option>
+                <option value={300}>5m</option>
+                <option value={600}>10m</option>
+                <option value={0}>Tắt</option>
+              </select>
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[9px] opacity-75">Total Match</span>
+              <select
+                disabled={!editable}
+                value={rules.totalTimerSec}
+                onChange={(e) =>
+                  update({ totalTimerSec: Number(e.target.value) as 0 | 900 | 1200 | 1800 })
+                }
+                className="select select-xs w-full h-6 min-h-0 border-base-300 text-[10px]"
+              >
+                <option value={1200}>20m (M-D)</option>
+                <option value={900}>15m</option>
+                <option value={1800}>30m</option>
+                <option value={0}>Tắt</option>
+              </select>
+            </label>
+          </div>
+
           <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[10px]">
             {(
               [
-                ['speciesClause', 'Species Clause (Khác loài)'],
-                ['itemClause', 'Item Clause (Khác đồ)'],
-                ['sleepClause', 'Sleep Clause (Max 1 ngủ)'],
-                ['openTeamSheet', 'Open Team Sheet'],
-                ['allowMega', 'Cho Mega Evolve'],
-                ['allowTera', 'Cho Terastallize'],
+                ['speciesClause', 'Species Clause (Khác loài)', false],
+                ['itemClause', 'Item Clause (Khác đồ)', isRegMd],
+                ['sleepClause', 'Sleep Clause (Max 1 ngủ)', false],
+                ['openTeamSheet', 'Open Team Sheet', false],
+                ['allowMega', 'Mega Evolve (1x/trận)', isRegMd],
+                ['allowTera', 'Terastallize', isRegMd],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, lockedInRegMd]) => (
               <label key={key} className="flex items-center gap-1 cursor-pointer">
                 <input
                   type="checkbox"
                   className="checkbox checkbox-xs checkbox-success"
-                  disabled={!editable}
+                  disabled={!editable || lockedInRegMd}
                   checked={rules[key]}
                   onChange={(e) => update({ [key]: e.target.checked })}
                 />
-                <span className="truncate">{label}</span>
+                <span className={`truncate ${lockedInRegMd ? 'opacity-80' : ''}`}>
+                  {label}
+                </span>
               </label>
             ))}
           </div>

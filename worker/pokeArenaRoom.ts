@@ -135,16 +135,30 @@ export class PokeArenaRoomHandler {
   }
 
   /**
-   * @brief Schedules or clears the active turn/pick deadline based on `rules.turnTimerSec`.
+   * @brief Schedules or clears the active Preview, Turn, and Total Match deadlines.
    */
   private refreshDeadline(): void {
     const r = this.room;
     if (!r) return;
-    if (r.rules.turnTimerSec > 0 && (r.phase === 'draft' || (r.phase === 'battle' && r.battle?.phase !== 'finished'))) {
-      r.deadlineMs = Date.now() + r.rules.turnTimerSec * 1000;
-    } else {
-      r.deadlineMs = null;
+    const now = Date.now();
+    if (r.phase === 'draft') {
+      r.deadlineMs = r.rules.turnTimerSec > 0 ? now + r.rules.turnTimerSec * 1000 : null;
+      return;
     }
+    if (r.phase === 'battle' && r.battle && r.battle.phase !== 'finished') {
+      const stepSec =
+        r.battle.phase === 'preview'
+          ? (r.rules.previewTimerSec > 0 ? r.rules.previewTimerSec : r.rules.turnTimerSec)
+          : r.rules.turnTimerSec;
+      let nextDeadline: number | null = stepSec > 0 ? now + stepSec * 1000 : null;
+      if (r.rules.totalTimerSec > 0) {
+        const totalEnd = (r.battle.startedAtMs ?? now) + r.rules.totalTimerSec * 1000;
+        nextDeadline = nextDeadline !== null ? Math.min(nextDeadline, totalEnd) : totalEnd;
+      }
+      r.deadlineMs = nextDeadline;
+      return;
+    }
+    r.deadlineMs = null;
   }
 
   /**
@@ -391,6 +405,30 @@ export class PokeArenaRoomHandler {
     }
 
     if (r.phase === 'battle' && r.battle && r.battle.phase !== 'finished') {
+      const now = Date.now();
+      if (
+        r.rules.totalTimerSec > 0 &&
+        now >= (r.battle.startedAtMs ?? now) + r.rules.totalTimerSec * 1000
+      ) {
+        const p1Alive = r.battle.p1.party.filter((m) => m.hp > 0).length;
+        const p2Alive = r.battle.p2.party.filter((m) => m.hp > 0).length;
+        const p1HpRatio = r.battle.p1.party.reduce((s, m) => s + (m.maxHp > 0 ? m.hp / m.maxHp : 0), 0);
+        const p2HpRatio = r.battle.p2.party.reduce((s, m) => s + (m.maxHp > 0 ? m.hp / m.maxHp : 0), 0);
+        const winnerSeat: 1 | 2 =
+          p1Alive !== p2Alive ? (p1Alive > p2Alive ? 1 : 2) : p1HpRatio >= p2HpRatio ? 1 : 2;
+        r.battle = {
+          ...r.battle,
+          phase: 'finished',
+          winnerSeat,
+          logs: [
+            `⏱ Hết Total Time (${Math.floor(r.rules.totalTimerSec / 60)} phút)! Phân định theo số Pokémon sống (${p1Alive} vs ${p2Alive}) — Seat ${winnerSeat} thắng!`,
+            ...r.battle.logs,
+          ],
+        };
+        this.handleBattleFinished(r.battle);
+        return;
+      }
+
       const resolveAutoForSeat = (seat: 1 | 2) => {
         const fighter = seat === 1 ? r.battle!.p1 : r.battle!.p2;
         if (r.battle!.phase === 'preview' && !fighter.leadChosen) {
@@ -806,7 +844,37 @@ export class PokeArenaRoomHandler {
     if (msg.type === 'arena_battle_action' && r.phase === 'battle' && r.battle) {
       if (att.role === 'spectator') return;
       const seatNum: 1 | 2 = att.role === 'seat1' ? 1 : 2;
-      const res = submitArenaBattleAction(r.battle, seatNum, msg.action, r.rules);
+      let battleInput = r.battle;
+      if (r.rules.playerTimerSec > 0 && msg.action.type !== 'forfeit' && battleInput.phase === 'battle') {
+        const currentFighter = seatNum === 1 ? battleInput.p1 : battleInput.p2;
+        if (!currentFighter.pendingAction) {
+          const prevRemain =
+            currentFighter.remainingPlayerTimeMs ?? r.rules.playerTimerSec * 1000;
+          const elapsedMs = Math.max(0, Date.now() - (battleInput.turnStartedAtMs ?? Date.now()));
+          const nextRemain = Math.max(0, prevRemain - elapsedMs);
+          if (nextRemain <= 0) {
+            const oppSeat: 1 | 2 = seatNum === 1 ? 2 : 1;
+            r.battle = {
+              ...battleInput,
+              phase: 'finished',
+              winnerSeat: oppSeat,
+              logs: [
+                `⏱ ${currentFighter.displayName} (Seat ${seatNum}) đã hết Player Time! Seat ${oppSeat} thắng!`,
+                ...battleInput.logs,
+              ],
+            };
+            this.handleBattleFinished(r.battle);
+            await this.persistAndSchedule();
+            this.broadcastSyncAll();
+            return;
+          }
+          battleInput =
+            seatNum === 1
+              ? { ...battleInput, p1: { ...battleInput.p1, remainingPlayerTimeMs: nextRemain } }
+              : { ...battleInput, p2: { ...battleInput.p2, remainingPlayerTimeMs: nextRemain } };
+        }
+      }
+      const res = submitArenaBattleAction(battleInput, seatNum, msg.action, r.rules);
       if (!res.accepted) {
         this.sendError(ws, res.error ?? 'Lệnh không hợp lệ.');
         return;

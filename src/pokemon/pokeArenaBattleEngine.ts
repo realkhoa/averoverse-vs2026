@@ -125,6 +125,10 @@ export function createArenaBattleState(input: {
     activeIndex: 0,
     leadChosen: false,
     needsForcedSwitch: false,
+    megaUsed: false,
+    megaUid: null,
+    battleBondUsed: false,
+    remainingPlayerTimeMs: input.rules.playerTimerSec > 0 ? input.rules.playerTimerSec * 1000 : undefined,
     teraUsed: false,
     teraUid: null,
     teraType: null,
@@ -140,10 +144,13 @@ export function createArenaBattleState(input: {
       ? ` (Level Handicap: ${input.seat1DisplayName} Lv.${lv1} vs ${input.seat2DisplayName} Lv.${lv2})`
       : '';
 
+  const nowMs = Date.now();
   return {
     phase: 'preview',
     turn: 0,
     winnerSeat: null,
+    startedAtMs: nowMs,
+    turnStartedAtMs: nowMs,
     weather: 'none',
     weatherTurns: 0,
     terrain: 'none',
@@ -247,7 +254,8 @@ function computeActionOrderMetrics(
   const move = mon.moves[action.moveIndex] ?? mon.moves[0];
   if (!move) return { movePriority: -99, effectiveSpeed: 0 };
   const movePriority = getMovePriority(move, mon.ability);
-  const baseSpe = getEffectiveSpeed(mon, fighter.stages, state.weather, state.terrain);
+  const rawSpe = getEffectiveSpeed(mon, fighter.stages, state.weather, state.terrain);
+  const baseSpe = mon.heldItem === 'iron-ball' ? Math.max(1, Math.floor(rawSpe * 0.5)) : rawSpe;
   const abilityBoost = mon.ability ? (ABILITY_CATALOG[mon.ability]?.speedPriorityBonus ?? 0) * 1000 : 0;
   return {
     movePriority,
@@ -477,7 +485,15 @@ function resolveSingleAttackBody(
 
   if (defMon.hp <= 0) {
     logs.push(`💀 ${opponent.displayName}'s ${defMon.name.toUpperCase()} đã gục!`);
-    if (atkMon.hp > 0 && (atkMon.ability === 'moxie' || atkMon.ability === 'chilling-neigh')) {
+    if (atkMon.hp > 0 && atkMon.ability === 'battle-bond' && !actor.battleBondUsed) {
+      actor.battleBondUsed = true;
+      actor.stages.atk = clampStage(actor.stages.atk + 1);
+      actor.stages.spa = clampStage(actor.stages.spa + 1);
+      actor.stages.spe = clampStage(actor.stages.spe + 1);
+      logs.push(
+        `💧 BATTLE BOND! ${actor.displayName}'s ${atkMon.name.toUpperCase()} kích hoạt cộng hưởng (+1 ATK / +1 SPA / +1 SPE)!`,
+      );
+    } else if (atkMon.hp > 0 && (atkMon.ability === 'moxie' || atkMon.ability === 'chilling-neigh')) {
       actor.stages.atk = clampStage(actor.stages.atk + 1);
       logs.push(`📈 ${atkMon.name.toUpperCase()} [${formatAbilityName(atkMon.ability)}] +1 ATK!`);
     } else if (atkMon.hp > 0 && atkMon.ability === 'grim-neigh') {
@@ -525,6 +541,7 @@ function finalizeTurnOutcomes(state: PokeArenaBattleState, logs: string[]): void
   if (!state.p1.needsForcedSwitch && !state.p2.needsForcedSwitch) {
     state.turn += 1;
   }
+  state.turnStartedAtMs = Date.now();
 }
 
 /**
@@ -576,6 +593,7 @@ export function submitArenaBattleAction(
     if (state.p1.leadChosen && state.p2.leadChosen) {
       state.phase = 'battle';
       state.turn = 1;
+      state.turnStartedAtMs = Date.now();
       state.p1.pendingAction = null;
       state.p2.pendingAction = null;
 
@@ -674,8 +692,10 @@ export function submitArenaBattleAction(
   if (a1.type === 'switch' && a2.type === 'switch') {
     const m1 = state.p1.party[state.p1.activeIndex];
     const m2 = state.p2.party[state.p2.activeIndex];
-    const s1 = m1 ? getEffectiveSpeed(m1, state.p1.stages, state.weather, state.terrain) : 0;
-    const s2 = m2 ? getEffectiveSpeed(m2, state.p2.stages, state.weather, state.terrain) : 0;
+    const rawS1 = m1 ? getEffectiveSpeed(m1, state.p1.stages, state.weather, state.terrain) : 0;
+    const rawS2 = m2 ? getEffectiveSpeed(m2, state.p2.stages, state.weather, state.terrain) : 0;
+    const s1 = m1?.heldItem === 'iron-ball' ? Math.floor(rawS1 * 0.5) : rawS1;
+    const s2 = m2?.heldItem === 'iron-ball' ? Math.floor(rawS2 * 0.5) : rawS2;
     const p1First = s1 > s2 || (s1 === s2 && rng() < 0.5);
     if (p1First) {
       executeSwitchIn(state, state.p1, state.p2, a1.partyIndex, turnLogs);
@@ -702,9 +722,11 @@ export function submitArenaBattleAction(
     if (act.type !== 'move') return;
     const activeMon = fighter.party[fighter.activeIndex];
     if (!activeMon || activeMon.hp <= 0) return;
-    if (act.useMega && rules.allowMega && getMatchingMegaStone(activeMon)) {
+    if (act.useMega && rules.allowMega && !fighter.megaUsed && getMatchingMegaStone(activeMon)) {
       const megaRes = applyMegaEvolution(activeMon);
       if (megaRes.ok) {
+        fighter.megaUsed = true;
+        fighter.megaUid = megaRes.mon.uid;
         fighter.party[fighter.activeIndex] = megaRes.mon;
         turnLogs.push(megaRes.log);
         turnLogs.push(...triggerSwitchInAbility(state, megaRes.mon, oppFighter.party[oppFighter.activeIndex], oppFighter));
@@ -768,6 +790,21 @@ export function submitArenaBattleAction(
       }
       if (mon.hp > 0) {
         turnLogs.push(...applyAutoHeldBerry(mon, f.volatile));
+        if (!mon.status) {
+          if (mon.heldItem === 'flame-orb' && !mon.types.includes('fire')) {
+            mon.status = 'burn';
+            mon.statusTurns = 0;
+            turnLogs.push(`🔥 ${f.displayName}'s ${mon.name.toUpperCase()} bị bỏng bởi Flame Orb!`);
+          } else if (
+            mon.heldItem === 'toxic-orb' &&
+            !mon.types.includes('poison') &&
+            !mon.types.includes('steel')
+          ) {
+            mon.status = 'toxic';
+            mon.statusTurns = 0;
+            turnLogs.push(`☣ ${f.displayName}'s ${mon.name.toUpperCase()} nhiễm Kịch Độc bởi Toxic Orb!`);
+          }
+        }
       }
       if (mon.hp <= 0) {
         turnLogs.push(`💀 ${f.displayName}'s ${mon.name.toUpperCase()} gục vì hiệu ứng cuối lượt!`);
@@ -901,7 +938,7 @@ export function chooseAiBattleAction(
     }
   }
 
-  const canMega = Boolean(rules.allowMega && getMatchingMegaStone(active));
+  const canMega = Boolean(rules.allowMega && !ai.megaUsed && getMatchingMegaStone(active));
   const shouldTera = Boolean(
     rules.allowTera &&
       !ai.teraUsed &&
