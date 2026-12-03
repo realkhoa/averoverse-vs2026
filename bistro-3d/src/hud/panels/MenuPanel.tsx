@@ -8,7 +8,7 @@ import {
 } from '@averoverse-restaurant';
 import { useMemo, useState } from 'react';
 import { useBistroStore } from '../../store/useBistroStore';
-import { formatVnd } from '../format';
+import { formatVnd, resolveIngredientLabel } from '../format';
 
 /**
  * @file bistro-3d/src/hud/panels/MenuPanel.tsx
@@ -48,9 +48,9 @@ export function MenuPanel() {
   }, [filter, restaurant.activeMenu]);
 
   return (
-    <div className="space-y-3 text-xs">
+    <div className="space-y-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--paper-line)' }}>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {(
             [
               { id: 'all', label: `Tất cả (${Object.keys(RESTAURANT_DISHES).length})` },
@@ -63,7 +63,7 @@ export function MenuPanel() {
               key={f.id}
               type="button"
               onClick={() => setFilter(f.id)}
-              className={`rounded-xl border-2 px-2.5 py-1 text-[11px] font-display font-bold ${
+              className={`rounded-xl border-2 px-2.5 py-0.5 text-[11px] font-display font-bold ${
                 filter === f.id ? 'game-btn' : ''
               }`}
               style={{
@@ -76,12 +76,12 @@ export function MenuPanel() {
             </button>
           ))}
         </div>
-        <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-          ⭐ Đặc biệt: +nhu cầu, +8% tip, +20% XP · Con dấu đỏ = Lỗ vốn Market
+        <span className="hidden sm:inline text-[10.5px]" style={{ color: 'var(--ink-muted)' }}>
+          ⭐ Đặc biệt: +8% tip · +20% XP
         </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {dishes.map((dish) => {
           const unlocked = restaurant.unlockedDishes.includes(dish.id);
           const active = restaurant.activeMenu.includes(dish.id);
@@ -95,7 +95,7 @@ export function MenuPanel() {
           return (
             <div
               key={dish.id}
-              className="paper-card rounded-2xl p-3 flex flex-col justify-between gap-2.5"
+              className="paper-card rounded-xl p-2.5 flex flex-col justify-between gap-1.5"
               style={{
                 borderColor:
                   roi?.isSellingAtLoss && active
@@ -105,21 +105,21 @@ export function MenuPanel() {
                       : 'var(--paper-line)',
               }}
             >
-              <div className="space-y-1.5">
-                <div className="flex items-baseline justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-baseline justify-between gap-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-display text-sm font-extrabold truncate">{dish.name}</span>
+                    <span className="font-display text-[13px] font-extrabold truncate">{dish.name}</span>
                     {mastery.level > 0 && (
                       <span
-                        className="font-num shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold"
+                        className="font-num shrink-0 rounded px-1 py-0.2 text-[9px] font-extrabold"
                         style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
                         title={`Thông thạo Lv.${mastery.level}/${mastery.maxLevel}: +${mastery.priceBonusPct}% giá bán · +${mastery.tipBonusPct}% Tip`}
                       >
-                        ★ Lv.{mastery.level}
+                        ★Lv.{mastery.level}
                       </span>
                     )}
                   </div>
-                  <span className="ledger-dots mx-1 h-2 flex-1" />
+                  <span className="ledger-dots mx-0.5 h-2 flex-1" />
                   <span className="font-num text-xs font-extrabold shrink-0" style={{ color: 'var(--herb)' }}>
                     {formatVnd(mastery.effectiveSellPriceVnd)}
                   </span>
@@ -130,20 +130,20 @@ export function MenuPanel() {
                     {dish.itemKind === 'food' ? `Bếp T${dish.requiredTier}+` : `Quầy T${dish.requiredTier}+`} · {dish.cookSeconds}s
                     {mastery.level > 0 && (
                       <span style={{ color: 'var(--gold-deep)' }}>
-                        {' '}· +{mastery.priceBonusPct}% giá · +{mastery.tipBonusPct}% tip
+                        {' '}· +{mastery.priceBonusPct}% giá
                       </span>
                     )}
                   </span>
                   {roi && (
-                    <span>Vốn Market {formatVnd(roi.marketIngredientCostVnd)}</span>
+                    <span>Vốn {formatVnd(roi.marketIngredientCostVnd)}</span>
                   )}
                 </div>
 
                 {unlocked && (
-                  <div className="flex items-center gap-2 text-[9px] font-num" style={{ color: 'var(--ink-muted)' }}>
+                  <div className="flex items-center gap-1.5 text-[9px] font-num" style={{ color: 'var(--ink-muted)' }}>
                     <div
-                      className="h-1.5 flex-1 overflow-hidden rounded-full"
-                      style={{ background: 'var(--paper-bg)', border: '1px solid var(--paper-line)' }}
+                      className="h-1 flex-1 overflow-hidden rounded-full"
+                      style={{ background: 'var(--paper-bg)' }}
                     >
                       <div
                         className="h-full rounded-full transition-all"
@@ -155,29 +155,29 @@ export function MenuPanel() {
                     </div>
                     <span className="shrink-0 font-bold">
                       {mastery.nextThreshold !== null
-                        ? `Thông thạo ${mastery.sold}/${mastery.nextThreshold}`
-                        : `Thông thạo MAX (${mastery.sold})`}
+                        ? `${mastery.sold}/${mastery.nextThreshold}`
+                        : `MAX (${mastery.sold})`}
                     </span>
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1 pt-0.5">
                   {Object.entries(dish.ingredients).map(([k, qty]) => (
                     <span
                       key={k}
-                      className="rounded-md px-1.5 py-0.5 font-num text-[10px] font-semibold"
+                      className="rounded px-1.5 py-0.2 font-num text-[10px] font-semibold"
                       style={{
                         background: 'var(--paper-bg)',
-                        border: '1px solid var(--paper-line)',
+                        color: 'var(--ink-main)',
                       }}
                     >
-                      {marketByItem[k]?.itemName ?? k}: {formatIngredientPortion(k, qty)}
+                      {resolveIngredientLabel(k, marketByItem[k]?.itemName)}: {formatIngredientPortion(k, qty)}
                     </span>
                   ))}
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex items-center justify-between gap-2 pt-0.5">
                 {roi ? (
                   <span
                     className="wax-stamp"
@@ -192,7 +192,7 @@ export function MenuPanel() {
                 )}
 
                 {unlocked ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     {active && (
                       <button
                         type="button"
@@ -203,7 +203,7 @@ export function MenuPanel() {
                             dishId: restaurant.dailySpecialDishId === dish.id ? null : dish.id,
                           })
                         }
-                        className="game-btn rounded-xl border-2 px-2 py-1 text-[11px] font-extrabold disabled:opacity-45"
+                        className="game-btn rounded-lg border-2 px-2 py-0.5 text-[10.5px] font-extrabold disabled:opacity-45"
                         style={{
                           background:
                             restaurant.dailySpecialDishId === dish.id
@@ -228,7 +228,7 @@ export function MenuPanel() {
                         (active ? restaurant.activeMenu.length <= 1 : restaurant.activeMenu.length >= MAX_ACTIVE_MENU)
                       }
                       onClick={() => void dispatchRestaurantAction({ type: 'toggle_menu', dishId: dish.id })}
-                      className="game-btn rounded-xl border-2 px-3 py-1 text-[11px] font-extrabold disabled:opacity-45"
+                      className="game-btn rounded-lg border-2 px-2.5 py-0.5 text-[10.5px] font-extrabold disabled:opacity-45"
                       style={{
                         background: active ? 'var(--gold)' : 'var(--paper-bg)',
                         color: active ? 'var(--gold-text)' : 'var(--ink-main)',
@@ -247,7 +247,7 @@ export function MenuPanel() {
                     type="button"
                     disabled={isReadOnly || actionBusy || !tierOk || !canAfford}
                     onClick={() => void dispatchRestaurantAction({ type: 'unlock_dish', dishId: dish.id })}
-                    className="game-btn rounded-xl border-2 px-3 py-1 text-[11px] font-extrabold text-white disabled:opacity-45"
+                    className="game-btn rounded-lg border-2 px-2.5 py-0.5 text-[10.5px] font-extrabold text-white disabled:opacity-45"
                     style={{
                       background: tierOk ? 'var(--ceramic)' : 'var(--wood-light)',
                       borderColor: 'var(--wood-border)',

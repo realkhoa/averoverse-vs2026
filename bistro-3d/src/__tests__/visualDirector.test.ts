@@ -114,7 +114,7 @@ describe('bistro-3d asset & visual director contracts', () => {
     };
     const fx = diffRestaurantFloatingFx(base, afterServe, 2000);
     expect(fx.some((e) => e.kind === 'money')).toBe(true);
-    expect(fx.some((e) => e.kind === 'star_review')).toBe(true);
+    expect(fx.some((e) => e.kind === 'star_review')).toBe(false);
     expect(fx.some((e) => e.kind === 'level_up')).toBe(true);
   });
 

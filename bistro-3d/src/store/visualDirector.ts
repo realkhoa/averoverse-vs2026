@@ -211,33 +211,24 @@ export function diffRestaurantFloatingFx(
     return nt && nt.status === 'empty';
   });
 
-  // Detect newly added reviews
+  // Only surface angry-leave floating FX from reviews; happy completions only show the money float above
   const prevReviewIds = new Set((prev.reviews ?? []).map((r) => r.id));
   const newReviews: RestaurantCustomerReview[] = (next.reviews ?? []).filter(
     (r) => !prevReviewIds.has(r.id),
   );
   let angryCursor = 0;
-  let happyCursor = 0;
   for (const rev of newReviews.slice(0, 3)) {
-    const isAngry = rev.stars <= 1;
-    let pos: Vec3Tuple;
-    if (isAngry) {
-      const tbl = angryTables[angryCursor] ?? angryTables[0];
-      angryCursor += 1;
-      pos = (tbl ? resolveTableWorldPos(next, tbl.index) : null) ?? registerFallback;
-    } else {
-      const tbl = finishedTables[happyCursor] ?? finishedTables[0];
-      happyCursor += 1;
-      pos = (tbl ? resolveTableWorldPos(next, tbl.index) : null) ?? firstFinishedPos ?? registerFallback;
-    }
+    if (rev.stars > 1) continue;
+    const tbl = angryTables[angryCursor] ?? angryTables[0];
+    angryCursor += 1;
+    const pos: Vec3Tuple = (tbl ? resolveTableWorldPos(next, tbl.index) : null) ?? registerFallback;
     events.push({
       id: `fx-rev-${rev.id}`,
-      kind: isAngry ? 'angry_leave' : 'star_review',
-      label: isAngry ? '💢 Rời quán (-0.1★)' : `${'★'.repeat(rev.stars)} ${rev.customerName}`,
-      subLabel: rev.tipVnd > 0 ? `Tip +${rev.tipVnd.toLocaleString('en-US')}đ` : undefined,
+      kind: 'angry_leave',
+      label: '💢 Rời quán',
       position: pos,
       createdAtMs: nowMs,
-      durationMs: 2600,
+      durationMs: 2200,
     });
   }
 

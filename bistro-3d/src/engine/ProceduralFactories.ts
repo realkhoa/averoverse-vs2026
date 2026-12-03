@@ -139,60 +139,87 @@ export function createDiningTableGroup({
   return { group: g };
 }
 
-const STEAM_PUFFS = [
-  { x: -0.45, z: 0.02, phase: 0.0, speed: 0.85, baseScale: 0.11 },
-  { x: -0.15, z: -0.04, phase: 0.35, speed: 0.95, baseScale: 0.095 },
-  { x: 0.18, z: 0.03, phase: 0.68, speed: 0.8, baseScale: 0.11 },
-  { x: 0.45, z: -0.02, phase: 0.9, speed: 1.0, baseScale: 0.09 },
-];
-
-export function createStoveGroup(tier: number, cooking: boolean): ProceduralBuilt {
+export function createStoveGroup(
+  tier: number,
+  cooking: boolean,
+  width = 2,
+  depth = 1,
+): ProceduralBuilt {
   const g = new THREE.Group();
+  const w = Math.max(1, width);
+  const d = Math.max(1, depth);
+  const bodyW = Math.max(0.84, w - 0.08);
+  const bodyD = Math.max(0.76, d - 0.16);
   const counterColor = tier === 1 ? '#e2e8f0' : tier === 2 ? '#94a3b8' : '#334155';
   const trimColor = tier === 3 ? '#f59e0b' : tier === 2 ? '#cbd5e1' : '#64748b';
-  const burnerCount = tier >= 3 ? 4 : tier === 2 ? 3 : 2;
-  const startX = -((burnerCount - 1) * 0.65) / 2;
+  const slotsX = Math.max(1, Math.round(w));
+  const slotsZ = Math.max(1, Math.round(d));
 
   g.add(
     makeMesh(
-      getBoxGeom(3.2, 0.92, 1.2),
+      getBoxGeom(bodyW, 0.86, bodyD),
       getStandardMat({ color: counterColor, roughness: 0.45, metalness: tier >= 2 ? 0.45 : 0.1 }),
-      { pos: [0, 0.46, 0], castShadow: true, receiveShadow: true },
+      { pos: [0, 0.43, 0], castShadow: true, receiveShadow: true },
     ),
     makeMesh(
-      getBoxGeom(3.3, 0.08, 1.28),
+      getBoxGeom(bodyW + 0.06, 0.07, bodyD + 0.06),
       getStandardMat({ color: tier === 3 ? '#1e293b' : trimColor, roughness: 0.3, metalness: 0.3 }),
-      { pos: [0, 0.95, 0], castShadow: true, receiveShadow: true },
+      { pos: [0, 0.895, 0], castShadow: true, receiveShadow: true },
+    ),
+    makeMesh(
+      getBoxGeom(bodyW + 0.04, 0.16, 0.06),
+      getStandardMat({ color: tier === 3 ? '#d97706' : '#64748b', metalness: 0.45, roughness: 0.35 }),
+      { pos: [0, 1.0, -bodyD / 2 + 0.01], castShadow: true },
     ),
   );
 
-  const burnerGeom = getCylinderGeom(0.22, 0.24, 0.04, 12);
+  const burnerGeom = getCylinderGeom(0.2, 0.22, 0.04, 12);
   const burnerMat = getStandardMat({
     color: '#1f2937',
     emissive: cooking ? '#f97316' : '#000000',
     emissiveIntensity: cooking ? 0.9 : 0,
   });
-  const potGeom = getCylinderGeom(0.18, 0.16, 0.22, 10);
+  const potGeom = getCylinderGeom(0.16, 0.14, 0.2, 10);
   const potMat = getStandardMat({
     color: tier === 3 ? '#f59e0b' : '#cbd5e1',
     metalness: 0.6,
     roughness: 0.25,
   });
+  const doorGeom = getBoxGeom(0.68, 0.44, 0.03);
+  const doorMat = getStandardMat({
+    color: tier === 3 ? '#475569' : '#64748b',
+    metalness: 0.5,
+    roughness: 0.35,
+  });
+  const knobGeom = getCylinderGeom(0.035, 0.035, 0.03, 8);
+  const knobMat = getStandardMat({ color: tier === 3 ? '#fbbf24' : '#0f172a', metalness: 0.6 });
 
-  for (let idx = 0; idx < burnerCount; idx++) {
-    const bg = new THREE.Group();
-    bg.position.set(startX + idx * 0.65, 1.0, 0);
-    bg.add(makeMesh(burnerGeom, burnerMat));
-    bg.add(makeMesh(potGeom, potMat, { pos: [0, 0.13, 0], castShadow: true }));
-    g.add(bg);
+  const burnerCenters: Array<{ x: number; z: number }> = [];
+  for (let ix = 0; ix < slotsX; ix++) {
+    const cx = -w / 2 + 0.5 + ix;
+    // Front cabinet door & control knobs per 1m bay
+    g.add(
+      makeMesh(doorGeom, doorMat, { pos: [cx, 0.42, bodyD / 2 + 0.01] }),
+      makeMesh(knobGeom, knobMat, { pos: [cx - 0.18, 0.78, bodyD / 2 + 0.02], rot: [Math.PI / 2, 0, 0] }),
+      makeMesh(knobGeom, knobMat, { pos: [cx + 0.18, 0.78, bodyD / 2 + 0.02], rot: [Math.PI / 2, 0, 0] }),
+    );
+    for (let iz = 0; iz < slotsZ; iz++) {
+      const cz = slotsZ === 1 ? 0.02 : -d / 2 + 0.5 + iz;
+      burnerCenters.push({ x: cx, z: cz });
+      const bg = new THREE.Group();
+      bg.position.set(cx, 0.95, cz);
+      bg.add(makeMesh(burnerGeom, burnerMat));
+      bg.add(makeMesh(potGeom, potMat, { pos: [0, 0.12, 0], castShadow: true }));
+      g.add(bg);
+    }
   }
 
   let tick: ((elapsedSec: number) => void) | undefined;
-  if (cooking) {
-    const puffs: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }[] = [];
-    for (let i = 0; i < STEAM_PUFFS.length; i++) {
-      const cfg = STEAM_PUFFS[i];
-      // Non-pooled per-puff material because opacity animates per particle independently
+  if (cooking && burnerCenters.length > 0) {
+    const puffs: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; cx: number; cz: number; phase: number; speed: number; baseScale: number }[] = [];
+    for (let i = 0; i < burnerCenters.length; i++) {
+      const b = burnerCenters[i];
+      const baseScale = 0.095 + (i % 2) * 0.015;
       const mat = new THREE.MeshStandardMaterial({
         color: '#f8fafc',
         emissive: '#fef3c7',
@@ -202,124 +229,142 @@ export function createStoveGroup(tier: number, cooking: boolean): ProceduralBuil
         depthWrite: false,
         roughness: 0.9,
       });
-      const m = makeMesh(getDodecahedronGeom(cfg.baseScale, 0), mat, {
-        pos: [cfg.x, 1.3, cfg.z],
+      const m = makeMesh(getDodecahedronGeom(baseScale, 0), mat, {
+        pos: [b.x, 1.28, b.z],
         noRaycast: true,
       });
       g.add(m);
-      puffs.push({ mesh: m, mat });
+      puffs.push({ mesh: m, mat, cx: b.x, cz: b.z, phase: (i * 0.31) % 1, speed: 0.85 + (i % 3) * 0.1, baseScale });
     }
     tick = (t: number) => {
-      for (let i = 0; i < STEAM_PUFFS.length; i++) {
-        const cfg = STEAM_PUFFS[i];
-        const { mesh, mat } = puffs[i];
-        const life = (t * cfg.speed + cfg.phase) % 1;
-        mesh.position.set(
-          cfg.x + Math.sin(t * 2.4 + i * 1.7) * 0.08,
-          1.26 + life * 0.85,
-          cfg.z + Math.cos(t * 2.1 + i) * 0.06,
+      for (let i = 0; i < puffs.length; i++) {
+        const p = puffs[i];
+        const life = (t * p.speed + p.phase) % 1;
+        p.mesh.position.set(
+          p.cx + Math.sin(t * 2.4 + i * 1.7) * 0.08,
+          1.22 + life * 0.82,
+          p.cz + Math.cos(t * 2.1 + i) * 0.06,
         );
-        const s = cfg.baseScale * (0.65 + life * 0.95) * (1 - life * 0.45);
-        mesh.scale.setScalar(Math.max(0.01, s / cfg.baseScale));
-        mat.opacity = Math.sin(life * Math.PI) * 0.58;
+        const s = p.baseScale * (0.65 + life * 0.95) * (1 - life * 0.45);
+        p.mesh.scale.setScalar(Math.max(0.01, s / p.baseScale));
+        p.mat.opacity = Math.sin(life * Math.PI) * 0.58;
       }
     };
   }
 
   if (tier >= 2) {
     const hood = new THREE.Group();
-    hood.position.set(0, 2.15, -0.1);
-    hood.add(
-      makeMesh(
-        getBoxGeom(3.0, 0.26, 1.0),
-        getStandardMat({ color: tier === 3 ? '#d97706' : '#94a3b8', metalness: 0.55, roughness: 0.3 }),
-        { castShadow: true },
-      ),
-      makeMesh(
-        getBoxGeom(0.85, 0.7, 0.55),
-        getStandardMat({ color: tier === 3 ? '#b45309' : '#64748b', metalness: 0.5, roughness: 0.35 }),
-        { pos: [0, 0.45, 0], castShadow: true },
-      ),
-    );
+    hood.position.set(0, 2.08, -0.06);
+    const hoodW = Math.max(0.84, w - 0.12);
+    const hoodD = Math.max(0.7, d - 0.18);
+    const hoodMat = getStandardMat({
+      color: tier === 3 ? '#d97706' : '#94a3b8',
+      metalness: 0.55,
+      roughness: 0.3,
+    });
+    const ductMat = getStandardMat({
+      color: tier === 3 ? '#b45309' : '#64748b',
+      metalness: 0.5,
+      roughness: 0.35,
+    });
+    hood.add(makeMesh(getBoxGeom(hoodW, 0.24, hoodD), hoodMat, { castShadow: true }));
+    const ductCount = w >= 4 ? 2 : 1;
+    const ductGeom = getBoxGeom(0.56, 0.68, 0.42);
+    for (let i = 0; i < ductCount; i++) {
+      const dx = ductCount === 1 ? 0 : -w * 0.25 + i * (w * 0.5);
+      hood.add(makeMesh(ductGeom, ductMat, { pos: [dx, 0.44, 0], castShadow: true }));
+    }
     g.add(hood);
   }
 
   return { group: g, tick };
 }
 
-const BAR_SPARKLES = [
-  { x: -0.62, z: 0.08, phase: 0.0, color: '#38bdf8' },
-  { x: -0.42, z: -0.04, phase: 0.42, color: '#facc15' },
-  { x: -0.78, z: -0.05, phase: 0.78, color: '#67e8f9' },
-];
-
-export function createDrinkBarGroup(tier: number, mixing: boolean): ProceduralBuilt {
+export function createDrinkBarGroup(
+  tier: number,
+  mixing: boolean,
+  width = 1,
+  depth = 1,
+): ProceduralBuilt {
   const g = new THREE.Group();
+  const w = Math.max(1, width);
+  const d = Math.max(1, depth);
+  const bodyW = Math.max(0.84, w - 0.08);
+  const bodyD = Math.max(0.74, d - 0.18);
   const baseColor = tier === 1 ? '#d97706' : tier === 2 ? '#0f766e' : '#312e81';
   const topColor = tier === 3 ? '#fef3c7' : '#fde68a';
+  const slotsX = Math.max(1, Math.round(w));
 
   g.add(
-    makeMesh(getBoxGeom(2.8, 1.04, 1.1), getStandardMat({ color: baseColor, roughness: 0.6 }), {
-      pos: [0, 0.52, 0],
+    makeMesh(getBoxGeom(bodyW, 0.96, bodyD), getStandardMat({ color: baseColor, roughness: 0.6 }), {
+      pos: [0, 0.48, 0],
       castShadow: true,
       receiveShadow: true,
     }),
-    makeMesh(getBoxGeom(2.95, 0.1, 1.22), getStandardMat({ color: topColor, roughness: 0.35 }), {
-      pos: [0, 1.08, 0.04],
+    makeMesh(getBoxGeom(bodyW + 0.06, 0.09, bodyD + 0.08), getStandardMat({ color: topColor, roughness: 0.35 }), {
+      pos: [0, 1.0, 0.02],
       castShadow: true,
       receiveShadow: true,
     }),
-    makeMesh(
-      getBoxGeom(0.55, 0.4, 0.42),
-      getStandardMat({
-        color: tier === 3 ? '#f59e0b' : '#e2e8f0',
-        metalness: 0.5,
-        roughness: 0.25,
-        emissive: mixing ? '#38bdf8' : '#000000',
-        emissiveIntensity: mixing ? 0.35 : 0,
-      }),
-      { pos: [-0.6, 1.32, -0.1], castShadow: true },
-    ),
   );
 
-  const bottleGeom = getCylinderGeom(0.06, 0.08, 0.34, 8);
-  const colors = ['#ef4444', '#22c55e', '#f59e0b', '#a855f7'].slice(0, tier + 1);
-  colors.forEach((col, i) => {
-    g.add(
-      makeMesh(bottleGeom, getStandardMat({ color: col, roughness: 0.2 }), {
-        pos: [0.25 + i * 0.28, 1.29, -0.15],
-        castShadow: true,
-      }),
-    );
+  // Per-1m station equipment centered on each physical tile bay
+  const machineGeom = getBoxGeom(0.36, 0.34, 0.32);
+  const machineMat = getStandardMat({
+    color: tier === 3 ? '#f59e0b' : '#e2e8f0',
+    metalness: 0.5,
+    roughness: 0.25,
+    emissive: mixing ? '#38bdf8' : '#000000',
+    emissiveIntensity: mixing ? 0.35 : 0,
   });
+  const bottleGeom = getCylinderGeom(0.055, 0.07, 0.3, 8);
+  const bottlePalette = ['#ef4444', '#22c55e', '#f59e0b', '#a855f7'];
+  const stationCenters: number[] = [];
+
+  for (let ix = 0; ix < slotsX; ix++) {
+    const cx = -w / 2 + 0.5 + ix;
+    stationCenters.push(cx);
+    g.add(makeMesh(machineGeom, machineMat, { pos: [cx - 0.14, 1.21, -0.06], castShadow: true }));
+    g.add(
+      makeMesh(
+        bottleGeom,
+        getStandardMat({ color: bottlePalette[ix % bottlePalette.length], roughness: 0.2 }),
+        { pos: [cx + 0.22, 1.19, -0.1], castShadow: true },
+      ),
+    );
+  }
 
   let tick: ((elapsedSec: number) => void) | undefined;
-  if (mixing) {
-    const sparks: THREE.Mesh[] = [];
+  if (mixing && stationCenters.length > 0) {
+    const sparks: { mesh: THREE.Mesh; cx: number; phase: number }[] = [];
     const sparkGeom = getOctahedronGeom(0.055, 0);
-    for (let i = 0; i < BAR_SPARKLES.length; i++) {
-      const cfg = BAR_SPARKLES[i];
+    const sparkPalette = ['#38bdf8', '#facc15', '#67e8f9'];
+    for (let i = 0; i < stationCenters.length; i++) {
       const m = makeMesh(
         sparkGeom,
-        getStandardMat({ color: cfg.color, emissive: cfg.color, emissiveIntensity: 1.1, roughness: 0.2 }),
-        { pos: [cfg.x, 1.56, cfg.z], noRaycast: true },
+        getStandardMat({
+          color: sparkPalette[i % sparkPalette.length],
+          emissive: sparkPalette[i % sparkPalette.length],
+          emissiveIntensity: 1.1,
+          roughness: 0.2,
+        }),
+        { pos: [stationCenters[i], 1.48, 0], noRaycast: true },
       );
       g.add(m);
-      sparks.push(m);
+      sparks.push({ mesh: m, cx: stationCenters[i], phase: (i * 0.37) % 1 });
     }
     tick = (t: number) => {
-      for (let i = 0; i < BAR_SPARKLES.length; i++) {
-        const cfg = BAR_SPARKLES[i];
-        const m = sparks[i];
-        const life = (t * 1.15 + cfg.phase) % 1;
-        m.position.set(
-          cfg.x + Math.sin(t * 3.2 + i * 2.1) * 0.09,
-          1.52 + life * 0.52,
-          cfg.z + Math.cos(t * 2.7 + i) * 0.08,
+      for (let i = 0; i < sparks.length; i++) {
+        const sp = sparks[i];
+        const life = (t * 1.15 + sp.phase) % 1;
+        sp.mesh.position.set(
+          sp.cx - 0.1 + Math.sin(t * 3.2 + i * 2.1) * 0.09,
+          1.45 + life * 0.48,
+          Math.cos(t * 2.7 + i) * 0.08,
         );
-        m.rotation.y = t * 2.8 + i;
-        m.rotation.x = t * 1.9;
-        m.scale.setScalar(Math.max(0.05, Math.sin(life * Math.PI)));
+        sp.mesh.rotation.y = t * 2.8 + i;
+        sp.mesh.rotation.x = t * 1.9;
+        sp.mesh.scale.setScalar(Math.max(0.05, Math.sin(life * Math.PI)));
       }
     };
   }
@@ -327,51 +372,64 @@ export function createDrinkBarGroup(tier: number, mixing: boolean): ProceduralBu
   return { group: g, tick };
 }
 
-export function createFridgeGroup(capacityKg: number, alertRed: boolean): ProceduralBuilt {
+export function createFridgeGroup(
+  capacityKg: number,
+  alertRed: boolean,
+  width = 1,
+  depth = 1,
+): ProceduralBuilt {
   const g = new THREE.Group();
-  const width = capacityKg >= 220 ? 1.8 : capacityKg >= 140 ? 1.5 : 1.2;
-  const height = capacityKg >= 220 ? 2.35 : capacityKg >= 140 ? 2.15 : 1.95;
-  const bodyColor = capacityKg >= 220 ? '#38bdf8' : capacityKg >= 140 ? '#cbd5e1' : '#f1f5f9';
+  const w = Math.max(1, width);
+  const d = Math.max(1, depth);
+  const bodyW = Math.max(0.82, w - 0.12);
+  const bodyD = Math.max(0.74, d - 0.18);
+  const height = capacityKg >= 180 ? 2.25 : capacityKg >= 120 ? 2.05 : 1.9;
+  const bodyColor = capacityKg >= 180 ? '#38bdf8' : capacityKg >= 120 ? '#cbd5e1' : '#f1f5f9';
 
   g.add(
-    makeMesh(getBoxGeom(width, height, 1.05), getStandardMat({ color: bodyColor, roughness: 0.3, metalness: 0.25 }), {
-      pos: [0, height / 2, 0],
-      castShadow: true,
-      receiveShadow: true,
-    }),
-    makeMesh(getBoxGeom(0.05, 0.45, 0.06), getStandardMat({ color: '#475569', metalness: 0.7, roughness: 0.2 }), {
-      pos: [0.18, height * 0.56, 0.55],
-    }),
     makeMesh(
-      getBoxGeom(width * 0.65, 0.07, 0.03),
+      getBoxGeom(bodyW, height, bodyD),
+      getStandardMat({ color: bodyColor, roughness: 0.3, metalness: 0.25 }),
+      { pos: [0, height / 2, 0], castShadow: true, receiveShadow: true },
+    ),
+    makeMesh(
+      getBoxGeom(bodyW * 0.72, 0.07, 0.03),
       getStandardMat({
         color: alertRed ? '#ef4444' : '#22c55e',
         emissive: alertRed ? '#ef4444' : '#22c55e',
         emissiveIntensity: 1.1,
       }),
-      { pos: [0, height - 0.14, 0.54] },
+      { pos: [0, height - 0.14, bodyD / 2 + 0.01] },
     ),
   );
+
+  const handleGeom = getBoxGeom(0.05, 0.45, 0.05);
+  const handleMat = getStandardMat({ color: '#475569', metalness: 0.7, roughness: 0.2 });
+  const doorCols = Math.max(1, Math.round(w));
+  for (let i = 0; i < doorCols; i++) {
+    const hx = doorCols === 1 ? 0.2 : -w / 2 + 0.5 + i + (i % 2 === 0 ? 0.22 : -0.22);
+    g.add(makeMesh(handleGeom, handleMat, { pos: [hx, height * 0.56, bodyD / 2 + 0.03] }));
+  }
   return { group: g };
 }
 
 export function createShippingBinGroup(hasCookableItems: boolean): ProceduralBuilt {
   const g = new THREE.Group();
   g.add(
-    makeMesh(getBoxGeom(0.96, 0.72, 0.8), getStandardMat({ color: '#92400e', roughness: 0.8 }), {
-      pos: [0, 0.36, 0],
+    makeMesh(getBoxGeom(0.86, 0.68, 0.78), getStandardMat({ color: '#92400e', roughness: 0.8 }), {
+      pos: [0, 0.34, 0],
       castShadow: true,
       receiveShadow: true,
     }),
     makeMesh(
-      getBoxGeom(1.04, 0.08, 0.86),
+      getBoxGeom(0.92, 0.08, 0.84),
       getStandardMat({
         color: '#b45309',
         emissive: hasCookableItems ? '#22c55e' : '#000000',
         emissiveIntensity: hasCookableItems ? 0.5 : 0,
         roughness: 0.7,
       }),
-      { pos: [0, 0.75, 0], rot: [0.08, 0, 0], castShadow: true },
+      { pos: [0, 0.71, 0], rot: [0.08, 0, 0], castShadow: true },
     ),
   );
   if (hasCookableItems) {
@@ -379,78 +437,97 @@ export function createShippingBinGroup(hasCookableItems: boolean): ProceduralBui
       makeMesh(
         getOctahedronGeom(0.13, 0),
         getStandardMat({ color: '#4ade80', emissive: '#22c55e', emissiveIntensity: 1.0 }),
-        { pos: [0, 0.92, 0] },
+        { pos: [0, 0.88, 0] },
       ),
     );
   }
   return { group: g };
 }
 
-export function createRegisterDeskGroup(brass = false): ProceduralBuilt {
+export function createRegisterDeskGroup(
+  brass = false,
+  width = 2,
+  depth = 1,
+): ProceduralBuilt {
   const g = new THREE.Group();
+  const w = Math.max(1, width);
+  const d = Math.max(1, depth);
+  const bodyW = Math.max(0.84, w - 0.16);
+  const bodyD = Math.max(0.7, d - 0.22);
   g.add(
     makeMesh(
-      getBoxGeom(1.45, 0.96, 0.82),
+      getBoxGeom(bodyW, 0.92, bodyD),
       getStandardMat({ color: brass ? '#334155' : '#78350f', roughness: brass ? 0.45 : 0.7, metalness: brass ? 0.3 : 0 }),
-      { pos: [0, 0.48, 0], castShadow: true, receiveShadow: true },
+      { pos: [0, 0.46, 0], castShadow: true, receiveShadow: true },
     ),
     makeMesh(
-      getBoxGeom(1.54, 0.07, 0.9),
+      getBoxGeom(bodyW + 0.08, 0.07, bodyD + 0.08),
       getStandardMat({ color: brass ? '#f59e0b' : '#fde68a', metalness: brass ? 0.55 : 0, roughness: 0.35 }),
-      { pos: [0, 0.99, 0], castShadow: true },
+      { pos: [0, 0.95, 0], castShadow: true },
     ),
     makeMesh(
       getBoxGeom(0.45, 0.32, 0.32),
       getStandardMat({ color: brass ? '#d97706' : '#1e293b', metalness: brass ? 0.5 : 0.2, roughness: 0.4 }),
-      { pos: [0, 1.18, 0], castShadow: true },
+      { pos: [0, 1.14, 0], castShadow: true },
     ),
     makeMesh(
       getPlaneGeom(0.34, 0.18),
       getStandardMat({ color: '#22c55e', emissive: '#16a34a', emissiveIntensity: 0.8 }),
-      { pos: [0, 1.24, 0.17] },
+      { pos: [0, 1.2, 0.17] },
     ),
   );
   return { group: g };
 }
 
-export function createPassCounterGroup(brass = false): ProceduralBuilt {
+export function createPassCounterGroup(
+  brass = false,
+  width = 2,
+  depth = 1,
+): ProceduralBuilt {
   const g = new THREE.Group();
+  const w = Math.max(1, width);
+  const d = Math.max(1, depth);
+  const bodyW = Math.max(0.84, w - 0.08);
+  const bodyD = Math.max(0.68, d - 0.24);
+  const gantryW = Math.max(0.6, bodyW - 0.36);
+
   g.add(
     makeMesh(
-      getBoxGeom(1.9, 0.9, 0.72),
+      getBoxGeom(bodyW, 0.88, bodyD),
       getStandardMat({ color: brass ? '#334155' : '#78350f', roughness: brass ? 0.45 : 0.72, metalness: brass ? 0.35 : 0 }),
-      { pos: [0, 0.45, 0], castShadow: true, receiveShadow: true },
+      { pos: [0, 0.44, 0], castShadow: true, receiveShadow: true },
     ),
     makeMesh(
-      getBoxGeom(1.98, 0.08, 0.82),
+      getBoxGeom(bodyW + 0.06, 0.08, bodyD + 0.08),
       getStandardMat({ color: brass ? '#f59e0b' : '#fde68a', metalness: brass ? 0.6 : 0, roughness: 0.35 }),
-      { pos: [0, 0.93, 0], castShadow: true, receiveShadow: true },
+      { pos: [0, 0.91, 0], castShadow: true, receiveShadow: true },
     ),
     makeMesh(
       getSphereGeom(0.06, 10, 8),
       getStandardMat({ color: '#f59e0b', metalness: 0.7, roughness: 0.25 }),
-      { pos: [0.68, 1.0, 0.14], castShadow: true },
+      { pos: [bodyW / 2 - 0.22, 0.98, 0.14], castShadow: true },
     ),
     makeMesh(
-      getBoxGeom(1.1, 0.06, 0.14),
+      getBoxGeom(gantryW, 0.06, 0.14),
       getStandardMat({ color: '#b45309', metalness: 0.55, roughness: 0.35 }),
-      { pos: [-0.3, 1.38, 0] },
+      { pos: [-0.08, 1.36, 0] },
     ),
   );
   if (brass) {
     g.add(
       makeMesh(
-        getBoxGeom(0.9, 0.04, 0.1),
+        getBoxGeom(Math.max(0.4, gantryW - 0.16), 0.04, 0.1),
         getStandardMat({ color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 1.0 }),
-        { pos: [-0.3, 1.28, 0] },
+        { pos: [-0.08, 1.26, 0] },
       ),
     );
   }
   const poleGeom = getCylinderGeom(0.025, 0.025, 0.48, 8);
   const poleMat = getStandardMat({ color: '#475569', metalness: 0.5 });
+  const poleHalfSpan = Math.max(0.22, gantryW / 2 - 0.1);
   g.add(
-    makeMesh(poleGeom, poleMat, { pos: [-0.65, 1.15, -0.26] }),
-    makeMesh(poleGeom, poleMat, { pos: [0.05, 1.15, -0.26] }),
+    makeMesh(poleGeom, poleMat, { pos: [-0.08 - poleHalfSpan, 1.13, -bodyD / 2 + 0.1] }),
+    makeMesh(poleGeom, poleMat, { pos: [-0.08 + poleHalfSpan, 1.13, -bodyD / 2 + 0.1] }),
   );
   return { group: g };
 }
@@ -1091,24 +1168,20 @@ export function mountBuildAssetModel(
   let createProc: () => ProceduralBuilt;
 
   if (spec.role === 'stove') {
-    scaledSlot.scale.set(0.62, 0.9, 0.85);
-    createProc = () => createStoveGroup(tier, Boolean(opts.isCooking));
+    createProc = () => createStoveGroup(tier, Boolean(opts.isCooking), spec.width, spec.depth);
   } else if (spec.role === 'drinkBar') {
-    scaledSlot.scale.set(0.7, 0.9, 0.85);
-    createProc = () => createDrinkBarGroup(tier, Boolean(opts.isMixing));
+    createProc = () => createDrinkBarGroup(tier, Boolean(opts.isMixing), spec.width, spec.depth);
   } else if (spec.role === 'fridge') {
-    scaledSlot.scale.set(spec.width === 2 ? 0.96 : 0.68, 0.9, 0.78);
-    createProc = () => createFridgeGroup(unitCapacityKg, Boolean(opts.alertRed));
+    createProc = () => createFridgeGroup(unitCapacityKg, Boolean(opts.alertRed), spec.width, spec.depth);
   } else if (spec.role === 'shippingBin') {
-    scaledSlot.scale.set(0.85, 0.9, 0.85);
     slotId = 'shipping_bin';
     createProc = () => createShippingBinGroup(Boolean(opts.hasCookableItems));
   } else if (spec.role === 'passCounter') {
-    createProc = () => createPassCounterGroup(brass);
+    createProc = () => createPassCounterGroup(brass, spec.width, spec.depth);
   } else if (spec.role === 'register') {
-    createProc = () => createRegisterDeskGroup(brass);
+    createProc = () => createRegisterDeskGroup(brass, spec.width, spec.depth);
   } else if (spec.role === 'diningTable') {
-    scaledSlot.scale.set(0.72, 0.92, 0.72);
+    scaledSlot.scale.set(0.72 * spec.width, 0.92, 0.72 * spec.depth);
     createProc = () =>
       createDiningTableGroup({
         hasFlower: opts.hasFlowerDecor,

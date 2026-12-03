@@ -1,6 +1,5 @@
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
-  getFridgeUsedCount,
   RESTAURANT_DISHES,
 } from '@averoverse-restaurant';
 import { useEffect, useMemo } from 'react';
@@ -45,9 +44,7 @@ export function BottomDock() {
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
   const setSelectedBuildTarget = useBistroStore((s) => s.setSelectedBuildTarget);
   const exitBuildMode = useBistroStore((s) => s.exitBuildMode);
-  const neighbors = useBistroStore((s) => s.neighbors);
 
-  const fridgeUsed = useMemo(() => getFridgeUsedCount(restaurant.fridge), [restaurant.fridge]);
   const cookableMenuCount = useMemo(
     () =>
       restaurant.activeMenu.filter((dishId) => {
@@ -149,19 +146,13 @@ export function BottomDock() {
     if (id === 'fridge') {
       if (cookableMenuCount === 0) return { text: '!', bg: 'var(--wax)' };
       if (binCount > 0) return { text: `+${binCount}`, bg: 'var(--herb)' };
-      return { text: `${Math.round(fridgeUsed)}kg`, bg: 'var(--wood-light)' };
-    }
-    if (id === 'menu') {
-      return { text: String(restaurant.activeMenu.length), bg: 'var(--wood-light)' };
+      return null;
     }
     if (id === 'gacha' && restaurant.gachaTickets > 0) {
-      return { text: `${restaurant.gachaTickets} vé`, bg: 'var(--wine)' };
+      return { text: `${restaurant.gachaTickets}`, bg: 'var(--wine)' };
     }
     if (id === 'upgrades' && claimableQuests > 0) {
       return { text: String(claimableQuests), bg: 'var(--herb)' };
-    }
-    if (id === 'social' && neighbors.length > 0) {
-      return { text: String(neighbors.length), bg: 'var(--ceramic)' };
     }
     return null;
   };
@@ -233,7 +224,7 @@ export function BottomDock() {
               </span>
               {badge && (
                 <span
-                  className="absolute -top-1.5 -right-1 rounded-full border border-black/30 px-1.5 py-0.2 font-num text-[9px] font-extrabold text-white"
+                  className="absolute top-0.5 right-1 rounded-full px-1 font-num text-[9px] font-extrabold leading-[14px] text-white shadow-sm"
                   style={{ background: badge.bg }}
                 >
                   {badge.text}

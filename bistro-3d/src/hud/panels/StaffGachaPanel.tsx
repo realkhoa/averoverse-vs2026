@@ -3,7 +3,9 @@ import {
   GACHA_PITY_LIMIT,
   GACHA_SINGLE_COST_VND,
   GACHA_TEN_COST_VND,
+  getChefSlotCapacity,
   getRestaurantState,
+  MAX_STAFF_PER_ROLE,
   STAFF_POOL,
 } from '@averoverse-restaurant';
 import { Sparkles } from 'lucide-react';
@@ -37,73 +39,95 @@ export function StaffGachaPanel() {
     () => getRestaurantState(activeGarden.restaurant),
     [activeGarden.restaurant],
   );
+  const chefSlotCap = useMemo(() => getChefSlotCapacity(restaurant), [restaurant]);
+  const activeChefs = restaurant.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const activeWaiters = restaurant.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
   const cfg = catalog?.restaurantConfig;
   const singleCost = cfg?.gachaSingleCostVnd ?? GACHA_SINGLE_COST_VND;
   const tenCost = cfg?.gachaTenCostVnd ?? GACHA_TEN_COST_VND;
   const pityLimit = cfg?.gachaPityLimit ?? GACHA_PITY_LIMIT;
 
   return (
-    <div className="space-y-3 text-xs">
-      {/* Gacha Summon Banner */}
+    <div className="space-y-2.5 text-xs">
+      {/* Unified Gacha + Shift Slot Header Strip */}
       <div
-        className="paper-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2"
-        style={{ borderColor: 'var(--wine)' }}
+        className="paper-card rounded-xl p-2.5 space-y-2"
+        style={{ borderColor: 'var(--paper-line)' }}
       >
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-1.5 font-display text-sm font-extrabold" style={{ color: 'var(--wine)' }}>
-            <Sparkles className="h-4 w-4" />
-            <span>
-              Gacha Chiêu Mộ Nhân Sự (Bảo hiểm SSR: {restaurant.pityCounter}/{pityLimit})
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="flex items-center gap-1 font-display text-[13px] font-extrabold" style={{ color: 'var(--wine)' }}>
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>Chiêu Mộ</span>
+            </span>
+            <span
+              className="font-num rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+              style={{ background: 'var(--paper-bg)', color: 'var(--ink-main)' }}
+              title="Trùng nhân sự tự tăng +1★ & +1 Level"
+            >
+              Vé: <strong>{restaurant.gachaTickets}</strong> · SSR {restaurant.pityCounter}/{pityLimit}
             </span>
           </div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            Trùng nhân sự tự tăng +1★ & +1 Level · Vé hiện có:{' '}
-            <strong className="font-num" style={{ color: 'var(--ink-main)' }}>
-              {restaurant.gachaTickets}
-            </strong>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={
+                isReadOnly ||
+                actionBusy ||
+                (restaurant.gachaTickets <= 0 && activeGarden.balanceVnd < singleCost)
+              }
+              onClick={() =>
+                void dispatchRestaurantAction({
+                  type: 'gacha_pull',
+                  count: 1,
+                  useTicket: restaurant.gachaTickets > 0,
+                })
+              }
+              className="game-btn rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-40 whitespace-nowrap"
+              style={{ background: 'var(--wine)', borderColor: 'var(--wood-border)' }}
+            >
+              Quay 1x ({restaurant.gachaTickets > 0 ? '1 Vé' : formatVnd(singleCost)})
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnly || actionBusy || activeGarden.balanceVnd < tenCost}
+              onClick={() => void dispatchRestaurantAction({ type: 'gacha_pull', count: 10 })}
+              className="game-btn rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold disabled:opacity-40 whitespace-nowrap"
+              style={{
+                background: 'var(--gold)',
+                color: 'var(--gold-text)',
+                borderColor: 'var(--wood-border)',
+              }}
+            >
+              Quay 10x · {formatVnd(tenCost)}
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={
-              isReadOnly ||
-              actionBusy ||
-              (restaurant.gachaTickets <= 0 && activeGarden.balanceVnd < singleCost)
-            }
-            onClick={() =>
-              void dispatchRestaurantAction({
-                type: 'gacha_pull',
-                count: 1,
-                useTicket: restaurant.gachaTickets > 0,
-              })
-            }
-            className="game-btn rounded-xl border-2 px-3 py-1.5 text-[11px] font-extrabold text-white disabled:opacity-40"
-            style={{ background: 'var(--wine)', borderColor: 'var(--wood-border)' }}
-          >
-            Quay 1x ({restaurant.gachaTickets > 0 ? '1 Vé' : formatVnd(singleCost)})
-          </button>
-          <button
-            type="button"
-            disabled={isReadOnly || actionBusy || activeGarden.balanceVnd < tenCost}
-            onClick={() => void dispatchRestaurantAction({ type: 'gacha_pull', count: 10 })}
-            className="game-btn rounded-xl border-2 px-3 py-1.5 text-[11px] font-extrabold disabled:opacity-40"
-            style={{
-              background: 'var(--gold)',
-              color: 'var(--gold-text)',
-              borderColor: 'var(--wood-border)',
-            }}
-          >
-            Quay 10x · {formatVnd(tenCost)}
-          </button>
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t pt-1.5"
+          style={{ borderColor: 'var(--paper-line)' }}
+        >
+          <div className="flex flex-wrap items-center gap-2.5 font-num text-[11px] font-extrabold">
+            <span style={{ color: activeChefs >= chefSlotCap ? 'var(--wax)' : 'var(--herb)' }}>
+              👨‍🍳 Đầu bếp: {activeChefs}/{chefSlotCap} slot
+            </span>
+            <span style={{ color: 'var(--ink-muted)' }}>·</span>
+            <span style={{ color: activeWaiters >= MAX_STAFF_PER_ROLE ? 'var(--gold-deep)' : 'var(--ink-main)' }}>
+              🧑‍💼 Phục vụ: {activeWaiters}/{MAX_STAFF_PER_ROLE} ca
+            </span>
+          </div>
+          <span className="hidden sm:inline text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+            1 ô bếp = 1 slot đầu bếp · Trùng thẻ +1★
+          </span>
         </div>
       </div>
 
       {/* Gacha Pull Reveal */}
       {lastGachaPulls && lastGachaPulls.length > 0 && (
         <div
-          className="rounded-2xl border-2 p-3 space-y-2"
+          className="rounded-xl border-2 p-2.5 space-y-2"
           style={{
             background: 'var(--paper-card)',
             borderColor: 'var(--gold)',
@@ -149,11 +173,16 @@ export function StaffGachaPanel() {
       )}
 
       {/* Collectible Staff Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {restaurant.staffRoster.map((member) => {
           const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
           const speed = computeStaffWorkSpeed(member);
           const accent = RARITY_COLOR[member.rarity] ?? '#6e5544';
+          const roleFull =
+            !member.assigned &&
+            (member.role === 'chef'
+              ? activeChefs >= chefSlotCap
+              : activeWaiters >= MAX_STAFF_PER_ROLE);
           return (
             <div
               key={member.id}
@@ -185,16 +214,31 @@ export function StaffGachaPanel() {
 
               <button
                 type="button"
-                disabled={isReadOnly || actionBusy}
+                disabled={isReadOnly || actionBusy || roleFull}
                 onClick={() => void dispatchRestaurantAction({ type: 'toggle_shift', staffId: member.id })}
-                className="game-btn shrink-0 rounded-xl border-2 px-2.5 py-1.5 text-[10px] font-extrabold disabled:opacity-40"
+                className="game-btn shrink-0 rounded-xl border-2 px-2.5 py-1.5 text-[10px] font-extrabold disabled:opacity-45"
                 style={{
-                  background: member.assigned ? 'var(--herb)' : 'var(--paper-bg)',
-                  color: member.assigned ? '#ffffff' : 'var(--ink-main)',
-                  borderColor: 'var(--wood-border)',
+                  background: member.assigned
+                    ? 'var(--herb)'
+                    : roleFull
+                      ? 'var(--wax-soft)'
+                      : 'var(--paper-bg)',
+                  color: member.assigned
+                    ? '#ffffff'
+                    : roleFull
+                      ? 'var(--wax)'
+                      : 'var(--ink-main)',
+                  borderColor: roleFull ? 'var(--wax)' : 'var(--wood-border)',
                 }}
+                title={
+                  roleFull
+                    ? member.role === 'chef'
+                      ? 'Hết slot bếp! Nâng cấp hoặc đặt thêm Bếp trong Xưởng 3D'
+                      : 'Đã đủ nhân viên phục vụ trực ca'
+                    : undefined
+                }
               >
-                {member.assigned ? '✓ Trực ca' : 'Cho vào ca'}
+                {member.assigned ? '✓ Trực ca' : roleFull && member.role === 'chef' ? 'Hết slot bếp' : 'Cho vào ca'}
               </button>
             </div>
           );

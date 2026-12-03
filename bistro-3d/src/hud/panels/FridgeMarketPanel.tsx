@@ -8,7 +8,7 @@ import {
 import { Sprout } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useBistroStore } from '../../store/useBistroStore';
-import { formatVnd, getMarketStatusBadge } from '../format';
+import { formatVnd, getMarketStatusBadge, resolveIngredientLabel } from '../format';
 
 /**
  * @file bistro-3d/src/hud/panels/FridgeMarketPanel.tsx
@@ -143,7 +143,7 @@ export function FridgeMarketPanel() {
             >
               <div className="min-w-[190px] flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-xs">{mkt?.itemName ?? entry.itemId}</strong>
+                  <strong className="text-xs">{resolveIngredientLabel(entry.itemId, mkt?.itemName)}</strong>
                   {entry.inActiveMenu && (
                     <span
                       className="rounded px-1.5 py-0.2 text-[9px] font-extrabold"

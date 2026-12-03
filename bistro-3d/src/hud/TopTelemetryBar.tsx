@@ -24,7 +24,7 @@ import {
   type FpsLimit,
   type GraphicsPreset,
 } from '../platform/graphicsConfig';
-import { formatVnd } from './format';
+import { formatVnd, formatVndCompact, formatVndNumber } from './format';
 
 /**
  * @file bistro-3d/src/hud/TopTelemetryBar.tsx
@@ -137,24 +137,24 @@ export function TopTelemetryBar() {
   }
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-2 p-2.5 sm:p-3.5 safe-top">
-      <div className="flex items-start justify-between gap-2">
-        {/* TOP-LEFT CORNER: Level Crest + Wallet + Rating Seal */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Level Crest */}
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-1.5 p-2 sm:p-3 safe-top">
+      <div className="flex items-center justify-between gap-2">
+        {/* TOP-LEFT CORNER: Unified Compact Crest + Wallet + Metrics Capsule + Status */}
+        <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
+          {/* Level Crest + Wallet Capsule */}
           <button
             type="button"
             onClick={() => setActiveDrawer('roi')}
-            className="game-btn flex items-center gap-2 rounded-2xl border-2 px-2.5 py-1.5"
+            className="game-btn flex items-center gap-2 rounded-2xl border-2 px-2 py-1 shrink-0 whitespace-nowrap"
             style={{
               background: 'var(--hud-pill-bg)',
               color: 'var(--hud-pill-text)',
-              borderColor: 'var(--hud-pill-border)',
+              borderColor: 'var(--gold)',
             }}
-            title={`Bistro Level ${restaurant.level} (${restaurant.xp}/${xpRequired} XP)`}
+            title={`Bistro Lv.${restaurant.level} (${restaurant.xp}/${xpRequired} XP) · Ví: ${formatVnd(balanceVnd)}`}
           >
             <span
-              className="flex h-7 w-7 items-center justify-center rounded-full border-2 font-display text-xs font-extrabold"
+              className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-display text-[11px] font-extrabold"
               style={{
                 background: 'var(--gold)',
                 color: 'var(--gold-text)',
@@ -163,101 +163,77 @@ export function TopTelemetryBar() {
             >
               {restaurant.level}
             </span>
-            <div className="hidden sm:block text-left leading-tight">
-              <div className="text-[10px] font-semibold opacity-80">Bistro Lv.{restaurant.level}</div>
-              <div className="mt-0.5 h-1.5 w-14 overflow-hidden rounded-full bg-black/45">
+            <div className="hidden xl:flex flex-col text-left leading-none">
+              <span className="text-[9px] font-bold opacity-75">Lv.{restaurant.level}</span>
+              <div className="mt-0.5 h-1 w-10 overflow-hidden rounded-full bg-black/45">
                 <div className="h-full rounded-full" style={{ width: `${xpPct}%`, background: 'var(--gold)' }} />
               </div>
             </div>
-          </button>
-
-          {/* Tactile Coin Wallet */}
-          <button
-            type="button"
-            onClick={() => setActiveDrawer('roi')}
-            className="game-btn flex items-center gap-1.5 rounded-2xl border-2 px-3 py-1.5"
-            style={{
-              background: 'var(--hud-pill-bg)',
-              color: 'var(--hud-pill-text)',
-              borderColor: 'var(--gold)',
-            }}
-            title="Mở Sổ Kế Toán & ROI"
-          >
+            <span className="h-4 w-px bg-white/15 shrink-0" />
             <span
-              className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-extrabold"
+              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold"
               style={{ background: 'var(--gold)', color: 'var(--gold-text)' }}
             >
               ₫
             </span>
-            <span className="font-num text-xs sm:text-sm font-extrabold tracking-tight text-[#ffd369]">
-              {formatVnd(balanceVnd)}
+            <span className="hidden lg:inline font-num text-xs font-extrabold tracking-tight text-[#ffd369]">
+              {formatVndNumber(balanceVnd)}
+            </span>
+            <span className="inline lg:hidden font-num text-xs font-extrabold tracking-tight text-[#ffd369]">
+              {formatVndCompact(balanceVnd)}
             </span>
           </button>
 
-          {/* Star Rating Seal */}
+          {/* Compact Combined Rating · Ambience · Streak Capsule */}
           <button
             type="button"
             onClick={() => setActiveDrawer('social')}
-            className="game-btn flex items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5"
+            className="game-btn flex items-center gap-1.5 rounded-2xl border-2 px-2.5 py-1.5 shrink-0 whitespace-nowrap"
             style={{
               background: 'var(--hud-pill-bg)',
               color: 'var(--hud-pill-text)',
               borderColor: 'var(--hud-pill-border)',
             }}
-            title="Mở Sổ Khách & Phố Ẩm Thực"
+            title={`Đánh giá ${restaurant.rating.toFixed(2)}★ · Ambience ${restaurant.ambienceScore ?? 22}/100${
+              (restaurant.serviceStreak ?? 0) >= 2
+                ? ` · Chuỗi ${restaurant.serviceStreak} lượt 4-5★`
+                : ''
+            }`}
           >
-            <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-400" />
-            <span className="font-num text-xs font-extrabold">{restaurant.rating.toFixed(2)}</span>
+            <span className="flex items-center gap-1">
+              <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-400" />
+              <span className="font-num text-xs font-extrabold">{restaurant.rating.toFixed(2)}</span>
+            </span>
+            <span className="hidden sm:inline h-3.5 w-px bg-white/15" />
+            <span className="hidden sm:flex items-center gap-0.5 text-[#fcd34d]">
+              <span className="text-[11px] leading-none">✨</span>
+              <span className="font-num text-xs font-extrabold">{restaurant.ambienceScore ?? 22}</span>
+            </span>
+            {(restaurant.serviceStreak ?? 0) >= 2 && (
+              <>
+                <span className="hidden md:inline h-3.5 w-px bg-white/15" />
+                <span className="hidden md:flex items-center gap-0.5 text-[#fb923c]">
+                  <span className="text-[11px] leading-none">🔥</span>
+                  <span className="font-num text-xs font-extrabold">{restaurant.serviceStreak}</span>
+                </span>
+              </>
+            )}
           </button>
-
-          {/* Ambience Score Seal */}
-          <button
-            type="button"
-            onClick={() => setActiveDrawer('roi')}
-            className="hidden sm:flex game-btn items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5"
-            style={{
-              background: 'var(--hud-pill-bg)',
-              color: '#fcd34d',
-              borderColor: 'var(--hud-pill-border)',
-            }}
-            title="Điểm Ambience nhà hàng"
-          >
-            <span className="text-xs leading-none">✨</span>
-            <span className="font-num text-xs font-extrabold">{restaurant.ambienceScore ?? 22}</span>
-          </button>
-
-          {/* Service Streak Seal (shown at streak >= 2) */}
-          {(restaurant.serviceStreak ?? 0) >= 2 && (
-            <button
-              type="button"
-              onClick={() => setActiveDrawer('social')}
-              className="hidden sm:flex game-btn items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5"
-              style={{
-                background: 'var(--hud-pill-bg)',
-                color: '#fb923c',
-                borderColor: 'var(--gold)',
-              }}
-              title={`Chuỗi phục vụ ${restaurant.serviceStreak} lượt 4-5★ liên tiếp (Kỷ lục: ${restaurant.bestServiceStreak ?? restaurant.serviceStreak}) · +${Math.min(8, Math.floor((restaurant.serviceStreak ?? 0) / 5) * 2)}% tip`}
-            >
-              <span className="text-xs leading-none">🔥</span>
-              <span className="font-num text-xs font-extrabold">{restaurant.serviceStreak}</span>
-            </button>
-          )}
 
           {/* OPEN / CLOSED Readiness Gate Pill */}
           {!visitingOwner && !buildMode && (
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setStatusPopoverOpen((v) => !v)}
-                className="game-btn flex items-center gap-1.5 rounded-2xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold text-white"
+                className="game-btn flex items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5 text-[11px] font-extrabold text-white whitespace-nowrap"
                 style={{
                   background: isOpen ? 'var(--herb)' : 'var(--wax)',
                   borderColor: 'var(--wood-border)',
                 }}
                 title="Kiểm tra Checklist Mở Cửa / Đóng Cửa"
               >
-                <span>{isOpen ? '🟢 OPEN' : '🔴 CLOSED'}</span>
+                <span>{isOpen ? 'OPEN' : 'CLOSED'}</span>
                 {!isOpen && !overview.readiness.canOpen && (
                   <span className="rounded-full bg-black/30 px-1.5 font-num text-[9px]">
                     -{overview.readiness.hardMissingCount}
@@ -350,11 +326,11 @@ export function TopTelemetryBar() {
           )}
         </div>
 
-        {/* TOP-RIGHT CORNER: Optional Live FPS Badge + Cycle Dial + System Menu Popover */}
-        <div ref={sysRef} className="pointer-events-auto relative flex items-center gap-1.5 sm:gap-2">
+        {/* TOP-RIGHT CORNER: Optional Live FPS Badge + Single-Line Cycle Dial + System Menu */}
+        <div ref={sysRef} className="pointer-events-auto relative flex items-center gap-1.5 shrink-0">
           {graphicsSettings.showFpsCounter && (
             <div
-              className="game-pill flex items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5 font-num text-[11px] font-extrabold"
+              className="hidden sm:flex items-center gap-1 rounded-2xl border-2 px-2 py-1.5 font-num text-[11px] font-extrabold whitespace-nowrap shrink-0"
               style={{
                 background: 'var(--hud-pill-bg)',
                 color:
@@ -376,9 +352,9 @@ export function TopTelemetryBar() {
             </div>
           )}
 
-          {/* Mechanical Cycle Dial */}
+          {/* Compact Single-Line Cycle Dial */}
           <div
-            className={`game-btn flex items-center gap-2 rounded-2xl border-2 px-3 py-1.5 ${
+            className={`game-btn flex items-center gap-1.5 rounded-2xl border-2 px-2.5 py-1.5 whitespace-nowrap shrink-0 ${
               isRushHour ? 'animate-pulse' : ''
             }`}
             style={{
@@ -386,28 +362,22 @@ export function TopTelemetryBar() {
               color: 'var(--hud-pill-text)',
               borderColor: isRushHour ? 'var(--wax)' : 'var(--hud-pill-border)',
             }}
-            title={`Chu kỳ máy chủ #${world.cycle} · ${world.season === 'rainy' ? 'Mùa Mưa' : 'Mùa Khô'}`}
+            title={`Chu kỳ máy chủ #${world.cycle} · ${isRushHour ? 'RUSH HOUR' : world.season === 'rainy' ? 'Mùa Mưa' : 'Mùa Khô'} · WebSocket: ${connectionStatus}`}
           >
-            <span className="text-sm leading-none">
+            <span className="text-xs leading-none">
               {isRushHour ? '🔥' : world.season === 'rainy' ? '🌧️' : '☀️'}
             </span>
-            <div className="leading-tight">
-              <div className="font-num text-[11px] font-bold">
-                C#{world.cycle} · {countdown}
-              </div>
-              <div className="hidden sm:block text-[9px] opacity-75">
-                {isRushHour ? 'RUSH HOUR' : world.season === 'rainy' ? 'Mùa Mưa' : 'Mùa Khô'}
-              </div>
-            </div>
+            <span className="font-num text-[11px] font-bold">
+              C#{world.cycle} · {countdown}
+            </span>
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-2 w-2 shrink-0 rounded-full ${
                 connectionStatus === 'live'
                   ? 'bg-emerald-400'
                   : connectionStatus === 'offline'
                     ? 'bg-red-400'
                     : 'bg-amber-400 animate-pulse'
               }`}
-              title={`WebSocket: ${connectionStatus}`}
             />
           </div>
 
@@ -415,15 +385,15 @@ export function TopTelemetryBar() {
           <button
             type="button"
             onClick={() => setSysOpen((v) => !v)}
-            className="game-btn flex items-center gap-1.5 rounded-2xl border-2 px-2.5 py-2 text-xs font-bold"
+            className="game-btn flex items-center gap-1 rounded-2xl border-2 px-2.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0"
             style={{
               background: 'var(--hud-pill-bg)',
               color: 'var(--hud-pill-text)',
               borderColor: sysOpen ? 'var(--gold)' : 'var(--hud-pill-border)',
             }}
           >
-            <span className="max-w-[84px] truncate font-display">@{user?.username ?? 'bistro'}</span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+            <span className="max-w-[78px] truncate font-display">@{user?.username ?? 'bistro'}</span>
+            <ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />
           </button>
 
           {/* Compact System Popover */}

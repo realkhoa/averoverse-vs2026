@@ -43,12 +43,14 @@ import {
   GACHA_PITY_LIMIT,
   GACHA_SINGLE_COST_VND,
   GACHA_TEN_COST_VND,
+  getChefSlotCapacity,
   getFridgeUsedCount,
   getRestaurantAmbienceOverview,
   getRestaurantBaselineSummary,
   getRestaurantIngredientCatalog,
   getRestaurantState,
   MAX_ACTIVE_MENU,
+  MAX_STAFF_PER_ROLE,
   MAX_TABLES,
   resolveCustomerType,
   RESTAURANT_DISHES,
@@ -1782,9 +1784,24 @@ export function Restaurant() {
               </div>
             </div>
 
+            <div className="text-[10px] font-mono opacity-80">
+              {(() => {
+                const chefCap = getChefSlotCapacity(restaurant);
+                const activeChefs = restaurant.staffRoster.filter((m) => m.role === 'chef' && m.assigned).length;
+                const activeWaiters = restaurant.staffRoster.filter((m) => m.role === 'waiter' && m.assigned).length;
+                return fmtUi(`Đầu bếp: ${activeChefs}/${chefCap} slot bếp · Phục vụ: ${activeWaiters}/${MAX_STAFF_PER_ROLE}`);
+              })()}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {restaurant.staffRoster.map((member) => {
                 const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
+                const chefCap = getChefSlotCapacity(restaurant);
+                const activeChefs = restaurant.staffRoster.filter((m) => m.role === 'chef' && m.assigned).length;
+                const activeWaiters = restaurant.staffRoster.filter((m) => m.role === 'waiter' && m.assigned).length;
+                const roleFull =
+                  !member.assigned &&
+                  (member.role === 'chef' ? activeChefs >= chefCap : activeWaiters >= MAX_STAFF_PER_ROLE);
                 return (
                   <div
                     key={member.id}
@@ -1805,13 +1822,13 @@ export function Restaurant() {
                       <span>Lương: {formatVnd(tpl?.cycleSalaryVnd ?? 90_000)}/cycle</span>
                       <button
                         type="button"
-                        disabled={isReadOnly || actionBusy}
+                        disabled={isReadOnly || actionBusy || roleFull}
                         onClick={() => void runBackendAction({ type: 'toggle_shift', staffId: member.id })}
                         className={`btn btn-xs h-5 min-h-0 ${
                           member.assigned ? 'btn-success' : 'btn-outline'
                         }`}
                       >
-                        {member.assigned ? 'Đang trực ca' : 'Cho vào ca'}
+                        {member.assigned ? 'Đang trực ca' : roleFull && member.role === 'chef' ? 'Hết slot bếp' : 'Cho vào ca'}
                       </button>
                     </div>
                   </div>

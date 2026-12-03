@@ -21,7 +21,7 @@ import {
   setRestaurantDailySpecial,
   setRestaurantOperatingStatus,
   toggleMenuDish,
-  toggleStaffShift,
+  toggleStaffShiftWithResult,
   unlockRestaurantDish,
   upgradeRestaurantFacility,
 } from '../src/restaurant/restaurantEngine';
@@ -151,10 +151,12 @@ export async function executeRestaurantAction(
       break;
     }
     case 'toggle_shift': {
-      const nextRest = toggleStaffShift(currentRest, action.staffId);
-      ok = nextRest !== currentRest;
-      nextState = { ...nextState, restaurant: nextRest };
-      actionLog = ok ? `Toggled shift for ${action.staffId}` : `Cannot toggle shift for ${action.staffId}`;
+      const res = toggleStaffShiftWithResult(currentRest, action.staffId);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = res.ok
+        ? `Toggled shift for ${action.staffId}`
+        : res.error ?? `Cannot toggle shift for ${action.staffId}`;
       break;
     }
     case 'upgrade_facility': {
