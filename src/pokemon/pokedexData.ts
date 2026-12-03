@@ -1110,3 +1110,68 @@ export function recommendPokemonBuild(detail: PokemonDetail): PokemonBuildGuide 
     moveset: chosenMoves,
   };
 }
+
+/**
+ * @brief Fit classification of a candidate skill against a species' Suggested Build guide.
+ */
+export type BuildMoveFitTier = 'core' | 'role' | 'none';
+
+/**
+ * @brief Detailed evaluation of how well a skill aligns with `PokemonBuildGuide`.
+ */
+export interface BuildMoveFitResult {
+  tier: BuildMoveFitTier;
+  roleTag?: 'STAB' | 'Coverage' | 'Utility';
+  reason: string;
+}
+
+/**
+ * @brief Evaluates whether an unlocked move or TM fits a Pokémon's Suggested Build (`recommendPokemonBuild`).
+ * @param move Candidate battle move metadata (`name`, `type`, `category`, `power`).
+ * @param guide Computed `PokemonBuildGuide` for that species (null if still loading).
+ * @param speciesTypes Elemental types of the target Pokémon.
+ * @return `'core'` for exact Suggested 4-move picks, `'role'` for strong STAB/coverage moves matching the
+ *         build's offensive category (`physical` vs `special`), or `'none'` otherwise.
+ */
+export function evaluateMoveAgainstBuild(
+  move: { name: string; type: string; category: string; power: number | null },
+  guide: PokemonBuildGuide | null | undefined,
+  speciesTypes: string[],
+): BuildMoveFitResult {
+  if (!guide) {
+    return { tier: 'none', reason: '' };
+  }
+  const exactPick = guide.moveset.find((pick) => pick.name === move.name);
+  if (exactPick) {
+    return {
+      tier: 'core',
+      roleTag: exactPick.roleTag,
+      reason: `Chuẩn Suggested Build (${guide.role} · ${exactPick.roleTag})`,
+    };
+  }
+  if (move.category === 'status' || (move.power ?? 0) < 65) {
+    return { tier: 'none', reason: '' };
+  }
+  const isMixed = guide.role.startsWith('Mixed');
+  const prefersPhys = guide.priorityStats.includes('ATK') && !guide.priorityStats.includes('SPA');
+  const prefersSpec = guide.priorityStats.includes('SPA') && !guide.priorityStats.includes('ATK');
+  const catMatches =
+    isMixed ||
+    (prefersPhys && move.category === 'physical') ||
+    (prefersSpec && move.category === 'special') ||
+    (!prefersPhys && !prefersSpec);
+  if (!catMatches) {
+    return { tier: 'none', reason: '' };
+  }
+  const isStab = speciesTypes.includes(move.type);
+  const matchesSuggestedCoverageType = guide.moveset.some((pick) => pick.type === move.type);
+  if (isStab || ((move.power ?? 0) >= 80 && matchesSuggestedCoverageType)) {
+    const roleTag: 'STAB' | 'Coverage' = isStab ? 'STAB' : 'Coverage';
+    return {
+      tier: 'role',
+      roleTag,
+      reason: `Hợp Build ${guide.role} (${roleTag} · ${move.category.toUpperCase()})`,
+    };
+  }
+  return { tier: 'none', reason: '' };
+}

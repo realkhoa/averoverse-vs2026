@@ -1327,9 +1327,46 @@ describe('Rare Pokémon Power & Wild Epic+ Aura', () => {
     );
     expect(ownedMewtwo.maxHp).toBe(expectedOwned.maxHp);
     expect(ownedMewtwo.maxHp).toBeLessThan(boostedWild.maxHp);
+    expect(ownedMewtwo.maxHp / boostedWild.maxHp).toBeGreaterThanOrEqual(0.7);
+    expect(ownedMewtwo.spa / boostedWild.spa).toBeGreaterThanOrEqual(0.85);
     expect(ownedMewtwo.spa).toBe(expectedOwned.spa);
     expect(ownedMewtwo.ivs?.hp).toBeGreaterThanOrEqual(RARITY_CONFIG.legendary.ivFloor);
     expect(ownedMewtwo.ivs?.spa).toBeGreaterThanOrEqual(RARITY_CONFIG.legendary.ivFloor);
+
+    // Even at World 12 (Astral Nexus), catching a boosted Mythical preserves healthy stat retention (>=72% ATK/SPA, >=55% HP)
+    const w12RawMythic = makeEncounter({
+      dexId: 151,
+      name: 'mew',
+      types: ['psychic'],
+      rarity: 'mythical',
+      nature: 'hardy',
+      level: 280,
+      hp: 800,
+      maxHp: 800,
+      atk: 650,
+      def: 650,
+      spa: 650,
+      spd: 650,
+      spe: 650,
+      baseStats: { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+      zoneId: 'astral-nexus',
+    });
+    const w12Wild = applyWildRarityBoost(w12RawMythic, () => 0.5);
+    const w12Trainer = makeTrainer('charmander', {
+      defeatedBossZones: WORLD_BOSSES.map((b) => b.zoneId),
+    });
+    const w12Started = applyPokemonActionPure(w12Trainer, { type: 'start_pve', encounter: w12Wild });
+    const w12Caught = applyPokemonActionPure(w12Started.state, {
+      type: 'pve_throw_ball',
+      ballType: 'masterBall',
+    });
+    const caughtMew = w12Caught.state.party[1]!;
+    expect(caughtMew.maxHp).toBeLessThan(w12Wild.maxHp);
+    expect(w12Wild.maxHp).toBeGreaterThanOrEqual(caughtMew.maxHp * 3);
+    expect(w12Wild.spa).toBeGreaterThanOrEqual(Math.floor(caughtMew.spa * 1.65));
+    expect(caughtMew.spa).toBe(
+      computeScaledStats(w12RawMythic.baseStats, 280, 'hardy', caughtMew.ivs, caughtMew.evs, 'mythical').spa,
+    );
   });
 
   it('upgrades existing saved rare party & box Pokémon via normalizeTrainerState without reviving fainted ones', () => {

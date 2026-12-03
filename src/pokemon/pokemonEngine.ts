@@ -60,6 +60,7 @@ import {
   TOWER_TICKET_SPEC,
 } from './pokemonCompetitive';
 import {
+  computeCatchProbability,
   computeContextualCatchMultiplier,
   EV_REDUCING_BERRIES,
   MAX_AUTO_CLIMB_FLOORS,
@@ -100,6 +101,7 @@ export {
   applyRewardItemToBag,
   applyVolatileEndOfTurn,
   BP_SHOP_CATALOG,
+  computeCatchProbability,
   computeContextualCatchMultiplier,
   computePvpEloDelta,
   computeTrainerAchievements,
@@ -216,13 +218,13 @@ export const RARITY_CONFIG: Record<
     catchRate: 50,
     rewardMultiplier: 1.6,
     ivFloor: 18,
-    ownedStatMult: 1.18,
-    wildHpMult: 1.45,
-    wildStatMult: 1.22,
-    wildSpeMult: 1.1,
-    wildHpWorldStep: 0.07,
-    wildStatWorldStep: 0.025,
-    wildSpeWorldStep: 0.015,
+    ownedStatMult: 1.2,
+    wildHpMult: 1.2,
+    wildStatMult: 1.08,
+    wildSpeMult: 1.04,
+    wildHpWorldStep: 0.02,
+    wildStatWorldStep: 0.01,
+    wildSpeWorldStep: 0.01,
   },
   legendary: {
     label: 'LEGENDARY',
@@ -230,27 +232,27 @@ export const RARITY_CONFIG: Record<
     catchRate: 20,
     rewardMultiplier: 2.3,
     ivFloor: 24,
-    ownedStatMult: 1.28,
-    wildHpMult: 1.85,
-    wildStatMult: 1.38,
-    wildSpeMult: 1.18,
-    wildHpWorldStep: 0.12,
-    wildStatWorldStep: 0.035,
-    wildSpeWorldStep: 0.02,
+    ownedStatMult: 1.32,
+    wildHpMult: 1.3,
+    wildStatMult: 1.12,
+    wildSpeMult: 1.07,
+    wildHpWorldStep: 0.03,
+    wildStatWorldStep: 0.012,
+    wildSpeWorldStep: 0.011,
   },
   mythical: {
     label: 'MYTHICAL',
     spawnWeight: 0.5,
-    catchRate: 12,
+    catchRate: 8,
     rewardMultiplier: 3.0,
     ivFloor: 27,
-    ownedStatMult: 1.38,
-    wildHpMult: 2.25,
-    wildStatMult: 1.52,
-    wildSpeMult: 1.25,
-    wildHpWorldStep: 0.18,
-    wildStatWorldStep: 0.045,
-    wildSpeWorldStep: 0.025,
+    ownedStatMult: 1.45,
+    wildHpMult: 1.95,
+    wildStatMult: 1.38,
+    wildSpeMult: 1.18,
+    wildHpWorldStep: 0.11,
+    wildStatWorldStep: 0.03,
+    wildSpeWorldStep: 0.018,
   },
 };
 
@@ -3968,19 +3970,17 @@ export function attemptCatchWildPokemon(
   rng: () => number = Math.random,
   context: { battleTurn?: number; caughtDexIds?: number[]; nowMs?: number } = {},
 ): { caught: boolean; probability: number; bonusReason?: string } {
-  if (ballType === 'masterBall' || ballType === 'master-ball') {
-    return { caught: true, probability: 1, bonusReason: '100%' };
-  }
-  const { mult: ballBonus, reason } = computeContextualCatchMultiplier(
-    encounter,
+  const rarity = resolvePokemonRarity(encounter.dexId, encounter.baseStats, encounter.rarity);
+  const res = computeCatchProbability(
+    encounter.rarity === rarity ? encounter : { ...encounter, rarity },
     ballType,
     context,
     BAG_ITEM_CATALOG[ballType]?.catchMult ?? 1.0,
   );
-  const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
-  const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
-  const probability = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * ballBonus) / 255));
-  return { caught: rng() <= probability, probability, bonusReason: reason };
+  if (res.isMaster) {
+    return { caught: true, probability: 1, bonusReason: '100%' };
+  }
+  return { caught: rng() <= res.probability, probability: res.probability, bonusReason: res.reason };
 }
 
 const LEVEL_UP_MOVES_DATA = levelUpMovesStaticRaw as unknown as {

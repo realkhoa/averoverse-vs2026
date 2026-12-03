@@ -253,6 +253,59 @@ export function computeContextualCatchMultiplier(
 }
 
 /**
+ * @brief Computes authoritative capture probability, effective multiplier, and bonus reason for any Poké Ball.
+ * @details Mythical targets use a substantially harsher catch floor (`1%`) and uncapped low base catch rate
+ *          (honoring `catchRate: 8`, capped at `35%` even with specialty balls) while non-Mythical encounters
+ *          preserve `[8%, 95%]` catch bounds. `Master Ball` always guarantees `100%`.
+ * @param encounter Target wild encounter (`dexId`, `hp`, `maxHp`, `catchRate`, `rarity`, etc.).
+ * @param ballType Bag key or catalog ball identifier.
+ * @param context Battle turn, caught Pokédex IDs, and timestamp (`nowMs`).
+ * @param fallbackCatalogMult Static multiplier fallback from `BAG_ITEM_CATALOG`.
+ * @return `{ probability, pct, mult, reason, isMaster }` for direct engine rolls, suggester, and UI display.
+ */
+export function computeCatchProbability(
+  encounter: Pick<
+    PokemonWildEncounter,
+    'dexId' | 'types' | 'level' | 'hp' | 'maxHp' | 'catchRate' | 'zoneId' | 'status' | 'baseStats' | 'rarity'
+  >,
+  ballType: string,
+  context: ContextualBallEvalInput = {},
+  fallbackCatalogMult: number = 1.0,
+): { probability: number; pct: number; mult: number; reason: string; isMaster: boolean } {
+  if (ballType === 'masterBall' || ballType === 'master-ball') {
+    return {
+      probability: 1,
+      pct: 100,
+      mult: 255,
+      reason: 'Bắt chắc chắn 100%',
+      isMaster: true,
+    };
+  }
+  const { mult, reason } = computeContextualCatchMultiplier(
+    encounter,
+    ballType,
+    context,
+    fallbackCatalogMult,
+  );
+  const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
+  const isMythical = encounter.rarity === 'mythical';
+  const baseCatch = isMythical
+    ? Math.max(3, Math.min(255, encounter.catchRate || 8))
+    : Math.max(25, Math.min(255, encounter.catchRate || 120));
+  const rawProb = (hpFactor * baseCatch * mult) / 255;
+  const minProb = isMythical ? 0.01 : 0.08;
+  const maxProb = isMythical ? 0.35 : 0.95;
+  const probability = Math.max(minProb, Math.min(maxProb, rawProb));
+  return {
+    probability,
+    pct: Math.round(probability * 100),
+    mult,
+    reason,
+    isMaster: false,
+  };
+}
+
+/**
  * @brief Descriptor for a Poké Ball currently available in the trainer's bag.
  */
 export interface CatchBallOptionInput {
@@ -329,8 +382,6 @@ export function suggestOptimalCatchBalls(
     };
   }
 
-  const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
-  const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
   const hpRatio = encounter.hp / Math.max(1, encounter.maxHp);
 
   const evaluated: EvaluatedCatchBall[] = [];
@@ -338,38 +389,20 @@ export function suggestOptimalCatchBalls(
 
   for (const ball of ownedBalls) {
     if (!ball || ball.qty <= 0) continue;
-    const isMaster = ball.key === 'masterBall' || ball.key === 'master-ball';
-    if (isMaster) {
-      const entry: EvaluatedCatchBall = {
-        key: ball.key,
-        name: ball.name,
-        pct: 100,
-        mult: 255,
-        buyYen: Number.MAX_SAFE_INTEGER,
-        reason: 'Bắt chắc chắn 100%',
-        isMaster: true,
-        isSweetSpot: false,
-      };
-      evaluated.push(entry);
-      evaluatedByKey[ball.key] = entry;
-      continue;
-    }
-    const { mult, reason } = computeContextualCatchMultiplier(
+    const evalRes = computeCatchProbability(
       encounter,
       ball.key,
       context,
       ball.fallbackMult ?? 1.0,
     );
-    const prob = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * mult) / 255));
-    const pct = Math.round(prob * 100);
     const entry: EvaluatedCatchBall = {
       key: ball.key,
       name: ball.name,
-      pct,
-      mult,
-      buyYen: Math.max(0, ball.buyYen ?? 1000),
-      reason,
-      isMaster: false,
+      pct: evalRes.pct,
+      mult: evalRes.mult,
+      buyYen: evalRes.isMaster ? Number.MAX_SAFE_INTEGER : Math.max(0, ball.buyYen ?? 1000),
+      reason: evalRes.reason,
+      isMaster: evalRes.isMaster,
       isSweetSpot: false,
     };
     evaluated.push(entry);

@@ -78,12 +78,15 @@ import {
   TOWER_TICKET_PRICE_YEN,
 } from './pokemonCompetitive';
 import {
+  evaluateMoveAgainstBuild,
   fetchAllMovesCatalog,
   fetchPokedexDirectory,
   fetchPokemonDetail,
   formatDexId,
   formatPokemonName,
   getFallbackAsciiPortrait,
+  type PokemonBuildGuide,
+  recommendPokemonBuild,
   renderSpriteToAscii,
 } from './pokedexData';
 import {
@@ -93,7 +96,7 @@ import {
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   classifyPokemonRarity,
-  computeContextualCatchMultiplier,
+  computeCatchProbability,
   computeDispatchSuccessRate,
   computeScaledStats,
   createInitialTrainerState,
@@ -414,8 +417,10 @@ export function PokemonGame() {
   const [bagTargetIdx, setBagTargetIdx] = useState(0);
   const [tmSlotIdx, setTmSlotIdx] = useState(0);
   const [bagTargetMoves, setBagTargetMoves] = useState<Set<string> | null>(null);
+  const [bagTargetBuildGuide, setBagTargetBuildGuide] = useState<PokemonBuildGuide | null>(null);
   const [editingSkill, setEditingSkill] = useState<{ partyIndex: number; moveSlot: number } | null>(null);
   const [editingAllowedMoves, setEditingAllowedMoves] = useState<Set<string> | null>(null);
+  const [editingBuildGuide, setEditingBuildGuide] = useState<PokemonBuildGuide | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<
@@ -778,17 +783,20 @@ export function PokemonGame() {
   useEffect(() => {
     if (tab !== 'party' || !editingSkill) {
       setEditingAllowedMoves(null);
+      setEditingBuildGuide(null);
       return;
     }
     const targetMon = trainer.party[editingSkill.partyIndex];
     if (!targetMon) {
       setEditingAllowedMoves(null);
+      setEditingBuildGuide(null);
       return;
     }
     let active = true;
     void fetchPokemonDetail(targetMon.dexId).then((detail) => {
       if (!active) return;
       setEditingAllowedMoves(new Set(detail.moves.map((m) => m.name)));
+      setEditingBuildGuide(recommendPokemonBuild(detail));
     });
     return () => {
       active = false;
@@ -800,12 +808,14 @@ export function PokemonGame() {
     const targetMon = trainer.party[bagTargetIdx] ?? trainer.party[0];
     if (!targetMon) {
       setBagTargetMoves(null);
+      setBagTargetBuildGuide(null);
       return;
     }
     let active = true;
     void fetchPokemonDetail(targetMon.dexId).then((detail) => {
       if (!active) return;
       setBagTargetMoves(new Set(detail.moves.map((m) => m.name)));
+      setBagTargetBuildGuide(recommendPokemonBuild(detail));
     });
     return () => {
       active = false;
@@ -2122,10 +2132,6 @@ export function PokemonGame() {
                       trainer.battleField?.enemyTerastallized && trainer.battleField.enemyTeraType
                         ? [trainer.battleField.enemyTeraType]
                         : trainer.activeEncounter?.types ?? [];
-                    const hpFactor =
-                      (3 * trainer.activeEncounter.maxHp - 2 * trainer.activeEncounter.hp) /
-                      Math.max(1, 3 * trainer.activeEncounter.maxHp);
-                    const baseCatch = Math.max(25, Math.min(255, trainer.activeEncounter.catchRate || 120));
                     const catchContext = {
                       battleTurn: trainer.battleField?.battleTurn ?? 1,
                       caughtDexIds: trainer.caughtDexIds,
@@ -2155,17 +2161,13 @@ export function PokemonGame() {
                       if (cached) {
                         return { pct: cached.pct, mult: cached.mult, reason: cached.reason };
                       }
-                      if (ballKey === 'masterBall' || ballKey === 'master-ball') {
-                        return { pct: 100, mult: 255, reason: '100%' };
-                      }
-                      const { mult, reason } = computeContextualCatchMultiplier(
+                      const res = computeCatchProbability(
                         trainer.activeEncounter!,
                         ballKey,
                         catchContext,
                         BAG_ITEM_CATALOG[ballKey]?.catchMult ?? 1.0,
                       );
-                      const prob = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * mult) / 255));
-                      return { pct: Math.round(prob * 100), mult, reason };
+                      return { pct: res.pct, mult: res.mult, reason: res.reason };
                     };
                     const isWildCatchable = !Boolean(
                       trainer.activeEncounter.isBoss ||
@@ -3924,6 +3926,16 @@ export function PokemonGame() {
                             {mon.moves.map((m, mIdx) => {
                               const isEditingThis =
                                 editingSkill?.partyIndex === idx && editingSkill?.moveSlot === mIdx;
+                              const activeBuildFit =
+                                editingSkill?.partyIndex === idx
+                                  ? evaluateMoveAgainstBuild(m, editingBuildGuide, mon.types)
+                                  : { tier: 'none' as const, reason: '' };
+                              const activeOutlineClass =
+                                activeBuildFit.tier === 'core'
+                                  ? 'vs-skill-build-core'
+                                  : activeBuildFit.tier === 'role'
+                                    ? 'vs-skill-build-role'
+                                    : '';
                               return (
                                 <button
                                   key={`${m.name}-${mIdx}`}
@@ -3933,13 +3945,14 @@ export function PokemonGame() {
                                       isEditingThis ? null : { partyIndex: idx, moveSlot: mIdx },
                                     )
                                   }
-                                  title={`Bấm để đổi chiêu #${mIdx + 1} (${formatPokemonName(m.name)} — ${m.type.toUpperCase()} PWR ${m.power ?? '—'})`}
+                                  title={`Bấm để đổi chiêu #${mIdx + 1} (${formatPokemonName(m.name)} — ${m.type.toUpperCase()} PWR ${m.power ?? '—'})${activeBuildFit.reason ? ` | ★ ${activeBuildFit.reason}` : ''}`}
                                   className={`border px-1.5 py-0 text-[9px] transition-colors ${
                                     isEditingThis
                                       ? 'border-info bg-info/20 text-info font-semibold'
                                       : 'border-base-300 bg-base-200/60 text-base-content/85 hover:border-info/60'
-                                  }`}
+                                  } ${activeOutlineClass}`}
                                 >
+                                  {activeBuildFit.tier === 'core' ? '★ ' : activeBuildFit.tier === 'role' ? '☆ ' : ''}
                                   #{mIdx + 1} {formatPokemonName(m.name)} [{m.type.toUpperCase()}
                                   {m.power ? ` · ${m.power}` : ''}]
                                 </button>
@@ -3973,6 +3986,25 @@ export function PokemonGame() {
                                   </button>
                                 </div>
 
+                                {editingBuildGuide && (
+                                  <div className="border border-white/40 bg-base-100/80 px-2 py-1 flex flex-wrap items-center gap-1 text-[9px]">
+                                    <span className="font-semibold text-base-content">
+                                      Suggested Build ({editingBuildGuide.role}):
+                                    </span>
+                                    {editingBuildGuide.moveset.map((pick) => (
+                                      <span
+                                        key={pick.name}
+                                        className="border border-white/80 bg-base-200/90 px-1 py-0 text-[8px] font-semibold text-base-content"
+                                      >
+                                        ★ {formatPokemonName(pick.name)} ({pick.roleTag})
+                                      </span>
+                                    ))}
+                                    <span className="text-[8px] text-base-content/65 ml-auto">
+                                      Viền sáng trắng = Hợp Suggested Build
+                                    </span>
+                                  </div>
+                                )}
+
                                 <div className="space-y-1">
                                   <div className="text-base-content/65">
                                     Skills đã mở khóa ({unlockedList.length}):
@@ -3983,25 +4015,37 @@ export function PokemonGame() {
                                     </div>
                                   ) : (
                                     <div className="flex flex-wrap gap-1">
-                                      {unlockedList.map((um) => (
-                                        <button
-                                          key={um.name}
-                                          type="button"
-                                          disabled={busy}
-                                          onClick={() => {
-                                            setEditingSkill(null);
-                                            void runAction({
-                                              type: 'equip_unlocked_move',
-                                              partyIndex: idx,
-                                              moveName: um.name,
-                                              moveSlot: slot,
-                                            });
-                                          }}
-                                          className="border border-success/60 bg-success/15 px-1.5 py-0.5 text-[9px] text-success font-semibold hover:bg-success/25 disabled:opacity-40"
-                                        >
-                                          {formatPokemonName(um.name)} [{um.type.toUpperCase()} {um.power ?? '—'}]
-                                        </button>
-                                      ))}
+                                      {unlockedList.map((um) => {
+                                        const buildFit = evaluateMoveAgainstBuild(um, editingBuildGuide, mon.types);
+                                        const fitOutlineClass =
+                                          buildFit.tier === 'core'
+                                            ? 'vs-skill-build-core text-white'
+                                            : buildFit.tier === 'role'
+                                              ? 'vs-skill-build-role'
+                                              : '';
+                                        return (
+                                          <button
+                                            key={um.name}
+                                            type="button"
+                                            disabled={busy}
+                                            title={buildFit.reason || undefined}
+                                            onClick={() => {
+                                              setEditingSkill(null);
+                                              void runAction({
+                                                type: 'equip_unlocked_move',
+                                                partyIndex: idx,
+                                                moveName: um.name,
+                                                moveSlot: slot,
+                                              });
+                                            }}
+                                            className={`border border-success/60 bg-success/15 px-1.5 py-0.5 text-[9px] text-success font-semibold hover:bg-success/25 disabled:opacity-40 ${fitOutlineClass}`}
+                                          >
+                                            {buildFit.tier === 'core' ? '★ ' : buildFit.tier === 'role' ? '☆ ' : ''}
+                                            {formatPokemonName(um.name)} [{um.type.toUpperCase()} {um.power ?? '—'}]
+                                            {buildFit.roleTag ? ` · ${buildFit.roleTag}` : ''}
+                                          </button>
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </div>
@@ -4019,11 +4063,23 @@ export function PokemonGame() {
                                       {ownedTms.map((tk) => {
                                         const tm = TM_HM_CATALOG[tk]!;
                                         const qty = trainer.bag.items?.[tk] ?? 0;
+                                        const buildFit = evaluateMoveAgainstBuild(
+                                          tm.move,
+                                          editingBuildGuide,
+                                          mon.types,
+                                        );
+                                        const fitOutlineClass =
+                                          buildFit.tier === 'core'
+                                            ? 'vs-skill-build-core text-white'
+                                            : buildFit.tier === 'role'
+                                              ? 'vs-skill-build-role'
+                                              : '';
                                         return (
                                           <button
                                             key={tk}
                                             type="button"
                                             disabled={busy}
+                                            title={buildFit.reason || undefined}
                                             onClick={() => {
                                               setEditingSkill(null);
                                               void runAction({
@@ -4034,9 +4090,11 @@ export function PokemonGame() {
                                                 compatible: true,
                                               });
                                             }}
-                                            className="border border-warning/60 bg-warning/15 px-1.5 py-0.5 text-[9px] text-warning font-semibold hover:bg-warning/25 disabled:opacity-40"
+                                            className={`border border-warning/60 bg-warning/15 px-1.5 py-0.5 text-[9px] text-warning font-semibold hover:bg-warning/25 disabled:opacity-40 ${fitOutlineClass}`}
                                           >
+                                            {buildFit.tier === 'core' ? '★ ' : buildFit.tier === 'role' ? '☆ ' : ''}
                                             {tm.code}: {formatPokemonName(tm.move.name)} ({tm.isHm ? 'HM' : `x${qty}`})
+                                            {buildFit.roleTag ? ` · ${buildFit.roleTag}` : ''}
                                           </button>
                                         );
                                       })}
@@ -5113,24 +5171,40 @@ export function PokemonGame() {
                               <div className="text-[10px] text-base-content/65">{spec.description}</div>
                             </div>
                             <div className="flex items-center gap-1">
-                              {tmSpec && (
-                                <button
-                                  type="button"
-                                  disabled={busy || !targetMon || !isTmCompatible || alreadyKnowsTm}
-                                  onClick={() =>
-                                    void runAction({
-                                      type: 'teach_tm_hm',
-                                      tmKey: key,
-                                      partyIndex: bagTargetIdx,
-                                      moveSlot: tmSlotIdx,
-                                      compatible: isTmCompatible,
-                                    })
-                                  }
-                                  className="border border-info/60 bg-info/15 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35"
-                                >
-                                  [Dạy {tmSpec.move.name}]
-                                </button>
-                              )}
+                              {tmSpec && (() => {
+                                const tmDisabled = busy || !targetMon || !isTmCompatible || alreadyKnowsTm;
+                                const bagFit =
+                                  !tmDisabled && targetMon
+                                    ? evaluateMoveAgainstBuild(tmSpec.move, bagTargetBuildGuide, targetMon.types)
+                                    : { tier: 'none' as const, reason: '' };
+                                const bagFitClass =
+                                  bagFit.tier === 'core'
+                                    ? 'vs-skill-build-core text-white'
+                                    : bagFit.tier === 'role'
+                                      ? 'vs-skill-build-role'
+                                      : '';
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={tmDisabled}
+                                    title={bagFit.reason || undefined}
+                                    onClick={() =>
+                                      void runAction({
+                                        type: 'teach_tm_hm',
+                                        tmKey: key,
+                                        partyIndex: bagTargetIdx,
+                                        moveSlot: tmSlotIdx,
+                                        compatible: isTmCompatible,
+                                      })
+                                    }
+                                    className={`border border-info/60 bg-info/15 px-2 py-0.5 text-[10px] text-info font-semibold disabled:opacity-35 ${bagFitClass}`}
+                                  >
+                                    {bagFit.tier === 'core' ? '★ ' : bagFit.tier === 'role' ? '☆ ' : ''}
+                                    [Dạy {tmSpec.move.name}]
+                                    {bagFit.roleTag ? ` (${bagFit.roleTag})` : ''}
+                                  </button>
+                                );
+                              })()}
                               {canUse && (
                                 <button
                                   type="button"

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeDefensiveTypeEffectiveness,
   computeOffensiveTypeEffectiveness,
+  evaluateMoveAgainstBuild,
   fetchAllAbilities,
   fetchAllBerries,
   fetchAllItems,
@@ -129,5 +130,30 @@ describe('pokedexData', () => {
     expect(guide.heldItems.length).toBeGreaterThanOrEqual(1);
     expect(guide.moveset.length).toBe(4);
     expect(guide.moveset.some((m) => m.roleTag === 'STAB')).toBe(true);
+
+    // Exact Suggested Build move resolves to 'core'
+    const corePick = guide.moveset[0]!;
+    const coreEval = evaluateMoveAgainstBuild(
+      { name: corePick.name, type: corePick.type, category: corePick.category, power: corePick.power },
+      guide,
+      charizard.types,
+    );
+    expect(coreEval.tier).toBe('core');
+
+    // Strong Special STAB Fire alternative not in top-4 still resolves to 'role', while off-stat weak physical move is 'none'
+    const roleEval = evaluateMoveAgainstBuild(
+      { name: 'custom-fire-blast-alt', type: 'fire', category: 'special', power: 95 },
+      guide,
+      charizard.types,
+    );
+    expect(roleEval.tier).toBe('role');
+    expect(roleEval.roleTag).toBe('STAB');
+
+    const offRoleEval = evaluateMoveAgainstBuild(
+      { name: 'scratch', type: 'normal', category: 'physical', power: 40 },
+      guide,
+      charizard.types,
+    );
+    expect(offRoleEval.tier).toBe('none');
   });
 });

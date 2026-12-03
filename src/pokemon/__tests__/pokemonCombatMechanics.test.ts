@@ -577,5 +577,31 @@ describe('pokemonCombatMechanics & Phase 1 engine', () => {
     );
     expect(legNoMaster.shouldWeakenFirst).toBe(true);
     expect(legNoMaster.blinkingKeys).toEqual([]);
+
+    // 5. Wild Mythical catch rate is heavily nerfed for non-Master balls while Master Ball remains 100%
+    const mythicalFull = makeWildEncounter({
+      dexId: 151,
+      name: 'mew',
+      types: ['psychic'],
+      rarity: 'mythical',
+      catchRate: 8,
+      hp: 400,
+      maxHp: 400,
+    });
+    const mythRedFull = attemptCatchWildPokemon(mythicalFull, 'redBall', () => 0.99, { battleTurn: 2 });
+    const mythUltraFull = attemptCatchWildPokemon(mythicalFull, 'ultra-ball', () => 0.99, { battleTurn: 2 });
+    expect(mythRedFull.probability).toBeLessThanOrEqual(0.02);
+    expect(mythUltraFull.probability).toBeLessThanOrEqual(0.03);
+
+    const mythUltraLow = attemptCatchWildPokemon(
+      { ...mythicalFull, hp: 1 },
+      'ultra-ball',
+      () => 0.99,
+      { battleTurn: 5 },
+    );
+    expect(mythUltraLow.probability).toBeLessThan(0.1);
+    const mythMaster = attemptCatchWildPokemon(mythicalFull, 'masterBall', () => 0.99);
+    expect(mythMaster.probability).toBe(1);
+    expect(mythMaster.caught).toBe(true);
   });
 });
