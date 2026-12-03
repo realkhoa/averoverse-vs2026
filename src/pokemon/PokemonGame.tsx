@@ -132,6 +132,7 @@ import {
   rollIvsForRarity,
   rollRandomNature,
   STARTER_PRESETS,
+  suggestOptimalCatchBalls,
   summarizePokemonCombatMetrics,
   syncQuestBoard,
   TERA_ORB_ITEM_KEY,
@@ -1210,7 +1211,7 @@ export function PokemonGame() {
   const handleExploreZone = async () => {
     setBusy(true);
     try {
-      const candidates = await buildWildCandidates(3);
+      const candidates = await buildWildCandidates(6);
       await runAction({ type: 'explore_zone', zoneId: selectedZone.id, candidates });
     } catch (err) {
       setFeedback({
@@ -1977,7 +1978,9 @@ export function PokemonGame() {
                                 ? `TOWER #${trainer.activeEncounter.towerFloor ?? 1}: `
                                 : trainer.activeEncounter.isBoss
                                   ? `BOSS (${trainer.activeEncounter.bossTitle}): `
-                                  : 'WILD: ',
+                                  : (trainer.activeEncounter.bossPartyTotal ?? 1) > 1
+                                    ? `AMBUSH ×${trainer.activeEncounter.bossPartyTotal}: `
+                                    : 'WILD: ',
                           )}
                           {formatPokemonName(trainer.activeEncounter.name)} Lv.{trainer.activeEncounter.level}
                           {trainer.activeEncounter.isMirrorPvp && (
@@ -2064,17 +2067,16 @@ export function PokemonGame() {
                         }
                         preClassName="overflow-x-auto border border-base-300/60 bg-base-100 p-1.5 text-[8px] leading-[1.0] text-base-content/70"
                       />
-                      {(trainer.activeEncounter.isBoss ||
-                        trainer.activeEncounter.isTower ||
-                        trainer.activeEncounter.isMirrorPvp) &&
-                        (trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
+                      {(trainer.activeEncounter.bossPartyTotal ?? 1) > 1 && (
                         <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-base-300/60">
                           <span className="text-[9px] text-warning font-semibold">
                             {trainer.activeEncounter.isMirrorPvp
                               ? 'Đội Mirror'
                               : trainer.activeEncounter.isTower
                                 ? 'Đội Tháp'
-                                : 'Đội Boss'}{' '}
+                                : trainer.activeEncounter.isBoss
+                                  ? 'Đội Boss'
+                                  : 'Bầy Ambush'}{' '}
                             (
                             {1 + (trainer.activeEncounter.bossQueue?.length ?? 0)}/
                             {trainer.activeEncounter.bossPartyTotal} còn lại):
@@ -2129,7 +2131,30 @@ export function PokemonGame() {
                       caughtDexIds: trainer.caughtDexIds,
                       nowMs,
                     };
+                    const ownedBallInputs = [
+                      { key: 'redBall', name: 'Red Ball', qty: trainer.bag.redBall, buyYen: POKEMON_SHOP_PRICES.redBall, fallbackMult: 1.0 },
+                      { key: 'greatBall', name: 'Great Ball', qty: trainer.bag.greatBall, buyYen: POKEMON_SHOP_PRICES.greatBall, fallbackMult: 1.5 },
+                      { key: 'masterBall', name: 'Master Ball', qty: trainer.bag.masterBall, buyYen: Number.MAX_SAFE_INTEGER, fallbackMult: 255 },
+                      ...Object.entries(trainer.bag.items ?? {})
+                        .filter(([k, qty]) => qty > 0 && BAG_ITEM_CATALOG[k]?.kind === 'ball')
+                        .map(([k, qty]) => ({
+                          key: k,
+                          name: BAG_ITEM_CATALOG[k]!.name,
+                          qty,
+                          buyYen: BAG_ITEM_CATALOG[k]!.buyYen,
+                          fallbackMult: BAG_ITEM_CATALOG[k]!.catchMult ?? 1.0,
+                        })),
+                    ];
+                    const ballSuggestion = suggestOptimalCatchBalls(
+                      trainer.activeEncounter,
+                      ownedBallInputs,
+                      catchContext,
+                    );
                     const estimateBallPct = (ballKey: string) => {
+                      const cached = ballSuggestion.evaluatedByKey[ballKey];
+                      if (cached) {
+                        return { pct: cached.pct, mult: cached.mult, reason: cached.reason };
+                      }
                       if (ballKey === 'masterBall' || ballKey === 'master-ball') {
                         return { pct: 100, mult: 255, reason: '100%' };
                       }
@@ -2141,6 +2166,21 @@ export function PokemonGame() {
                       );
                       const prob = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * mult) / 255));
                       return { pct: Math.round(prob * 100), mult, reason };
+                    };
+                    const isWildCatchable = !Boolean(
+                      trainer.activeEncounter.isBoss ||
+                        trainer.activeEncounter.isTower ||
+                        trainer.activeEncounter.isMirrorPvp,
+                    );
+                    const ballBlinkSet = new Set(ballSuggestion.blinkingKeys);
+                    const ballBtnClass = (ballKey: string, defaultClass: string, disabledBall: boolean) => {
+                      if (disabledBall || !ballBlinkSet.has(ballKey)) {
+                        return defaultClass;
+                      }
+                      const isMaster = ballKey === 'masterBall' || ballKey === 'master-ball';
+                      return isMaster
+                        ? 'vs-ball-suggest-blink border-2 border-warning bg-warning/25 px-2 py-0.5 text-[10px] font-bold text-warning'
+                        : 'vs-ball-suggest-blink border-2 border-success bg-success/25 px-2 py-0.5 text-[10px] font-bold text-success';
                     };
                     return (
                       <div className="border border-base-300 bg-base-200/30 p-2.5 space-y-2">
@@ -2158,6 +2198,23 @@ export function PokemonGame() {
                             />
                           ))}
                         </div>
+
+                        {isWildCatchable && ballSuggestion.bannerText && (
+                          <div
+                            className={`border px-2 py-1 text-[10px] font-semibold flex flex-wrap items-center justify-between gap-1 ${
+                              ballSuggestion.blinkingKeys.length > 0
+                                ? 'border-success/70 bg-success/10 text-success'
+                                : 'border-warning/60 bg-warning/10 text-warning'
+                            }`}
+                          >
+                            <span>{fmtUi(ballSuggestion.bannerText)}</span>
+                            {ballSuggestion.blinkingKeys.length > 0 && (
+                              <span className="text-[9px] uppercase tracking-wider opacity-85">
+                                {fmtUi('Bóng nhấp nháy = Tối ưu')}
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-base-300/60">
                           <span className="text-[10px] text-base-content/60">TACTIC / BALL / HEAL:</span>
@@ -2205,78 +2262,63 @@ export function PokemonGame() {
                           </button>
                           <button
                             type="button"
-                            disabled={
-                              busy ||
-                              activeLead.hp <= 0 ||
-                              trainer.bag.redBall <= 0 ||
-                              Boolean(
-                                trainer.activeEncounter.isBoss ||
-                                  trainer.activeEncounter.isTower ||
-                                  trainer.activeEncounter.isMirrorPvp,
-                              )
-                            }
+                            disabled={busy || activeLead.hp <= 0 || trainer.bag.redBall <= 0 || !isWildCatchable}
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'redBall' })}
                             title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('redBall').pct}%`}
-                            className="border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                            className={ballBtnClass(
+                              'redBall',
+                              'border border-error/50 bg-error/10 px-2 py-0.5 text-[10px] disabled:opacity-35',
+                              busy || activeLead.hp <= 0 || trainer.bag.redBall <= 0 || !isWildCatchable,
+                            )}
                           >
-                            Red Ball ({trainer.bag.redBall}) · ~{estimateBallPct('redBall').pct}%
+                            {ballSuggestion.bestKey === 'redBall' ? '★ ' : ''}Red Ball ({trainer.bag.redBall}) · ~
+                            {estimateBallPct('redBall').pct}%
                           </button>
                           <button
                             type="button"
-                            disabled={
-                              busy ||
-                              activeLead.hp <= 0 ||
-                              trainer.bag.greatBall <= 0 ||
-                              Boolean(
-                                trainer.activeEncounter.isBoss ||
-                                  trainer.activeEncounter.isTower ||
-                                  trainer.activeEncounter.isMirrorPvp,
-                              )
-                            }
+                            disabled={busy || activeLead.hp <= 0 || trainer.bag.greatBall <= 0 || !isWildCatchable}
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'greatBall' })}
                             title={`Tỉ lệ bắt ước tính: ~${estimateBallPct('greatBall').pct}%`}
-                            className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                            className={ballBtnClass(
+                              'greatBall',
+                              'border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35',
+                              busy || activeLead.hp <= 0 || trainer.bag.greatBall <= 0 || !isWildCatchable,
+                            )}
                           >
-                            Great Ball ({trainer.bag.greatBall}) · ~{estimateBallPct('greatBall').pct}%
+                            {ballSuggestion.bestKey === 'greatBall' ? '★ ' : ''}Great Ball ({trainer.bag.greatBall}) · ~
+                            {estimateBallPct('greatBall').pct}%
                           </button>
                           <button
                             type="button"
-                            disabled={
-                              busy ||
-                              activeLead.hp <= 0 ||
-                              trainer.bag.masterBall <= 0 ||
-                              Boolean(
-                                trainer.activeEncounter.isBoss ||
-                                  trainer.activeEncounter.isTower ||
-                                  trainer.activeEncounter.isMirrorPvp,
-                              )
-                            }
+                            disabled={busy || activeLead.hp <= 0 || trainer.bag.masterBall <= 0 || !isWildCatchable}
                             onClick={() => void runAction({ type: 'pve_throw_ball', ballType: 'masterBall' })}
-                            className="border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35"
+                            className={ballBtnClass(
+                              'masterBall',
+                              'border border-warning/60 bg-warning/15 px-2 py-0.5 text-[10px] font-semibold disabled:opacity-35',
+                              busy || activeLead.hp <= 0 || trainer.bag.masterBall <= 0 || !isWildCatchable,
+                            )}
                           >
-                            Master Ball ({trainer.bag.masterBall}) · 100%
+                            {ballSuggestion.bestKey === 'masterBall' ? '★ ' : ''}Master Ball ({trainer.bag.masterBall}) · 100%
                           </button>
                           {Object.entries(trainer.bag.items ?? {})
                             .filter(([k, qty]) => qty > 0 && BAG_ITEM_CATALOG[k]?.kind === 'ball')
                             .map(([k, qty]) => {
                               const est = estimateBallPct(k);
+                              const disabledDyn = busy || activeLead.hp <= 0 || !isWildCatchable;
                               return (
                                 <button
                                   key={k}
                                   type="button"
-                                  disabled={
-                                    busy ||
-                                    activeLead.hp <= 0 ||
-                                    Boolean(
-                                      trainer.activeEncounter?.isBoss ||
-                                        trainer.activeEncounter?.isTower ||
-                                        trainer.activeEncounter?.isMirrorPvp,
-                                    )
-                                  }
+                                  disabled={disabledDyn}
                                   onClick={() => void runAction({ type: 'pve_throw_ball', ballType: k })}
                                   title={`${BAG_ITEM_CATALOG[k]!.description} | Tỉ lệ bắt hiện tại: ~${est.pct}% (${est.reason ?? `×${est.mult}`})`}
-                                  className="border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35"
+                                  className={ballBtnClass(
+                                    k,
+                                    'border border-info/50 bg-info/10 px-2 py-0.5 text-[10px] disabled:opacity-35',
+                                    disabledDyn,
+                                  )}
                                 >
+                                  {ballSuggestion.bestKey === k ? '★ ' : ''}
                                   {BAG_ITEM_CATALOG[k]!.name} ({qty}) · ~{est.pct}%
                                   {est.reason ? ` [${est.reason}]` : ''}
                                 </button>

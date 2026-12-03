@@ -17,6 +17,7 @@ import {
   resolveTerastalModifiers,
   rollInitialTeraType,
   sanitizePokemonNickname,
+  suggestOptimalCatchBalls,
   summarizePokemonCombatMetrics,
   TERA_ORB_ITEM_KEY,
   TERA_ORB_PRICE_YEN,
@@ -496,5 +497,85 @@ describe('pokemonCombatMechanics & Phase 1 engine', () => {
     expect(summary.ivTotal).toBe(186);
     expect(summary.evTotal).toBe(510);
     expect(summary.estimatedDpsPower).toBeGreaterThan(0);
+  });
+
+  it('suggests economical and contextual PokéBalls with blinking highlights without wasting Master Balls', () => {
+    const cheapBag = [
+      { key: 'redBall', name: 'Red Ball', qty: 10, buyYen: 200, fallbackMult: 1.0 },
+      { key: 'greatBall', name: 'Great Ball', qty: 5, buyYen: 600, fallbackMult: 1.5 },
+      { key: 'ultra-ball', name: 'Ultra Ball', qty: 4, buyYen: 1200, fallbackMult: 2.0 },
+      { key: 'masterBall', name: 'Master Ball', qty: 2, buyYen: Number.MAX_SAFE_INTEGER, fallbackMult: 255 },
+    ];
+
+    // 1. Bosses are uncatchable -> zero suggestions/blinking
+    const bossSug = suggestOptimalCatchBalls(
+      makeWildEncounter({ isBoss: true }),
+      cheapBag,
+      { battleTurn: 1 },
+    );
+    expect(bossSug.bestKey).toBeNull();
+    expect(bossSug.blinkingKeys).toEqual([]);
+
+    // 2. Weakened common target where Red Ball already hits cap (~95%) -> recommends cheapest Red Ball, keeps Master Ball dark
+    const commonWeakSug = suggestOptimalCatchBalls(
+      makeWildEncounter({ catchRate: 255, hp: 20, maxHp: 100, rarity: 'common' }),
+      cheapBag,
+      { battleTurn: 2 },
+    );
+    expect(commonWeakSug.bestKey).toBe('redBall');
+    expect(commonWeakSug.blinkingKeys).toContain('redBall');
+    expect(commonWeakSug.blinkingKeys).not.toContain('masterBall');
+    expect(commonWeakSug.blinkingKeys).not.toContain('ultra-ball');
+
+    // 3. Turn 1 hard-to-catch Water Pokémon with Quick Ball & Net Ball -> Quick Ball leads and blinks!
+    const bagWithSpecials = [
+      ...cheapBag,
+      { key: 'quick-ball', name: 'Quick Ball', qty: 3, buyYen: 2000, fallbackMult: 3.0 },
+      { key: 'net-ball', name: 'Net Ball', qty: 3, buyYen: 1000, fallbackMult: 1.8 },
+    ];
+    const laprasTurn1 = makeWildEncounter({
+      dexId: 131,
+      types: ['water', 'ice'],
+      catchRate: 45,
+      hp: 100,
+      maxHp: 100,
+      rarity: 'rare',
+    });
+    const turn1Sug = suggestOptimalCatchBalls(laprasTurn1, bagWithSpecials, { battleTurn: 1 });
+    expect(turn1Sug.bestKey).toBe('quick-ball');
+    expect(turn1Sug.blinkingKeys).toContain('quick-ball');
+    expect(turn1Sug.blinkingKeys).not.toContain('redBall');
+
+    // Turn 2 chipped Lapras -> Net Ball (×3.0 Water/Bug) wins over Quick Ball & blinks
+    const turn2Sug = suggestOptimalCatchBalls(
+      { ...laprasTurn1, hp: 15 },
+      bagWithSpecials,
+      { battleTurn: 2 },
+    );
+    expect(turn2Sug.bestKey).toBe('net-ball');
+    expect(turn2Sug.blinkingKeys).toContain('net-ball');
+
+    // 4. Shiny/Legendary at full HP where regular balls have <35% odds -> highlights Master Ball
+    const rayquaza = makeWildEncounter({
+      dexId: 384,
+      types: ['dragon', 'flying'],
+      catchRate: 25,
+      hp: 300,
+      maxHp: 300,
+      rarity: 'legendary',
+      isShiny: true,
+    });
+    const legWithMaster = suggestOptimalCatchBalls(rayquaza, cheapBag, { battleTurn: 3 });
+    expect(legWithMaster.bestKey).toBe('masterBall');
+    expect(legWithMaster.blinkingKeys).toEqual(['masterBall']);
+
+    // Without Master Ball on full-HP Legendary -> advises weakening HP first and does not blink poor 8% balls
+    const legNoMaster = suggestOptimalCatchBalls(
+      rayquaza,
+      cheapBag.filter((b) => b.key !== 'masterBall'),
+      { battleTurn: 3 },
+    );
+    expect(legNoMaster.shouldWeakenFirst).toBe(true);
+    expect(legNoMaster.blinkingKeys).toEqual([]);
   });
 });

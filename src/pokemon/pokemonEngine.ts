@@ -67,6 +67,7 @@ import {
   resolveTerastalModifiers,
   rollInitialTeraType,
   sanitizePokemonNickname,
+  suggestOptimalCatchBalls,
   summarizePokemonCombatMetrics,
   TERA_ORB_ITEM_KEY,
   TERA_ORB_PRICE_YEN,
@@ -121,6 +122,7 @@ export {
   resolveVolatilePreMove,
   rollInitialTeraType,
   sanitizePokemonNickname,
+  suggestOptimalCatchBalls,
   summarizePokemonCombatMetrics,
   syncQuestBoard,
   TERA_ORB_ITEM_KEY,
@@ -1051,6 +1053,67 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
     ],
   },
 ];
+
+/**
+ * @brief Maximum number of wild Pokémon that can attack together in a single Explore ambush pack.
+ */
+export const MAX_AMBUSH_PACK_SIZE = 6;
+
+/**
+ * @brief Rolls the number of wild Pokémon (`1..6`) participating in an Explore ambush.
+ * @details Strongly weighted toward solo ambushes (~70% = 1 Pokémon) while preserving
+ *          a tapering chance for multi-Pokémon packs up to `MAX_AMBUSH_PACK_SIZE` (6).
+ * @param rng Uniform random generator returning values in `[0, 1)`.
+ * @return Integer pack size between `1` and `6` inclusive.
+ */
+export function rollAmbushPackSize(rng: () => number = Math.random): number {
+  const roll = rng();
+  if (roll < 0.7) return 1;
+  if (roll < 0.83) return 2;
+  if (roll < 0.91) return 3;
+  if (roll < 0.96) return 4;
+  if (roll < 0.985) return 5;
+  return MAX_AMBUSH_PACK_SIZE;
+}
+
+/**
+ * @brief Constructs a solo or multi-Pokémon pack ambush encounter from explored wild candidates.
+ * @param pool Pre-boosted wild encounter candidates generated for the target zone.
+ * @param rawPackSize Desired number of attackers (`1..MAX_AMBUSH_PACK_SIZE`).
+ * @return Lead `PokemonWildEncounter` carrying `bossQueue` when `packSize > 1`.
+ */
+export function buildAmbushPackEncounter(
+  pool: PokemonWildEncounter[],
+  rawPackSize: number,
+): PokemonWildEncounter {
+  const count = Math.max(1, Math.min(MAX_AMBUSH_PACK_SIZE, Math.floor(rawPackSize)));
+  const first = pool[0]!;
+  if (count === 1) {
+    return first;
+  }
+  const members: PokemonWildEncounter[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const template = pool[i % pool.length]!;
+    const suffix = i < pool.length ? '' : `-pack-${i + 1}`;
+    members.push({
+      ...template,
+      uid: `${template.uid}${suffix}`,
+      types: [...template.types],
+      baseStats: { ...template.baseStats },
+      moves: template.moves.map((m) => ({ ...m })),
+      ivs: template.ivs ? { ...template.ivs } : undefined,
+      isBoss: false,
+      bossTitle: 'Bầy Ambush Hoang Dã',
+      bossPartyIndex: i + 1,
+      bossPartyTotal: count,
+    });
+  }
+  const [lead, ...rest] = members;
+  return {
+    ...lead!,
+    bossQueue: rest,
+  };
+}
 
 /**
  * @brief Returns the WorldBossSpec for a given wild zone ID, if defined.
@@ -4387,12 +4450,13 @@ export function applyPokemonActionPure(
       if (prev.activeEncounter) {
         return { ok: false, state: prev, actionLog: 'Bạn đang trong trận PvE, hãy xử lý xong trước khi Explore tiếp.' };
       }
-      const candidates = action.candidates.slice(0, 4).map((c) => applyWildRarityBoost(c, rng));
-      if (candidates.length === 0) {
+      const pool = action.candidates.slice(0, MAX_AMBUSH_PACK_SIZE).map((c) => applyWildRarityBoost(c, rng));
+      if (pool.length === 0) {
         return { ok: false, state: prev, actionLog: 'Không tìm thấy dấu vết Pokémon ở khu vực này.' };
       }
+      const candidates = pool.slice(0, 4);
 
-      // 22% chance of sudden ambush while exploring!
+      // 22% chance of sudden ambush while exploring; pack size is heavily weighted to 1 (up to 6 max).
       const isAmbush = rng() < 0.22;
       if (isAmbush) {
         const dispatched = getDispatchedUidSet(prev);
@@ -4403,9 +4467,15 @@ export function applyPokemonActionPure(
             ? prev.activePartyIndex
             : prev.party.findIndex((m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid));
         if (leadIdx >= 0) {
-          const ambusher = candidates[0]!;
+          const packSize = rollAmbushPackSize(rng);
+          const ambusher = buildAmbushPackEncounter(pool, packSize);
+          const initField = createBattleFieldForMatch(prev.party[leadIdx]!, ambusher);
           const auraNote = formatWildAuraNote(ambusher);
-          const log = `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!${auraNote}`;
+          const entryNote = initField.entryLogs.length ? ` | ${initField.entryLogs.join(' | ')}` : '';
+          const log =
+            packSize > 1
+              ? `[AMBUSH ×${packSize}!] Bầy ${packSize} Pokémon hoang dã (${ambusher.name.toUpperCase()} Lv.${ambusher.level} dẫn đầu) bất ngờ tập kích khi bạn đang Explore!${auraNote}${entryNote}`
+              : `[AMBUSH!] ${ambusher.name.toUpperCase()} (Lv.${ambusher.level}) bất ngờ tập kích khi bạn đang Explore!${auraNote}${entryNote}`;
           return {
             ok: true,
             state: pushLogs(
@@ -4413,6 +4483,7 @@ export function applyPokemonActionPure(
                 ...prev,
                 activePartyIndex: leadIdx,
                 activeEncounter: ambusher,
+                battleField: initField.field,
                 spottedWild: [],
               },
               log,
@@ -5041,11 +5112,9 @@ export function applyPokemonActionPure(
 
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
-        if (
-          (nextEnc.isBoss || nextEnc.isTower || nextEnc.isMirrorPvp) &&
-          Array.isArray(nextEnc.bossQueue) &&
-          nextEnc.bossQueue.length > 0
-        ) {
+        if (Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
+          const wildMult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
+          const wildZoneReward = ZONE_REWARD_CONFIG[nextEnc.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
           const baseSplitExp = nextEnc.isMirrorPvp
             ? Math.max(250, Math.round(nextEnc.level * 40))
             : nextEnc.isTower
@@ -5053,13 +5122,15 @@ export function applyPokemonActionPure(
                   500,
                   Math.floor(((nextEnc.towerFloor ?? 1) * 1_500) / Math.max(2, nextEnc.bossPartyTotal ?? 2)),
                 )
-              : Math.max(
-                  500,
-                  Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
-                );
+              : nextEnc.isBoss
+                ? Math.max(
+                    500,
+                    Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
+                  )
+                : Math.max(15, Math.round(nextEnc.level * 12 * wildMult * wildZoneReward.battleExpMult));
           const splitExp =
             !nextEnc.isMirrorPvp && prev.hasExpCharm ? Math.round(baseSplitExp * 1.5) : baseSplitExp;
-          const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
+          const benchSplitExp = Math.max(10, Math.floor(splitExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
             if (!member) continue;
@@ -5104,9 +5175,12 @@ export function applyPokemonActionPure(
             field.playerStages,
           );
           logs.push(...hazardLogs, ...entryLogs);
+          const isPackAmbush = !nextEnc.isBoss && !nextEnc.isTower && !nextEnc.isMirrorPvp;
           const trainerLabel = nextEnc.bossTitle ?? (nextEnc.isTower ? 'Tháp Đấu' : 'Boss');
           logs.push(
-            `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${trainerLabel} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
+            isPackAmbush
+              ? `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) trong bầy Ambush lao lên tiếp [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`
+              : `💥 Hạ gục ${nextEnc.name.toUpperCase()}! ${trainerLabel} tung ra ${nextBossEnc.name.toUpperCase()} (Lv.${nextBossEnc.level}) [${nextIdx}/${totalTeam}] (+${splitExp} EXP)!`,
           );
           const nextState: PokemonTrainerState = {
             ...prev,
@@ -5607,7 +5681,7 @@ export function applyPokemonActionPure(
           caughtMon.statusTurns = 0;
           caughtMon.moves = caughtMon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }));
         }
-        const party = prev.party.map(revertMegaEvolution);
+        const party = [...prev.party];
         const box = [...prev.box];
         let dest = 'đội hình';
         let capNote = '';
@@ -5624,14 +5698,56 @@ export function applyPokemonActionPure(
         const shinyTag = caughtMon.isShiny ? ' ★ SHINY!' : '';
         const healNote = action.ballType === 'heal-ball' ? ' [Heal Ball: Hồi đầy HP!]' : '';
         const nextChainCount = prev.shinyChainDexId === caughtMon.dexId ? (prev.shinyChainCount ?? 0) + 1 : 1;
-        const log = `Bắt thành công ${caughtMon.name.toUpperCase()}${shinyTag} (Lv.${caughtMon.level}) bằng ${ballLabel}! Đã chuyển vào ${dest}.${capNote}${healNote}`;
+        let nextActiveEncounter: PokemonWildEncounter | null = null;
+        let nextBattleField: PokemonBattleFieldState | null = null;
+        let packNote = '';
+        if (Array.isArray(enc.bossQueue) && enc.bossQueue.length > 0) {
+          const [incomingFoe, ...restQueue] = enc.bossQueue;
+          const totalTeam = enc.bossPartyTotal ?? 1 + enc.bossQueue.length;
+          const nextIdx = (enc.bossPartyIndex ?? 1) + 1;
+          const promoted: PokemonWildEncounter = {
+            ...incomingFoe!,
+            bossQueue: restQueue,
+            bossPartyIndex: nextIdx,
+            bossPartyTotal: totalTeam,
+          };
+          const clonedField = cloneBattleField(prev.battleField) ?? createBattleFieldForMatch(leadMon, promoted).field;
+          clonedField.enemyStages = createEmptyStages();
+          clonedField.enemyProtected = false;
+          clonedField.enemyTerastallized = false;
+          clonedField.enemyTeraType = null;
+          clonedField.battleTurn = (clonedField.battleTurn ?? 1) + 1;
+          clonedField.enemyVolatile = createEmptyVolatileState();
+          const hazardLogs = applyEntryHazards(
+            promoted,
+            clonedField.enemySide!,
+            clonedField.enemyStages,
+            getBattleTypeMultiplier,
+          );
+          const entryLogs = applyPokemonEntryAbility(
+            promoted,
+            leadMon,
+            clonedField,
+            clonedField.playerStages,
+          );
+          const extraLogs = [...hazardLogs, ...entryLogs];
+          nextActiveEncounter = promoted;
+          nextBattleField = clonedField;
+          packNote = ` — ${promoted.name.toUpperCase()} (Lv.${promoted.level}) trong bầy Ambush lao lên tiếp [${nextIdx}/${totalTeam}]!${extraLogs.length ? ` | ${extraLogs.join(' | ')}` : ''}`;
+        } else {
+          // Only revert Mega state once the whole wild/pack encounter ends.
+          for (let i = 0; i < party.length; i += 1) {
+            party[i] = revertMegaEvolution(party[i]!);
+          }
+        }
+        const log = `Bắt thành công ${caughtMon.name.toUpperCase()}${shinyTag} (Lv.${caughtMon.level}) bằng ${ballLabel}! Đã chuyển vào ${dest}.${capNote}${healNote}${packNote}`;
         const next: PokemonTrainerState = {
           ...prev,
           bag: nextBag,
           party,
           box,
-          activeEncounter: null,
-          battleField: null,
+          activeEncounter: nextActiveEncounter,
+          battleField: nextBattleField,
           caughtDexIds: Array.from(new Set([...prev.caughtDexIds, caughtMon.dexId])),
           shinyChainDexId: caughtMon.dexId,
           shinyChainCount: nextChainCount,

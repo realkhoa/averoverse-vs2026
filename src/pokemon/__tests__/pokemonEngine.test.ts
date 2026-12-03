@@ -31,6 +31,7 @@ import {
   getWorldBoss,
   grantExpAndLevelUp,
   isZoneUnlocked,
+  MAX_AMBUSH_PACK_SIZE,
   MAX_DAILY_EGG_HATCHES,
   MAX_POKEMON_LEVEL,
   MEGA_STONE_KEYS,
@@ -40,6 +41,7 @@ import {
   pickWeightedWildIds,
   RARITY_CONFIG,
   recommendPartyCounters,
+  rollAmbushPackSize,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
   WORLD_BOSSES,
@@ -2191,5 +2193,103 @@ describe('pokemonEngine', () => {
     expect(zenithState.activeEncounter).toBeNull();
     expect(zenithState.defeatedBossZones).toContain('astral-nexus');
     expect(getTrainerLevelCap(zenithState)).toBe(300);
+  });
+
+  it('spawns multi-Pokemon Explore ambushes up to 6 max while keeping solo ambush dominant', () => {
+    expect(MAX_AMBUSH_PACK_SIZE).toBe(6);
+
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+    for (let i = 0; i < 1000; i += 1) {
+      const size = rollAmbushPackSize(() => (i + 0.5) / 1000);
+      expect(size).toBeGreaterThanOrEqual(1);
+      expect(size).toBeLessThanOrEqual(6);
+      counts[size] = (counts[size] ?? 0) + 1;
+    }
+    expect(counts[1]!).toBeGreaterThanOrEqual(650);
+    for (let s = 2; s <= 6; s += 1) {
+      expect(counts[s]!).toBeGreaterThan(0);
+    }
+
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const bossChamp = {
+      ...start.party[0]!,
+      level: 12,
+      hp: 200,
+      maxHp: 200,
+      atk: 180,
+      spa: 180,
+      spe: 180,
+    };
+    const trainer = {
+      ...start,
+      party: [bossChamp],
+      bag: { ...start.bag, masterBall: 5 },
+    };
+
+    const sixCandidates: PokemonWildEncounter[] = Array.from({ length: 6 }, (_, idx) => ({
+      uid: `wild-pack-${idx + 1}`,
+      dexId: 16 + idx,
+      name: `wild-${idx + 1}`,
+      types: ['normal'],
+      level: 2,
+      hp: 10,
+      maxHp: 10,
+      atk: 5,
+      def: 5,
+      spa: 5,
+      spd: 5,
+      spe: 5,
+      baseStats: { hp: 30, atk: 30, def: 30, spa: 30, spd: 30, spe: 30 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 35, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+      rarity: 'common',
+    }));
+
+    // Non-ambush still caps displayed spottedWild at 4 even with 6 input candidates
+    const calmRes = applyPokemonActionPure(
+      trainer,
+      { type: 'explore_zone', zoneId: 'route-1', candidates: sixCandidates },
+      () => 0.5,
+    );
+    expect(calmRes.ok).toBe(true);
+    expect(calmRes.state.activeEncounter).toBeNull();
+    expect(calmRes.state.spottedWild).toHaveLength(4);
+
+    // High pack-roll ambush spawns all 6 attackers cleanly (1 active + 5 queued)
+    let rollIdx = 0;
+    const ambushRolls = [0.1, 0.99];
+    const packAmbush = applyPokemonActionPure(
+      trainer,
+      { type: 'explore_zone', zoneId: 'route-1', candidates: sixCandidates },
+      () => ambushRolls[rollIdx++] ?? 0.5,
+    );
+    expect(packAmbush.ok).toBe(true);
+    expect(packAmbush.actionLog).toContain('AMBUSH ×6');
+    expect(packAmbush.state.activeEncounter?.bossPartyIndex).toBe(1);
+    expect(packAmbush.state.activeEncounter?.bossPartyTotal).toBe(6);
+    expect(packAmbush.state.activeEncounter?.bossQueue).toHaveLength(5);
+    expect(packAmbush.state.activeEncounter?.isBoss).toBe(false);
+
+    // Catching slot 1 stores it in party and promotes slot 2 of the ambush pack
+    const catchFirst = applyPokemonActionPure(packAmbush.state, {
+      type: 'pve_throw_ball',
+      ballType: 'masterBall',
+    });
+    expect(catchFirst.ok).toBe(true);
+    expect(catchFirst.state.party).toHaveLength(2);
+    expect(catchFirst.state.activeEncounter?.name).toBe('wild-2');
+    expect(catchFirst.state.activeEncounter?.bossPartyIndex).toBe(2);
+    expect(catchFirst.state.activeEncounter?.bossQueue).toHaveLength(4);
+
+    // Defeating remaining slots 2..6 via pve_fight finishes cleanly at slot 6
+    let battleState = catchFirst.state;
+    for (let step = 0; step < 5; step += 1) {
+      battleState = applyPokemonActionPure(battleState, { type: 'pve_fight', moveIndex: 0 }, () => 0.5).state;
+    }
+    expect(battleState.activeEncounter).toBeNull();
   });
 });

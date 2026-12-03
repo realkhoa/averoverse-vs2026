@@ -253,6 +253,250 @@ export function computeContextualCatchMultiplier(
 }
 
 /**
+ * @brief Descriptor for a Poké Ball currently available in the trainer's bag.
+ */
+export interface CatchBallOptionInput {
+  /** Bag key (`'redBall'`, `'greatBall'`, `'masterBall'`, or catalog key like `'quick-ball'`). */
+  key: string;
+  /** Localized display name of the ball. */
+  name: string;
+  /** Quantity currently owned in bag (entries with `<= 0` are ignored). */
+  qty: number;
+  /** Unit Yen price used to break near-ties in favor of economical balls. */
+  buyYen?: number;
+  /** Fallback catalog catch multiplier when no dynamic contextual rule applies. */
+  fallbackMult?: number;
+}
+
+/**
+ * @brief Evaluated catch odds for a single owned Poké Ball.
+ */
+export interface EvaluatedCatchBall {
+  key: string;
+  name: string;
+  pct: number;
+  mult: number;
+  buyYen: number;
+  reason: string;
+  isMaster: boolean;
+  isSweetSpot: boolean;
+}
+
+/**
+ * @brief Result returned by `suggestOptimalCatchBalls` to highlight optimal catch balls in battle UI.
+ */
+export interface CatchBallSuggestion {
+  /** Key of the #1 recommended Poké Ball right now (`null` if uncatchable or no balls owned). */
+  bestKey: string | null;
+  /** All owned Poké Ball keys considered "ngon" to throw right now (blink in UI). */
+  blinkingKeys: string[];
+  /** Concise Vietnamese guidance explaining the top suggestion (or why to weaken HP first). */
+  bannerText: string;
+  /** True when chipping enemy HP or inflicting Sleep would meaningfully improve poor catch odds. */
+  shouldWeakenFirst: boolean;
+  /** Lookup map of evaluated odds and sweet-spot status keyed by ball key. */
+  evaluatedByKey: Record<string, EvaluatedCatchBall>;
+}
+
+/**
+ * @brief Recommends which Poké Ball(s) from the trainer's bag are optimal to throw right now.
+ * @details Uses the exact `attemptCatchWildPokemon` probability math and `computeContextualCatchMultiplier`
+ *          bonuses (`Quick Ball` Turn 1, `Net Ball` Water/Bug, `Dusk Ball` Night/Cave, `Repeat Ball`, etc.)
+ *          while conserving Master Balls and expensive specialty balls when a cheaper ball already hits peak odds.
+ * @param encounter Current active wild/boss/tower/mirror encounter (or null).
+ * @param ownedBalls Owned Poké Ball options with quantities and shop prices.
+ * @param context Current battle turn, caught Dex IDs, and timestamp (`nowMs`).
+ * @return `CatchBallSuggestion` listing `bestKey`, `blinkingKeys`, and tactical banner text.
+ */
+export function suggestOptimalCatchBalls(
+  encounter:
+    | Pick<
+        PokemonWildEncounter,
+        'dexId' | 'types' | 'level' | 'hp' | 'maxHp' | 'catchRate' | 'zoneId' | 'status' | 'baseStats' | 'rarity' | 'isShiny' | 'isBoss' | 'isTower' | 'isMirrorPvp'
+      >
+    | null
+    | undefined,
+  ownedBalls: CatchBallOptionInput[],
+  context: ContextualBallEvalInput = {},
+): CatchBallSuggestion {
+  if (!encounter || encounter.isBoss || encounter.isTower || encounter.isMirrorPvp) {
+    return {
+      bestKey: null,
+      blinkingKeys: [],
+      bannerText: '',
+      shouldWeakenFirst: false,
+      evaluatedByKey: {},
+    };
+  }
+
+  const hpFactor = (3 * encounter.maxHp - 2 * encounter.hp) / Math.max(1, 3 * encounter.maxHp);
+  const baseCatch = Math.max(25, Math.min(255, encounter.catchRate || 120));
+  const hpRatio = encounter.hp / Math.max(1, encounter.maxHp);
+
+  const evaluated: EvaluatedCatchBall[] = [];
+  const evaluatedByKey: Record<string, EvaluatedCatchBall> = {};
+
+  for (const ball of ownedBalls) {
+    if (!ball || ball.qty <= 0) continue;
+    const isMaster = ball.key === 'masterBall' || ball.key === 'master-ball';
+    if (isMaster) {
+      const entry: EvaluatedCatchBall = {
+        key: ball.key,
+        name: ball.name,
+        pct: 100,
+        mult: 255,
+        buyYen: Number.MAX_SAFE_INTEGER,
+        reason: 'Bắt chắc chắn 100%',
+        isMaster: true,
+        isSweetSpot: false,
+      };
+      evaluated.push(entry);
+      evaluatedByKey[ball.key] = entry;
+      continue;
+    }
+    const { mult, reason } = computeContextualCatchMultiplier(
+      encounter,
+      ball.key,
+      context,
+      ball.fallbackMult ?? 1.0,
+    );
+    const prob = Math.max(0.08, Math.min(0.95, (hpFactor * baseCatch * mult) / 255));
+    const pct = Math.round(prob * 100);
+    const entry: EvaluatedCatchBall = {
+      key: ball.key,
+      name: ball.name,
+      pct,
+      mult,
+      buyYen: Math.max(0, ball.buyYen ?? 1000),
+      reason,
+      isMaster: false,
+      isSweetSpot: false,
+    };
+    evaluated.push(entry);
+    evaluatedByKey[ball.key] = entry;
+  }
+
+  if (evaluated.length === 0) {
+    return {
+      bestKey: null,
+      blinkingKeys: [],
+      bannerText: 'Hết Poké Ball! Đánh hạ hoặc chạy để mua thêm bóng.',
+      shouldWeakenFirst: false,
+      evaluatedByKey,
+    };
+  }
+
+  const regularBalls = evaluated.filter((b) => !b.isMaster);
+  const masterBall = evaluated.find((b) => b.isMaster) ?? null;
+  const isPreciousTarget = Boolean(
+    encounter.isShiny || encounter.rarity === 'mythical' || encounter.rarity === 'legendary',
+  );
+  const isValuableUncaught =
+    isPreciousTarget ||
+    encounter.rarity === 'epic' ||
+    encounter.rarity === 'rare' ||
+    !(context.caughtDexIds ?? []).includes(encounter.dexId);
+
+  if (regularBalls.length === 0) {
+    if (masterBall && isValuableUncaught) {
+      masterBall.isSweetSpot = true;
+      return {
+        bestKey: masterBall.key,
+        blinkingKeys: [masterBall.key],
+        bannerText: `★ Ném ngon: ${masterBall.name} (100% — Hết bóng thường, mục tiêu hiếm!)`,
+        shouldWeakenFirst: false,
+        evaluatedByKey,
+      };
+    }
+    return {
+      bestKey: masterBall?.key ?? null,
+      blinkingKeys: [],
+      bannerText: masterBall
+        ? 'Hết bóng thường! Cân nhắc đánh hạ thay vì tốn Master Ball.'
+        : '',
+      shouldWeakenFirst: false,
+      evaluatedByKey,
+    };
+  }
+
+  // Sort descending by pct, then higher multiplier, then lower price
+  const sortedByPct = [...regularBalls].sort(
+    (a, b) => b.pct - a.pct || b.mult - a.mult || a.buyYen - b.buyYen,
+  );
+  const topRegular = sortedByPct[0]!;
+
+  // If Shiny / Legendary / Mythical has very poor non-Master catch rate (<35%), recommend Master Ball if owned
+  if (isPreciousTarget && topRegular.pct < 35 && masterBall) {
+    masterBall.isSweetSpot = true;
+    const weakenHint =
+      hpRatio > 0.35 ? ' (hoặc bào HP <35% trước nếu muốn giữ Master Ball)' : '';
+    return {
+      bestKey: masterBall.key,
+      blinkingKeys: [masterBall.key],
+      bannerText: `★ Khuyên dùng ${masterBall.name} (100% — Hàng hiếm, bóng thường cao nhất chỉ ~${topRegular.pct}%${weakenHint})`,
+      shouldWeakenFirst: hpRatio > 0.35,
+      evaluatedByKey,
+    };
+  }
+
+  // Sweet-spot selection among regular balls: highlight economical balls hitting >= 45% (within 8% of peak when >= 55%),
+  // or active contextual specialty balls (>= 2.5x, e.g. Turn-1 Quick Ball / Dream Ball / Net Ball) reaching >= 25%.
+  const hasSweetSpot =
+    topRegular.pct >= 45 || (topRegular.pct >= 25 && topRegular.mult >= 2.5);
+  const sweetFloor =
+    topRegular.pct >= 55
+      ? Math.max(55, topRegular.pct - 8)
+      : topRegular.pct >= 45
+        ? Math.max(45, topRegular.pct - 5)
+        : Math.max(25, topRegular.pct - 3);
+  const sweetCandidates = hasSweetSpot ? sortedByPct.filter((b) => b.pct >= sweetFloor) : [];
+
+  if (sweetCandidates.length > 0) {
+    const economicalOrder = [...sweetCandidates].sort(
+      (a, b) => a.buyYen - b.buyYen || b.pct - a.pct || b.mult - a.mult,
+    );
+    const best = economicalOrder[0]!;
+    const blinking = sweetCandidates.filter(
+      (b) => b.key === best.key || b.buyYen <= best.buyYen * 2 || (b.mult >= 3.0 && b.pct >= topRegular.pct - 3),
+    );
+    for (const b of blinking) {
+      b.isSweetSpot = true;
+    }
+    const reasonTag =
+      best.mult > 1.0 && best.reason
+        ? best.reason
+        : best.buyYen <= 250 && best.pct >= 75
+          ? 'Tiết kiệm nhất!'
+          : `×${best.mult}`;
+    return {
+      bestKey: best.key,
+      blinkingKeys: blinking.map((b) => b.key),
+      bannerText: `★ Ném ngon: ${best.name} (~${best.pct}% · ${reasonTag})`,
+      shouldWeakenFirst: false,
+      evaluatedByKey,
+    };
+  }
+
+  // Low odds across all regular balls (<30%): point to strongest regular ball but advise weakening HP/Sleep first
+  const shouldWeakenFirst = topRegular.pct < 45 && hpRatio > 0.35;
+  const shouldBlinkBestLow = topRegular.pct >= 20 && hpRatio <= 0.35;
+  if (shouldBlinkBestLow) {
+    topRegular.isSweetSpot = true;
+  }
+  const hpPct = Math.round(hpRatio * 100);
+  const bannerText = shouldWeakenFirst
+    ? `💡 Địch còn ${hpPct}% HP (${topRegular.name} ~${topRegular.pct}%) — Đánh hạ HP thấp hoặc gây Ngủ để bắt dễ hơn!`
+    : `🎯 Bóng tốt nhất hiện tại: ${topRegular.name} (~${topRegular.pct}% · ${topRegular.reason})`;
+  return {
+    bestKey: topRegular.key,
+    blinkingKeys: shouldBlinkBestLow ? [topRegular.key] : [],
+    bannerText,
+    shouldWeakenFirst,
+    evaluatedByKey,
+  };
+}
+
+/**
  * @brief Resolves Terastallization offensive STAB and defensive type override modifiers.
  * @param input Attacker/defender types, Tera activation flags, and effective move type.
  * @return `{ defenderTypes, stabMult, hasStab }` incorporating Adaptive Tera STAB (`2.0x` on matching original+Tera type).

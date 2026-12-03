@@ -229,6 +229,24 @@ html[data-ui-mode="stealth"] video {
   animation: vsJumpFlash 900ms ease-out;
 }
 
+@keyframes vsBallSuggestBlink {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-success) 75%, transparent),
+      0 0 10px color-mix(in oklab, var(--color-success) 40%, transparent);
+    filter: brightness(1.05);
+  }
+  50% {
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-success) 100%, transparent),
+      0 0 18px color-mix(in oklab, var(--color-success) 70%, transparent);
+    filter: brightness(1.24);
+  }
+}
+
+.vs-ball-suggest-blink {
+  animation: vsBallSuggestBlink 1s ease-in-out infinite;
+}
+
 /* Custom subtle Fluent scrollbars */
 ::-webkit-scrollbar {
   width: 9px;
