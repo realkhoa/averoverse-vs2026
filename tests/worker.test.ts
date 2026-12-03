@@ -27,9 +27,17 @@ import {
   BidaRoomDO,
   ChatRoomDO,
   GameSessionDO,
+  PokemonArenaDO,
   type Env,
 } from '../worker/index';
 import type { BidaRoomSnapshot, BidaServerEvent } from '../shared/bidaTypes';
+import type {
+  PokeArenaClientMessage,
+  PokeArenaRoomSnapshot,
+  PokeArenaServerEvent,
+  PokeArenaSlotConfig,
+} from '../shared/pokeArenaTypes';
+import { DEFAULT_POKEARENA_RULES } from '../src/pokemon/pokeArenaTiers';
 import {
   DROPBOX_TTL_MS,
   purgeExpiredDropboxFiles,
@@ -7028,5 +7036,242 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     const sold = sellRestaurantAsset(unplacedSave.state, boughtWall.nextBalanceVnd, 'terracotta_checker');
     expect(sold.error).toBeUndefined();
     expect(sold.nextBalanceVnd).toBe(boughtWall.nextBalanceVnd + Math.round(12_000 * 0.65));
+  });
+});
+
+describe('PokeArena Module (Solution Explorer & PokemonArenaDO)', () => {
+  const buildTestSlot = (
+    uid: string,
+    dexId: number,
+    name: string,
+    tier: PokeArenaSlotConfig['tier'],
+    bst: number,
+    heldItem: string,
+  ): PokeArenaSlotConfig => ({
+    uid,
+    dexId,
+    name,
+    types: ['electric'],
+    baseStats: { hp: 70, atk: 90, def: 70, spa: 90, spd: 70, spe: 100 },
+    bst,
+    tier,
+    ability: 'static',
+    nature: 'jolly',
+    heldItem,
+    teraType: 'electric',
+    ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+    evs: { hp: 4, atk: 252, def: 0, spa: 0, spd: 0, spe: 252 },
+    moves: [
+      {
+        name: 'thunderbolt',
+        type: 'electric',
+        category: 'special',
+        power: 90,
+        accuracy: 100,
+        pp: 15,
+        maxPp: 15,
+      },
+      {
+        name: 'quick-attack',
+        type: 'normal',
+        category: 'physical',
+        power: 40,
+        accuracy: 100,
+        pp: 30,
+        maxPp: 30,
+      },
+    ],
+  });
+
+  const createArenaHarness = () => {
+    const store = new Map<string, unknown>();
+    const sockets: Array<{ ws: WebSocket; sent: PokeArenaServerEvent[] }> = [];
+    const doState = {
+      storage: {
+        async get<T>(key: string) {
+          return store.get(key) as T | undefined;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+        },
+        async setAlarm(_ms: number) {},
+        async deleteAlarm() {},
+      },
+      getWebSockets: () => sockets.map((s) => s.ws),
+      acceptWebSocket: () => {},
+    } as unknown as DurableObjectState;
+    const roomDo = new PokemonArenaDO(doState, createMockEnv());
+
+    const attachSocket = (
+      ownerId: string,
+      displayName: string,
+      role: 'seat1' | 'seat2' | 'spectator',
+    ) => {
+      const sent: PokeArenaServerEvent[] = [];
+      let attachment = {
+        kind: 'pokearena' as const,
+        clientId: `${ownerId}-sock`,
+        ownerId,
+        displayName,
+        role,
+      };
+      const ws = {
+        serializeAttachment(next: typeof attachment) {
+          attachment = next;
+        },
+        deserializeAttachment() {
+          return attachment;
+        },
+        send(raw: string) {
+          sent.push(JSON.parse(raw) as PokeArenaServerEvent);
+        },
+      } as unknown as WebSocket;
+      sockets.push({ ws, sent });
+      return {
+        ws,
+        sent,
+        sendCmd: (msg: PokeArenaClientMessage) => roomDo.webSocketMessage(ws, JSON.stringify(msg)),
+      };
+    };
+
+    return { store, roomDo, attachSocket };
+  };
+
+  it('exposes PokeArena.tsx in GET /api/solution and routes GET /api/pokearena/room', async () => {
+    const { roomDo } = createArenaHarness();
+    const env: Env = {
+      ...createMockEnv(),
+      POKEMON_ARENA: {
+        idFromName: (name: string) => name as unknown as DurableObjectId,
+        get: () => ({ fetch: (req: Request) => roomDo.fetch(req) }) as unknown as DurableObjectStub,
+      } as unknown as DurableObjectNamespace,
+    };
+
+    const solRes = await handleRequest(new Request('https://example.workers.dev/api/solution'), env);
+    expect(solRes.status).toBe(200);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    const pokeFolder = findNode(solJson.root, (n) => n.id === 'folder-pokemon' && n.kind === 'folder');
+    expect(pokeFolder).not.toBeNull();
+    expect(pokeFolder?.children?.map((c) => c.id)).toContain('file-page-pokearena');
+
+    const roomRes = await handleRequest(
+      new Request('https://example.workers.dev/api/pokearena/room?room=ARENA01'),
+      env,
+    );
+    expect(roomRes.status).toBe(200);
+    const roomData = (await roomRes.json()) as { room: PokeArenaRoomSnapshot };
+    expect(roomData.room.roomId).toBe('ARENA01');
+    expect(roomData.room.phase).toBe('lobby');
+  });
+
+  it('masks Blind Preset teams, hides uncommitted battle actions, and arbitrates Snake Draft turns', async () => {
+    const { roomDo, attachSocket } = createArenaHarness();
+    await roomDo.fetch(new Request('https://example.workers.dev/api/pokearena/room?room=ARENA02'));
+
+    const p1 = attachSocket('owner-1', 'Ash', 'spectator');
+    const p2 = attachSocket('owner-2', 'Gary', 'spectator');
+    await p1.sendCmd({ type: 'arena_join_seat', seat: 1 });
+    await p2.sendCmd({ type: 'arena_join_seat', seat: 2 });
+
+    await p1.sendCmd({
+      type: 'arena_update_rules',
+      rules: {
+        ...DEFAULT_POKEARENA_RULES,
+        teamSize: 3,
+        tierMode: 'same_tier',
+        sameTier: 'STANDARD',
+        draftMode: 'blind_preset',
+        openTeamSheet: false,
+      },
+    });
+
+    const team1: PokeArenaSlotConfig[] = [
+      buildTestSlot('p1-1', 25, 'pikachu', 'OU', 520, 'light-ball'),
+      buildTestSlot('p1-2', 94, 'gengar', 'UU', 500, 'focus-sash'),
+      buildTestSlot('p1-3', 59, 'arcanine', 'OU', 555, 'leftovers'),
+    ];
+    const team2: PokeArenaSlotConfig[] = [
+      buildTestSlot('p2-1', 135, 'jolteon', 'OU', 525, 'choice-specs'),
+      buildTestSlot('p2-2', 65, 'alakazam', 'UU', 500, 'life-orb'),
+      buildTestSlot('p2-3', 130, 'gyarados', 'OU', 540, 'rocky-helmet'),
+    ];
+
+    await p1.sendCmd({ type: 'arena_submit_team', slots: team1 });
+    await p2.sendCmd({ type: 'arena_submit_team', slots: team2 });
+
+    const lastSyncP2 = () =>
+      [...p2.sent].reverse().find((ev) => ev.type === 'arena_room_sync') as Extract<
+        PokeArenaServerEvent,
+        { type: 'arena_room_sync' }
+      >;
+
+    expect(lastSyncP2().room.seat1?.teamValid).toBe(true);
+    expect(lastSyncP2().room.seat1Slots).toEqual([]);
+    expect(lastSyncP2().room.seat2Slots).toHaveLength(3);
+
+    await p1.sendCmd({ type: 'arena_set_ready', ready: true });
+    await p2.sendCmd({ type: 'arena_set_ready', ready: true });
+    await p1.sendCmd({ type: 'arena_start' });
+    expect(lastSyncP2().room.phase).toBe('battle');
+    expect(lastSyncP2().room.battle?.phase).toBe('preview');
+
+    await p1.sendCmd({ type: 'arena_battle_action', action: { type: 'lead', partyIndex: 1 } });
+    expect(lastSyncP2().room.battle?.p1.pendingAction).toEqual({ type: 'lead', partyIndex: -1 });
+    expect(lastSyncP2().room.battle?.p1.party[0]?.moves).toEqual([]);
+
+    await p2.sendCmd({ type: 'arena_battle_action', action: { type: 'lead', partyIndex: 0 } });
+    expect(lastSyncP2().room.battle?.phase).toBe('battle');
+    expect(lastSyncP2().room.battle?.turn).toBe(1);
+
+    await p1.sendCmd({ type: 'arena_battle_action', action: { type: 'move', moveIndex: 0 } });
+    expect(lastSyncP2().room.battle?.p1.pendingAction).toEqual({ type: 'lead', partyIndex: -1 });
+
+    await p2.sendCmd({ type: 'arena_battle_action', action: { type: 'forfeit' } });
+    expect(lastSyncP2().room.phase).toBe('match_over');
+    expect(lastSyncP2().room.seat1?.wins).toBe(1);
+
+    // Draft-mode room enforces turn order and rejects non-PokeArena DO leakage
+    const draftHarness = createArenaHarness();
+    await draftHarness.roomDo.fetch(new Request('https://example.workers.dev/api/pokearena/room?room=DRAFT1'));
+    const d1 = draftHarness.attachSocket('d1', 'Red', 'spectator');
+    const d2 = draftHarness.attachSocket('d2', 'Blue', 'spectator');
+    await d1.sendCmd({ type: 'arena_join_seat', seat: 1 });
+    await d2.sendCmd({ type: 'arena_join_seat', seat: 2 });
+    await d1.sendCmd({
+      type: 'arena_update_rules',
+      rules: {
+        ...DEFAULT_POKEARENA_RULES,
+        teamSize: 3,
+        tierMode: 'free_open',
+        draftMode: 'snake_draft',
+        firstPickPolicy: 'seat1_first',
+        bansPerSide: 1,
+      },
+    });
+    await d1.sendCmd({ type: 'arena_set_ready', ready: true });
+    await d2.sendCmd({ type: 'arena_set_ready', ready: true });
+    await d1.sendCmd({ type: 'arena_start' });
+
+    // Out-of-turn ban by Seat 2 emits arena_error
+    await d2.sendCmd({ type: 'arena_draft_ban', dexId: 150, name: 'mewtwo' });
+    expect(d2.sent.some((ev) => ev.type === 'arena_error')).toBe(true);
+
+    await d1.sendCmd({ type: 'arena_draft_ban', dexId: 150, name: 'mewtwo' });
+    await d2.sendCmd({ type: 'arena_draft_ban', dexId: 384, name: 'rayquaza' });
+    // Picking banned Mewtwo emits arena_error
+    await d1.sendCmd({
+      type: 'arena_draft_pick',
+      slot: buildTestSlot('d1-ban-try', 150, 'mewtwo', 'UBER', 680, 'leftovers'),
+    });
+    expect(d1.sent.some((ev) => ev.type === 'arena_error')).toBe(true);
+
+    // Ranked PvP isolation check on a fresh DO storage without pokearena_room
+    const pvpHarness = createArenaHarness();
+    const unknownWs = {
+      deserializeAttachment: () => ({ clientId: 'r1', trainerName: 'RankedPlayer' }),
+      send: () => {},
+    } as unknown as WebSocket;
+    await pvpHarness.roomDo.webSocketMessage(unknownWs, JSON.stringify({ type: 'ping' }));
+    expect(pvpHarness.store.has('pokearena_room')).toBe(false);
   });
 });

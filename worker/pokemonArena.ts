@@ -45,6 +45,7 @@ import {
   tickSideScreens,
 } from '../src/pokemon/pokemonEngine';
 import { loadOrCreatePokemonTrainer, recordPokemonPvpOutcome, savePokemonTrainer } from './pokemon';
+import { PokeArenaRoomHandler } from './pokeArenaRoom';
 
 const PVP_TURN_TIMEOUT_MS = 30_000;
 
@@ -116,6 +117,7 @@ export class PokemonArenaDO {
   private readonly env: ArenaEnv;
   private readonly challenges = new Map<string, PendingChallenge>();
   private readonly matches = new Map<string, ActivePvpMatch>();
+  private readonly pokeArenaRoom: PokeArenaRoomHandler;
   private hydrated = false;
 
   /**
@@ -126,6 +128,7 @@ export class PokemonArenaDO {
   constructor(state: DurableObjectState, env: ArenaEnv) {
     this.state = state;
     this.env = env;
+    this.pokeArenaRoom = new PokeArenaRoomHandler(state);
   }
 
   /**
@@ -363,6 +366,10 @@ export class PokemonArenaDO {
    * @brief Durable Object alarm handler enforcing 30-second AFK turn timeouts.
    */
   async alarm(): Promise<void> {
+    if (await this.pokeArenaRoom.hasPersistedRoom()) {
+      await this.pokeArenaRoom.alarm();
+      return;
+    }
     await this.ensureHydrated();
     await this.checkAndResolveTimeouts();
     await this.persistAndScheduleAlarm();
@@ -685,6 +692,10 @@ export class PokemonArenaDO {
    * @return HTTP 101 WebSocket response.
    */
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/pokearena/') || url.pathname === '/pokearena-snapshot') {
+      return this.pokeArenaRoom.fetch(request);
+    }
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
     }
@@ -745,6 +756,11 @@ export class PokemonArenaDO {
    * @param rawMessage Serialized JSON payload.
    */
   async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
+    const maybePokeArena = ws.deserializeAttachment() as { kind?: string } | null;
+    if (maybePokeArena?.kind === 'pokearena') {
+      await this.pokeArenaRoom.webSocketMessage(ws, rawMessage);
+      return;
+    }
     await this.ensureHydrated();
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att) return;
@@ -1044,6 +1060,11 @@ export class PokemonArenaDO {
    * @param ws Closed WebSocket.
    */
   async webSocketClose(ws: WebSocket): Promise<void> {
+    const maybePokeArena = ws.deserializeAttachment() as { kind?: string } | null;
+    if (maybePokeArena?.kind === 'pokearena') {
+      await this.pokeArenaRoom.webSocketClose(ws);
+      return;
+    }
     try {
       ws.close();
     } catch {

@@ -36,7 +36,9 @@ import { getQueryParam, setQueryParams } from '../utils/urlState';
 import {
   ASCII_TOTAL_COLS,
   buildAsciiTableGrid,
+  isPointInsideCloth,
   relativePointerToTablePoint,
+  tablePointToRelativePercent,
   type AsciiCellKind,
 } from './bidaAsciiRenderer';
 import {
@@ -68,6 +70,18 @@ function getOrCreateBidaGuestId(): string {
   } catch {
     return 'bida-guest';
   }
+}
+
+/**
+ * @brief Sanitizes Marker 2 (`P2`) aim-tail coordinates without restricting them inside the table rails.
+ * @param pt Candidate click or nudge coordinate relative to table origin.
+ * @return Finite clamped {@link BidaPoint} in generous workspace bounds `[-600, 800] x [-500, 600]`.
+ */
+function sanitizeAimTailPoint(pt: BidaPoint): BidaPoint {
+  return {
+    x: Number(Math.max(-600, Math.min(800, pt.x)).toFixed(2)),
+    y: Number(Math.max(-500, Math.min(600, pt.y)).toFixed(2)),
+  };
 }
 
 /**
@@ -546,11 +560,16 @@ export function BidaWorkspace({
   }, [canControl, activeMatch.needsCuePlacement, startCharging, releaseAndShoot, cancelCharging]);
 
   /**
-   * @brief Handles clicks on the ASCII `<pre>` viewport to place Cue Ball (foul recovery), P1 (near cue ball), or P2 (cast tail).
-   * @param e Pointer click event over the table grid.
+   * @brief Handles clicks across the aiming stage or open workspace (inside or outside the table) to place Cue Ball, P1, or P2.
+   * @param e Pointer click event anywhere inside playable workspace areas.
    */
-  const handleTableClick = (e: React.MouseEvent<HTMLPreElement>) => {
+  const handleAimClick = (e: React.MouseEvent<HTMLElement>) => {
     if (!canControl || !tablePreRef.current) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, label, [data-bida-no-aim="true"]')) {
+      return;
+    }
+
     const rect = tablePreRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const relX = (e.clientX - rect.left) / rect.width;
@@ -559,12 +578,13 @@ export function BidaWorkspace({
 
     setWsError(null);
 
-    // Ball-in-Hand placement takes top precedence after Pool foul
+    // Ball-in-Hand placement always keeps physical cue ball inside cloth bounds
     if (activeMatch.needsCuePlacement) {
+      const safeCue = clampTablePoint(clickedPt, 0.5);
       if (isCollabOnline) {
-        sendWs({ type: 'bida_place_cue', x: clickedPt.x, y: clickedPt.y });
+        sendWs({ type: 'bida_place_cue', x: safeCue.x, y: safeCue.y });
       } else {
-        const next = applyPlaceCueBall(activeMatch, clickedPt.x, clickedPt.y);
+        const next = applyPlaceCueBall(activeMatch, safeCue.x, safeCue.y);
         setMatch(next);
         setStatusHint(next.lastEvent);
       }
@@ -583,24 +603,25 @@ export function BidaWorkspace({
       setAimTarget('p2');
       setStatusHint(
         wasClamped
-          ? `Da neo P1 (${clampedP1.x.toFixed(1)}, ${clampedP1.y.toFixed(1)}) vao vong gan bi (${MAX_P1_RADIUS.toFixed(0)}u). Hay chon P2 de cast line!`
-          : `Da dat P1 (${clampedP1.x.toFixed(1)}, ${clampedP1.y.toFixed(1)}) gan bi. Hay chon diem P2 de cast line P2 -> P1!`,
+          ? `Da neo P1 (${clampedP1.x.toFixed(1)}, ${clampedP1.y.toFixed(1)}) vao vong gan bi (${MAX_P1_RADIUS.toFixed(0)}u). Click bat ky trong hoac ngoai ban de dat P2!`
+          : `Da dat P1 (${clampedP1.x.toFixed(1)}, ${clampedP1.y.toFixed(1)}) gan bi. Click bat ky trong hoac ngoai ban de cast line P2 -> P1!`,
       );
       emitAimPreview({ p1: clampedP1, p2, power, charging: false }, true);
       return;
     }
 
-    // Place P2 anywhere on the table to cast line FROM P2 THROUGH P1
-    const cleanP2 = clampTablePoint(clickedPt, 0.5);
+    // Place P2 anywhere inside or outside the table to cast line FROM P2 THROUGH P1
+    const cleanP2 = sanitizeAimTailPoint(clickedPt);
+    const outsideTag = isPointInsideCloth(cleanP2) ? '' : ' [NGOAI BAN]';
     setP2(cleanP2);
     setStatusHint(
-      `Da cast line P2(${cleanP2.x.toFixed(1)},${cleanP2.y.toFixed(1)}) -> P1(${p1.x.toFixed(1)},${p1.y.toFixed(1)}). Giu nut luc 1-100 hoac SPACE de ban!`,
+      `Da dat P2(${cleanP2.x.toFixed(1)},${cleanP2.y.toFixed(1)})${outsideTag} -> P1(${p1.x.toFixed(1)},${p1.y.toFixed(1)}). Giu nut luc 1-100 hoac SPACE de ban!`,
     );
     emitAimPreview({ p1, p2: cleanP2, power, charging: false }, true);
   };
 
   /**
-   * @brief Nudges either `P1` (clamped near cue ball) or `P2` by small delta units for precision ASCII aiming.
+   * @brief Nudges either `P1` (clamped near cue ball) or `P2` (anywhere inside/outside table) by small delta units.
    * @param dx Horizontal delta in table units.
    * @param dy Vertical delta in table units.
    */
@@ -612,7 +633,7 @@ export function BidaWorkspace({
       setP1(nextP1);
       emitAimPreview({ p1: nextP1, p2, power, charging: false }, true);
     } else if (p2) {
-      const nextP2 = clampTablePoint({ x: p2.x + dx, y: p2.y + dy }, 0.5);
+      const nextP2 = sanitizeAimTailPoint({ x: p2.x + dx, y: p2.y + dy });
       setP2(nextP2);
       emitAimPreview({ p1, p2: nextP2, power, charging: false }, true);
     }
@@ -710,12 +731,45 @@ export function BidaWorkspace({
     sendWs({ type: 'bida_chat', text });
   };
 
+  const outerShaftDots = useMemo(() => {
+    if (!visibleAim.p1 || !visibleAim.p2 || !castDir) return [];
+    const dist = Math.hypot(visibleAim.p1.x - visibleAim.p2.x, visibleAim.p1.y - visibleAim.p2.y);
+    const steps = Math.min(18, Math.max(4, Math.round(dist / 4)));
+    const dots: Array<{ leftPct: number; topPct: number }> = [];
+    for (let i = 1; i < steps; i += 1) {
+      const t = i / steps;
+      const sample = {
+        x: visibleAim.p2.x + (visibleAim.p1.x - visibleAim.p2.x) * t,
+        y: visibleAim.p2.y + (visibleAim.p1.y - visibleAim.p2.y) * t,
+      };
+      if (!isPointInsideCloth(sample)) {
+        dots.push(tablePointToRelativePercent(sample));
+      }
+    }
+    return dots;
+  }, [visibleAim.p1, visibleAim.p2, castDir]);
+
+  const outerP1Pct = useMemo(
+    () => (visibleAim.p1 && !isPointInsideCloth(visibleAim.p1) ? tablePointToRelativePercent(visibleAim.p1) : null),
+    [visibleAim.p1],
+  );
+  const outerP2Pct = useMemo(
+    () => (visibleAim.p2 && !isPointInsideCloth(visibleAim.p2) ? tablePointToRelativePercent(visibleAim.p2) : null),
+    [visibleAim.p2],
+  );
+
   const readyToCharge = Boolean(p1 && p2 && castDir && canControl && !activeMatch.needsCuePlacement);
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-base-100 p-3 font-mono text-xs text-base-content space-y-3">
+    <div
+      onClick={handleAimClick}
+      className="flex h-full flex-col overflow-y-auto bg-base-100 p-3 font-mono text-xs text-base-content space-y-3"
+    >
       {/* Top Toolbar: Mode Switch + Collab Room Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-200/70 px-3 py-2">
+      <div
+        data-bida-no-aim="true"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-200/70 px-3 py-2"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex items-center gap-1.5 font-bold text-primary">
             <UiIcon icon={Target} ascii="[BIDA]" className="h-4 w-4" />
@@ -848,13 +902,16 @@ export function BidaWorkspace({
       </div>
 
       {wsError && (
-        <div className="rounded-sm border border-error/60 bg-error/10 px-3 py-1.5 text-[11px] text-error">
+        <div
+          data-bida-no-aim="true"
+          className="rounded-sm border border-error/60 bg-error/10 px-3 py-1.5 text-[11px] text-error"
+        >
           [ERR] {wsError}
         </div>
       )}
 
       {/* Scoreboard & Active Turn HUD */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+      <div data-bida-no-aim="true" className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div
           className={`rounded-sm border px-3 py-1.5 ${
             activeMatch.activeSeat === 1 && activeMatch.status === 'playing'
@@ -925,35 +982,75 @@ export function BidaWorkspace({
         </div>
       </div>
 
-      {/* Main Pure-ASCII Table Viewport (82x27 fixed grid, continuous pointer mapping) */}
-      <div className="flex flex-col items-center rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2.5 overflow-x-auto">
-        <div className="rounded-sm border border-base-300 bg-base-100 p-1">
-          <pre
-            ref={tablePreRef}
-            onClick={handleTableClick}
-            style={{
-              width: `${ASCII_TOTAL_COLS}ch`,
-              minWidth: `${ASCII_TOTAL_COLS}ch`,
-            }}
-            className={`m-0 select-none bg-base-100 font-mono text-[13px] leading-[1.2] ${
-              canControl ? 'cursor-crosshair' : 'cursor-default'
-            }`}
-            aria-label="ASCII Billiards Table"
-          >
-            {asciiSpanRuns.map((runs, rIdx) => (
-              <div key={rIdx} className="whitespace-pre">
-                {runs.map((run, cIdx) => (
-                  <span key={cIdx} className={CELL_TONE_CLASS[run.kind]}>
-                    {run.text}
-                  </span>
-                ))}
-              </div>
-            ))}
-          </pre>
+      {/* Main Pure-ASCII Table Viewport & Outer Free-Aiming Apron */}
+      <div
+        className={`flex flex-col items-center rounded-sm border border-base-300 bg-base-200/30 p-3 space-y-2.5 overflow-x-auto ${
+          canControl ? 'cursor-crosshair' : 'cursor-default'
+        }`}
+      >
+        <div className="text-[10px] opacity-65 select-none">
+          [ AIM STAGE: CLICK BAT KY TRONG HOAC NGOAI BAN DE DAT P1 / P2 ]
+        </div>
+        <div className="px-14 py-8 overflow-visible">
+          <div className="relative inline-block rounded-sm border border-base-300 bg-base-100 p-1">
+            <pre
+              ref={tablePreRef}
+              style={{
+                width: `${ASCII_TOTAL_COLS}ch`,
+                minWidth: `${ASCII_TOTAL_COLS}ch`,
+              }}
+              className={`m-0 select-none bg-base-100 font-mono text-[13px] leading-[1.2] ${
+                canControl ? 'cursor-crosshair' : 'cursor-default'
+              }`}
+              aria-label="ASCII Billiards Table"
+            >
+              {asciiSpanRuns.map((runs, rIdx) => (
+                <div key={rIdx} className="whitespace-pre">
+                  {runs.map((run, cIdx) => (
+                    <span key={cIdx} className={CELL_TONE_CLASS[run.kind]}>
+                      {run.text}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </pre>
+
+            {/* Pure-ASCII Outer Markers & Cue Shaft Extension when P1/P2 sit outside the cushions */}
+            <div className="pointer-events-none absolute inset-0 overflow-visible" aria-hidden="true">
+              {outerShaftDots.map((dot, idx) => (
+                <span
+                  key={idx}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 font-mono text-[13px] font-bold text-warning"
+                  style={{ left: `${dot.leftPct}%`, top: `${dot.topPct}%` }}
+                >
+                  :
+                </span>
+              ))}
+              {outerP2Pct && (
+                <span
+                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-xs border border-warning/70 bg-warning/25 px-1 font-mono text-[11px] font-bold text-warning"
+                  style={{ left: `${outerP2Pct.leftPct}%`, top: `${outerP2Pct.topPct}%` }}
+                >
+                  [2]
+                </span>
+              )}
+              {outerP1Pct && (
+                <span
+                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-xs border border-info/70 bg-info/25 px-1 font-mono text-[11px] font-bold text-info"
+                  style={{ left: `${outerP1Pct.leftPct}%`, top: `${outerP1Pct.topPct}%` }}
+                >
+                  [1]
+                </span>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Aiming Step Selector + Sub-Unit Nudge + Hold-to-Charge 1-100 Control Bar */}
-        <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 px-3 py-2">
+        <div
+          data-bida-no-aim="true"
+          className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-sm border border-base-300 bg-base-100 px-3 py-2 cursor-default"
+        >
           {/* Left: P1 / P2 selection & fine adjustment */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -1101,9 +1198,12 @@ export function BidaWorkspace({
         </div>
 
         {/* Ball Legend & Instructions */}
-        <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 text-[10px] opacity-75">
+        <div
+          data-bida-no-aim="true"
+          className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 text-[10px] opacity-75 cursor-default"
+        >
           <span>
-            1. Click gan bi {activeMatch.activeCueBallId === 16 ? 'Y' : 'W'} dat <strong>[1]</strong> | 2. Click vi tri bat ky dat <strong>[2]</strong> (cast tia <strong>2 &gt; 1</strong>) | 3. Giu nut luc <strong>1-100</strong> / <strong>SPACE</strong> roi tha!
+            1. Click gan bi {activeMatch.activeCueBallId === 16 ? 'Y' : 'W'} dat <strong>[1]</strong> | 2. Click bat ky (trong/ngoai ban) dat <strong>[2]</strong> (cast tia <strong>2 &gt; 1</strong>) | 3. Giu nut luc <strong>1-100</strong> / <strong>SPACE</strong> roi tha!
           </span>
           <span>
             {activeMatch.mode === 'pool'
@@ -1114,7 +1214,7 @@ export function BidaWorkspace({
       </div>
 
       {/* Bottom Panels: Collab Room & Play-by-Play Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <div data-bida-no-aim="true" className="grid grid-cols-1 lg:grid-cols-2 gap-3 cursor-default">
         {/* Collab Roster & Room Chat */}
         <div className="rounded-sm border border-base-300 bg-base-200/30 p-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5">

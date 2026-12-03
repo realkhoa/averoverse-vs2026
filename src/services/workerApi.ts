@@ -1676,3 +1676,20 @@ export function buildPokemonArenaWebSocketUrl(guestId: string): string {
   if (guestId) params.set('guestId', guestId);
   return `${protocol}//${window.location.host}/api/pokemon/ws?${params.toString()}`;
 }
+
+/**
+ * @brief Builds the WebSocket URL for real-time PokeArena fair-play draft & battle rooms (/api/pokearena/ws).
+ * @param roomId Alphanumeric room code slug.
+ * @param guestId Persistent guest ID when signed out.
+ * @return `ws://` or `wss://` WebSocket URL.
+ */
+export function buildPokeArenaWebSocketUrl(roomId: string, guestId: string): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams({
+    room: roomId.trim().toUpperCase() || 'ARENA1',
+  });
+  const token = getStoredAuthToken();
+  if (token) params.set('token', token);
+  if (guestId) params.set('guestId', guestId);
+  return `${protocol}//${window.location.host}/api/pokearena/ws?${params.toString()}`;
+}

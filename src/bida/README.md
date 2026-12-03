@@ -4,8 +4,8 @@
 The `Bida` module delivers dual-mode **ASCII 8-Ball Pool** (`BidaPool.tsx`) and **Carom Libre / Bida Phang** (`BidaLibre.tsx`) inside the Visual Studio 2026 Solution Explorer (`src/bida/`) and runs seamlessly across Solo Offline play and real-time Cloudflare Durable Object collaboration (`worker/bidaRoom.ts`).
 
 Instead of standard pull-back cue sliders, aiming uses a distinctive tactile 3-step workflow:
-1. Click near the active cue ball to lock **Marker 1 (`P1`)** within `MAX_P1_RADIUS` (`16` units).
-2. Click anywhere on the cloth to place **Marker 2 (`P2`)**, spawning an ASCII sight line cast **from `P2` through `P1`** and straight across the cloth without automated cheat ghost-balls.
+1. Click near the active cue ball to lock **Marker 1 (`P1`)** within `MAX_P1_RADIUS` (`16` units, including outside cushions when the cue ball sits next to a rail).
+2. Click **anywhere inside or outside the table apron** to place **Marker 2 (`P2`)**, spawning an ASCII sight line cast **from `P2` through `P1`** (with pure-ASCII outer `[1]` / `[2]` and `:` cue-shaft extension outside rails when needed) without automated cheat ghost-balls.
 3. Hold **`[ GIU LUC 1-100 ]`** (or `Space`) to sweep power from `1` to `100`, releasing to launch the cue ball along `normalize(P1 - P2)`.
 
 ## 2. Prerequisites & Dependencies
@@ -40,12 +40,12 @@ bun run test -- --fileParallelism=false && bun run build
 
 ## 5. Output Structure & Schema
 - `shared/bidaTypes.ts`: Shared contracts (`BidaMatchState`, `BidaShotInput`, `BidaRoomSnapshot`, WS unions).
-- `src/bida/bidaPhysics.ts`: Deterministic 120Hz fixed-timestep sub-stepped 2D physics engine (`200x100` cloth, `BALL_RADIUS = 3.2`, elastic `e = 0.94` ball-ball, `e_rail = 0.85`).
+- `src/bida/bidaPhysics.ts`: Deterministic 120Hz fixed-timestep sub-stepped 2D physics engine (`200x100` cloth, `BALL_RADIUS = 3.2`, elastic `e = 0.95` ball-ball, `e_rail = 0.85`, `CLOTH_DECEL = 42`, `CLOTH_LINEAR_DRAG = 0.08`).
 - `src/bida/bidaRules.ts`: Initial rack builders (`16`-ball Pool / `3`-ball Libre) and turn/foul/scoring evaluators.
 - `src/bida/bidaAsciiRenderer.ts`: Regulation `82x27` monospace character grid (`ASCII_PLAY_COLS = 80`, `ASCII_PLAY_ROWS = 25`).
 - `worker/bidaRoom.ts`: Durable Object host validating seat turns and executing authoritative shots.
 
 ## 6. Troubleshooting & Edge Cases
-- **P2 placed on top of P1 (`dist < 0.5`):** `computeCastVector` returns `null` cleanly and prompts the player to move `P2` away before shooting.
+- **P2 placed outside table borders or on top of P1 (`dist < 0.5`):** Clicking outside the cushions places `P2` in continuous coordinates (clipped cleanly onto the cloth sight line via ray-AABB intersection); if `dist(P1, P2) < 0.5`, `computeCastVector` returns `null` cleanly and prompts the player to separate `P1` and `P2` before shooting.
 - **High-velocity break tunneling (Power 100):** `simulateShotDeterministic` subdivides steps dynamically (up to `6x` substeps per `1/120s` step) keeping maximum displacement `<= 0.35 * BALL_RADIUS`.
 - **Pool Cue Scratch:** Ball `0` is respawned safely via `findNearestValidCuePlacement` without overlapping active balls and enables `needsCuePlacement` (Ball-in-Hand) unless the 8-ball was illegally pocketed simultaneously.

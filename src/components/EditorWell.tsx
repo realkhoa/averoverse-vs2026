@@ -28,6 +28,7 @@ const DevTools = lazy(() => import('../pages/DevTools').then((m) => ({ default: 
 const Lingua = lazy(() => import('../pages/Lingua').then((m) => ({ default: m.Lingua })));
 const Pokedex = lazy(() => import('../pokemon/Pokedex').then((m) => ({ default: m.Pokedex })));
 const PokemonGame = lazy(() => import('../pokemon/PokemonGame').then((m) => ({ default: m.PokemonGame })));
+const PokeArena = lazy(() => import('../pokemon/PokeArena').then((m) => ({ default: m.PokeArena })));
 const Restaurant = lazy(() => import('../pages/Restaurant').then((m) => ({ default: m.Restaurant })));
 const Market = lazy(() => import('../pages/Market').then((m) => ({ default: m.Market })));
 const Wiki = lazy(() => import('../pages/Wiki').then((m) => ({ default: m.Wiki })));
@@ -59,6 +60,8 @@ const DESIGNABLE_TAB_IDS = new Set([
   'nav-pokedex',
   'file-page-pokemon',
   'nav-pokemon',
+  'file-page-pokearena',
+  'nav-pokearena',
   'file-page-restaurant',
   'nav-restaurant',
   'file-page-market',
@@ -455,6 +458,9 @@ export function EditorWell({
                 {(activeTab.id === 'file-page-lingua' || activeTab.id === 'nav-lingua') && <Lingua />}
                 {(activeTab.id === 'file-page-pokedex' || activeTab.id === 'nav-pokedex') && <Pokedex />}
                 {(activeTab.id === 'file-page-pokemon' || activeTab.id === 'nav-pokemon') && <PokemonGame />}
+                {(activeTab.id === 'file-page-pokearena' || activeTab.id === 'nav-pokearena') && (
+                  <PokeArena currentUser={currentUser} onNotify={onNotify} />
+                )}
                 {(activeTab.id === 'file-page-restaurant' || activeTab.id === 'nav-restaurant') && <Restaurant />}
                 {(activeTab.id === 'file-page-market' || activeTab.id === 'nav-market') && <Market />}
                 {(activeTab.id === 'file-page-wiki' || activeTab.id === 'nav-wiki') && <Wiki />}

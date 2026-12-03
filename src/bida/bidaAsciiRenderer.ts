@@ -61,18 +61,46 @@ export interface AsciiTableCell {
 }
 
 /**
- * @brief Converts a normalized pointer offset inside the `<pre>` viewport `[0..1, 0..1]` into continuous physics table coordinates.
- * @param relX Horizontal normalized offset in `[0, 1]`.
- * @param relY Vertical normalized offset in `[0, 1]`.
- * @return Continuous {@link BidaPoint} clamped to `[0, TABLE_W] x [0, TABLE_H]`.
+ * @brief Returns true when a continuous physics table coordinate lies within `[0, TABLE_W] x [0, TABLE_H]`.
+ * @param pt Table-space point (possibly outside rails).
+ * @return True if inside playable cloth bounds.
  */
-export function relativePointerToTablePoint(relX: number, relY: number): BidaPoint {
-  const normX = Math.max(0, Math.min(1, (relX * ASCII_TOTAL_COLS - 1) / ASCII_PLAY_COLS));
-  const normY = Math.max(0, Math.min(1, (relY * ASCII_TOTAL_ROWS - 1) / ASCII_PLAY_ROWS));
-  return clampTablePoint({
+export function isPointInsideCloth(pt: BidaPoint): boolean {
+  return pt.x >= 0 && pt.x <= TABLE_W && pt.y >= 0 && pt.y <= TABLE_H;
+}
+
+/**
+ * @brief Converts a normalized pointer offset relative to the `<pre>` viewport into continuous table coordinates.
+ * @param relX Horizontal normalized offset relative to `<pre>` width (may be `< 0` or `> 1` outside table).
+ * @param relY Vertical normalized offset relative to `<pre>` height (may be `< 0` or `> 1` outside table).
+ * @param clampToTable When true, clamps result inside `[0, TABLE_W] x [0, TABLE_H]` (default `false`).
+ * @return Continuous {@link BidaPoint} in table coordinates.
+ */
+export function relativePointerToTablePoint(
+  relX: number,
+  relY: number,
+  clampToTable = false,
+): BidaPoint {
+  const rawNormX = (relX * ASCII_TOTAL_COLS - 1) / ASCII_PLAY_COLS;
+  const rawNormY = (relY * ASCII_TOTAL_ROWS - 1) / ASCII_PLAY_ROWS;
+  const normX = clampToTable ? Math.max(0, Math.min(1, rawNormX)) : rawNormX;
+  const normY = clampToTable ? Math.max(0, Math.min(1, rawNormY)) : rawNormY;
+  const pt = {
     x: Number((normX * TABLE_W).toFixed(2)),
     y: Number((normY * TABLE_H).toFixed(2)),
-  });
+  };
+  return clampToTable ? clampTablePoint(pt) : pt;
+}
+
+/**
+ * @brief Projects a continuous table coordinate (inside or outside rails) to percentage offsets of the `<pre>` viewport.
+ * @param pt Continuous {@link BidaPoint} in table coordinate space.
+ * @return Percentage offsets `{ leftPct, topPct }` suitable for positioned outer ASCII overlays.
+ */
+export function tablePointToRelativePercent(pt: BidaPoint): { leftPct: number; topPct: number } {
+  const leftPct = ((1 + (pt.x / TABLE_W) * ASCII_PLAY_COLS) / ASCII_TOTAL_COLS) * 100;
+  const topPct = ((1 + (pt.y / TABLE_H) * ASCII_PLAY_ROWS) / ASCII_TOTAL_ROWS) * 100;
+  return { leftPct, topPct };
 }
 
 /**
@@ -126,6 +154,7 @@ function rasterSegment(
       x: from.x + (to.x - from.x) * t,
       y: from.y + (to.y - from.y) * t,
     };
+    if (!isPointInsideCloth(sample)) continue;
     const { col, row } = tablePointToGridCell(sample);
     const cell = grid[row]?.[col];
     if (!cell || cell.kind === 'rail' || cell.kind === 'pocket') continue;
@@ -137,29 +166,54 @@ function rasterSegment(
 }
 
 /**
+ * @brief Clips a forward ray (`t >= 0`) against `[0, TABLE_W] x [0, TABLE_H]` using slab intersection.
+ * @param origin Ray origin inside or outside table bounds.
+ * @param dir Normalized cast vector `P2 -> P1`.
+ * @return Entry and exit cloth endpoints, or `null` if the forward ray never intersects the cloth.
+ */
+function clipForwardRayToCloth(
+  origin: BidaPoint,
+  dir: BidaPoint,
+): { start: BidaPoint; end: BidaPoint } | null {
+  let tMin = 0;
+  let tMax = 400;
+
+  if (Math.abs(dir.x) < 1e-6) {
+    if (origin.x < 0 || origin.x > TABLE_W) return null;
+  } else {
+    const invX = 1 / dir.x;
+    const t1 = (0 - origin.x) * invX;
+    const t2 = (TABLE_W - origin.x) * invX;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+  }
+
+  if (Math.abs(dir.y) < 1e-6) {
+    if (origin.y < 0 || origin.y > TABLE_H) return null;
+  } else {
+    const invY = 1 / dir.y;
+    const t1 = (0 - origin.y) * invY;
+    const t2 = (TABLE_H - origin.y) * invY;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+  }
+
+  if (tMax < tMin) return null;
+  return {
+    start: clampTablePoint({ x: origin.x + dir.x * tMin, y: origin.y + dir.y * tMin }),
+    end: clampTablePoint({ x: origin.x + dir.x * tMax, y: origin.y + dir.y * tMax }),
+  };
+}
+
+/**
  * @brief Computes intersection endpoint where a ray originating at `origin` along unit vector `dir` exits the cloth.
- * @param origin Ray starting coordinate inside `[0, TABLE_W] x [0, TABLE_H]`.
+ * @param origin Ray starting coordinate (inside or outside `[0, TABLE_W] x [0, TABLE_H]`).
  * @param dir Normalized direction vector `P2 -> P1`.
- * @return Furthest boundary point `[0..TABLE_W, 0..TABLE_H]`.
+ * @return Furthest boundary point `[0..TABLE_W, 0..TABLE_H]`, or `origin` when the ray misses the cloth.
  */
 export function rayToTableBoundary(origin: BidaPoint, dir: BidaPoint): BidaPoint {
-  const tx =
-    dir.x > 1e-6
-      ? (TABLE_W - origin.x) / dir.x
-      : dir.x < -1e-6
-        ? (0 - origin.x) / dir.x
-        : Infinity;
-  const ty =
-    dir.y > 1e-6
-      ? (TABLE_H - origin.y) / dir.y
-      : dir.y < -1e-6
-        ? (0 - origin.y) / dir.y
-        : Infinity;
-  const t = Math.max(0, Math.min(tx, ty, 300));
-  return clampTablePoint({
-    x: origin.x + dir.x * t,
-    y: origin.y + dir.y * t,
-  });
+  const clipped = clipForwardRayToCloth(origin, dir);
+  return clipped ? clipped.end : origin;
 }
 
 /**
@@ -246,23 +300,25 @@ export function buildAsciiTableGrid(opts: {
   if (opts.p1 && opts.p2) {
     const dir = computeCastVector(opts.p1, opts.p2);
     if (dir) {
-      const rayEnd = rayToTableBoundary(opts.p1, dir);
+      const raySpan = clipForwardRayToCloth(opts.p1, dir);
       const rayGlyph = pickDirectionalAsciiGlyph(dir);
       // Forward alignment line cast out ahead of P1 along normalize(P1 - P2)
-      rasterSegment(grid, opts.p1, rayEnd, rayGlyph, 'ray');
+      if (raySpan) {
+        rasterSegment(grid, raySpan.start, raySpan.end, rayGlyph, 'ray');
+      }
       // Cue shaft segment from P2 directly into P1
       rasterSegment(grid, opts.p2, opts.p1, ':', 'shaft');
     }
   }
 
-  // 4. Overlay [2] and [1] markers cleanly (cue ball keeps priority below if coincident, or draws adjacent)
-  if (opts.p2) {
+  // 4. Overlay [2] and [1] markers cleanly inside the cloth (outer markers are positioned in overlay)
+  if (opts.p2 && isPointInsideCloth(opts.p2)) {
     const { col, row } = tablePointToGridCell(opts.p2);
     if (grid[row]?.[col] && grid[row]![col]!.kind !== 'rail' && grid[row]![col]!.kind !== 'pocket') {
       grid[row]![col] = { ch: '2', kind: 'marker2' };
     }
   }
-  if (opts.p1) {
+  if (opts.p1 && isPointInsideCloth(opts.p1)) {
     const { col, row } = tablePointToGridCell(opts.p1);
     if (grid[row]?.[col] && grid[row]![col]!.kind !== 'rail' && grid[row]![col]!.kind !== 'pocket') {
       grid[row]![col] = { ch: '1', kind: 'marker1' };

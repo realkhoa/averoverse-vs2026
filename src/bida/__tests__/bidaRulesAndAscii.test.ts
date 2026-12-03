@@ -8,11 +8,14 @@ import {
   ASCII_TOTAL_COLS,
   ASCII_TOTAL_ROWS,
   buildAsciiTableGrid,
+  isPointInsideCloth,
   pickDirectionalAsciiGlyph,
   relativePointerToTablePoint,
   renderAsciiTableText,
   tablePointToGridCell,
+  tablePointToRelativePercent,
 } from '../bidaAsciiRenderer';
+import { TABLE_H, TABLE_W } from '../bidaPhysics';
 import {
   applyPlaceCueBall,
   applyShotToMatch,
@@ -144,5 +147,36 @@ describe('bidaAsciiRenderer', () => {
       p2: { x: 40, y: 50 },
     });
     expect(grid[0]![0]!.kind).toBe('pocket');
+  });
+
+  it('supports out-of-table pointer coordinates and clips cast lines cleanly without stamping outside markers inside the table', () => {
+    const outsideLeft = relativePointerToTablePoint(-0.1, 0.5);
+    expect(outsideLeft.x).toBeLessThan(0);
+    expect(isPointInsideCloth(outsideLeft)).toBe(false);
+
+    const outsideBottomRight = relativePointerToTablePoint(1.1, 1.2);
+    expect(outsideBottomRight.x).toBeGreaterThan(TABLE_W);
+    expect(outsideBottomRight.y).toBeGreaterThan(TABLE_H);
+
+    const clamped = relativePointerToTablePoint(-0.1, 0.5, true);
+    expect(clamped.x).toBe(0);
+    expect(isPointInsideCloth(clamped)).toBe(true);
+
+    const centerPct = tablePointToRelativePercent({ x: 100, y: 50 });
+    expect(centerPct.leftPct).toBeCloseTo(50, 3);
+    expect(centerPct.topPct).toBeCloseTo(50, 3);
+
+    const grid = buildAsciiTableGrid({
+      mode: 'libre',
+      balls: [{ id: 0, asciiLabel: 'W', group: 'cue', x: 20, y: 50, vx: 0, vy: 0, potted: false }],
+      cueBallId: 0,
+      p1: { x: 20, y: 50 },
+      p2: { x: -30, y: 50 },
+    });
+    const rendered = grid.map((r) => r.map((c) => c.ch).join('')).join('\n');
+    expect(rendered).toContain(':');
+    expect(rendered).toContain('-');
+    // Outer P2 (-30, 50) must NOT be clamped/stamped as '2' onto the left border or cloth
+    expect(rendered).not.toContain('2');
   });
 });

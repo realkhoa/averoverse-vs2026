@@ -320,6 +320,20 @@ export function createDefaultSolutionTree(): SolutionNode {
                 },
                 content: `// AveroVerse.Web - ASCII Terminal Pokédex\nexport function Pokedex() {\n  return <pre className="p-4 font-mono">[ POKEDEX // ASCII TERMINAL ]</pre>;\n}`,
               },
+              {
+                id: 'file-page-pokearena',
+                name: 'PokeArena.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/pokemon/PokeArena.tsx',
+                properties: {
+                  'File Name': 'PokeArena.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Pokemon',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Fair 1,025 Pokémon Free-Pick & Draft PvP Arena\nexport function PokeArena() {\n  return <pre className="p-4 font-mono">[ POKEARENA // FAIR 6V6 BATTLE & DRAFT TERMINAL ]</pre>;\n}`,
+              },
             ],
           },
           {
@@ -2219,6 +2233,29 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     forwardHeaders.set('X-Pokemon-DisplayName', player.displayName);
     const stub = env.POKEMON_ARENA.get(env.POKEMON_ARENA.idFromName('global-arena'));
     return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
+  }
+
+  if (url.pathname === '/api/pokearena/ws') {
+    if (!env.POKEMON_ARENA) {
+      return jsonResponse({ error: 'PokemonArenaDO binding is unavailable.' }, 503, request);
+    }
+    const roomId = (url.searchParams.get('room') ?? 'ARENA1').trim().toUpperCase().slice(0, 24) || 'ARENA1';
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const forwardHeaders = new Headers(request.headers);
+    forwardHeaders.set('X-Pokemon-OwnerId', player.ownerId);
+    forwardHeaders.set('X-Pokemon-Username', player.username);
+    forwardHeaders.set('X-Pokemon-DisplayName', player.displayName);
+    const stub = env.POKEMON_ARENA.get(env.POKEMON_ARENA.idFromName(`pokearena-${roomId}`));
+    return stub.fetch(new Request(request.url, { headers: forwardHeaders }));
+  }
+
+  if (url.pathname === '/api/pokearena/room' && request.method === 'GET') {
+    if (!env.POKEMON_ARENA) {
+      return jsonResponse({ error: 'PokemonArenaDO binding is unavailable.' }, 503, request);
+    }
+    const roomId = (url.searchParams.get('room') ?? 'ARENA1').trim().toUpperCase().slice(0, 24) || 'ARENA1';
+    const stub = env.POKEMON_ARENA.get(env.POKEMON_ARENA.idFromName(`pokearena-${roomId}`));
+    return stub.fetch(new Request(`${url.origin}/pokearena-snapshot?${url.searchParams.toString()}`));
   }
 
   if (url.pathname === '/api/pokemon/state' && request.method === 'GET') {

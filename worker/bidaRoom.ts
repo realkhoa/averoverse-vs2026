@@ -319,10 +319,18 @@ export class BidaRoomDO {
         if (!activeCue) {
           throw new Error('Active cue ball is missing.');
         }
+        const rawP2X = Number(parsed.shot.p2?.x);
+        const rawP2Y = Number(parsed.shot.p2?.y);
+        if (!Number.isFinite(rawP2X) || !Number.isFinite(rawP2Y)) {
+          throw new Error('Invalid P2 aim coordinates.');
+        }
         const safeShot: BidaShotInput = {
           cueBallId: rs.match.activeCueBallId,
           p1: clampPointNearCueBall(parsed.shot.p1, activeCue),
-          p2: parsed.shot.p2,
+          p2: {
+            x: Math.max(-1000, Math.min(1000, rawP2X)),
+            y: Math.max(-1000, Math.min(1000, rawP2Y)),
+          },
           power: Math.max(1, Math.min(100, Math.round(parsed.shot.power))),
         };
         const { outcome, nextMatch } = applyShotToMatch(rs.match, safeShot);

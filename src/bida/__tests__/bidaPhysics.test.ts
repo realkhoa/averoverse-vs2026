@@ -28,6 +28,12 @@ describe('bidaPhysics', () => {
     const far = clampPointNearCueBall({ x: 150, y: 50 }, cue);
     expect(far.x).toBeCloseTo(50 + MAX_P1_RADIUS, 3);
     expect(far.y).toBeCloseTo(50, 3);
+
+    // Near a cushion, P1 still anchors onto the MAX_P1_RADIUS ring even outside the table border
+    const railCue = { x: 4, y: 50 };
+    const outsideP1 = clampPointNearCueBall({ x: -30, y: 50 }, railCue);
+    expect(outsideP1.x).toBeCloseTo(4 - MAX_P1_RADIUS, 3);
+    expect(outsideP1.y).toBeCloseTo(50, 3);
   });
 
   it('casts velocity vector strictly FROM P2 TOWARD P1 (normalize(P1 - P2))', () => {
@@ -123,8 +129,58 @@ describe('bidaPhysics', () => {
     });
 
     expect(outcome.firstCueHitBallId).toBe(1);
-    expect(outcome.durationSec).toBeLessThanOrEqual(3.5);
-    expect(outcome.frames.length).toBeLessThanOrEqual(110);
+    expect(outcome.durationSec).toBeLessThanOrEqual(6.5);
+    expect(outcome.frames.length).toBeLessThanOrEqual(200);
     expect(outcome.finalBalls.every((b) => b.vx === 0 && b.vy === 0)).toBe(true);
+  });
+
+  it('glides smoothly across the table at medium power and carries multi-rail rebounds at high power', () => {
+    const startBalls: BidaBallState[] = [
+      { id: 0, asciiLabel: 'W', group: 'cue', x: 20, y: 50, vx: 0, vy: 0, potted: false },
+    ];
+
+    const medium = simulateShotDeterministic(startBalls, 'libre', {
+      cueBallId: 0,
+      p1: { x: 25, y: 50 },
+      p2: { x: 10, y: 50 },
+      power: 50,
+    });
+    let mediumDist = 0;
+    for (let i = 1; i < medium.frames.length; i += 1) {
+      const prevCue = medium.frames[i - 1]!.find((b) => b.id === 0)!;
+      const curCue = medium.frames[i]!.find((b) => b.id === 0)!;
+      mediumDist += Math.hypot(curCue.x - prevCue.x, curCue.y - prevCue.y);
+    }
+    expect(mediumDist).toBeGreaterThanOrEqual(170);
+    expect(medium.railContacts).toBeGreaterThanOrEqual(1);
+    expect(medium.finalBalls[0]!.vx).toBe(0);
+    expect(medium.finalBalls[0]!.vy).toBe(0);
+
+    const strong = simulateShotDeterministic(startBalls, 'libre', {
+      cueBallId: 0,
+      p1: { x: 25, y: 50 },
+      p2: { x: 10, y: 50 },
+      power: 100,
+    });
+    expect(strong.railContacts).toBeGreaterThanOrEqual(2);
+    expect(strong.durationSec).toBeLessThanOrEqual(6.5);
+    expect(strong.finalBalls[0]!.vx).toBe(0);
+    expect(strong.finalBalls[0]!.vy).toBe(0);
+  });
+
+  it('fires accurately along P2->P1 when P2 is placed outside table boundaries', () => {
+    const balls: BidaBallState[] = [
+      { id: 0, asciiLabel: 'W', group: 'cue', x: 20, y: 50, vx: 0, vy: 0, potted: false },
+    ];
+    const outcome = simulateShotDeterministic(balls, 'libre', {
+      cueBallId: 0,
+      p1: { x: 25, y: 50 },
+      p2: { x: -45, y: 50 },
+      power: 30,
+    });
+    expect(outcome.finalBalls[0]!.x).toBeGreaterThan(20);
+    expect(outcome.finalBalls[0]!.y).toBeCloseTo(50, 3);
+    expect(outcome.finalBalls[0]!.vx).toBe(0);
+    expect(outcome.finalBalls[0]!.vy).toBe(0);
   });
 });

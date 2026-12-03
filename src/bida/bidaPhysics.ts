@@ -36,25 +36,25 @@ export const MIN_P1_RADIUS = 0.25;
 export const MIN_P1_P2_SPAN = 0.5;
 
 /** @brief Elastic restitution coefficient between two colliding billiard balls. */
-export const BALL_RESTITUTION = 0.94;
+export const BALL_RESTITUTION = 0.95;
 
 /** @brief Elastic restitution coefficient when a ball rebounds off a table cushion. */
-export const RAIL_RESTITUTION = 0.78;
+export const RAIL_RESTITUTION = 0.85;
 
 /** @brief Constant sliding/rolling table cloth friction deceleration (units/s^2). */
-export const CLOTH_DECEL = 115;
+export const CLOTH_DECEL = 42;
 
 /** @brief Linear damping factor representing gentle cloth drag per second so fast breaks settle crisply. */
-export const CLOTH_LINEAR_DRAG = 0.35;
+export const CLOTH_LINEAR_DRAG = 0.08;
 
 /** @brief Velocity threshold below which rolling balls settle completely to rest. */
-export const STOP_SPEED_EPS = 2.0;
+export const STOP_SPEED_EPS = 1.6;
 
 /** @brief Minimum cue strike speed at power `1` (units/s). */
-export const MIN_SHOT_SPEED = 28;
+export const MIN_SHOT_SPEED = 38;
 
 /** @brief Maximum cue strike speed at power `100` (units/s). */
-export const MAX_SHOT_SPEED = 230;
+export const MAX_SHOT_SPEED = 275;
 
 /** @brief Primary fixed integration step duration in seconds (`120 Hz`). */
 export const FIXED_DT = 1 / 120;
@@ -91,34 +91,32 @@ export function clampTablePoint(point: BidaPoint, margin = 0): BidaPoint {
 /**
  * @brief Constrains Marker 1 (`P1`) so it always stays close to the active cue ball center.
  * @details Preserves exact pointer angles around the cue ball while enforcing
- *          `MIN_P1_RADIUS <= dist(p1, cue) <= MAX_P1_RADIUS` so P1 stays anchored near the ball.
- * @param candidate Raw click or pointer coordinate on the table.
+ *          `MIN_P1_RADIUS <= dist(p1, cue) <= MAX_P1_RADIUS`, allowing rail-adjacent anchors outside cushions.
+ * @param candidate Raw click or pointer coordinate (inside or outside the table).
  * @param cueBall Active cue ball state (or center coordinate).
- * @return Constrained `P1` coordinate inside the legal near-ball ring.
+ * @return Constrained `P1` coordinate inside the near-ball ring.
  */
 export function clampPointNearCueBall(
   candidate: BidaPoint,
   cueBall: Pick<BidaPoint, 'x' | 'y'>,
 ): BidaPoint {
-  const safe = clampTablePoint(candidate, 0.5);
-  const dx = safe.x - cueBall.x;
-  const dy = safe.y - cueBall.y;
+  const rawX = Number.isFinite(candidate.x) ? candidate.x : cueBall.x;
+  const rawY = Number.isFinite(candidate.y) ? candidate.y : cueBall.y;
+  const dx = rawX - cueBall.x;
+  const dy = rawY - cueBall.y;
   const dist = Math.hypot(dx, dy);
 
   if (dist < MIN_P1_RADIUS) {
-    return clampTablePoint({ x: cueBall.x + BALL_RADIUS, y: cueBall.y }, 0.5);
+    return { x: Number((cueBall.x + BALL_RADIUS).toFixed(2)), y: Number(cueBall.y.toFixed(2)) };
   }
   if (dist <= MAX_P1_RADIUS) {
-    return safe;
+    return { x: Number(rawX.toFixed(2)), y: Number(rawY.toFixed(2)) };
   }
   const scale = MAX_P1_RADIUS / dist;
-  return clampTablePoint(
-    {
-      x: cueBall.x + dx * scale,
-      y: cueBall.y + dy * scale,
-    },
-    0.5,
-  );
+  return {
+    x: Number((cueBall.x + dx * scale).toFixed(2)),
+    y: Number((cueBall.y + dy * scale).toFixed(2)),
+  };
 }
 
 /**
@@ -142,15 +140,15 @@ export function computeCastVector(p1: BidaPoint, p2: BidaPoint): BidaPoint | nul
 
 /**
  * @brief Converts integer hold power `[1, 100]` to initial cue ball launch speed using a progressive curve.
- * @details A `1.3` power curve preserves crisp short-range touch for low power (`1..30`) while
- *          unleashing high-velocity break energy at `85..100`.
+ * @details A `1.15` power curve preserves crisp short-range touch for low power (`1..30`) while
+ *          giving smooth mid-range table coverage and high-velocity break energy at `85..100`.
  * @param power Hold-charged power percentage in `[1, 100]`.
  * @return Initial linear speed in table units/second.
  */
 export function computeCueSpeed(power: number): number {
   const clampedPower = Math.max(1, Math.min(100, Math.round(power)));
   const ratio = (clampedPower - 1) / 99;
-  const curved = Math.pow(ratio, 1.3);
+  const curved = Math.pow(ratio, 1.15);
   return MIN_SHOT_SPEED + curved * (MAX_SHOT_SPEED - MIN_SHOT_SPEED);
 }
 
