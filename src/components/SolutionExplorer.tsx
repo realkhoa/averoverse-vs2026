@@ -101,6 +101,7 @@ export function SolutionExplorer({
         'proj-web',
         'proj-worker',
         'proj-tests',
+        'folder-events',
         'folder-pages',
         'folder-pokemon',
         'folder-bistro',

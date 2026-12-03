@@ -37,6 +37,15 @@ import type {
   PokeArenaServerEvent,
   PokeArenaSlotConfig,
 } from '../shared/pokeArenaTypes';
+import type {
+  CommunityEventClaimResponse,
+  CommunityEventsOverviewResponse,
+} from '../shared/eventTypes';
+import {
+  claimCommunityEventReward,
+  getCommunityEventsOverview,
+  saveCommunityEvent,
+} from '../worker/events';
 import { DEFAULT_POKEARENA_RULES } from '../src/pokemon/pokeArenaTiers';
 import {
   DROPBOX_TTL_MS,
@@ -422,6 +431,44 @@ function createMockD1(): D1Database {
       status: 'queued' | 'matched';
     }
   >();
+  const communityEvents = new Map<
+    string,
+    {
+      id: string;
+      slug: string;
+      title: string;
+      subtitle: string;
+      description: string;
+      category: string;
+      badge_text: string;
+      banner_tone: string;
+      enabled: number;
+      sort_order: number;
+      starts_at: string | null;
+      ends_at: string | null;
+      require_auth: number;
+      direct_reward_json: string | null;
+      quests_json: string;
+      completion_bonus_json: string | null;
+      created_by: string;
+      created_at: string;
+      updated_at: string;
+      repeat_cycle: string;
+    }
+  >();
+  const communityEventClaims = new Map<
+    string,
+    {
+      id: string;
+      event_id: string;
+      owner_id: string;
+      username: string;
+      display_name: string;
+      claim_key: string;
+      reward_json: string;
+      claimed_at: string;
+    }
+  >();
   const serverLogs: Array<{
     id: number;
     actor: string;
@@ -573,6 +620,38 @@ function createMockD1(): D1Database {
             );
             return { results: filtered as unknown as T[] };
           }
+          if (q.includes('FROM community_events WHERE enabled = 1')) {
+            const list = Array.from(communityEvents.values())
+              .filter((e) => e.enabled === 1)
+              .sort((a, b) => a.sort_order - b.sort_order || b.created_at.localeCompare(a.created_at));
+            return { results: list as unknown as T[] };
+          }
+          if (q.includes('FROM community_events')) {
+            const list = Array.from(communityEvents.values()).sort(
+              (a, b) => a.sort_order - b.sort_order || b.created_at.localeCompare(a.created_at),
+            );
+            return { results: list as unknown as T[] };
+          }
+          if (q.includes('FROM community_event_claims WHERE owner_id = ?1 AND event_id = ?2')) {
+            const [ownerId, eventId] = bound as [string, string];
+            const list = Array.from(communityEventClaims.values()).filter(
+              (c) => c.owner_id === ownerId && c.event_id === eventId,
+            );
+            return { results: list as unknown as T[] };
+          }
+          if (q.includes('FROM community_event_claims WHERE owner_id = ?1')) {
+            const [ownerId] = bound as [string];
+            const list = Array.from(communityEventClaims.values()).filter((c) => c.owner_id === ownerId);
+            return { results: list as unknown as T[] };
+          }
+          if (q.includes('FROM community_event_claims GROUP BY event_id')) {
+            const counts = new Map<string, number>();
+            for (const c of communityEventClaims.values()) {
+              counts.set(c.event_id, (counts.get(c.event_id) ?? 0) + 1);
+            }
+            const list = Array.from(counts.entries()).map(([event_id, total]) => ({ event_id, total }));
+            return { results: list as unknown as T[] };
+          }
           return { results: [] as T[] };
         },
         async first<T>() {
@@ -607,6 +686,14 @@ function createMockD1(): D1Database {
           if (q.includes('FROM pokemon_trade_listings WHERE id = ?1')) {
             const [listingId] = bound as [string];
             return (pokemonTradeListings.get(listingId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('FROM community_events WHERE id = ?1')) {
+            const [eventId] = bound as [string];
+            return (communityEvents.get(eventId) ?? null) as unknown as T | null;
+          }
+          if (q.includes('SELECT id FROM community_events LIMIT 1')) {
+            const firstEv = communityEvents.values().next().value;
+            return (firstEv ? { id: firstEv.id } : null) as unknown as T | null;
           }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -969,6 +1056,177 @@ function createMockD1(): D1Database {
             }
             existing.status = nextStatus;
             return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT OR IGNORE INTO community_events')) {
+            const [
+              id,
+              slug,
+              title,
+              subtitle,
+              description,
+              category,
+              badge_text,
+              banner_tone,
+              enabled,
+              sort_order,
+              starts_at,
+              ends_at,
+              require_auth,
+              direct_reward_json,
+              quests_json,
+              completion_bonus_json,
+              created_by,
+              created_at,
+              updated_at,
+              repeat_cycle,
+            ] = bound as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              number,
+              string | null,
+              string | null,
+              number,
+              string | null,
+              string,
+              string | null,
+              string,
+              string,
+              string,
+              string | undefined,
+            ];
+            if (communityEvents.has(id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            communityEvents.set(id, {
+              id,
+              slug,
+              title,
+              subtitle,
+              description,
+              category,
+              badge_text,
+              banner_tone,
+              enabled,
+              sort_order,
+              starts_at,
+              ends_at,
+              require_auth,
+              direct_reward_json,
+              quests_json,
+              completion_bonus_json,
+              created_by,
+              created_at,
+              updated_at,
+              repeat_cycle: repeat_cycle ?? 'once',
+            });
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT INTO community_events')) {
+            const [
+              id,
+              slug,
+              title,
+              subtitle,
+              description,
+              category,
+              badge_text,
+              banner_tone,
+              enabled,
+              sort_order,
+              starts_at,
+              ends_at,
+              require_auth,
+              direct_reward_json,
+              quests_json,
+              completion_bonus_json,
+              created_by,
+              created_at,
+              updated_at,
+              repeat_cycle,
+            ] = bound as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              number,
+              string | null,
+              string | null,
+              number,
+              string | null,
+              string,
+              string | null,
+              string,
+              string,
+              string,
+              string | undefined,
+            ];
+            const prev = communityEvents.get(id);
+            communityEvents.set(id, {
+              id,
+              slug,
+              title,
+              subtitle,
+              description,
+              category,
+              badge_text,
+              banner_tone,
+              enabled,
+              sort_order,
+              starts_at,
+              ends_at,
+              require_auth,
+              direct_reward_json,
+              quests_json,
+              completion_bonus_json,
+              created_by: prev?.created_by ?? created_by,
+              created_at: prev?.created_at ?? created_at,
+              updated_at,
+              repeat_cycle: repeat_cycle ?? 'once',
+            });
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT OR IGNORE INTO community_event_claims')) {
+            const [id, event_id, owner_id, username, display_name, claim_key, reward_json, claimed_at] =
+              bound as [string, string, string, string, string, string, string, string];
+            if (communityEventClaims.has(id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            communityEventClaims.set(id, {
+              id,
+              event_id,
+              owner_id,
+              username,
+              display_name,
+              claim_key,
+              reward_json,
+              claimed_at,
+            });
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('UPDATE community_events SET enabled = ?1')) {
+            const [enabled, updated_at, id] = bound as [number, string, string];
+            const existing = communityEvents.get(id);
+            if (!existing) return { success: true, meta: { changes: 0 } };
+            existing.enabled = enabled;
+            existing.updated_at = updated_at;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('DELETE FROM community_event_claims WHERE event_id = ?1')) {
+            const [eventId] = bound as [string];
+            for (const [key, row] of communityEventClaims.entries()) {
+              if (row.event_id === eventId) communityEventClaims.delete(key);
+            }
+          } else if (query.startsWith('DELETE FROM community_events WHERE id = ?1')) {
+            const [id] = bound as [string];
+            const existed = communityEvents.delete(id);
+            return { success: true, meta: { changes: existed ? 1 : 0 } };
           }
           return { success: true, meta: { changes: 1 } };
         },
@@ -7341,5 +7599,345 @@ describe('PokeArena Module (Solution Explorer & PokemonArenaDO)', () => {
     } as unknown as WebSocket;
     await pvpHarness.roomDo.webSocketMessage(unknownWs, JSON.stringify({ type: 'ping' }));
     expect(pvpHarness.store.has('pokearena_room')).toBe(false);
+  });
+});
+
+describe('Community Events Module (D1 Events & Quests)', () => {
+  it('exposes Events.tsx in GET /api/solution and auto-seeds Beginner Event (+100k yen + 1 Tower Ticket) with single-claim protection', async () => {
+    const env = createMockEnv();
+
+    const solRes = await handleRequest(new Request('https://example.workers.dev/api/solution'), env);
+    expect(solRes.status).toBe(200);
+    const solJson = (await solRes.json()) as SolutionResponse;
+    const eventsNode = findNode(solJson.root, (n) => n.id === 'file-page-events');
+    expect(eventsNode?.name).toBe('Events.tsx');
+
+    // Guest loads initial events -> auto-seeds newbie-welcome-pack
+    const listRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events?guestId=newbie-guest-1'),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const overview = (await listRes.json()) as CommunityEventsOverviewResponse;
+    expect(overview.isAdmin).toBe(false);
+    const starterEvent = overview.events.find((e) => e.id === 'newbie-welcome-pack');
+    expect(starterEvent).toBeDefined();
+    expect(starterEvent!.directReward).toEqual({ pokemonYen: 100_000, towerTickets: 1 });
+    expect(starterEvent!.canClaimDirect).toBe(true);
+    expect(starterEvent!.quests).toHaveLength(3);
+
+    // Direct gift claim adds +100,000 ¥ and +1 tower-ticket directly into D1 trainer
+    const claimRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'newbie-guest-1',
+          eventId: 'newbie-welcome-pack',
+          claimKey: 'direct',
+        }),
+      }),
+      env,
+    );
+    expect(claimRes.status).toBe(200);
+    const claimJson = (await claimRes.json()) as CommunityEventClaimResponse;
+    expect(claimJson.ok).toBe(true);
+    expect(claimJson.overview.playerSummary.towerTickets).toBe(1);
+    expect(claimJson.overview.playerSummary.pokemonYen).toBeGreaterThanOrEqual(100_000);
+    expect(claimJson.overview.events[0]?.directClaimed).toBe(true);
+
+    // Verify trainer state in D1 reflects the exact ticket + yen bonus
+    const trainerRes = await handleRequest(
+      new Request('https://example.workers.dev/api/pokemon/state?guestId=newbie-guest-1'),
+      env,
+    );
+    const trainerJson = (await trainerRes.json()) as {
+      state: { yen: number; bag: { items?: Record<string, number> } };
+    };
+    expect(trainerJson.state.bag.items?.['tower-ticket']).toBe(1);
+    expect(trainerJson.state.yen).toBeGreaterThanOrEqual(100_000);
+
+    // Double claim rejected cleanly
+    const dupRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'newbie-guest-1',
+          eventId: 'newbie-welcome-pack',
+          claimKey: 'direct',
+        }),
+      }),
+      env,
+    );
+    expect(dupRes.status).toBe(400);
+
+    // Incomplete quest claim rejected
+    const incompleteQuest = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'newbie-guest-1',
+          eventId: 'newbie-welcome-pack',
+          claimKey: 'quest:q-starter',
+        }),
+      }),
+      env,
+    );
+    expect(incompleteQuest.status).toBe(400);
+
+    // Choose starter -> quest:q-starter becomes claimable!
+    await handleRequest(
+      new Request('https://example.workers.dev/api/pokemon/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'newbie-guest-1',
+          action: { type: 'choose_starter', starterId: 'charmander' },
+        }),
+      }),
+      env,
+    );
+    const claimStarterQuest = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'newbie-guest-1',
+          eventId: 'newbie-welcome-pack',
+          claimKey: 'quest:q-starter',
+        }),
+      }),
+      env,
+    );
+    expect(claimStarterQuest.status).toBe(200);
+    const questJson = (await claimStarterQuest.json()) as CommunityEventClaimResponse;
+    expect(questJson.ok).toBe(true);
+    expect(questJson.overview.events[0]?.quests.find((q) => q.id === 'q-starter')?.claimed).toBe(true);
+  });
+
+  it('restricts Admin D1 Event creation/toggle/deletion to admin accounts and disburses Garden VND & custom Quests', async () => {
+    const env = createMockEnv();
+
+    // Non-admin blocked from creating events
+    const unauthAdmin = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Unauthorized Event',
+          description: 'Nope',
+          category: 'gift',
+          directReward: { pokemonYen: 1000 },
+        }),
+      }),
+      env,
+    );
+    expect(unauthAdmin.status).toBe(403);
+
+    // Register realkhoa (default Event Admin)
+    const regAdmin = await handleRequest(
+      new Request('https://example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'realkhoa',
+          email: 'khoa@averoverse.test',
+          password: 'Password123!',
+          displayName: 'Khoa Admin',
+        }),
+      }),
+      env,
+    );
+    expect(regAdmin.status).toBe(201);
+    const regData = (await regAdmin.json()) as { token: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${regData.token}`,
+    };
+
+    const createRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/save', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: 'bistro-festival',
+          title: 'Bistro Festival Gift',
+          subtitle: 'Nhận 88,000đ VNĐ + Quest Bistro',
+          description: 'Sự kiện đồng hành Bistro và Nông trại.',
+          category: 'hybrid',
+          badgeText: 'FESTIVAL',
+          bannerTone: 'success',
+          directReward: { gardenVnd: 88_000, pokemonYen: 20_000 },
+          quests: [
+            {
+              id: 'q-visit',
+              title: 'Điểm danh Bistro',
+              metric: 'always_ready',
+              target: 1,
+              reward: { towerTickets: 2 },
+            },
+          ],
+          completionBonus: { pokemonBp: 15 },
+        }),
+      }),
+      env,
+    );
+    expect(createRes.status).toBe(200);
+    const createData = (await createRes.json()) as {
+      ok: boolean;
+      eventId: string;
+      overview: CommunityEventsOverviewResponse;
+    };
+    expect(createData.ok).toBe(true);
+    expect(createData.overview.isAdmin).toBe(true);
+    expect(createData.overview.events.some((e) => e.id === 'bistro-festival')).toBe(true);
+
+    // Player claims the newly saved DB event's direct gift -> receives 88,000 VND & 20,000 ¥
+    const playerClaim = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'fest-player-1',
+          eventId: 'bistro-festival',
+          claimKey: 'direct',
+        }),
+      }),
+      env,
+    );
+    expect(playerClaim.status).toBe(200);
+    const playerClaimJson = (await playerClaim.json()) as CommunityEventClaimResponse;
+    expect(playerClaimJson.overview.playerSummary.gardenVnd).toBeGreaterThanOrEqual(88_000);
+    expect(playerClaimJson.overview.playerSummary.pokemonYen).toBeGreaterThanOrEqual(20_000);
+
+    // Complete always_ready quest -> unlock completion bonus!
+    const qClaim = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'fest-player-1',
+          eventId: 'bistro-festival',
+          claimKey: 'quest:q-visit',
+        }),
+      }),
+      env,
+    );
+    expect(qClaim.status).toBe(200);
+    const bonusClaim = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'fest-player-1',
+          eventId: 'bistro-festival',
+          claimKey: 'bonus',
+        }),
+      }),
+      env,
+    );
+    expect(bonusClaim.status).toBe(200);
+    const bonusJson = (await bonusClaim.json()) as CommunityEventClaimResponse;
+    expect(bonusJson.overview.playerSummary.pokemonBp).toBe(15);
+    expect(bonusJson.overview.playerSummary.towerTickets).toBe(2);
+
+    // Admin disables & deletes event
+    const toggleRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/toggle', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ eventId: 'bistro-festival', enabled: false }),
+      }),
+      env,
+    );
+    expect(toggleRes.status).toBe(200);
+
+    const delRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/bistro-festival', {
+        method: 'DELETE',
+        headers: authHeaders,
+      }),
+      env,
+    );
+    expect(delRes.status).toBe(200);
+    const delJson = (await delRes.json()) as { ok: boolean; overview: CommunityEventsOverviewResponse };
+    expect(delJson.overview.events.some((e) => e.id === 'bistro-festival')).toBe(false);
+  });
+
+  it('supports repeatable daily events that reset at 00:00 UTC+7 while preventing same-day duplicate claims', async () => {
+    const env = createMockEnv();
+    const player = {
+      ownerId: 'guest:daily-tester-1',
+      username: 'guest:daily-tester-1',
+      displayName: 'Daily Tester',
+      isAuthenticated: false,
+    };
+
+    const saved = await saveCommunityEvent(env.DB, 'realkhoa', {
+      slug: 'daily-checkin',
+      title: 'Daily Check-in Gift',
+      subtitle: 'Claim 15,000 Yen each day',
+      description: 'Repeatable daily check-in reward reset at midnight Vietnam time.',
+      category: 'gift',
+      repeatCycle: 'daily',
+      badgeText: 'DAILY',
+      bannerTone: 'info',
+      directReward: { pokemonYen: 15_000 },
+      quests: [],
+    });
+    expect(saved.ok).toBe(true);
+    expect(saved.eventId).toBe('daily-checkin');
+
+    const day1Ms = Date.parse('2026-12-03T10:00:00+07:00');
+    const day1Claim = await claimCommunityEventReward(
+      env.DB,
+      player,
+      'daily-checkin',
+      'direct',
+      false,
+      day1Ms,
+    );
+    expect(day1Claim.ok).toBe(true);
+    const evDay1 = day1Claim.overview.events.find((e) => e.id === 'daily-checkin');
+    expect(evDay1?.repeatCycle).toBe('daily');
+    expect(evDay1?.cycleKey).toBe('daily:2026-12-03');
+    expect(evDay1?.directClaimed).toBe(true);
+    expect(evDay1?.canClaimDirect).toBe(false);
+    const yenAfterDay1 = day1Claim.overview.playerSummary.pokemonYen;
+    expect(yenAfterDay1).toBeGreaterThanOrEqual(15_000);
+
+    // Same UTC+7 calendar day cannot claim twice
+    const day1LaterMs = Date.parse('2026-12-03T23:50:00+07:00');
+    const dupDay1 = await claimCommunityEventReward(
+      env.DB,
+      player,
+      'daily-checkin',
+      'direct',
+      false,
+      day1LaterMs,
+    );
+    expect(dupDay1.ok).toBe(false);
+
+    // Crossing 00:00 UTC+7 resets the daily cycle cleanly
+    const day2Ms = Date.parse('2026-12-04T00:05:00+07:00');
+    const day2Overview = await getCommunityEventsOverview(env.DB, player, false, day2Ms);
+    const evDay2Before = day2Overview.events.find((e) => e.id === 'daily-checkin');
+    expect(evDay2Before?.cycleKey).toBe('daily:2026-12-04');
+    expect(evDay2Before?.directClaimed).toBe(false);
+    expect(evDay2Before?.canClaimDirect).toBe(true);
+
+    const day2Claim = await claimCommunityEventReward(
+      env.DB,
+      player,
+      'daily-checkin',
+      'direct',
+      false,
+      day2Ms,
+    );
+    expect(day2Claim.ok).toBe(true);
+    expect(day2Claim.overview.events.find((e) => e.id === 'daily-checkin')?.directClaimed).toBe(true);
+    expect(day2Claim.overview.playerSummary.pokemonYen).toBe(yenAfterDay1 + 15_000);
   });
 });

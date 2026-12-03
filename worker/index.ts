@@ -116,6 +116,14 @@ import {
   listOpenPokemonTrades,
   wonderTradePokemon,
 } from './pokemonTrade';
+import {
+  claimCommunityEventReward,
+  deleteCommunityEvent,
+  getCommunityEventsOverview,
+  isEventAdmin,
+  saveCommunityEvent,
+  toggleCommunityEvent,
+} from './events';
 export { ChatRoomDO } from './chatRoom';
 export { GameSessionDO } from './gameSession';
 export { PokemonArenaDO } from './pokemonArena';
@@ -150,6 +158,8 @@ export interface Env {
   ENVIRONMENT?: string;
   /** IDE version metadata. */
   IDE_VERSION?: string;
+  /** Optional comma-separated usernames granted Event DB Admin rights (default: realkhoa,admin). */
+  EVENT_ADMIN_USERNAMES?: string;
 }
 
 const INITIAL_DIAGNOSTICS: DiagnosticItem[] = [
@@ -202,6 +212,31 @@ export function createDefaultSolutionTree(): SolutionNode {
           'Fluent Tokens': 'ShellColors v18.0',
         },
         children: [
+          {
+            id: 'folder-events',
+            name: 'Events',
+            kind: 'folder',
+            path: 'src/events',
+            properties: {
+              'Folder Name': 'Events',
+            },
+            children: [
+              {
+                id: 'file-page-events',
+                name: 'Events.tsx',
+                kind: 'file',
+                language: 'tsx',
+                path: 'src/events/Events.tsx',
+                properties: {
+                  'File Name': 'Events.tsx',
+                  'Build Action': 'TypeScriptCompile',
+                  Module: 'AveroVerse.Web.Events',
+                  Encoding: 'UTF-8',
+                },
+                content: `// AveroVerse.Web - Community Events, Beginner Pack & D1 Quests Module\nexport function Events() {\n  return <div className="p-4">Community Events & Quests Terminal</div>;\n}`,
+              },
+            ],
+          },
           {
             id: 'folder-pages',
             name: 'Pages',
@@ -2262,6 +2297,118 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const player = await resolvePlayerIdentity(request, sessionSecret);
     const state = await loadOrCreatePokemonTrainer(env.DB, player.ownerId, player.username, player.displayName);
     return jsonResponse({ state }, 200, request);
+  }
+
+  if (url.pathname === '/api/events' && request.method === 'GET') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    const admin = isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES);
+    const overview = await getCommunityEventsOverview(env.DB, player, admin);
+    return jsonResponse(overview, 200, request);
+  }
+
+  if (url.pathname === '/api/events/claim' && request.method === 'POST') {
+    let body: { guestId?: string; eventId?: string; claimKey?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.eventId || !body.claimKey) {
+      return jsonResponse({ error: 'Missing eventId or claimKey.' }, 400, request);
+    }
+    const player = await resolvePlayerIdentity(request, sessionSecret, body.guestId);
+    const admin = isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES);
+    const res = await claimCommunityEventReward(env.DB, player, body.eventId, body.claimKey, admin);
+    if (res.ok) {
+      await recordServerLog(env.DB, {
+        actor: player.actor,
+        category: 'events',
+        action: 'EVENT_CLAIM',
+        detail: res.message,
+        colo,
+      });
+      if (res.nextGardenState) {
+        await pushGameSessionUpdate(env, player.ownerId, {
+          type: 'state_sync',
+          state: res.nextGardenState,
+          reason: `event_claim:${body.eventId}`,
+        });
+      }
+    }
+    const { nextGardenState: _omit, ...publicRes } = res;
+    return jsonResponse(publicRes, res.ok ? 200 : 400, request);
+  }
+
+  if (url.pathname === '/api/events/admin/save' && request.method === 'POST') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
+      return jsonResponse({ error: 'Yêu cầu tài khoản Admin Event để chỉnh sửa Database Event.' }, 403, request);
+    }
+    let body: import('../shared/eventTypes').CommunityEventAdminSaveRequest;
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    const saved = await saveCommunityEvent(env.DB, player.username, body);
+    if (!saved.ok) {
+      return jsonResponse({ error: saved.error ?? 'Failed to save event.' }, 400, request);
+    }
+    await recordServerLog(env.DB, {
+      actor: player.actor,
+      category: 'events',
+      action: 'EVENT_SAVE',
+      detail: `Saved event "${saved.eventId}" (${body.title})`,
+      colo,
+    });
+    const overview = await getCommunityEventsOverview(env.DB, player, true);
+    return jsonResponse({ ok: true, eventId: saved.eventId, overview }, 200, request);
+  }
+
+  if (url.pathname === '/api/events/admin/toggle' && request.method === 'POST') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
+      return jsonResponse({ error: 'Forbidden: Admin access required.' }, 403, request);
+    }
+    let body: { eventId?: string; enabled?: boolean };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body.' }, 400, request);
+    }
+    if (!body.eventId) {
+      return jsonResponse({ error: 'Missing eventId.' }, 400, request);
+    }
+    const updated = await toggleCommunityEvent(env.DB, body.eventId, Boolean(body.enabled));
+    if (!updated) {
+      return jsonResponse({ error: 'Event not found.' }, 404, request);
+    }
+    const overview = await getCommunityEventsOverview(env.DB, player, true);
+    return jsonResponse({ ok: true, overview }, 200, request);
+  }
+
+  if (url.pathname.startsWith('/api/events/admin/') && request.method === 'DELETE') {
+    const player = await resolvePlayerIdentity(request, sessionSecret);
+    if (!isEventAdmin(player.username, player.isAuthenticated, env.EVENT_ADMIN_USERNAMES)) {
+      return jsonResponse({ error: 'Forbidden: Admin access required.' }, 403, request);
+    }
+    const eventId = decodeURIComponent(url.pathname.slice('/api/events/admin/'.length)).trim();
+    if (!eventId) {
+      return jsonResponse({ error: 'Missing eventId.' }, 400, request);
+    }
+    const deleted = await deleteCommunityEvent(env.DB, eventId);
+    if (!deleted) {
+      return jsonResponse({ error: 'Event not found.' }, 404, request);
+    }
+    await recordServerLog(env.DB, {
+      actor: player.actor,
+      category: 'events',
+      action: 'EVENT_DELETE',
+      detail: `Deleted event "${eventId}"`,
+      colo,
+    });
+    const overview = await getCommunityEventsOverview(env.DB, player, true);
+    return jsonResponse({ ok: true, overview }, 200, request);
   }
 
   if (url.pathname === '/api/pokemon/tower-leaderboard' && request.method === 'GET') {

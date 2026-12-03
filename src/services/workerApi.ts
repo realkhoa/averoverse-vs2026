@@ -1693,3 +1693,113 @@ export function buildPokeArenaWebSocketUrl(roomId: string, guestId: string): str
   if (guestId) params.set('guestId', guestId);
   return `${protocol}//${window.location.host}/api/pokearena/ws?${params.toString()}`;
 }
+
+/**
+ * @brief Fetches active Community Events, live quest progression, claim history, and wallet summary (`GET /api/events`).
+ * @param guestId Persistent fallback guest ID when unauthenticated.
+ * @return Hydrated {@link import('../../shared/eventTypes').CommunityEventsOverviewResponse}.
+ */
+export async function fetchCommunityEvents(
+  guestId: string,
+): Promise<import('../../shared/eventTypes').CommunityEventsOverviewResponse> {
+  const response = await fetch(`/api/events?guestId=${encodeURIComponent(guestId)}`, {
+    headers: buildApiHeaders({ 'X-Guest-Id': guestId }),
+  });
+  if (!response.ok) {
+    throw new Error(`Không tải được danh sách Event (${response.status})`);
+  }
+  return (await response.json()) as import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+}
+
+/**
+ * @brief Claims an Event Gift, completed Event Quest reward, or All-Quest Completion Bonus (`POST /api/events/claim`).
+ * @param guestId Persistent fallback guest ID.
+ * @param eventId Target D1 event ID.
+ * @param claimKey `'direct'`, `'bonus'`, or `'quest:<questId>'`.
+ * @return Updated overview and reward summary.
+ */
+export async function claimCommunityEvent(
+  guestId: string,
+  eventId: string,
+  claimKey: 'direct' | 'bonus' | `quest:${string}`,
+): Promise<import('../../shared/eventTypes').CommunityEventClaimResponse> {
+  const response = await fetch('/api/events/claim', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json', 'X-Guest-Id': guestId }),
+    body: JSON.stringify({ guestId, eventId, claimKey }),
+  });
+  return (await response.json()) as import('../../shared/eventTypes').CommunityEventClaimResponse;
+}
+
+/**
+ * @brief Creates or updates a database Event entry (`POST /api/events/admin/save`, Admin only).
+ * @param payload Event metadata, direct gift, quests list, and optional completion bonus.
+ * @return Updated event ID and overview snapshot.
+ */
+export async function saveCommunityEventAdmin(
+  payload: import('../../shared/eventTypes').CommunityEventAdminSaveRequest,
+): Promise<{
+  ok: boolean;
+  eventId?: string;
+  overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+  error?: string;
+}> {
+  const response = await fetch('/api/events/admin/save', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    eventId?: string;
+    overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+    error?: string;
+  };
+}
+
+/**
+ * @brief Toggles whether a D1 Event is enabled (`POST /api/events/admin/toggle`, Admin only).
+ * @param eventId Target event ID.
+ * @param enabled Target state.
+ * @return Updated overview snapshot.
+ */
+export async function toggleCommunityEventAdmin(
+  eventId: string,
+  enabled: boolean,
+): Promise<{
+  ok: boolean;
+  overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+  error?: string;
+}> {
+  const response = await fetch('/api/events/admin/toggle', {
+    method: 'POST',
+    headers: buildApiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ eventId, enabled }),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+    error?: string;
+  };
+}
+
+/**
+ * @brief Permanently deletes a D1 Event and its claims (`DELETE /api/events/admin/:id`, Admin only).
+ * @param eventId Target event ID.
+ * @return Updated overview snapshot.
+ */
+export async function deleteCommunityEventAdmin(eventId: string): Promise<{
+  ok: boolean;
+  overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+  error?: string;
+}> {
+  const response = await fetch(`/api/events/admin/${encodeURIComponent(eventId)}`, {
+    method: 'DELETE',
+    headers: buildApiHeaders(),
+  });
+  return (await response.json()) as {
+    ok: boolean;
+    overview?: import('../../shared/eventTypes').CommunityEventsOverviewResponse;
+    error?: string;
+  };
+}

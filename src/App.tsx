@@ -719,6 +719,7 @@ export default function App() {
 
             {(
               [
+                { id: 'events', name: 'Events.tsx', path: 'src/events/Events.tsx', label: 'Events', emoji: '🎁', ascii: '[EVT]' },
                 { id: 'mutant', name: 'MutantGarden.tsx', path: 'src/pages/MutantGarden.tsx', label: 'Garden', emoji: '🧬', ascii: '[DNA]' },
                 { id: 'bida-pool', name: 'BidaPool.tsx', path: 'src/bida/BidaPool.tsx', label: 'Bida', emoji: '🎱', ascii: '[BDA]' },
                 { id: 'dropbox', name: 'Dropbox.tsx', path: 'src/pages/Dropbox.tsx', label: 'Dropbox', emoji: '📦', ascii: '[BOX]' },

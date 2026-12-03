@@ -18,6 +18,7 @@ import { useUiMode } from '../utils/uiMode';
 import { UiIcon, UiStatusDot } from './StealthPrimitives';
 
 const Chat = lazy(() => import('../pages/Chat').then((m) => ({ default: m.Chat })));
+const Events = lazy(() => import('../events/Events').then((m) => ({ default: m.Events })));
 const Garden = lazy(() => import('../pages/Garden').then((m) => ({ default: m.Garden })));
 const FlowerBackyard = lazy(() => import('../pages/FlowerBackyard').then((m) => ({ default: m.FlowerBackyard })));
 const MutantGarden = lazy(() => import('../pages/MutantGarden').then((m) => ({ default: m.MutantGarden })));
@@ -38,6 +39,8 @@ const BidaPool = lazy(() => import('../bida/BidaPool').then((m) => ({ default: m
 const BidaLibre = lazy(() => import('../bida/BidaLibre').then((m) => ({ default: m.BidaLibre })));
 
 const DESIGNABLE_TAB_IDS = new Set([
+  'file-page-events',
+  'nav-events',
   'file-page-chat',
   'nav-chat',
   'file-page-garden',
@@ -434,6 +437,9 @@ export function EditorWell({
                   </div>
                 }
               >
+                {(activeTab.id === 'file-page-events' || activeTab.id === 'nav-events') && (
+                  <Events currentUser={currentUser} onOpenAuthModal={onOpenAuthModal} onNotify={onNotify} />
+                )}
                 {(activeTab.id === 'file-page-chat' || activeTab.id === 'nav-chat') && (
                   <Chat
                     currentUser={currentUser}
