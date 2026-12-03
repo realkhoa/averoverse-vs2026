@@ -216,3 +216,18 @@ export function elPill(
   div.textContent = text;
   return div;
 }
+
+export function elFloatingIcon(
+  icon: string,
+  opts?: {
+    sizePx?: number;
+    extraClass?: string;
+  },
+): HTMLDivElement {
+  const div = document.createElement('div');
+  div.className = `select-none leading-none whitespace-nowrap ${opts?.extraClass ?? ''}`;
+  div.style.fontSize = `${opts?.sizePx ?? 18}px`;
+  div.style.filter = 'drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85))';
+  div.textContent = icon;
+  return div;
+}

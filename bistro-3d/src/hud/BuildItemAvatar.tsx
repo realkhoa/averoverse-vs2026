@@ -1,6 +1,10 @@
-import type { BuildAssetSpec, SurfaceCatalogItem } from '@averoverse-spatial';
+import type { BuildAssetSpec, SurfaceCatalogItem, WallEdgeSpec } from '@averoverse-spatial';
 import { Box } from 'lucide-react';
-import { useReal3DThumbnail, useSurface3DThumbnail } from './BuildThumbnailStudio';
+import {
+  useReal3DThumbnail,
+  useSurface3DThumbnail,
+  useWallEdge3DThumbnail,
+} from './BuildThumbnailStudio';
 
 /**
  * @file bistro-3d/src/hud/BuildItemAvatar.tsx
@@ -37,4 +41,9 @@ export function BuildItemAvatar({ item }: { item: BuildAssetSpec }) {
 export function SurfaceItemAvatar({ surf }: { surf: SurfaceCatalogItem }) {
   const thumbUrl = useSurface3DThumbnail(surf.id);
   return <ThumbnailImgOrPlaceholder thumbUrl={thumbUrl} alt={surf.name} />;
+}
+
+export function WallEdgeItemAvatar({ wall }: { wall: WallEdgeSpec }) {
+  const thumbUrl = useWallEdge3DThumbnail(wall.id);
+  return <ThumbnailImgOrPlaceholder thumbUrl={thumbUrl} alt={wall.name} />;
 }

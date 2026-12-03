@@ -19,11 +19,15 @@ import {
   SURFACE_BY_ID,
   SpatialRoutingMetrics,
   SurfaceSlot,
+  TableDecorAuraBonus,
+  WALL_EDGE_BY_ID,
   WallStyleSurfaceId,
   computeBistroAmbience,
   computeOrderCookTravelSec,
   computeOrderServeDurationSec,
+  computeTableDecorAuras,
   countPlacedSurfaceUnits,
+  countPlacedWallUnits,
   createDefaultBistroLayout,
   deriveDefaultOwnedAssetsFromLayout,
   evaluateRestaurantReadiness,
@@ -38,6 +42,20 @@ export const MAX_STAFF_STARS = 5;
 export const MAX_TABLES = 12;
 export const GACHA_SINGLE_COST_VND = 350_000;
 export const GACHA_TEN_COST_VND = 3_150_000;
+export const DISH_MASTERY_THRESHOLDS = [10, 30, 80, 150, 300] as const;
+export const DISH_MASTERY_PRICE_BONUS_PER_LEVEL = 0.04;
+export const DISH_MASTERY_TIP_BONUS_PER_LEVEL = 0.02;
+
+export interface DishMasteryInfo {
+  level: number;
+  maxLevel: number;
+  sold: number;
+  nextThreshold: number | null;
+  progressPct: number;
+  priceBonusPct: number;
+  tipBonusPct: number;
+  effectiveSellPriceVnd: number;
+}
 export const GACHA_PITY_LIMIT = 30;
 export const TARGET_STOCK_PER_ACTIVE_INGREDIENT = 10;
 export const RUSH_HOUR_WINDOW_MS = 3 * 60 * 1000;
@@ -97,12 +115,14 @@ export interface RestaurantStaffMember {
 export interface RestaurantTableSlot {
   id: string;
   index: number;
-  status: 'empty' | 'waiting_order' | 'eating';
+  status: 'empty' | 'waiting_order' | 'eating' | 'dirty';
   customerName: string | null;
   customerType?: CustomerArchetype;
   patiencePct: number;
   eatRemainingSec: number;
   activeOrderId: string | null;
+  dirtyRemainingSec?: number;
+  cleaningWaiterId?: string | null;
 }
 
 export interface RestaurantOrder {
@@ -250,6 +270,11 @@ export interface DishRoiAnalysis {
   isLowMargin: boolean;
   servedCycle: number;
   servedTotal: number;
+  masteryLevel: number;
+  masteryPriceBonusPct: number;
+  masteryTipBonusPct: number;
+  masteryNextThreshold: number | null;
+  masteryProgressPct: number;
 }
 
 export interface RestaurantRoiDashboard {
@@ -821,14 +846,73 @@ function syncTableSlotsToCount(existing: RestaurantTableSlot[], count: number): 
   return result;
 }
 
+/**
+ * Enforces strict 1-to-1 ownership between assigned staff (`busyOrderId`) and active cooking/serving
+ * orders or dirty tables, healing stale `busyOrderId` deadlocks and preventing duplicate staff tasks.
+ */
+function reconcileStaffOrderLocks(
+  roster: RestaurantStaffMember[],
+  orders: RestaurantOrder[],
+  tables: RestaurantTableSlot[],
+): void {
+  const assignedById = new Map<string, RestaurantStaffMember>();
+  for (const s of roster) {
+    if (s.assigned) assignedById.set(s.id, s);
+  }
+  const claimedStaffIds = new Set<string>();
+  const staffToLock = new Map<string, string>();
+
+  for (const ord of orders) {
+    if (ord.status === 'cooking') {
+      const chef = ord.chefId ? assignedById.get(ord.chefId) : undefined;
+      if (chef && chef.role === 'chef' && !claimedStaffIds.has(chef.id)) {
+        claimedStaffIds.add(chef.id);
+        staffToLock.set(chef.id, ord.id);
+      } else {
+        ord.status = 'queued';
+        ord.chefId = null;
+      }
+    } else if (ord.status === 'serving') {
+      const waiter = ord.waiterId ? assignedById.get(ord.waiterId) : undefined;
+      if (waiter && waiter.role === 'waiter' && !claimedStaffIds.has(waiter.id)) {
+        claimedStaffIds.add(waiter.id);
+        staffToLock.set(waiter.id, ord.id);
+      } else {
+        ord.status = 'ready';
+        ord.waiterId = null;
+      }
+    }
+  }
+
+  for (const tbl of tables) {
+    if (tbl.status === 'dirty') {
+      const waiter = tbl.cleaningWaiterId ? assignedById.get(tbl.cleaningWaiterId) : undefined;
+      if (waiter && waiter.role === 'waiter' && !claimedStaffIds.has(waiter.id)) {
+        claimedStaffIds.add(waiter.id);
+        staffToLock.set(waiter.id, `clean:${tbl.id}`);
+      } else {
+        tbl.cleaningWaiterId = null;
+      }
+    } else if (tbl.cleaningWaiterId) {
+      tbl.cleaningWaiterId = null;
+    }
+  }
+
+  for (const s of roster) {
+    s.busyOrderId = s.assigned ? (staffToLock.get(s.id) ?? null) : null;
+  }
+}
+
 interface CachedSpatialContext {
   readiness: RestaurantReadinessReport;
   ambience: AmbienceBreakdown;
+  tableAuras: Record<number, TableDecorAuraBonus>;
 }
 
 const MAX_SPATIAL_CACHE_ENTRIES = 64;
 const layoutReadinessCache = new Map<string, RestaurantReadinessReport>();
 const layoutAmbienceCache = new Map<string, AmbienceBreakdown>();
+const layoutTableAurasCache = new Map<string, Record<number, TableDecorAuraBonus>>();
 
 function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T): void {
   if (cache.has(key)) {
@@ -892,7 +976,55 @@ function getCachedSpatialContext(
     setBoundedCache(layoutAmbienceCache, ambienceKey, ambience);
   }
 
-  return { readiness, ambience };
+  let tableAuras = layoutTableAurasCache.get(itemsSig);
+  if (!tableAuras) {
+    tableAuras = computeTableDecorAuras(layout);
+    setBoundedCache(layoutTableAurasCache, itemsSig, tableAuras);
+  }
+
+  return { readiness, ambience, tableAuras };
+}
+
+/**
+ * Computes Dish Mastery Lv.0..Lv.5 from cumulative `totalDishSales[dishId]`.
+ * Each Mastery level increases sell price by +4% (max +20%) and Tip rate by +2% (max +10%).
+ */
+export function getDishMasteryInfo(dishId: string, soldCount: number): DishMasteryInfo {
+  const dish = RESTAURANT_DISHES[dishId];
+  const basePrice = dish?.sellPriceVnd ?? 0;
+  const sold = Math.max(0, Math.floor(Number.isFinite(soldCount) ? soldCount : 0));
+  const maxLevel = DISH_MASTERY_THRESHOLDS.length;
+
+  let level = 0;
+  for (let i = 0; i < maxLevel; i++) {
+    if (sold >= DISH_MASTERY_THRESHOLDS[i]) {
+      level = i + 1;
+    } else {
+      break;
+    }
+  }
+
+  const prevFloor = level > 0 ? DISH_MASTERY_THRESHOLDS[level - 1] : 0;
+  const nextThreshold = level < maxLevel ? DISH_MASTERY_THRESHOLDS[level] : null;
+  const progressPct =
+    nextThreshold === null
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(((sold - prevFloor) / Math.max(1, nextThreshold - prevFloor)) * 100)));
+
+  const priceBonusPct = Math.round(level * DISH_MASTERY_PRICE_BONUS_PER_LEVEL * 100);
+  const tipBonusPct = Math.round(level * DISH_MASTERY_TIP_BONUS_PER_LEVEL * 100);
+  const effectiveSellPriceVnd = Math.round(basePrice * (1 + level * DISH_MASTERY_PRICE_BONUS_PER_LEVEL));
+
+  return {
+    level,
+    maxLevel,
+    sold,
+    nextThreshold,
+    progressPct,
+    priceBonusPct,
+    tipBonusPct,
+    effectiveSellPriceVnd,
+  };
 }
 
 /**
@@ -949,6 +1081,14 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
   const operatingStatus: 'OPEN' | 'CLOSED' =
     raw.operatingStatus === 'CLOSED' || !readiness.canOpen ? 'CLOSED' : 'OPEN';
 
+  const syncedTables = syncTableSlotsToCount(
+    raw.tables ?? base.tables,
+    raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
+  ).map((t) => ({ ...t }));
+  const cleanedRoster = roster.map((s) => ({ ...s }));
+  const cleanedOrders = (raw.orders ?? base.orders).map((o) => ({ ...o }));
+  reconcileStaffOrderLocks(cleanedRoster, cleanedOrders, syncedTables);
+
   return {
     ...base,
     ...raw,
@@ -958,11 +1098,9 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     stoveTier: raw.unifiedBuildV2 && typeof raw.stoveTier === 'number' ? raw.stoveTier : cap.stoveTier,
     drinkBarTier: raw.unifiedBuildV2 && typeof raw.drinkBarTier === 'number' ? raw.drinkBarTier : cap.drinkBarTier,
     fridgeCapacity: raw.unifiedBuildV2 && typeof raw.fridgeCapacity === 'number' ? raw.fridgeCapacity : cap.fridgeCapacityKg,
-    tables: syncTableSlotsToCount(
-      raw.tables ?? base.tables,
-      raw.unifiedBuildV2 && typeof raw.tableCount === 'number' ? raw.tableCount : cap.tableCount,
-    ),
-    staffRoster: roster,
+    tables: syncedTables,
+    orders: cleanedOrders,
+    staffRoster: cleanedRoster,
     currentCycleShortages: raw.currentCycleShortages ?? {},
     lastCycleShortages: raw.lastCycleShortages ?? {},
     cycleIngredientSpendVnd: raw.cycleIngredientSpendVnd ?? 0,
@@ -1753,6 +1891,7 @@ export function stepRestaurantSimulation(
   const roster = prev.staffRoster.map((s) => ({ ...s }));
   const tables = prev.tables.map((t) => ({ ...t }));
   const orders = prev.orders.map((o) => ({ ...o }));
+  reconcileStaffOrderLocks(roster, orders, tables);
 
   const layout = isAlreadyNormalizedLayout(prev.layout)
     ? prev.layout
@@ -1763,7 +1902,7 @@ export function stepRestaurantSimulation(
         fridgeCapacity: prev.fridgeCapacity,
       });
   const menuInfo = menuKindsPresent(prev.activeMenu);
-  const { readiness, ambience } = getCachedSpatialContext(
+  const { readiness, ambience, tableAuras } = getCachedSpatialContext(
     layout,
     menuInfo.hasFood,
     menuInfo.hasDrink,
@@ -1869,13 +2008,14 @@ export function stepRestaurantSimulation(
         emptyTable.customerType = customerType;
         emptyTable.patiencePct = 100;
         emptyTable.activeOrderId = orderId;
+        const masteryInfo = getDishMasteryInfo(dish.id, totalDishSales[dish.id] ?? 0);
         orders.push({
           id: orderId,
           tableId: emptyTable.id,
           tableIndex: emptyTable.index,
           dishId: dish.id,
           dishName: dish.name,
-          priceVnd: dish.sellPriceVnd,
+          priceVnd: masteryInfo.effectiveSellPriceVnd,
           status: 'queued',
           cookProgressSec: 0,
           cookDurationSec: dish.cookSeconds,
@@ -1969,7 +2109,7 @@ export function stepRestaurantSimulation(
       if (ord.cookProgressSec >= ord.cookDurationSec) {
         ord.cookProgressSec = ord.cookDurationSec;
         ord.status = 'ready';
-        if (chef) chef.busyOrderId = null;
+        if (chef && chef.busyOrderId === ord.id) chef.busyOrderId = null;
       }
     }
   }
@@ -1995,7 +2135,7 @@ export function stepRestaurantSimulation(
     ord.serveDurationSec = computeOrderServeDurationSec(
       layoutValidation.metrics,
       ord.tableIndex,
-      computeStaffWorkSpeed(idleWaiter),
+      1,
     );
   }
 
@@ -2007,12 +2147,62 @@ export function stepRestaurantSimulation(
       ord.serveProgressSec += safeDt * speed;
       if (ord.serveProgressSec >= targetServeSec) {
         ord.status = 'eating';
-        if (waiter) waiter.busyOrderId = null;
+        if (waiter && waiter.busyOrderId === ord.id) waiter.busyOrderId = null;
         const tbl = tables.find((t) => t.id === ord.tableId);
         if (tbl) {
           tbl.status = 'eating';
           tbl.eatRemainingSec = 11.5;
         }
+      }
+    }
+  }
+
+  // 3b. Auto-assign idle waiters to dirty tables and advance cleaning (dish_sink accelerates dishwashing)
+  const dishSinkCount = layout.items.filter((it) => it.assetId === 'dish_sink').length;
+  const baseDirtyCleanSec = Number((3.2 * Math.max(0.55, 1 - dishSinkCount * 0.25)).toFixed(2));
+  const startedCleaningTableIds = new Set<string>();
+
+  // Release any orphan clean:* lock on waiters if table is no longer dirty
+  const dirtyTableIdSet = new Set(tables.filter((t) => t.status === 'dirty').map((t) => t.id));
+  for (const w of roster) {
+    if (w.busyOrderId?.startsWith('clean:') && !dirtyTableIdSet.has(w.busyOrderId.slice(6))) {
+      w.busyOrderId = null;
+    }
+  }
+
+  for (const tbl of tables) {
+    if (tbl.status !== 'dirty') continue;
+    const assignedWaiter = tbl.cleaningWaiterId
+      ? activeWaiters.find((w) => w.id === tbl.cleaningWaiterId)
+      : undefined;
+    if (!assignedWaiter) {
+      tbl.cleaningWaiterId = null;
+      const idleWaiter = activeWaiters.find((w) => !w.busyOrderId);
+      if (idleWaiter) {
+        tbl.cleaningWaiterId = idleWaiter.id;
+        idleWaiter.busyOrderId = `clean:${tbl.id}`;
+        startedCleaningTableIds.add(tbl.id);
+      }
+    }
+  }
+
+  for (const tbl of tables) {
+    if (tbl.status !== 'dirty' || !tbl.cleaningWaiterId) continue;
+    if (startedCleaningTableIds.has(tbl.id) && safeDt < 0.5) continue;
+    const waiter = activeWaiters.find((w) => w.id === tbl.cleaningWaiterId);
+    if (!waiter) {
+      tbl.cleaningWaiterId = null;
+      continue;
+    }
+    const cleanSpeed = computeStaffWorkSpeed(waiter);
+    const nextRem = Math.max(0, (tbl.dirtyRemainingSec ?? baseDirtyCleanSec) - safeDt * cleanSpeed);
+    tbl.dirtyRemainingSec = Number(nextRem.toFixed(2));
+    if (nextRem <= 0) {
+      tbl.status = 'empty';
+      tbl.dirtyRemainingSec = 0;
+      tbl.cleaningWaiterId = null;
+      if (waiter.busyOrderId === `clean:${tbl.id}`) {
+        waiter.busyOrderId = null;
       }
     }
   }
@@ -2036,11 +2226,15 @@ export function stepRestaurantSimulation(
   for (const tbl of tables) {
     if (tbl.status === 'waiting_order') {
       const customerType = tbl.customerType ?? resolveCustomerType(tbl.customerName);
+      const tableAura = tableAuras[tbl.index];
       const archetypeDecayMult =
         customerType === 'critic' ? 1.25 : customerType === 'tourist' ? 0.9 : 1.0;
       const effectivePatienceScale = Math.max(
-        0.55,
-        basePatienceDecayScale * (hasElodieOnDuty ? 0.85 : 1) * archetypeDecayMult,
+        0.5,
+        basePatienceDecayScale *
+          (hasElodieOnDuty ? 0.85 : 1) *
+          (tableAura?.patienceDecayMult ?? 1) *
+          archetypeDecayMult,
       );
       tbl.patiencePct = Math.max(0, tbl.patiencePct - safeDt * 0.85 * effectivePatienceScale);
       if (tbl.patiencePct <= 0 && tbl.activeOrderId) {
@@ -2048,11 +2242,11 @@ export function stepRestaurantSimulation(
         const lostOrd = orders.find((o) => o.id === tbl.activeOrderId);
         if (lostOrd?.chefId) {
           const c = roster.find((s) => s.id === lostOrd.chefId);
-          if (c) c.busyOrderId = null;
+          if (c && c.busyOrderId === lostOrd.id) c.busyOrderId = null;
         }
         if (lostOrd?.waiterId) {
           const w = roster.find((s) => s.id === lostOrd.waiterId);
-          if (w) w.busyOrderId = null;
+          if (w && w.busyOrderId === lostOrd.id) w.busyOrderId = null;
         }
         serviceStreak = 0;
         const ratingPenalty = customerType === 'critic' ? 0.2 : 0.1;
@@ -2094,8 +2288,12 @@ export function stepRestaurantSimulation(
             bestServiceStreak = Math.max(bestServiceStreak, serviceStreak);
           }
 
+          const tableAura = tableAuras[tbl.index];
+          const masteryInfo = getDishMasteryInfo(doneOrd.dishId, totalDishSales[doneOrd.dishId] ?? 0);
           const baseTipRate = rating >= 4.5 ? 0.12 : 0.05;
           const ambienceTipBoost = ambience.tipBonusPct / 100;
+          const auraTipBoost = (tableAura?.tipBonusPct ?? 0) / 100;
+          const masteryTipBoost = masteryInfo.tipBonusPct / 100;
           const flowerBoost = hasFlowerDecor ? 0.15 : 0;
           const charlesBoost = hasCharlesOnDuty ? 0.15 : 0;
           const specialBoost = activeSpecialDishId === doneOrd.dishId ? 0.08 : 0;
@@ -2110,6 +2308,8 @@ export function stepRestaurantSimulation(
             MAX_TIP_RATE,
             baseTipRate +
               ambienceTipBoost +
+              auraTipBoost +
+              masteryTipBoost +
               flowerBoost +
               charlesBoost +
               specialBoost +
@@ -2157,7 +2357,9 @@ export function stepRestaurantSimulation(
           });
           completedOrderIds.add(doneOrd.id);
         }
-        tbl.status = 'empty';
+        tbl.status = 'dirty';
+        tbl.dirtyRemainingSec = baseDirtyCleanSec;
+        tbl.cleaningWaiterId = null;
         tbl.customerName = null;
         tbl.customerType = undefined;
         tbl.activeOrderId = null;
@@ -2579,21 +2781,24 @@ export function computeRestaurantRoiDashboard(
         marketIngredientCostVnd += unitPrice * req;
       }
       marketIngredientCostVnd = Math.round(marketIngredientCostVnd);
-      const grossProfitVnd = dish.sellPriceVnd - marketIngredientCostVnd;
+      const servedTotal = totalSalesMap[dish.id] ?? 0;
+      const mastery = getDishMasteryInfo(dish.id, servedTotal);
+      const effectiveSellPriceVnd = mastery.effectiveSellPriceVnd;
+      const grossProfitVnd = effectiveSellPriceVnd - marketIngredientCostVnd;
       const roiPct =
         marketIngredientCostVnd > 0
           ? Math.round((grossProfitVnd / marketIngredientCostVnd) * 1000) / 10
           : 999;
       const marginPct =
-        dish.sellPriceVnd > 0
-          ? Math.round((grossProfitVnd / dish.sellPriceVnd) * 1000) / 10
+        effectiveSellPriceVnd > 0
+          ? Math.round((grossProfitVnd / effectiveSellPriceVnd) * 1000) / 10
           : 0;
       const profitPerSecondVnd = Math.round(grossProfitVnd / Math.max(0.5, dish.cookSeconds));
       return {
         dishId: dish.id,
         name: dish.name,
         itemKind: dish.itemKind,
-        sellPriceVnd: dish.sellPriceVnd,
+        sellPriceVnd: effectiveSellPriceVnd,
         cookSeconds: dish.cookSeconds,
         unlocked: state.unlockedDishes.includes(dish.id),
         inActiveMenu: state.activeMenu.includes(dish.id),
@@ -2605,7 +2810,12 @@ export function computeRestaurantRoiDashboard(
         isSellingAtLoss: grossProfitVnd < 0,
         isLowMargin: grossProfitVnd >= 0 && marginPct < 15,
         servedCycle: cycleSalesMap[dish.id] ?? 0,
-        servedTotal: totalSalesMap[dish.id] ?? 0,
+        servedTotal,
+        masteryLevel: mastery.level,
+        masteryPriceBonusPct: mastery.priceBonusPct,
+        masteryTipBonusPct: mastery.tipBonusPct,
+        masteryNextThreshold: mastery.nextThreshold,
+        masteryProgressPct: mastery.progressPct,
       };
     })
     .sort((a, b) => {
@@ -2753,7 +2963,7 @@ export function buyRestaurantAsset(
   balanceVnd: number,
   assetId: string,
 ): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
-  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId];
+  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId] ?? WALL_EDGE_BY_ID[assetId];
   if (!item) {
     return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm xây dựng không tồn tại.' };
   }
@@ -2803,7 +3013,7 @@ export function sellRestaurantAsset(
   balanceVnd: number,
   assetId: string,
 ): { state: RestaurantState; nextBalanceVnd: number; error?: string } {
-  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId];
+  const item = BUILD_ASSET_BY_ID[assetId] ?? SURFACE_BY_ID[assetId] ?? WALL_EDGE_BY_ID[assetId];
   if (!item) {
     return { state, nextBalanceVnd: balanceVnd, error: 'Vật phẩm không tồn tại.' };
   }
@@ -2818,9 +3028,12 @@ export function sellRestaurantAsset(
   };
   const ownedCount = ownedAssets[assetId] ?? 0;
   const surfacePlacedCounts = SURFACE_BY_ID[assetId] ? countPlacedSurfaceUnits(curLayout) : null;
+  const wallPlacedCounts = WALL_EDGE_BY_ID[assetId] ? countPlacedWallUnits(curLayout) : null;
   const placedCount = surfacePlacedCounts
     ? surfacePlacedCounts[assetId] ?? 0
-    : curLayout.items.filter((it) => it.assetId === assetId).length;
+    : wallPlacedCounts
+      ? wallPlacedCounts[assetId] ?? 0
+      : curLayout.items.filter((it) => it.assetId === assetId).length;
   if (ownedCount - placedCount <= 0) {
     return {
       state,
@@ -2999,10 +3212,17 @@ export function saveRestaurantLayout(
   for (const [surfId, unitQty] of Object.entries(countPlacedSurfaceUnits(normalized))) {
     usedCounts[surfId] = (usedCounts[surfId] ?? 0) + unitQty;
   }
+  for (const [wallId, wallQty] of Object.entries(countPlacedWallUnits(normalized))) {
+    usedCounts[wallId] = (usedCounts[wallId] ?? 0) + wallQty;
+  }
   for (const [assetId, count] of Object.entries(usedCounts)) {
     const owned = ownedAssets[assetId] ?? state.ownedDecor?.[assetId] ?? 0;
     if (count > owned) {
-      const label = BUILD_ASSET_BY_ID[assetId]?.name ?? SURFACE_BY_ID[assetId]?.name ?? assetId;
+      const label =
+        BUILD_ASSET_BY_ID[assetId]?.name ??
+        SURFACE_BY_ID[assetId]?.name ??
+        WALL_EDGE_BY_ID[assetId]?.name ??
+        assetId;
       errors.push(`Bạn chỉ sở hữu ${owned} ${label} (đang đặt ${count}).`);
     }
   }

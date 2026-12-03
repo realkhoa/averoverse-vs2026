@@ -17,7 +17,7 @@ import { getDishVisualSpec } from '../assets/dishGroups';
 import type { ShippingBinItem } from '../sdk/types';
 import type { SelectedBuildTarget } from '../store/useBistroStore';
 import { mountAssetSlotIntoGroup } from './GlbRegistry';
-import { createDishGroup, mountBuildAssetModel } from './ProceduralFactories';
+import { createDirtyPlatesGroup, createDishGroup, mountBuildAssetModel } from './ProceduralFactories';
 import {
   clearChildSubtrees,
   disposeSubtree,
@@ -26,7 +26,7 @@ import {
   NOOP_RAYCAST,
 } from './ThreePool';
 import type { OverlayConfig, WorldOverlayManager } from './WorldOverlayManager';
-import { elPill } from './WorldOverlayManager';
+import { elFloatingIcon, elPill } from './WorldOverlayManager';
 
 /**
  * @file bistro-3d/src/engine/StationsLayer.ts
@@ -216,23 +216,31 @@ export class StationsLayer {
         });
       }
 
-      // Dining table served dish overlay
-      const nextDishId =
+      // Dining table served dish or dirty plates overlay
+      const nextDishSig =
         spec.role === 'diningTable' && tbl?.status === 'eating' && activeOrder?.dishId
-          ? activeOrder.dishId
-          : '';
-      if (rec.dishSig !== nextDishId) {
-        rec.dishSig = nextDishId;
+          ? `eat:${activeOrder.dishId}`
+          : spec.role === 'diningTable' && tbl?.status === 'dirty'
+            ? 'dirty'
+            : '';
+      if (rec.dishSig !== nextDishSig) {
+        rec.dishSig = nextDishSig;
         rec.cancelDishGlb?.();
         clearChildSubtrees(rec.dishSlot);
-        if (nextDishId) {
-          const dishSpec = getDishVisualSpec(nextDishId);
+        if (nextDishSig.startsWith('eat:')) {
+          const dishId = nextDishSig.slice(4);
+          const dishSpec = getDishVisualSpec(dishId);
           const wrap = new THREE.Group();
           wrap.position.set(0, 0.77, 0.08);
           rec.dishSlot.add(wrap);
           rec.cancelDishGlb = mountAssetSlotIntoGroup(wrap, dishSpec.archetype, () =>
             createDishGroup(dishSpec),
           );
+        } else if (nextDishSig === 'dirty') {
+          const wrap = new THREE.Group();
+          wrap.position.set(0, 0.77, 0.08);
+          wrap.add(createDirtyPlatesGroup().group);
+          rec.dishSlot.add(wrap);
         }
       }
 
@@ -241,11 +249,10 @@ export class StationsLayer {
       const specName = spec.name;
       const tblStatus = tbl?.status ?? null;
       const patiencePct = Math.round(tbl?.patiencePct ?? 100);
-      const eatRem = Math.max(0, Math.round(tbl?.eatRemainingSec ?? 0));
       const custType: CustomerArchetype = tbl
         ? (tbl.customerType ?? resolveCustomerType(tbl.customerName))
         : 'regular';
-      const dishName = activeOrder?.dishName ?? null;
+      const activeDishKind = activeOrder?.dishId ? RESTAURANT_DISHES[activeOrder.dishId]?.itemKind : undefined;
       const orderPriority = Boolean(activeOrder?.priority);
 
       const capturedRec = rec;
@@ -361,70 +368,37 @@ export class StationsLayer {
         }
 
         if (spec.role === 'diningTable') {
-          const showStatus =
-            tblStatus !== null && (tblStatus !== 'empty' || isTableSel || isHovered);
-          if (!showStatus || tblNum === undefined) return null;
-          const custIcon = custType === 'critic' ? '🎩' : custType === 'tourist' ? '🧳' : '';
-          const sig = `tbl:${tblNum}:${tblStatus}:${patiencePct}:${eatRem}:${isHovered ? 1 : 0}:${
-            isTableSel ? 1 : 0
-          }:${custIcon}:${dishName ?? ''}:${orderPriority ? 1 : 0}`;
+          if (!tblStatus || tblStatus === 'empty' || tblNum === undefined) return null;
+          let icon = '';
+          let extraClass = '';
+          if (tblStatus === 'dirty') {
+            icon = '🧽';
+            extraClass = 'animate-pulse';
+          } else if (tblStatus === 'eating') {
+            icon = activeDishKind === 'drink' ? '🧋' : '🍜';
+          } else if (patiencePct < 35) {
+            icon = '😠';
+            extraClass = 'animate-bounce';
+          } else if (orderPriority) {
+            icon = '⚡';
+          } else if (custType === 'critic') {
+            icon = '🎩';
+          } else {
+            icon = '💭';
+          }
+          const sig = `tbl:${tblNum}:${tblStatus}:${icon}:${extraClass}`;
+          const offset: [number, number, number] =
+            tblStatus === 'dirty' ? [0, 1.06, 0.06] : [0, 1.48, 0.45];
           return {
             key: `station:${capturedRec.uid}`,
             anchorObj: capturedRec.root,
-            localOffset: [0, 1.78, 0],
+            localOffset: offset,
             distanceFactor: 14,
             zIndexRange: [10, 1],
             contentSig: sig,
             renderContent: (el) => {
               el.innerHTML = '';
-              if (tblStatus === 'waiting_order') {
-                const box = document.createElement('div');
-                box.className = `rounded-lg bg-[#25160e]/90 border px-1.5 py-0.5 text-[9px] text-amber-50 shadow whitespace-nowrap min-w-[54px] ${
-                  orderPriority ? 'border-amber-300' : 'border-amber-400/60'
-                }`;
-                if (isHovered || isTableSel || custIcon || orderPriority) {
-                  const row = document.createElement('div');
-                  row.className = 'font-bold text-amber-200 mb-0.5 flex items-center justify-between gap-1';
-                  const left = document.createElement('span');
-                  left.textContent = `${custIcon ? `${custIcon} ` : ''}#${tblNum}${
-                    (isHovered || isTableSel) && dishName ? ` · ${dishName}` : ''
-                  }`;
-                  row.appendChild(left);
-                  if (orderPriority) {
-                    const bolt = document.createElement('span');
-                    bolt.className = 'text-amber-300';
-                    bolt.textContent = '⚡';
-                    row.appendChild(bolt);
-                  }
-                  box.appendChild(row);
-                }
-                const track = document.createElement('div');
-                track.className = 'h-1.5 w-full rounded-full bg-black/45 overflow-hidden';
-                const fill = document.createElement('div');
-                fill.className = `h-full transition-all ${
-                  patiencePct < 35
-                    ? 'bg-red-500'
-                    : patiencePct < 65
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400'
-                }`;
-                fill.style.width = `${Math.max(0, Math.min(100, patiencePct))}%`;
-                track.appendChild(fill);
-                box.appendChild(track);
-                el.appendChild(box);
-              } else if (tblStatus === 'eating') {
-                const div = document.createElement('div');
-                div.className =
-                  'rounded-lg bg-[#25160e]/90 border border-emerald-400/60 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300 shadow whitespace-nowrap';
-                div.textContent = `🍽️ ${eatRem}s`;
-                el.appendChild(div);
-              } else {
-                const div = document.createElement('div');
-                div.className =
-                  'rounded-lg bg-[#25160e]/90 border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 shadow whitespace-nowrap';
-                div.textContent = `Bàn #${tblNum} · Trống`;
-                el.appendChild(div);
-              }
+              el.appendChild(elFloatingIcon(icon, { sizePx: 16, extraClass }));
             },
           };
         }

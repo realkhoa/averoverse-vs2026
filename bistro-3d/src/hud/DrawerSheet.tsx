@@ -1,9 +1,6 @@
-import { getRestaurantState } from '@averoverse-restaurant';
-import { X } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { useBistroStore, type BistroDrawerTab } from '../store/useBistroStore';
 import { HOTBAR_ITEMS } from './BottomDock';
-import { formatVnd } from './format';
 import { FridgeMarketPanel } from './panels/FridgeMarketPanel';
 import { MenuPanel } from './panels/MenuPanel';
 import { RoiDashboardPanel } from './panels/RoiDashboardPanel';
@@ -13,7 +10,7 @@ import { UpgradesQuestsPanel } from './panels/UpgradesQuestsPanel';
 
 /**
  * @file bistro-3d/src/hud/DrawerSheet.tsx
- * @brief Centered "Bistro Folio" 2-page book modal with Bookmark tabs + Kitchen Ticket table inspector.
+ * @brief Centered "Bistro Folio" 2-page book modal with Bookmark tabs and tactile feedback toast.
  */
 
 const TITLES: Record<Exclude<BistroDrawerTab, null>, { icon: string; title: string }> = {
@@ -28,9 +25,6 @@ const TITLES: Record<Exclude<BistroDrawerTab, null>, { icon: string; title: stri
 export function DrawerSheet() {
   const activeDrawer = useBistroStore((s) => s.activeDrawer);
   const setActiveDrawer = useBistroStore((s) => s.setActiveDrawer);
-  const selectedTableIndex = useBistroStore((s) => s.selectedTableIndex);
-  const setSelectedTableIndex = useBistroStore((s) => s.setSelectedTableIndex);
-  const activeGarden = useBistroStore((s) => s.visitingState ?? s.gardenState);
   const feedback = useBistroStore((s) => s.feedback);
   const clearFeedback = useBistroStore((s) => s.clearFeedback);
   const cozyMode = useBistroStore((s) => s.cozyMode);
@@ -40,25 +34,6 @@ export function DrawerSheet() {
     const t = setTimeout(() => clearFeedback(), 4200);
     return () => clearTimeout(t);
   }, [feedback, clearFeedback]);
-
-  const restaurant = useMemo(
-    () => getRestaurantState(activeGarden.restaurant),
-    [activeGarden.restaurant],
-  );
-  const selectedTable = useMemo(
-    () =>
-      selectedTableIndex !== null
-        ? restaurant.tables.find((t) => t.index === selectedTableIndex) ?? null
-        : null,
-    [restaurant.tables, selectedTableIndex],
-  );
-  const selectedOrder = useMemo(
-    () =>
-      selectedTable?.activeOrderId
-        ? restaurant.orders.find((o) => o.id === selectedTable.activeOrderId) ?? null
-        : null,
-    [restaurant.orders, selectedTable],
-  );
 
   if (cozyMode) return null;
 
@@ -83,68 +58,6 @@ export function DrawerSheet() {
             >
               Đóng
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Compact Kitchen Ticket (Table Inspector) */}
-      {selectedTable && !activeDrawer && (
-        <div className="folio-shell fixed right-3 top-16 z-30 w-64 rounded-2xl p-1.5">
-          <div className="folio-page rounded-xl p-3 text-xs space-y-2">
-            <div
-              className="flex items-center justify-between border-b pb-1.5"
-              style={{ borderColor: 'var(--paper-line)' }}
-            >
-              <span className="font-display text-sm font-extrabold">
-                📌 Phiếu Bàn #{selectedTable.index}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedTableIndex(null)}
-                className="rounded-lg p-1 hover:bg-black/10"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {selectedTable.status === 'empty' ? (
-              <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                Bàn trống, sẵn sàng đón lượt khách mới.
-              </div>
-            ) : (
-              <div className="space-y-1.5 text-[11px]">
-                <div>
-                  Khách: <strong>{selectedTable.customerName}</strong>
-                </div>
-                {selectedOrder && (
-                  <div className="font-semibold" style={{ color: 'var(--ceramic)' }}>
-                    {selectedOrder.dishName} ({formatVnd(selectedOrder.priceVnd)})
-                  </div>
-                )}
-                {selectedTable.status === 'waiting_order' ? (
-                  <div className="space-y-1 pt-0.5">
-                    <div className="flex justify-between text-[10px]">
-                      <span>Kiên nhẫn</span>
-                      <span className="font-num font-bold">
-                        {Math.round(selectedTable.patiencePct)}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-black/15">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${selectedTable.patiencePct}%`,
-                          background: selectedTable.patiencePct < 35 ? 'var(--wax)' : 'var(--gold)',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="font-num font-bold" style={{ color: 'var(--herb)' }}>
-                    🍽️ Đang thưởng thức · {selectedTable.eatRemainingSec.toFixed(1)}s
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
       )}

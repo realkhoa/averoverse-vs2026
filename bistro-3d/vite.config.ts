@@ -10,7 +10,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * @file bistro-3d/vite.config.ts
  * @brief Vite config for AveroVerse Bistro 3D (Isometric Cozy Low-Poly Web client).
  */
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? '/bistro3d/' : '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -44,4 +45,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

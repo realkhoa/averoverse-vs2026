@@ -1,4 +1,4 @@
-import type { SurfaceCatalogItem } from '@averoverse-spatial';
+import type { SurfaceCatalogItem, WallEdgeSpec } from '@averoverse-spatial';
 import { BUILD_ASSET_BY_ID } from '@averoverse-spatial';
 import * as THREE from 'three';
 import type { AssetId, CustomerAssetId, DecorAssetId } from '../assets/assetManifest';
@@ -567,22 +567,95 @@ export function createCustomerAvatarGroup(
     return { group: g };
   }
 
+  const pantsMat = getStandardMat({ color: '#334155', roughness: 0.8 });
+  const shoeMat = getStandardMat({ color: '#1e293b', roughness: 0.85 });
+  const shirtMat = getStandardMat({ color: shirtColor, roughness: 0.7 });
+
   g.add(
-    makeMesh(getBoxGeom(0.32, 0.24, 0.34), getStandardMat({ color: '#334155', roughness: 0.8 }), {
-      pos: [0, 0.46, 0.04],
+    // Pelvis resting squarely on chair cushion
+    makeMesh(getBoxGeom(0.3, 0.14, 0.24), pantsMat, {
+      pos: [0, 0.45, -0.02],
       castShadow: true,
     }),
-    makeMesh(getCapsuleGeom(0.17, 0.26, 6, 10), getStandardMat({ color: shirtColor, roughness: 0.7 }), {
-      pos: [0, 0.78, 0.1],
+    // Bent thighs extending forward toward table (+Z)
+    makeMesh(getBoxGeom(0.11, 0.11, 0.28), pantsMat, {
+      pos: [-0.09, 0.43, 0.11],
       castShadow: true,
     }),
+    makeMesh(getBoxGeom(0.11, 0.11, 0.28), pantsMat, {
+      pos: [0.09, 0.43, 0.11],
+      castShadow: true,
+    }),
+    // Hanging shins in front of chair edge
+    makeMesh(getBoxGeom(0.1, 0.28, 0.1), pantsMat, {
+      pos: [-0.09, 0.23, 0.22],
+      castShadow: true,
+    }),
+    makeMesh(getBoxGeom(0.1, 0.28, 0.1), pantsMat, {
+      pos: [0.09, 0.23, 0.22],
+      castShadow: true,
+    }),
+    // Shoes resting near floor
+    makeMesh(getBoxGeom(0.1, 0.06, 0.14), shoeMat, {
+      pos: [-0.09, 0.06, 0.24],
+      castShadow: true,
+    }),
+    makeMesh(getBoxGeom(0.1, 0.06, 0.14), shoeMat, {
+      pos: [0.09, 0.06, 0.24],
+      castShadow: true,
+    }),
+    // Torso & arms angled toward table
+    makeMesh(getCapsuleGeom(0.17, 0.26, 6, 10), shirtMat, {
+      pos: [0, 0.76, 0.02],
+      castShadow: true,
+    }),
+    makeMesh(getBoxGeom(0.08, 0.08, 0.22), shirtMat, {
+      pos: [-0.18, 0.73, 0.12],
+      castShadow: true,
+    }),
+    makeMesh(getBoxGeom(0.08, 0.08, 0.22), shirtMat, {
+      pos: [0.18, 0.73, 0.12],
+      castShadow: true,
+    }),
+    // Head & hat
     makeMesh(getSphereGeom(0.17, 12, 12), getStandardMat({ color: '#fdba74', roughness: 0.6 }), {
-      pos: [0, 1.15, 0.1],
+      pos: [0, 1.13, 0.04],
       castShadow: true,
     }),
     makeMesh(hatGeom, getStandardMat({ color: hatColor, roughness: 0.75 }), {
-      pos: [0, 1.24, 0.1],
+      pos: [0, 1.22, 0.04],
       castShadow: true,
+    }),
+  );
+  return { group: g };
+}
+
+export function createDirtyPlatesGroup(): ProceduralBuilt {
+  const g = new THREE.Group();
+  const dirtyPlateMat = getStandardMat({ color: '#e2e8f0', roughness: 0.55 });
+  const leftoverMat = getStandardMat({ color: '#92400e', roughness: 0.85 });
+  const napkinMat = getStandardMat({ color: '#cbd5e1', roughness: 0.9 });
+
+  g.add(
+    makeMesh(getCylinderGeom(0.14, 0.11, 0.03, 12), dirtyPlateMat, {
+      pos: [-0.08, 0.015, 0],
+      castShadow: true,
+    }),
+    makeMesh(getCylinderGeom(0.12, 0.09, 0.03, 12), dirtyPlateMat, {
+      pos: [-0.04, 0.042, 0.02],
+      rot: [0.06, 0, -0.05],
+      castShadow: true,
+    }),
+    makeMesh(getCylinderGeom(0.045, 0.04, 0.09, 10), dirtyPlateMat, {
+      pos: [0.15, 0.045, -0.04],
+      castShadow: true,
+    }),
+    makeMesh(getBoxGeom(0.07, 0.018, 0.06), napkinMat, {
+      pos: [0.12, 0.01, 0.08],
+      rot: [0, 0.4, 0],
+    }),
+    makeMesh(getBoxGeom(0.05, 0.015, 0.04), leftoverMat, {
+      pos: [-0.04, 0.06, 0.02],
     }),
   );
   return { group: g };
@@ -1128,6 +1201,48 @@ export function createWallpaperPreviewGroup(surf: SurfaceCatalogItem): THREE.Gro
   for (const x of [-0.28, 0.28]) {
     g.add(
       makeMesh(getBoxGeom(0.18, 0.46, 0.02), trimMat, { pos: [x, 0.8, 0.075] }),
+    );
+  }
+  return g;
+}
+
+/** 3D Interior Edge Wall / Door / Pass Window model for thumbnail snapshot studio */
+export function createWallEdgePreviewGroup(wall: WallEdgeSpec): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = getStandardMat({ color: wall.primaryHex, roughness: 0.78 });
+  const accentMat = getStandardMat({ color: wall.accentHex, roughness: 0.48 });
+
+  // Mini floor tile edge base showing the outer seam placement
+  g.add(
+    makeMesh(getBoxGeom(1.0, 0.04, 0.44), getStandardMat({ color: '#475569', roughness: 0.85 }), {
+      pos: [0, 0.02, 0],
+    }),
+  );
+
+  if (wall.kind === 'solid') {
+    g.add(
+      makeMesh(getBoxGeom(0.96, 1.18, 0.14), bodyMat, { pos: [0, 0.63, 0] }),
+      makeMesh(getBoxGeom(1.0, 0.06, 0.17), accentMat, { pos: [0, 1.24, 0] }),
+    );
+  } else if (wall.kind === 'half') {
+    g.add(
+      makeMesh(getBoxGeom(0.96, 0.62, 0.14), bodyMat, { pos: [0, 0.35, 0] }),
+      makeMesh(getBoxGeom(0.98, 0.07, 0.19), accentMat, { pos: [0, 0.68, 0] }),
+    );
+  } else if (wall.kind === 'door') {
+    g.add(
+      makeMesh(getBoxGeom(0.16, 1.15, 0.16), bodyMat, { pos: [-0.4, 0.6, 0] }),
+      makeMesh(getBoxGeom(0.16, 1.15, 0.16), bodyMat, { pos: [0.4, 0.6, 0] }),
+      makeMesh(getBoxGeom(0.96, 0.22, 0.16), bodyMat, { pos: [0, 1.12, 0] }),
+      makeMesh(getBoxGeom(0.66, 0.03, 0.18), accentMat, { pos: [0, 0.05, 0] }),
+    );
+  } else {
+    g.add(
+      makeMesh(getBoxGeom(0.96, 0.56, 0.15), bodyMat, { pos: [0, 0.32, 0] }),
+      makeMesh(getBoxGeom(1.0, 0.07, 0.24), accentMat, { pos: [0, 0.62, 0] }),
+      makeMesh(getBoxGeom(0.12, 0.62, 0.14), bodyMat, { pos: [-0.42, 0.92, 0] }),
+      makeMesh(getBoxGeom(0.12, 0.62, 0.14), bodyMat, { pos: [0.42, 0.92, 0] }),
+      makeMesh(getBoxGeom(0.96, 0.2, 0.14), bodyMat, { pos: [0, 1.18, 0] }),
     );
   }
   return g;

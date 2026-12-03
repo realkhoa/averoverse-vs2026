@@ -20,11 +20,15 @@ import {
   BISTRO_GRID_WIDTH,
   BUILD_ASSET_BY_ID,
   countPlacedSurfaceUnits,
+  countPlacedWallUnits,
   DEFAULT_OWNED_SURFACES,
   getRotatedFootprint,
+  isValidInteriorWallEdge,
   normalizeBistroLayout,
+  parseWallPanelKey,
   SURFACE_BY_ID,
   validateBistroLayout,
+  WALL_EDGE_BY_ID,
   type BistroLayoutState,
   type GridRotation,
 } from '@averoverse-spatial';
@@ -98,10 +102,13 @@ export type BootPhase =
   | 'ready'
   | 'error';
 
+export type WallViewMode = 'cutaway' | 'full' | 'low';
+
 export type SelectedBuildTarget =
   | { kind: 'placed_item'; uid: string }
   | { kind: 'new_asset'; assetId: string; mode?: 'buy' | 'warehouse' }
   | { kind: 'surface_unit'; surfaceId: string; mode: 'buy' | 'warehouse' }
+  | { kind: 'wall_edge'; wallAssetId: string; mode?: 'buy' | 'warehouse' }
   | null;
 
 const UI_THEME_KEY = 'averoverse_bistro3d_theme';
@@ -156,6 +163,8 @@ interface BistroStoreState {
   buildRotation: GridRotation;
   hoverGridCell: { gx: number; gz: number } | null;
   hoverWallKey: string | null;
+  hoverEdgeKey: string | null;
+  wallViewMode: WallViewMode;
   showDebugPaths: boolean;
   // Boot & Preload Gate
   bootPhase: BootPhase;
@@ -202,9 +211,12 @@ interface BistroStoreState {
   setSelectedBuildTarget: (target: SelectedBuildTarget) => void;
   setHoverGridCell: (cell: { gx: number; gz: number } | null) => void;
   setHoverWallKey: (wallKey: string | null) => void;
+  setHoverEdgeKey: (edgeKey: string | null) => void;
+  cycleWallViewMode: () => void;
   rotateBuildTarget: () => void;
   placeOrMoveAtCell: (gx: number, gz: number) => void;
   placeWallPanel: (wallKey: string) => void;
+  placeOrRemoveWallEdge: (edgeKey: string) => void;
   storeSelectedItem: () => void;
   applyDraftSurface: (surfaceId: string) => boolean;
   saveDraftLayoutToServer: () => Promise<boolean>;
@@ -549,6 +561,8 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     buildRotation: 0,
     hoverGridCell: null,
     hoverWallKey: null,
+    hoverEdgeKey: null,
+    wallViewMode: 'cutaway',
     showDebugPaths: false,
     bootPhase: 'idle',
     bootProgress: 0,
@@ -1072,6 +1086,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         buildRotation: 0,
         hoverGridCell: null,
         hoverWallKey: null,
+        hoverEdgeKey: null,
       });
     },
 
@@ -1082,6 +1097,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         selectedBuildTarget: null,
         hoverGridCell: null,
         hoverWallKey: null,
+        hoverEdgeKey: null,
       }),
 
     setSelectedBuildTarget: (target) => {
@@ -1092,12 +1108,29 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       } else if (target?.kind === 'new_asset') {
         nextRot = s.buildRotation;
       }
-      set({ selectedBuildTarget: target, buildRotation: nextRot, hoverWallKey: null });
+      set({
+        selectedBuildTarget: target,
+        buildRotation: nextRot,
+        hoverWallKey: null,
+        hoverEdgeKey: null,
+      });
     },
 
     setHoverGridCell: (cell) => set({ hoverGridCell: cell }),
 
     setHoverWallKey: (wallKey) => set({ hoverWallKey: wallKey }),
+
+    setHoverEdgeKey: (edgeKey) => set({ hoverEdgeKey: edgeKey }),
+
+    cycleWallViewMode: () =>
+      set((s) => ({
+        wallViewMode:
+          s.wallViewMode === 'cutaway'
+            ? 'full'
+            : s.wallViewMode === 'full'
+              ? 'low'
+              : 'cutaway',
+      })),
 
     rotateBuildTarget: () => {
       const s = get();
@@ -1282,7 +1315,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       const target = s.selectedBuildTarget;
       const surf = SURFACE_BY_ID[target.surfaceId];
       if (!surf || surf.slot !== 'wallStyle') return;
-      if (!wallKey.startsWith('back:') && !wallKey.startsWith('left:')) return;
+      if (!parseWallPanelKey(wallKey)) return;
       const prevPanel = s.draftLayout.wallPanels?.[wallKey];
       if (prevPanel === surf.id) return;
 
@@ -1337,6 +1370,83 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         selectedBuildTarget: placedAfter >= owned ? null : target,
       });
       audioController.playSfx('ding');
+    },
+
+    placeOrRemoveWallEdge: (edgeKey) => {
+      const s = get();
+      if (!s.buildMode || !s.draftLayout || s.selectedBuildTarget?.kind !== 'wall_edge') return;
+      if (!isValidInteriorWallEdge(edgeKey)) return;
+      const target = s.selectedBuildTarget;
+      const spec = WALL_EDGE_BY_ID[target.wallAssetId];
+      if (!spec) return;
+
+      const prevWallId = s.draftLayout.walls?.[edgeKey];
+      // Toggle remove: clicking an edge that already has this exact wall type stores it back in Kho
+      if (prevWallId === spec.id) {
+        const nextWalls = { ...(s.draftLayout.walls ?? {}) };
+        delete nextWalls[edgeKey];
+        const nextLayout = normalizeBistroLayout({
+          ...s.draftLayout,
+          walls: nextWalls,
+        });
+        set({ draftLayout: nextLayout });
+        audioController.playSfx('ding');
+        return;
+      }
+
+      const rest = getRestaurantState(s.gardenState.restaurant);
+      const owned = (rest.ownedAssets ?? {})[spec.id] ?? 0;
+      const placedBefore = countPlacedWallUnits(s.draftLayout)[spec.id] ?? 0;
+      const hasStock = owned - placedBefore > 0;
+
+      if (hasStock) {
+        const nextWalls = { ...(s.draftLayout.walls ?? {}), [edgeKey]: spec.id };
+        const nextLayout = normalizeBistroLayout({
+          ...s.draftLayout,
+          walls: nextWalls,
+        });
+        const placedAfter = countPlacedWallUnits(nextLayout)[spec.id] ?? 0;
+        set({
+          draftLayout: nextLayout,
+          selectedBuildTarget:
+            target.mode === 'warehouse' && placedAfter >= owned ? null : target,
+        });
+        audioController.playSfx('ding');
+        return;
+      }
+
+      if (target.mode === 'warehouse') {
+        set({ selectedBuildTarget: null });
+        return;
+      }
+
+      if (s.gardenState.balanceVnd < spec.priceVnd) {
+        audioController.playSfx('error');
+        set({
+          feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
+        });
+        return;
+      }
+
+      const nextWalls = { ...(s.draftLayout.walls ?? {}), [edgeKey]: spec.id };
+      const nextLayout = normalizeBistroLayout({
+        ...s.draftLayout,
+        walls: nextWalls,
+      });
+      audioController.playSfx('ding');
+      queueBackgroundBuyAsset(
+        spec.id,
+        spec.priceVnd,
+        nextLayout,
+        (draft) => {
+          if (draft.walls?.[edgeKey] !== spec.id) return draft;
+          const restored = { ...(draft.walls ?? {}) };
+          if (prevWallId) restored[edgeKey] = prevWallId;
+          else delete restored[edgeKey];
+          return normalizeBistroLayout({ ...draft, walls: restored });
+        },
+        false,
+      );
     },
 
     storeSelectedItem: () => {
@@ -1398,6 +1508,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           selectedBuildTarget: null,
           hoverGridCell: null,
           hoverWallKey: null,
+          hoverEdgeKey: null,
         });
         return true;
       } finally {

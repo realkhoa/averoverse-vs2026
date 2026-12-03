@@ -201,6 +201,7 @@ import {
   buyRestaurantSurface,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  getDishMasteryInfo,
   getFridgeUsedCount,
   getRestaurantAmbienceOverview,
   getRestaurantBaselineSummary,
@@ -223,9 +224,14 @@ import {
   BistroAgentSimulator,
   buildColliderGrid,
   computeBistroAmbience,
+  computeFloorConnectedMask,
+  computeTableDecorAuras,
   createDefaultBistroLayout,
   findPathAStar,
+  getExpectedInteractSlotsForItem,
+  hitPointToSubCell,
   validateBistroLayout,
+  worldToGrid,
 } from '../src/restaurant/bistroSpatialEngine';
 import { executeRestaurantAction } from '../worker/restaurant';
 import {
@@ -7316,6 +7322,770 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     const sold = sellRestaurantAsset(unplacedSave.state, boughtWall.nextBalanceVnd, 'terracotta_checker');
     expect(sold.error).toBeUndefined();
     expect(sold.nextBalanceVnd).toBe(boughtWall.nextBalanceVnd + Math.round(12_000 * 0.65));
+  });
+
+  it('computes Dish Mastery Lv.1-Lv.5 bonuses (+price and +tip) and reflects them in ROI dashboard', () => {
+    const basePrice = RESTAURANT_DISHES.pho_bo.sellPriceVnd;
+    const lv0 = getDishMasteryInfo('pho_bo', 0);
+    expect(lv0.level).toBe(0);
+    expect(lv0.priceBonusPct).toBe(0);
+    expect(lv0.tipBonusPct).toBe(0);
+    expect(lv0.effectiveSellPriceVnd).toBe(basePrice);
+    expect(lv0.nextThreshold).toBe(10);
+    expect(lv0.progressPct).toBe(0);
+
+    const lv1 = getDishMasteryInfo('pho_bo', 10);
+    expect(lv1.level).toBe(1);
+    expect(lv1.priceBonusPct).toBe(4);
+    expect(lv1.tipBonusPct).toBe(2);
+    expect(lv1.effectiveSellPriceVnd).toBe(Math.round(basePrice * 1.04));
+    expect(lv1.nextThreshold).toBe(30);
+
+    const lv3 = getDishMasteryInfo('pho_bo', 80);
+    expect(lv3.level).toBe(3);
+    expect(lv3.priceBonusPct).toBe(12);
+    expect(lv3.tipBonusPct).toBe(6);
+    expect(lv3.nextThreshold).toBe(150);
+
+    const lv5 = getDishMasteryInfo('pho_bo', 300);
+    expect(lv5.level).toBe(5);
+    expect(lv5.priceBonusPct).toBe(20);
+    expect(lv5.tipBonusPct).toBe(10);
+    expect(lv5.effectiveSellPriceVnd).toBe(Math.round(basePrice * 1.2));
+    expect(lv5.nextThreshold).toBeNull();
+    expect(lv5.progressPct).toBe(100);
+
+    const rest = createInitialRestaurantState();
+    rest.totalDishSales = { pho_bo: 300 };
+    const roi = computeRestaurantRoiDashboard(rest);
+    const phoRow = roi.dishes.find((d) => d.dishId === 'pho_bo');
+    expect(phoRow?.masteryLevel).toBe(5);
+    expect(phoRow?.masteryPriceBonusPct).toBe(20);
+    expect(phoRow?.masteryTipBonusPct).toBe(10);
+    expect(phoRow?.sellPriceVnd).toBe(Math.round(basePrice * 1.2));
+  });
+
+  it('computes per-table Functional Decor Aura bonuses with deduping, caps, and distance cutoff', () => {
+    const baseLayout = createDefaultBistroLayout();
+    const layoutWithAuras = {
+      ...baseLayout,
+      items: [
+        ...baseLayout.items.filter((i) => !i.assetId.startsWith('table_')),
+        { uid: 'tbl_near', assetId: 'table_bistro_wood', gx: 5, gz: 5, rotation: 0 as const },
+        { uid: 'tbl_far', assetId: 'table_bistro_wood', gx: 12, gz: 9, rotation: 0 as const },
+        // Two duplicate gramophones + one koi fountain near tbl_near -> calm should dedupe to 0.80 floor
+        { uid: 'aura_g1', assetId: 'vintage_gramophone', gx: 6, gz: 5, rotation: 0 as const },
+        { uid: 'aura_g2', assetId: 'vintage_gramophone', gx: 4, gz: 5, rotation: 0 as const },
+        { uid: 'aura_koi', assetId: 'koi_fountain', gx: 5, gz: 6, rotation: 0 as const },
+        // Two distinct lighting auras near tbl_near -> +10% tip cap
+        { uid: 'aura_lamp', assetId: 'brass_floor_lamp', gx: 5, gz: 4, rotation: 0 as const },
+        { uid: 'aura_lantern', assetId: 'izakaya_lantern_cluster', gx: 6, gz: 4, rotation: 0 as const },
+      ],
+    };
+
+    const auras = computeTableDecorAuras(layoutWithAuras);
+    // tbl_near is table #1, tbl_far is table #2
+    expect(auras[1]).toBeDefined();
+    expect(auras[1].patienceDecayMult).toBeCloseTo(0.8, 5);
+    expect(auras[1].tipBonusPct).toBe(10);
+    expect(auras[1].sourceIds).toEqual(
+      expect.arrayContaining(['vintage_gramophone', 'koi_fountain', 'brass_floor_lamp', 'izakaya_lantern_cluster']),
+    );
+    expect(auras[1].sourceIds).toHaveLength(4);
+    expect(auras[2]).toBeUndefined();
+  });
+
+  it('applies Decor Aura patience decay reduction and Dish Mastery + Aura tip boost in simulation', () => {
+    const baseLayout = createDefaultBistroLayout();
+    const cleanItems = baseLayout.items.filter((i) => !i.assetId.startsWith('table_'));
+    const nearTable = { uid: 'tbl_aura', assetId: 'table_bistro_wood', gx: 5, gz: 5, rotation: 0 as const };
+
+    const plainRest = createInitialRestaurantState();
+    plainRest.operatingStatus = 'OPEN';
+    plainRest.layout = { ...baseLayout, items: [...cleanItems, nearTable] };
+    plainRest.tables = [
+      {
+        id: 'table-1',
+        index: 1,
+        status: 'waiting_order',
+        customerName: 'Khách A',
+        customerType: 'regular',
+        patiencePct: 100,
+        eatRemainingSec: 0,
+        activeOrderId: 'ord-1',
+      },
+    ];
+    plainRest.orders = [
+      {
+        id: 'ord-1',
+        tableId: 'table-1',
+        tableIndex: 1,
+        dishId: 'pho_bo',
+        dishName: RESTAURANT_DISHES.pho_bo.name,
+        priceVnd: RESTAURANT_DISHES.pho_bo.sellPriceVnd,
+        status: 'queued',
+        cookProgressSec: 0,
+        cookDurationSec: 999,
+        serveProgressSec: 0,
+        chefId: null,
+        waiterId: null,
+      },
+    ];
+
+    const calmRest = {
+      ...plainRest,
+      layout: {
+        ...baseLayout,
+        items: [
+          ...cleanItems,
+          nearTable,
+          { uid: 'aura_g1', assetId: 'vintage_gramophone', gx: 6, gz: 5, rotation: 0 as const },
+        ],
+      },
+    };
+
+    const plainStep = stepRestaurantSimulation(plainRest, 2, 0, false, () => 0.5);
+    const calmStep = stepRestaurantSimulation(calmRest, 2, 0, false, () => 0.5);
+    expect(plainStep.state.tables[0].patiencePct).toBeLessThan(100);
+    expect(calmStep.state.tables[0].patiencePct).toBeGreaterThan(plainStep.state.tables[0].patiencePct);
+
+    // Eating completion: Mastery Lv.5 (+20% price, +10% tip) + Lighting Aura (+10% tip) earns more than baseline
+    const eatingPlain = createInitialRestaurantState();
+    eatingPlain.operatingStatus = 'OPEN';
+    eatingPlain.layout = { ...baseLayout, items: [...cleanItems, nearTable] };
+    eatingPlain.tables = [
+      {
+        id: 'table-1',
+        index: 1,
+        status: 'eating',
+        customerName: 'Khách B',
+        customerType: 'regular',
+        patiencePct: 90,
+        eatRemainingSec: 0.5,
+        activeOrderId: 'ord-eat',
+      },
+    ];
+    eatingPlain.orders = [
+      {
+        id: 'ord-eat',
+        tableId: 'table-1',
+        tableIndex: 1,
+        dishId: 'pho_bo',
+        dishName: RESTAURANT_DISHES.pho_bo.name,
+        priceVnd: RESTAURANT_DISHES.pho_bo.sellPriceVnd,
+        status: 'eating',
+        cookProgressSec: 4.5,
+        cookDurationSec: 4.5,
+        serveProgressSec: 2,
+        chefId: null,
+        waiterId: null,
+      },
+    ];
+
+    const lv5Price = getDishMasteryInfo('pho_bo', 300).effectiveSellPriceVnd;
+    const eatingBoosted = {
+      ...eatingPlain,
+      totalDishSales: { pho_bo: 300 },
+      layout: {
+        ...baseLayout,
+        items: [
+          ...cleanItems,
+          nearTable,
+          { uid: 'aura_lamp', assetId: 'brass_floor_lamp', gx: 5, gz: 4, rotation: 0 as const },
+          { uid: 'aura_lantern', assetId: 'izakaya_lantern_cluster', gx: 6, gz: 4, rotation: 0 as const },
+        ],
+      },
+      orders: [{ ...eatingPlain.orders[0], priceVnd: lv5Price }],
+    };
+
+    const plainDone = stepRestaurantSimulation(eatingPlain, 1, 0, false, () => 0.5);
+    const boostedDone = stepRestaurantSimulation(eatingBoosted, 1, 0, false, () => 0.5);
+    expect(boostedDone.nextBalanceVnd).toBeGreaterThan(plainDone.nextBalanceVnd);
+    expect(boostedDone.state.reviews[0].tipVnd).toBeGreaterThan(plainDone.state.reviews[0].tipVnd);
+  });
+
+  it('keeps seated customers anchored across order ID changes and walks waiters out to clean dirty tables', () => {
+    const sim = new BistroAgentSimulator(createDefaultBistroLayout(4));
+    const order = {
+      id: 'ord-local-1',
+      customerName: 'Chị Lan',
+      dishId: 'pho_bo',
+      dishName: 'Phở Gà',
+      station: 'stove' as const,
+      tableNumber: 1,
+      status: 'COOKING' as const,
+      assignedStaffId: null,
+      cookProgressSec: 1,
+      cookDurationSec: 5,
+    };
+
+    for (let i = 0; i < 65; i++) {
+      sim.step(0.15, [], [order]);
+      if (sim.getAgents().find((a) => a.id === 'cust:ord-local-1')?.state === 'SEATED') break;
+    }
+    const seatedBefore = sim.getAgents().find((a) => a.id === 'cust:ord-local-1');
+    expect(seatedBefore?.state).toBe('SEATED');
+    expect(seatedBefore?.seatWorldPos).toBeTruthy();
+
+    // Server state_sync replaces order ID on the same table -> customer must stay SEATED cleanly
+    sim.step(0.15, [], [{ ...order, id: 'ord-server-999' }]);
+    const seatedAfterSync = sim.getAgents().find((a) => a.id === 'cust:ord-server-999');
+    expect(seatedAfterSync?.state).toBe('SEATED');
+    expect(seatedAfterSync?.seatWorldPos).toEqual(seatedBefore?.seatWorldPos);
+    expect(sim.getAgents().find((a) => a.id === 'cust:ord-local-1')).toBeUndefined();
+
+    // Once order clears and table becomes dirty, idle waiter walks out TO_CLEAN -> CLEANING
+    sim.step(
+      0.15,
+      [{ id: 'waiter-1', name: 'An', role: 'WAITER', workSpeed: 1.2 }],
+      [],
+      [{ tableNumber: 1, cleaningWaiterId: 'waiter-1' }],
+    );
+    const waiterMoving = sim.getAgents().find((a) => a.id === 'staff:waiter-1');
+    expect(['TO_CLEAN', 'CLEANING']).toContain(waiterMoving?.state);
+
+    for (let i = 0; i < 60; i++) {
+      sim.step(
+        0.15,
+        [{ id: 'waiter-1', name: 'An', role: 'WAITER', workSpeed: 1.2 }],
+        [],
+        [{ tableNumber: 1, cleaningWaiterId: 'waiter-1' }],
+      );
+      if (sim.getAgents().find((a) => a.id === 'staff:waiter-1')?.state === 'CLEANING') break;
+    }
+    expect(sim.getAgents().find((a) => a.id === 'staff:waiter-1')?.state).toBe('CLEANING');
+  });
+
+  it('transitions finished tables to dirty and auto-assigns waiters to clean them faster with dish_sink', () => {
+    const baseLayout = createDefaultBistroLayout(4);
+    const makeEatingState = (withSink: boolean) => {
+      const rest = createInitialRestaurantState();
+      rest.operatingStatus = 'OPEN';
+      rest.spawnCooldownSec = 99;
+      rest.layout = withSink
+        ? {
+            ...baseLayout,
+            items: [
+              ...baseLayout.items,
+              { uid: 'sink_1', assetId: 'dish_sink', gx: 6, gz: 0, rotation: 0 as const },
+            ],
+          }
+        : baseLayout;
+      rest.tables = rest.tables.map((t, idx) =>
+        idx === 0
+          ? {
+              ...t,
+              status: 'eating',
+              customerName: 'Khách A',
+              patiencePct: 90,
+              eatRemainingSec: 0.2,
+              activeOrderId: 'ord-clean-1',
+            }
+          : t,
+      );
+      rest.orders = [
+        {
+          id: 'ord-clean-1',
+          tableId: 'table-1',
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: RESTAURANT_DISHES.pho_bo.name,
+          priceVnd: RESTAURANT_DISHES.pho_bo.sellPriceVnd,
+          status: 'eating',
+          cookProgressSec: 4.5,
+          cookDurationSec: 4.5,
+          serveProgressSec: 2.5,
+          chefId: null,
+          waiterId: null,
+        },
+      ];
+      return rest;
+    };
+
+    const noSinkEat = makeEatingState(false);
+    const noSinkDirty = stepRestaurantSimulation(noSinkEat, 0.5, 0, false, () => 0.5);
+    const sinkDirty = stepRestaurantSimulation(makeEatingState(true), 0.5, 0, false, () => 0.5);
+
+    expect(noSinkDirty.state.tables[0].status).toBe('dirty');
+    expect(sinkDirty.state.tables[0].status).toBe('dirty');
+    expect(sinkDirty.state.tables[0].dirtyRemainingSec!).toBeLessThan(noSinkDirty.state.tables[0].dirtyRemainingSec!);
+
+    // On the next tick idle waiter automatically assigns themselves to clean the dirty table
+    const cleaningAssigned = stepRestaurantSimulation(sinkDirty.state, 0.25, 0, false, () => 0.5);
+    expect(cleaningAssigned.state.tables[0].cleaningWaiterId).toBeTruthy();
+    expect(cleaningAssigned.state.staffRoster.some((s) => s.busyOrderId === 'clean:table-1')).toBe(true);
+
+    // Waiter finishes cleaning across subsequent ticks and releases clean:table-1 lock
+    let cur = cleaningAssigned.state;
+    for (let i = 0; i < 6; i++) {
+      cur = stepRestaurantSimulation(cur, 1.0, 0, false, () => 0.5).state;
+      if (cur.tables[0].status === 'empty') break;
+    }
+    expect(cur.tables[0].status).toBe('empty');
+    expect(cur.tables[0].cleaningWaiterId).toBeNull();
+    expect(cur.staffRoster.some((s) => s.busyOrderId === 'clean:table-1')).toBe(false);
+  });
+
+  it('heals stale busyOrderId locks and prevents duplicate chef/waiter task assignments in simulation', () => {
+    const rest = createInitialRestaurantState();
+    rest.operatingStatus = 'OPEN';
+    rest.spawnCooldownSec = 99;
+
+    // 1. Both waiters deadlocked with stale busyOrderId pointing at non-existent orders, plus 1 ready order
+    rest.staffRoster = rest.staffRoster.map((s) =>
+      s.role === 'waiter' ? { ...s, busyOrderId: 'ord-ghost-999' } : s,
+    );
+    rest.tables[0] = {
+      ...rest.tables[0],
+      status: 'waiting_order',
+      customerName: 'Khách Chờ',
+      patiencePct: 90,
+      activeOrderId: 'ord-ready-1',
+    };
+    rest.orders = [
+      {
+        id: 'ord-ready-1',
+        tableId: 'table-1',
+        tableIndex: 1,
+        dishId: 'pho_bo',
+        dishName: RESTAURANT_DISHES.pho_bo.name,
+        priceVnd: RESTAURANT_DISHES.pho_bo.sellPriceVnd,
+        status: 'ready',
+        cookProgressSec: 4.5,
+        cookDurationSec: 4.5,
+        serveProgressSec: 0,
+        chefId: null,
+        waiterId: null,
+      },
+    ];
+
+    const healed = stepRestaurantSimulation(rest, 0.25, 0, false, () => 0.5);
+    const assignedOrd = healed.state.orders.find((o) => o.id === 'ord-ready-1');
+    expect(assignedOrd?.status).toBe('serving');
+    expect(assignedOrd?.waiterId).toBeTruthy();
+    const servingWaiters = healed.state.staffRoster.filter(
+      (s) => s.role === 'waiter' && s.busyOrderId === 'ord-ready-1',
+    );
+    expect(servingWaiters).toHaveLength(1);
+    const otherWaiter = healed.state.staffRoster.find(
+      (s) => s.role === 'waiter' && s.id !== servingWaiters[0].id,
+    );
+    expect(otherWaiter?.busyOrderId).toBeNull();
+
+    // 2. Duplicate chefId on two cooking orders + angry leave on a third order must not steal Chef 1's lock
+    const dupState = createInitialRestaurantState();
+    dupState.operatingStatus = 'OPEN';
+    dupState.spawnCooldownSec = 99;
+    const chef1 = dupState.staffRoster.find((s) => s.role === 'chef')!;
+    dupState.tables = dupState.tables.map((t, i) => ({
+      ...t,
+      status: i < 3 ? 'waiting_order' : 'empty',
+      customerName: i < 3 ? `Khách ${i + 1}` : null,
+      patiencePct: i === 2 ? 0.1 : 85,
+      activeOrderId: i < 3 ? `ord-d-${i + 1}` : null,
+    }));
+    dupState.orders = [
+      {
+        id: 'ord-d-1',
+        tableId: 'table-1',
+        tableIndex: 1,
+        dishId: 'pho_bo',
+        dishName: 'Phở',
+        priceVnd: 95_000,
+        status: 'cooking',
+        cookProgressSec: 1,
+        cookDurationSec: 5,
+        serveProgressSec: 0,
+        chefId: chef1.id,
+        waiterId: null,
+      },
+      {
+        id: 'ord-d-2',
+        tableId: 'table-2',
+        tableIndex: 2,
+        dishId: 'pho_bo',
+        dishName: 'Phở',
+        priceVnd: 95_000,
+        status: 'cooking',
+        cookProgressSec: 1,
+        cookDurationSec: 5,
+        serveProgressSec: 0,
+        chefId: chef1.id,
+        waiterId: null,
+      },
+      {
+        id: 'ord-d-3',
+        tableId: 'table-3',
+        tableIndex: 3,
+        dishId: 'pho_bo',
+        dishName: 'Phở',
+        priceVnd: 95_000,
+        status: 'ready',
+        cookProgressSec: 5,
+        cookDurationSec: 5,
+        serveProgressSec: 0,
+        chefId: chef1.id,
+        waiterId: null,
+      },
+    ];
+
+    const deduped = stepRestaurantSimulation(dupState, 0.25, 0, false, () => 0.5);
+    const chefAfter = deduped.state.staffRoster.find((s) => s.id === chef1.id)!;
+    // Angry leave of ord-d-3 must NOT wipe chef1's active lock on ord-d-1
+    expect(chefAfter.busyOrderId).toBe('ord-d-1');
+    const ord1 = deduped.state.orders.find((o) => o.id === 'ord-d-1')!;
+    const ord2 = deduped.state.orders.find((o) => o.id === 'ord-d-2')!;
+    expect(ord1.chefId).toBe(chef1.id);
+    expect(ord2.chefId).not.toBe(chef1.id);
+  });
+
+  it('prevents visual task duplication across chefs/waiters and starts waiter delivery walk immediately', () => {
+    const sim = new BistroAgentSimulator(createDefaultBistroLayout(4));
+    const twoChefsAndTwoWaiters = [
+      { id: 'chef-1', name: 'Minh', role: 'CHEF' as const, workSpeed: 1 },
+      { id: 'chef-2', name: 'Hùng', role: 'CHEF' as const, workSpeed: 1 },
+      { id: 'waiter-1', name: 'An', role: 'WAITER' as const, workSpeed: 1.4 },
+      { id: 'waiter-2', name: 'Linh', role: 'WAITER' as const, workSpeed: 1 },
+    ];
+
+    // 1. Only Chef 1 is assigned -> Chef 2 must stay IDLE (no stealing)
+    sim.step(0.1, twoChefsAndTwoWaiters, [
+      {
+        id: 'ord-c1',
+        customerName: 'Khách 1',
+        dishId: 'pho_bo',
+        dishName: 'Phở Gà',
+        station: 'stove',
+        tableNumber: 1,
+        status: 'COOKING',
+        assignedStaffId: 'chef-1',
+        cookProgressSec: 2,
+        cookDurationSec: 5,
+      },
+    ]);
+    const c1 = sim.getAgents().find((a) => a.id === 'staff:chef-1');
+    const c2 = sim.getAgents().find((a) => a.id === 'staff:chef-2');
+    expect(c1?.assignedOrderId).toBe('ord-c1');
+    expect(c2?.state).toBe('IDLE');
+    expect(c2?.assignedOrderId).toBeNull();
+
+    // 2. Waiter 1 (spawning at passCounter) receives READY_TO_SERVE at serveProgressSec 0 ->
+    //    must immediately carry dish TO_TABLE, while Waiter 2 stays IDLE
+    sim.step(0.15, twoChefsAndTwoWaiters, [
+      {
+        id: 'ord-s1',
+        customerName: 'Khách 2',
+        dishId: 'pho_bo',
+        dishName: 'Phở Gà',
+        station: 'stove',
+        tableNumber: 2,
+        status: 'READY_TO_SERVE',
+        assignedStaffId: 'waiter-1',
+        cookProgressSec: 5,
+        cookDurationSec: 5,
+        serveProgressSec: 0,
+        serveDurationSec: 3.0,
+      },
+    ]);
+    const w1 = sim.getAgents().find((a) => a.id === 'staff:waiter-1');
+    const w2 = sim.getAgents().find((a) => a.id === 'staff:waiter-2');
+    expect(w1?.assignedOrderId).toBe('ord-s1');
+    expect(w1?.carryingDishName).toBe('Phở Gà');
+    expect(['TO_TABLE', 'SERVING']).toContain(w1?.state);
+    expect(w2?.state).toBe('IDLE');
+    expect(w2?.assignedOrderId).toBeNull();
+
+    // 3. With 1 unassigned dirty table and 2 idle waiters, only 1 waiter claims cleaning
+    sim.step(0.15, twoChefsAndTwoWaiters, [], [{ tableNumber: 3, cleaningWaiterId: null }]);
+    const cleaningWaiters = sim
+      .getAgents()
+      .filter((a) => a.kind === 'WAITER' && (a.state === 'TO_CLEAN' || a.state === 'CLEANING'));
+    expect(cleaningWaiters).toHaveLength(1);
+  });
+
+  it('spreads two cooking chefs across distinct stove interact tiles and recovers if pushed off-path', () => {
+    const sim = new BistroAgentSimulator(createDefaultBistroLayout(4));
+    const chefs = [
+      { id: 'chef-1', name: 'Minh', role: 'CHEF' as const, workSpeed: 1 },
+      { id: 'chef-2', name: 'Hùng', role: 'CHEF' as const, workSpeed: 1 },
+    ];
+    const twoCooks = [
+      {
+        id: 'ord-a',
+        customerName: 'A',
+        dishId: 'pho_bo',
+        dishName: 'Phở',
+        station: 'stove' as const,
+        tableNumber: 1,
+        status: 'COOKING' as const,
+        assignedStaffId: 'chef-1',
+        cookProgressSec: 2.5,
+        cookDurationSec: 5,
+      },
+      {
+        id: 'ord-b',
+        customerName: 'B',
+        dishId: 'com_tam_suon',
+        dishName: 'Cơm Tấm',
+        station: 'stove' as const,
+        tableNumber: 2,
+        status: 'COOKING' as const,
+        assignedStaffId: 'chef-2',
+        cookProgressSec: 2.5,
+        cookDurationSec: 5,
+      },
+    ];
+
+    for (let i = 0; i < 40; i++) {
+      sim.step(0.15, chefs, twoCooks);
+    }
+    const c1 = sim.getAgents().find((a) => a.id === 'staff:chef-1')!;
+    const c2 = sim.getAgents().find((a) => a.id === 'staff:chef-2')!;
+    expect(Math.hypot(c1.x - c2.x, c1.z - c2.z)).toBeGreaterThan(0.5);
+
+    // Push chef-1 away after path completion and verify setTarget recovers a fresh active path
+    c1.x += 2;
+    sim.step(0.15, chefs, twoCooks);
+    expect(c1.path.length).toBeGreaterThan(0);
+    expect(c1.pathCursor).toBeLessThan(c1.path.length);
+  });
+
+  it('enforces directional front interact slots on stations and splits passCounter into chef drop vs waiter pickup sides', () => {
+    // 1. Rotated 1x2 stove at (8, 5) facing +X (rotation 270) only creates 2 front interact tiles at gx=9
+    const base = createDefaultBistroLayout(4);
+    const rotatedLayout = {
+      ...base,
+      items: [
+        ...base.items.filter((i) => !i.assetId.startsWith('stove_')),
+        { uid: 'stove_rot', assetId: 'stove_t1', gx: 8, gz: 5, rotation: 270 as const },
+      ],
+    };
+    const grid = buildColliderGrid(rotatedLayout);
+    expect(grid.itemInteractTiles.stove_rot).toEqual([
+      { gx: 9, gz: 5 },
+      { gx: 9, gz: 6 },
+    ]);
+
+    const slots90 = getExpectedInteractSlotsForItem('stove', 8, 5, 1, 2, 90);
+    expect(slots90.map((s) => `${s.gx},${s.gz}:${s.kind}`)).toEqual(['7,5:front', '7,6:front']);
+
+    // 2. Default passCounter at (4..5, 3, rot 0) has back (4..5, 2) for chefs and front (4..5, 4) for waiters
+    expect(grid.passDropTiles).toEqual([
+      { gx: 4, gz: 2 },
+      { gx: 5, gz: 2 },
+    ]);
+    expect(grid.passPickupTiles).toEqual([
+      { gx: 4, gz: 4 },
+      { gx: 5, gz: 4 },
+    ]);
+
+    // 3. Simulator sends chef TO_PASS to passDropTiles (gz=2) while idle waiter waits at passPickupTiles (gz=4)
+    const sim = new BistroAgentSimulator(base);
+    for (let i = 0; i < 40; i++) {
+      sim.step(
+        0.15,
+        [
+          { id: 'chef-1', name: 'Minh', role: 'CHEF', workSpeed: 1 },
+          { id: 'waiter-1', name: 'An', role: 'WAITER', workSpeed: 1 },
+        ],
+        [
+          {
+            id: 'ord-pass-split',
+            customerName: 'Khách',
+            dishId: 'pho_bo',
+            dishName: 'Phở',
+            station: 'stove',
+            tableNumber: 1,
+            status: 'COOKING',
+            assignedStaffId: 'chef-1',
+            cookProgressSec: 4.5,
+            cookDurationSec: 5,
+          },
+        ],
+      );
+    }
+    const chef = sim.getAgents().find((a) => a.id === 'staff:chef-1')!;
+    const waiter = sim.getAgents().find((a) => a.id === 'staff:waiter-1')!;
+    expect(chef.state).toBe('TO_PASS');
+    expect(worldToGrid(chef.x, chef.z).gz).toBe(2);
+    expect(waiter.state).toBe('IDLE');
+    expect(worldToGrid(waiter.x, waiter.z).gz).toBe(4);
+  });
+
+  it('supports 5-zone sub-cell snapping, 4-bit connected floor masks, edge wall A* blocking/doors/pass window, smoke isolation, and ownership', () => {
+    // 1. hitPointToSubCell classifies center vs 4 mitered outer edge strips cleanly
+    // Tile (4,3) covers x in [-3..-2], z in [-2.5..-1.5]; center at (-2.5, -2.0)
+    expect(hitPointToSubCell(-2.5, -2.0)).toEqual({
+      gx: 4,
+      gz: 3,
+      zone: 'center',
+      edgeKey: null,
+    });
+    expect(hitPointToSubCell(-2.5, -2.42)).toEqual({
+      gx: 4,
+      gz: 3,
+      zone: 'north',
+      edgeKey: 'h:4,3',
+    });
+    expect(hitPointToSubCell(-2.05, -2.0)).toEqual({
+      gx: 4,
+      gz: 3,
+      zone: 'east',
+      edgeKey: 'v:5,3',
+    });
+    // Outer north border of (4, 0) (z = -5.45) is not an interior partition edge -> edgeKey: null
+    expect(hitPointToSubCell(-2.5, -5.45)).toEqual({
+      gx: 4,
+      gz: 0,
+      zone: 'north',
+      edgeKey: null,
+    });
+
+    // 2. computeFloorConnectedMask returns 4-bit N(1)/E(2)/S(4)/W(8) mask & cuts when edge wall divides
+    const floorMap: Record<string, string> = {
+      '4,3': 'marble_slate',
+      '4,2': 'marble_slate', // N
+      '5,3': 'marble_slate', // E
+      '4,4': 'marble_slate', // S
+      '3,3': 'marble_slate', // W
+    };
+    const lookup = (x: number, z: number) => floorMap[`${x},${z}`] ?? null;
+    expect(computeFloorConnectedMask(4, 3, 'marble_slate', lookup)).toBe(15);
+    expect(computeFloorConnectedMask(4, 3, 'marble_slate', lookup, new Set(['v:5,3', 'h:4,4']))).toBe(1 + 8);
+
+    // 3. Edge walls block pathing & diagonal corner cutting, while doors allow traversal
+    const base = createDefaultBistroLayout(4);
+    const walledKitchen = {
+      ...base,
+      walls: {
+        // Vertical wall down x=6 from gz=0..4 enclosing kitchen strip with 1 door at v:6,4
+        'v:6,0': 'edge_wall_solid',
+        'v:6,1': 'edge_wall_solid',
+        'v:6,2': 'edge_wall_solid',
+        'v:6,3': 'edge_wall_solid',
+        'h:0,4': 'edge_wall_solid',
+        'h:1,4': 'edge_wall_solid',
+        'h:2,4': 'edge_wall_solid',
+        'h:3,4': 'edge_wall_solid',
+        'h:4,4': 'edge_wall_solid',
+        'h:5,4': 'edge_wall_solid',
+      },
+    };
+    const blockedGrid = buildColliderGrid(walledKitchen);
+    // Cannot cross directly through solid wall between (5,1) and (6,1) or cut corner past v:6,3
+    const walledPath = findPathAStar(blockedGrid, { gx: 5, gz: 1 }, { gx: 6, gz: 1 });
+    for (let i = 1; i < walledPath.length; i++) {
+      // Must route down below gz=4 rather than crossing x=6 above gz=4
+      if (walledPath[i - 1].gx === 5 && walledPath[i].gx === 6) {
+        expect(walledPath[i].gz).toBeGreaterThanOrEqual(4);
+      }
+    }
+
+    // Complete sealed box without any door -> isolated stove fails BFS reachability
+    const sealedBox = {
+      ...base,
+      walls: {
+        'v:6,0': 'edge_wall_solid',
+        'v:6,1': 'edge_wall_solid',
+        'v:6,2': 'edge_wall_solid',
+        'v:6,3': 'edge_wall_solid',
+        'v:6,4': 'edge_wall_solid',
+        'v:6,5': 'edge_wall_solid',
+        'h:0,6': 'edge_wall_solid',
+        'h:1,6': 'edge_wall_solid',
+        'h:2,6': 'edge_wall_solid',
+        'h:3,6': 'edge_wall_solid',
+        'h:4,6': 'edge_wall_solid',
+        'h:5,6': 'edge_wall_solid',
+      },
+    };
+    expect(validateBistroLayout(sealedBox).valid).toBe(false);
+
+    // Replacing 1 segment with edge_wall_door restores BFS reachability
+    const doorBox = {
+      ...sealedBox,
+      walls: {
+        ...sealedBox.walls,
+        'v:6,4': 'edge_wall_door',
+      },
+    };
+    expect(validateBistroLayout(doorBox).valid).toBe(true);
+
+    // 4. pass_window blocks walking through h:4,3 while keeping passDropTiles (4..5, 2) functional
+    const withPassWindow = {
+      ...base,
+      walls: {
+        'h:4,3': 'edge_wall_pass',
+        'h:5,3': 'edge_wall_pass',
+      },
+    };
+    const passGrid = buildColliderGrid(withPassWindow);
+    expect(passGrid.passDropTiles).toEqual([
+      { gx: 4, gz: 2 },
+      { gx: 5, gz: 2 },
+    ]);
+    expect(passGrid.passPickupTiles).toEqual([
+      { gx: 4, gz: 4 },
+      { gx: 5, gz: 4 },
+    ]);
+    expect(passGrid.blockedEdges.has('h:4,3')).toBe(true);
+
+    // 5. Kitchen smoke penalty drops from +3 to 0 when edge wall divides stove from adjacent table
+    const smokyLayout = {
+      ...base,
+      items: [
+        ...base.items.filter((i) => !i.uid.startsWith('init_table_')),
+        { uid: 'tbl_close', assetId: 'table_bistro_wood', gx: 2, gz: 0, rotation: 0 as const, tableNumber: 1 },
+      ],
+    };
+    expect(computeBistroAmbience(smokyLayout).smokePenaltyPoints).toBe(3);
+    const shieldedLayout = {
+      ...smokyLayout,
+      walls: {
+        'v:2,0': 'edge_wall_solid',
+        'v:2,1': 'edge_wall_solid',
+        'h:0,2': 'edge_wall_solid',
+        'h:1,2': 'edge_wall_solid',
+      },
+    };
+    expect(computeBistroAmbience(shieldedLayout).smokePenaltyPoints).toBe(0);
+
+    // 6. Buy -> Save ownership check -> Remove -> Sell 65% refund works for edge walls + interior wallPanels
+    let rest = createInitialRestaurantState();
+    let balance = 500_000;
+    const buy1 = buyRestaurantAsset(rest, balance, 'edge_wall_solid');
+    expect(buy1.error).toBeUndefined();
+    rest = buy1.state;
+    balance = buy1.nextBalanceVnd;
+
+    const failOverSave = saveRestaurantLayout(rest, {
+      ...rest.layout,
+      walls: { 'v:6,0': 'edge_wall_solid', 'v:6,1': 'edge_wall_solid' },
+    });
+    expect(failOverSave.valid).toBe(false);
+
+    const buyPanel = buyRestaurantAsset(rest, balance, 'warm_cream');
+    rest = buyPanel.state;
+    balance = buyPanel.nextBalanceVnd;
+
+    const okSave = saveRestaurantLayout(rest, {
+      ...rest.layout,
+      walls: { 'v:6,0': 'edge_wall_solid' },
+      wallPanels: { 'edge:v:6,0:e': 'warm_cream' },
+    });
+    expect(okSave.valid).toBe(true);
+    expect(okSave.state.layout.walls).toEqual({ 'v:6,0': 'edge_wall_solid' });
+    expect(okSave.state.layout.wallPanels).toEqual({ 'edge:v:6,0:e': 'warm_cream' });
+
+    // Store wall back to kho & resell at 65%
+    const cleared = saveRestaurantLayout(okSave.state, {
+      ...okSave.state.layout,
+      walls: {},
+    });
+    expect(cleared.valid).toBe(true);
+    const sold = sellRestaurantAsset(cleared.state, balance, 'edge_wall_solid');
+    expect(sold.error).toBeUndefined();
+    expect(sold.nextBalanceVnd).toBe(balance + Math.round(12_000 * 0.65));
   });
 });
 

@@ -1,11 +1,20 @@
 import {
+  BISTRO_EDGE_MARGIN,
   BISTRO_GRID_HEIGHT,
   BISTRO_GRID_WIDTH,
   BUILD_ASSET_BY_ID,
+  edgeKeyBetweenCoords,
+  getExpectedInteractSlotsForItem,
+  getFrontDirection,
   getRotatedFootprint,
   gridToWorldCenter,
+  hitPointToSubCell,
+  isInBounds,
+  parseWallPanelKey,
   SURFACE_BY_ID,
   validateBistroLayout,
+  WALL_EDGE_BY_ID,
+  wallEdgeToWorldCenter,
   worldToGrid,
   type BistroLayoutState,
   type GridRotation,
@@ -20,6 +29,7 @@ import {
   disposeSubtree,
   getBasicMat,
   getBoxGeom,
+  getConeGeom,
   getPlaneGeom,
   NOOP_RAYCAST,
 } from './ThreePool';
@@ -40,6 +50,8 @@ const GRID_VERTEX_SHADER = /* glsl */ `
 `;
 
 const GRID_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uSubEdgeAlpha;
+  uniform float uEdgeMargin;
   varying vec2 vGridUv;
 
   void main() {
@@ -56,17 +68,39 @@ const GRID_FRAGMENT_SHADER = /* glsl */ `
     float borderY = min(vGridUv.y, ${BISTRO_GRID_HEIGHT}.0 - vGridUv.y) / fw.y;
     float isPerimeter = 1.0 - clamp(min(borderX, borderY) * 0.5, 0.0, 1.0);
 
+    // 1-Center + 4-Mitered Edge Sub-Cell pattern (Minecraft/Bistro Edge Partition Grid)
+    vec2 fuv = fract(vGridUv);
+    float m = uEdgeMargin;
+    float insideBandX = step(m - 0.012, fuv.x) * step(fuv.x, 1.0 - m + 0.012);
+    float insideBandY = step(m - 0.012, fuv.y) * step(fuv.y, 1.0 - m + 0.012);
+    float centerRectX = min(abs(fuv.x - m), abs(fuv.x - (1.0 - m))) / fw.x;
+    float centerRectY = min(abs(fuv.y - m), abs(fuv.y - (1.0 - m))) / fw.y;
+    float subCenterBorder = max(
+      (1.0 - clamp(centerRectX, 0.0, 1.0)) * insideBandY,
+      (1.0 - clamp(centerRectY, 0.0, 1.0)) * insideBandX
+    );
+
+    vec2 centered = fuv - 0.5;
+    float inOuterBand = step(0.5 - m, max(abs(centered.x), abs(centered.y)));
+    float diagFw = max(fw.x, fw.y) * 1.4142;
+    float diagA = 1.0 - clamp(abs(centered.x - centered.y) / diagFw, 0.0, 1.0);
+    float diagB = 1.0 - clamp(abs(centered.x + centered.y) / diagFw, 0.0, 1.0);
+    float subMiter = max(diagA, diagB) * inOuterBand;
+    float subLine = max(subCenterBorder, subMiter) * uSubEdgeAlpha;
+
     vec2 tileIdx = floor(vGridUv);
     float checker = mod(tileIdx.x + tileIdx.y, 2.0);
     float checkerAlpha = checker > 0.5 ? 0.04 : 0.0;
 
     vec3 haloColor = vec3(0.07, 0.05, 0.03);
     vec3 lineColor = mix(vec3(0.99, 0.91, 0.62), vec3(0.98, 0.75, 0.14), isPerimeter);
+    vec3 subColor = vec3(0.49, 0.83, 0.99);
 
     vec3 outColor = mix(vec3(1.0, 0.96, 0.85), haloColor, clamp(haloLine, 0.0, 1.0));
+    outColor = mix(outColor, subColor, clamp(subLine * 0.85, 0.0, 1.0));
     outColor = mix(outColor, lineColor, clamp(innerLine * 1.15, 0.0, 1.0));
 
-    float lineAlpha = max(innerLine * 0.82, haloLine * 0.34);
+    float lineAlpha = max(max(innerLine * 0.82, haloLine * 0.34), subLine * 0.68);
     float alpha = max(checkerAlpha, lineAlpha);
     if (alpha < 0.01) discard;
 
@@ -90,17 +124,23 @@ function resolveWallPreview(
   hoverWallKey: string | null,
 ): { side: 'back' | 'left'; x: number; z: number } | null {
   if (!isPlacingWallpaper || !hoverWallKey) return null;
-  if (hoverWallKey.startsWith('back:')) {
-    const gx = Number(hoverWallKey.slice(5));
-    if (!Number.isInteger(gx) || gx < 0 || gx >= BISTRO_GRID_WIDTH) return null;
-    return { side: 'back', x: -BISTRO_BOUNDS.halfW + 0.5 + gx, z: -BISTRO_BOUNDS.halfD + 0.025 };
+  const parsed = parseWallPanelKey(hoverWallKey);
+  if (!parsed) return null;
+  if (parsed.kind === 'back') {
+    return { side: 'back', x: -BISTRO_BOUNDS.halfW + 0.5 + parsed.gx, z: -BISTRO_BOUNDS.halfD + 0.025 };
   }
-  if (hoverWallKey.startsWith('left:')) {
-    const gz = Number(hoverWallKey.slice(5));
-    if (!Number.isInteger(gz) || gz < 0 || gz >= BISTRO_GRID_HEIGHT) return null;
-    return { side: 'left', x: -BISTRO_BOUNDS.halfW + 0.025, z: -BISTRO_BOUNDS.halfD + 0.5 + gz };
+  if (parsed.kind === 'left') {
+    return { side: 'left', x: -BISTRO_BOUNDS.halfW + 0.025, z: -BISTRO_BOUNDS.halfD + 0.5 + parsed.gz };
   }
-  return null;
+  const edgeCenter = wallEdgeToWorldCenter(parsed.edgeKey);
+  if (!edgeCenter) return null;
+  const faceOffset = 0.085;
+  if (parsed.orient === 'h') {
+    const zShift = parsed.side === 'n' ? -faceOffset : faceOffset;
+    return { side: 'back', x: edgeCenter.x, z: edgeCenter.z + zShift };
+  }
+  const xShift = parsed.side === 'w' ? -faceOffset : faceOffset;
+  return { side: 'left', x: edgeCenter.x + xShift, z: edgeCenter.z };
 }
 
 function makeRotateBadgeNode(rotationDeg: number, clickable: boolean, onRotate?: () => void): HTMLElement {
@@ -171,6 +211,26 @@ export class BuildController3D {
   private readonly wallPreviewLower: THREE.Mesh;
 
   private readonly selectedItemAnchor = new THREE.Group();
+  private readonly auraRadiusGroup = new THREE.Group();
+  private readonly auraDiscMesh: THREE.Mesh;
+  private readonly auraOutlineMesh: THREE.Mesh;
+  private readonly auraDiscGeom: THREE.CircleGeometry;
+  private readonly auraOutlineGeom: THREE.RingGeometry;
+  private readonly auraDiscMat: THREE.MeshBasicMaterial;
+  private readonly auraOutlineMat: THREE.MeshBasicMaterial;
+  private readonly interactMarkersGroup = new THREE.Group();
+  private readonly interactSlotPool: Array<{
+    group: THREE.Group;
+    pad: THREE.Mesh;
+    barA: THREE.Mesh;
+    barB: THREE.Mesh;
+  }> = [];
+  private readonly frontArrowHolder = new THREE.Group();
+  private readonly frontArrowMesh: THREE.Mesh;
+  private readonly edgeWallGhostGroup = new THREE.Group();
+  private readonly edgeFloorBandMesh: THREE.Mesh;
+  private readonly edgeWallMainMesh: THREE.Mesh;
+  private readonly edgeWallSecondaryMesh: THREE.Mesh;
   private readonly dummy = new THREE.Object3D();
 
   private active = false;
@@ -183,8 +243,12 @@ export class BuildController3D {
   constructor() {
     this.group.visible = false;
 
-    // 1. AA Grid Plane
+    // 1. AA Grid Plane (with 1 Center + 4 Mitered Outer Edge Sub-Grid Shader)
     this.gridMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSubEdgeAlpha: { value: 0.28 },
+        uEdgeMargin: { value: BISTRO_EDGE_MARGIN },
+      },
       vertexShader: GRID_VERTEX_SHADER,
       fragmentShader: GRID_FRAGMENT_SHADER,
       transparent: true,
@@ -331,12 +395,119 @@ export class BuildController3D {
     this.group.add(this.floorRaycastMesh);
 
     this.group.add(this.selectedItemAnchor);
+
+    // 8. Functional Decor Aura Radius Preview Ring (unit radius scaled dynamically by auraEffect.radiusTiles)
+    this.auraDiscGeom = new THREE.CircleGeometry(1, 44);
+    this.auraDiscMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    });
+    this.auraDiscMesh = new THREE.Mesh(this.auraDiscGeom, this.auraDiscMat);
+    this.auraDiscMesh.position.set(0, 0.036, 0);
+    this.auraDiscMesh.rotation.set(-Math.PI / 2, 0, 0);
+    this.auraDiscMesh.renderOrder = 6;
+    this.auraDiscMesh.raycast = NOOP_RAYCAST;
+
+    this.auraOutlineGeom = new THREE.RingGeometry(0.96, 1.0, 44);
+    this.auraOutlineMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.auraOutlineMesh = new THREE.Mesh(this.auraOutlineGeom, this.auraOutlineMat);
+    this.auraOutlineMesh.position.set(0, 0.038, 0);
+    this.auraOutlineMesh.rotation.set(-Math.PI / 2, 0, 0);
+    this.auraOutlineMesh.renderOrder = 6;
+    this.auraOutlineMesh.raycast = NOOP_RAYCAST;
+
+    this.auraRadiusGroup.add(this.auraDiscMesh, this.auraOutlineMesh);
+    this.auraRadiusGroup.visible = false;
+    this.group.add(this.auraRadiusGroup);
+
+    // 9. Pooled Directional Interact Tile Slots ('X' markers) & Front Facing Arrow
+    const padGeom = getPlaneGeom(0.84, 0.84);
+    const barGeom = getBoxGeom(0.46, 0.012, 0.065);
+    const initMat = getBasicMat({ color: '#22d3ee', transparent: true, opacity: 0.28, depthWrite: false });
+    const initBarMat = getBasicMat({ color: '#22d3ee', transparent: true, opacity: 0.92, depthWrite: false });
+    for (let i = 0; i < 6; i++) {
+      const slotGrp = new THREE.Group();
+      const pad = new THREE.Mesh(padGeom, initMat);
+      pad.position.set(0, 0.036, 0);
+      pad.rotation.set(-Math.PI / 2, 0, 0);
+      pad.renderOrder = 6;
+      pad.raycast = NOOP_RAYCAST;
+
+      const barA = new THREE.Mesh(barGeom, initBarMat);
+      barA.position.set(0, 0.044, 0);
+      barA.rotation.set(0, Math.PI / 4, 0);
+      barA.renderOrder = 7;
+      barA.raycast = NOOP_RAYCAST;
+
+      const barB = new THREE.Mesh(barGeom, initBarMat);
+      barB.position.set(0, 0.044, 0);
+      barB.rotation.set(0, -Math.PI / 4, 0);
+      barB.renderOrder = 7;
+      barB.raycast = NOOP_RAYCAST;
+
+      slotGrp.add(pad, barA, barB);
+      slotGrp.visible = false;
+      this.interactMarkersGroup.add(slotGrp);
+      this.interactSlotPool.push({ group: slotGrp, pad, barA, barB });
+    }
+
+    this.frontArrowMesh = new THREE.Mesh(
+      getConeGeom(0.14, 0.24, 3),
+      getBasicMat({ color: '#facc15', transparent: true, opacity: 0.95, depthWrite: false }),
+    );
+    this.frontArrowMesh.position.set(0, 0.06, 0);
+    this.frontArrowMesh.rotation.set(Math.PI / 2, 0, 0);
+    this.frontArrowMesh.renderOrder = 8;
+    this.frontArrowMesh.raycast = NOOP_RAYCAST;
+    this.frontArrowHolder.add(this.frontArrowMesh);
+    this.frontArrowHolder.visible = false;
+    this.interactMarkersGroup.add(this.frontArrowHolder);
+
+    this.interactMarkersGroup.visible = false;
+    this.group.add(this.interactMarkersGroup);
+
+    // 10. Edge Wall Ghost Group (shared Unit Box + Band, scaled per edge orientation & wall kind)
+    this.edgeFloorBandMesh = new THREE.Mesh(
+      getPlaneGeom(1.0, 0.34),
+      getBasicMat({ color: '#38bdf8', transparent: true, opacity: 0.42, depthWrite: false }),
+    );
+    this.edgeFloorBandMesh.position.set(0, 0.036, 0);
+    this.edgeFloorBandMesh.rotation.set(-Math.PI / 2, 0, 0);
+    this.edgeFloorBandMesh.renderOrder = 6;
+    this.edgeFloorBandMesh.raycast = NOOP_RAYCAST;
+
+    this.edgeWallMainMesh = new THREE.Mesh(
+      getBoxGeom(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: '#22c55e', transparent: true, opacity: 0.58, depthWrite: false }),
+    );
+    this.edgeWallMainMesh.raycast = NOOP_RAYCAST;
+
+    this.edgeWallSecondaryMesh = new THREE.Mesh(
+      getBoxGeom(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: '#facc15', transparent: true, opacity: 0.52, depthWrite: false }),
+    );
+    this.edgeWallSecondaryMesh.raycast = NOOP_RAYCAST;
+
+    this.edgeWallGhostGroup.add(
+      this.edgeFloorBandMesh,
+      this.edgeWallMainMesh,
+      this.edgeWallSecondaryMesh,
+    );
+    this.edgeWallGhostGroup.visible = false;
+    this.group.add(this.edgeWallGhostGroup);
   }
 
   getRaycastTargets(): THREE.Object3D[] {
     if (!this.active) return [];
     return this.placingWallpaper
-      ? [this.backWallRaycastMesh, this.leftWallRaycastMesh]
+      ? [this.backWallRaycastMesh, this.leftWallRaycastMesh, this.floorRaycastMesh]
       : [this.floorRaycastMesh];
   }
 
@@ -399,7 +570,9 @@ export class BuildController3D {
     buildRotation: GridRotation;
     hoverGridCell: { gx: number; gz: number } | null;
     hoverWallKey: string | null;
+    hoverEdgeKey?: string | null;
     balanceVnd: number;
+    ownedAssets?: Record<string, number>;
     onRotate: () => void;
   }): void {
     const {
@@ -409,7 +582,9 @@ export class BuildController3D {
       buildRotation,
       hoverGridCell,
       hoverWallKey,
+      hoverEdgeKey = null,
       balanceVnd,
+      ownedAssets = {},
       onRotate,
     } = params;
 
@@ -455,7 +630,13 @@ export class BuildController3D {
         : null;
     const isPlacingWallpaper = Boolean(surfaceUnitSpec && surfaceUnitSpec.slot === 'wallStyle');
     const isPlacingFloorTile = Boolean(surfaceUnitSpec && surfaceUnitSpec.slot !== 'wallStyle');
+    const wallEdgeSpec =
+      selectedBuildTarget?.kind === 'wall_edge'
+        ? WALL_EDGE_BY_ID[selectedBuildTarget.wallAssetId] ?? null
+        : null;
+    const isPlacingWallEdge = Boolean(wallEdgeSpec);
     this.placingWallpaper = isPlacingWallpaper;
+    this.gridMat.uniforms.uSubEdgeAlpha.value = isPlacingWallEdge ? 0.95 : 0.28;
 
     if (selectedBuildTarget?.kind === 'new_asset') {
       const sp = BUILD_ASSET_BY_ID[selectedBuildTarget.assetId];
@@ -506,12 +687,92 @@ export class BuildController3D {
     }
 
     // Hover cursor indicator
-    if (hoverGridCell && !selectedBuildTarget) {
+    if (hoverGridCell && !selectedBuildTarget && !hoverEdgeKey) {
       const wc = gridToWorldCenter(hoverGridCell.gx, hoverGridCell.gz, 1, 1);
       this.hoverCellMesh.position.set(wc.x, 0.031, wc.z);
       this.hoverCellMesh.visible = true;
     } else {
       this.hoverCellMesh.visible = false;
+    }
+
+    // Edge Wall Ghost Preview
+    const edgeCenter = hoverEdgeKey ? wallEdgeToWorldCenter(hoverEdgeKey) : null;
+    if (isPlacingWallEdge && wallEdgeSpec && edgeCenter) {
+      const existingWallId = draftLayout.walls?.[hoverEdgeKey!] ?? null;
+      const isToggleRemove = existingWallId === wallEdgeSpec.id;
+      const owned = ownedAssets[wallEdgeSpec.id] ?? 0;
+      const placed = Object.values(draftLayout.walls ?? {}).filter((id) => id === wallEdgeSpec.id).length;
+      const hasStock = owned - placed > 0;
+      const canBuy = selectedBuildTarget?.kind === 'wall_edge' && selectedBuildTarget.mode === 'warehouse'
+        ? hasStock
+        : hasStock || balanceVnd >= wallEdgeSpec.priceVnd;
+      const valid = isToggleRemove || canBuy;
+
+      this.edgeWallGhostGroup.position.set(edgeCenter.x, 0, edgeCenter.z);
+      this.edgeWallGhostGroup.rotation.set(0, edgeCenter.orient === 'v' ? Math.PI / 2 : 0, 0);
+      this.edgeFloorBandMesh.material = getBasicMat({
+        color: isToggleRemove ? '#f59e0b' : valid ? '#22c55e' : '#ef4444',
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      });
+
+      const mainMat = this.edgeWallMainMesh.material as THREE.MeshStandardMaterial;
+      const secMat = this.edgeWallSecondaryMesh.material as THREE.MeshStandardMaterial;
+      mainMat.color.set(isToggleRemove ? '#f59e0b' : valid ? wallEdgeSpec.primaryHex : '#ef4444');
+      secMat.color.set(isToggleRemove ? '#fbbf24' : valid ? wallEdgeSpec.accentHex : '#fca5a5');
+
+      if (wallEdgeSpec.kind === 'solid') {
+        this.edgeWallMainMesh.scale.set(1.0, 2.7, 0.14);
+        this.edgeWallMainMesh.position.set(0, 1.35, 0);
+        this.edgeWallSecondaryMesh.visible = false;
+      } else if (wallEdgeSpec.kind === 'half') {
+        this.edgeWallMainMesh.scale.set(1.0, 1.12, 0.14);
+        this.edgeWallMainMesh.position.set(0, 0.56, 0);
+        this.edgeWallSecondaryMesh.scale.set(0.96, 0.1, 0.18);
+        this.edgeWallSecondaryMesh.position.set(0, 1.12, 0);
+        this.edgeWallSecondaryMesh.visible = true;
+      } else if (wallEdgeSpec.kind === 'door') {
+        this.edgeWallMainMesh.scale.set(1.0, 0.65, 0.14);
+        this.edgeWallMainMesh.position.set(0, 2.38, 0);
+        this.edgeWallSecondaryMesh.scale.set(0.84, 2.02, 0.08);
+        this.edgeWallSecondaryMesh.position.set(0, 1.01, 0);
+        this.edgeWallSecondaryMesh.visible = true;
+      } else {
+        // pass_window
+        this.edgeWallMainMesh.scale.set(1.0, 1.02, 0.16);
+        this.edgeWallMainMesh.position.set(0, 0.51, 0);
+        this.edgeWallSecondaryMesh.scale.set(1.0, 0.72, 0.14);
+        this.edgeWallSecondaryMesh.position.set(0, 2.34, 0);
+        this.edgeWallSecondaryMesh.visible = true;
+      }
+      this.edgeWallGhostGroup.visible = true;
+
+      const label = isToggleRemove
+        ? 'Bấm gỡ về kho'
+        : !canBuy
+          ? 'Không đủ tiền / hết kho'
+          : existingWallId
+            ? hasStock
+              ? 'Thay từ kho (0đ)'
+              : `Thay thế (-${formatVnd(wallEdgeSpec.priceVnd)})`
+            : hasStock
+              ? 'Đặt từ kho (0đ)'
+              : `Đặt (-${formatVnd(wallEdgeSpec.priceVnd)})`;
+      this.overlayConfigs.push({
+        key: 'build:edge_price',
+        anchorObj: this.edgeWallGhostGroup,
+        localOffset: [0, 2.1, 0],
+        distanceFactor: 14,
+        zIndexRange: [20, 4],
+        contentSig: `ep:${hoverEdgeKey}:${label}:${valid ? 1 : 0}`,
+        renderContent: (el) => {
+          el.innerHTML = '';
+          el.appendChild(makePriceHintNode(label, valid));
+        },
+      });
+    } else {
+      this.edgeWallGhostGroup.visible = false;
     }
 
     const isSameSpotAsMoving = Boolean(
@@ -644,6 +905,138 @@ export class BuildController3D {
       this.wallPreviewGroup.visible = false;
     }
 
+    // Directional Interact Slots ('X' markers on floor) + Front Arrow for ghost or selected placed item
+    const activePreviewSpec = previewCatalogAssetId ? BUILD_ASSET_BY_ID[previewCatalogAssetId] : null;
+    const activeAnchorCell =
+      ghostCell && selectedBuildTarget && !isSameSpotAsMoving
+        ? ghostCell
+        : movingPlacedItem
+          ? { gx: movingPlacedItem.gx, gz: movingPlacedItem.gz }
+          : null;
+    const activeWorldCenter =
+      ghostWorld && selectedBuildTarget && !isSameSpotAsMoving
+        ? ghostWorld
+        : movingPlacedItem
+          ? gridToWorldCenter(movingPlacedItem.gx, movingPlacedItem.gz, ghostFootprint.w, ghostFootprint.d)
+          : null;
+
+    if (activePreviewSpec && !activePreviewSpec.walkable && activeAnchorCell && activeWorldCenter) {
+      const expectedSlots = getExpectedInteractSlotsForItem(
+        activePreviewSpec.role,
+        activeAnchorCell.gx,
+        activeAnchorCell.gz,
+        ghostFootprint.w,
+        ghostFootprint.d,
+        buildRotation,
+      );
+      const displaySlots =
+        activePreviewSpec.role === 'diningTable' ? expectedSlots.slice(0, 1) : expectedSlots;
+
+      this.interactMarkersGroup.visible = displaySlots.length > 0;
+      for (let i = 0; i < this.interactSlotPool.length; i++) {
+        const slot = displaySlots[i];
+        const marker = this.interactSlotPool[i];
+        if (!slot) {
+          marker.group.visible = false;
+          continue;
+        }
+        const inBounds = isInBounds(slot.gx, slot.gz);
+        const occ = inBounds ? validation.grid.occupantIds[slot.gz]?.[slot.gx] : null;
+        const edgeK =
+          typeof slot.fromGx === 'number' && typeof slot.fromGz === 'number'
+            ? edgeKeyBetweenCoords(slot.fromGx, slot.fromGz, slot.gx, slot.gz)
+            : null;
+        const wallKind = edgeK ? validation.grid.wallKinds[edgeK] : undefined;
+        const blockedByWall = Boolean(
+          wallKind &&
+            wallKind !== 'door' &&
+            !(wallKind === 'pass_window' && activePreviewSpec.role === 'passCounter'),
+        );
+        const isSolidOther =
+          !inBounds ||
+          blockedByWall ||
+          (validation.grid.cells[slot.gz]?.[slot.gx] === 'SOLID' &&
+            (!movingUid || !occ?.endsWith(movingUid)));
+
+        const colorHex = isSolidOther
+          ? '#ef4444'
+          : slot.kind === 'passDrop'
+            ? '#f59e0b'
+            : slot.kind === 'passPickup'
+              ? '#38bdf8'
+              : slot.kind === 'perimeter'
+                ? '#22c55e'
+                : '#22d3ee';
+
+        marker.pad.material = getBasicMat({
+          color: colorHex,
+          transparent: true,
+          opacity: isSolidOther ? 0.34 : 0.24,
+          depthWrite: false,
+        });
+        const barMat = getBasicMat({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.94,
+          depthWrite: false,
+        });
+        marker.barA.material = barMat;
+        marker.barB.material = barMat;
+
+        const sw = gridToWorldCenter(slot.gx, slot.gz, 1, 1);
+        marker.group.position.set(sw.x, 0, sw.z);
+        marker.group.visible = true;
+      }
+
+      if (displaySlots.length > 0) {
+        const frontDir = getFrontDirection(buildRotation);
+        const halfEdge =
+          Math.abs(frontDir.dx) > 0 ? ghostFootprint.w * 0.5 : ghostFootprint.d * 0.5;
+        this.frontArrowHolder.position.set(
+          activeWorldCenter.x + frontDir.dx * (halfEdge + 0.14),
+          0,
+          activeWorldCenter.z + frontDir.dz * (halfEdge + 0.14),
+        );
+        this.frontArrowHolder.rotation.set(0, -(buildRotation * Math.PI) / 180, 0);
+        this.frontArrowHolder.visible = true;
+      } else {
+        this.frontArrowHolder.visible = false;
+      }
+    } else {
+      this.interactMarkersGroup.visible = false;
+    }
+
+    // Functional Decor Aura Radius Ring (when placing or inspecting an aura decor item)
+    const activeAuraSpec = previewCatalogAssetId
+      ? BUILD_ASSET_BY_ID[previewCatalogAssetId]?.auraEffect ?? null
+      : null;
+    if (activeAuraSpec) {
+      let auraPos: { x: number; z: number } | null = null;
+      if (ghostWorld && !isSameSpotAsMoving) {
+        auraPos = ghostWorld;
+      } else if (movingPlacedItem) {
+        auraPos = gridToWorldCenter(
+          movingPlacedItem.gx,
+          movingPlacedItem.gz,
+          ghostFootprint.w,
+          ghostFootprint.d,
+        );
+      }
+      if (auraPos) {
+        const isTipAura = Boolean(activeAuraSpec.tipBonusPct && activeAuraSpec.tipBonusPct > 0);
+        const auraHex = isTipAura ? '#f59e0b' : '#38bdf8';
+        this.auraDiscMat.color.set(auraHex);
+        this.auraOutlineMat.color.set(auraHex);
+        this.auraRadiusGroup.position.set(auraPos.x, 0, auraPos.z);
+        this.auraRadiusGroup.scale.set(activeAuraSpec.radiusTiles, 1, activeAuraSpec.radiusTiles);
+        this.auraRadiusGroup.visible = true;
+      } else {
+        this.auraRadiusGroup.visible = false;
+      }
+    } else {
+      this.auraRadiusGroup.visible = false;
+    }
+
     // Selected Placed Item Interactive Rotate Badge
     if (movingPlacedItem && (!ghostWorld || isSameSpotAsMoving)) {
       const selWorld = gridToWorldCenter(
@@ -681,13 +1074,29 @@ export class BuildController3D {
     return worldToGrid(point.x, point.z);
   }
 
-  hitToWallKey(side: 'backWall' | 'leftWall', point: THREE.Vector3): string {
+  hitToEdgeKey(point: THREE.Vector3, edgeMargin = BISTRO_EDGE_MARGIN): string | null {
+    return hitPointToSubCell(point.x, point.z, edgeMargin).edgeKey;
+  }
+
+  hitToWallKey(
+    side: 'backWall' | 'leftWall' | 'floor',
+    point: THREE.Vector3,
+    interiorWalls?: Record<string, string>,
+  ): string | null {
     if (side === 'backWall') {
       const gx = Math.max(0, Math.min(BISTRO_GRID_WIDTH - 1, Math.floor(point.x + BISTRO_BOUNDS.halfW)));
       return `back:${gx}`;
     }
-    const gz = Math.max(0, Math.min(BISTRO_GRID_HEIGHT - 1, Math.floor(point.z + BISTRO_BOUNDS.halfD)));
-    return `left:${gz}`;
+    if (side === 'leftWall') {
+      const gz = Math.max(0, Math.min(BISTRO_GRID_HEIGHT - 1, Math.floor(point.z + BISTRO_BOUNDS.halfD)));
+      return `left:${gz}`;
+    }
+    if (!interiorWalls) return null;
+    const sub = hitPointToSubCell(point.x, point.z, 0.44);
+    if (!sub.edgeKey || !interiorWalls[sub.edgeKey]) return null;
+    const face =
+      sub.zone === 'north' ? 's' : sub.zone === 'south' ? 'n' : sub.zone === 'west' ? 'e' : 'w';
+    return `edge:${sub.edgeKey}:${face}`;
   }
 
   dispose(): void {
@@ -697,6 +1106,12 @@ export class BuildController3D {
     this.floorTileGhostBox.material instanceof THREE.Material && this.floorTileGhostBox.material.dispose();
     this.wallPreviewUpper.material instanceof THREE.Material && this.wallPreviewUpper.material.dispose();
     this.wallPreviewLower.material instanceof THREE.Material && this.wallPreviewLower.material.dispose();
+    this.edgeWallMainMesh.material instanceof THREE.Material && this.edgeWallMainMesh.material.dispose();
+    this.edgeWallSecondaryMesh.material instanceof THREE.Material && this.edgeWallSecondaryMesh.material.dispose();
+    this.auraDiscGeom.dispose();
+    this.auraOutlineGeom.dispose();
+    this.auraDiscMat.dispose();
+    this.auraOutlineMat.dispose();
     disposeSubtree(this.group);
   }
 }
