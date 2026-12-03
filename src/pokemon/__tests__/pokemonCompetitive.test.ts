@@ -1547,4 +1547,85 @@ describe('Rare Pokémon Power & Wild Epic+ Aura', () => {
     expect(started.ok).toBe(true);
     expect(started.actionLog).toContain('W12 MYTHICAL');
   });
+
+  it('supports high-tier BP Shop items (Tower Ticket, Exp. Charm, Amulet Crown, Shiny Prism) and passive multipliers', () => {
+    const base = makeTrainer('charmander', {
+      battlePoints: 3000,
+      yen: 0,
+      defeatedBossZones: WORLD_BOSSES.slice(0, 11).map((b) => b.zoneId),
+    });
+    base.party[0] = { ...base.party[0]!, level: 50, isShiny: false };
+
+    // Buy Tower Ticket (150 BP)
+    const buyTicket = applyPokemonActionPure(base, {
+      type: 'buy_bp_item',
+      itemKey: 'tower-ticket',
+      qty: 1,
+    });
+    expect(buyTicket.ok).toBe(true);
+    expect(buyTicket.state.battlePoints).toBe(2850);
+    expect(buyTicket.state.bag.items?.['tower-ticket']).toBe(1);
+
+    // Buy permanent Exp. Charm (500 BP) & Amulet Crown (750 BP), and reject duplicates
+    const buyExpCharm = applyPokemonActionPure(buyTicket.state, {
+      type: 'buy_bp_item',
+      itemKey: 'exp-charm',
+      qty: 1,
+    });
+    expect(buyExpCharm.ok).toBe(true);
+    expect(buyExpCharm.state.hasExpCharm).toBe(true);
+    expect(buyExpCharm.state.battlePoints).toBe(2350);
+    expect(
+      applyPokemonActionPure(buyExpCharm.state, { type: 'buy_bp_item', itemKey: 'exp-charm', qty: 1 }).ok,
+    ).toBe(false);
+
+    const buyAmulet = applyPokemonActionPure(buyExpCharm.state, {
+      type: 'buy_bp_item',
+      itemKey: 'amulet-crown',
+      qty: 1,
+    });
+    expect(buyAmulet.ok).toBe(true);
+    expect(buyAmulet.state.hasAmuletCrown).toBe(true);
+    expect(buyAmulet.state.battlePoints).toBe(1600);
+    expect(
+      applyPokemonActionPure(buyAmulet.state, { type: 'buy_bp_item', itemKey: 'amulet-crown', qty: 1 }).ok,
+    ).toBe(false);
+
+    // Buy Shiny Prism (1,500 BP) and convert party[0] to permanent ★ Shiny
+    const buyPrism = applyPokemonActionPure(buyAmulet.state, {
+      type: 'buy_bp_item',
+      itemKey: 'shiny-prism',
+      qty: 1,
+    });
+    expect(buyPrism.ok).toBe(true);
+    expect(buyPrism.state.battlePoints).toBe(100);
+    expect(buyPrism.state.bag.items?.['shiny-prism']).toBe(1);
+
+    const usedPrism = applyPokemonActionPure(buyPrism.state, {
+      type: 'use_shiny_prism',
+      partyIndex: 0,
+    });
+    expect(usedPrism.ok).toBe(true);
+    expect(usedPrism.state.party[0]?.isShiny).toBe(true);
+    expect(usedPrism.state.bag.items?.['shiny-prism']).toBe(0);
+
+    // Reusing on an already-Shiny Pokémon fails without side effects
+    const dupShiny = applyPokemonActionPure(
+      { ...usedPrism.state, bag: { ...usedPrism.state.bag, items: { 'shiny-prism': 1 } } },
+      { type: 'use_shiny_prism', partyIndex: 0 },
+    );
+    expect(dupShiny.ok).toBe(false);
+
+    // Exp. Charm (+50% EXP) & Amulet Crown (+35% Yen) apply cleanly on Battle Tower victory
+    const towerReady: PokemonTrainerState = {
+      ...usedPrism.state,
+      yen: 0,
+      activeEncounter: makeEncounter({ hp: 1, maxHp: 200, isTower: true, towerFloor: 1, level: 52 }),
+    };
+    const towerWin = applyPokemonActionPure(towerReady, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    expect(towerWin.ok).toBe(true);
+    // Floor 1 base Yen = 2,500 * 1.35 = 3,375; base EXP = 1,500 * 1.5 = 2,250
+    expect(towerWin.state.yen).toBe(3375);
+    expect(towerWin.state.towerLootLogs?.[0]?.exp).toBe(2250);
+  });
 });

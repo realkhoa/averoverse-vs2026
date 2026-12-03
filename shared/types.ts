@@ -1434,6 +1434,8 @@ export interface PokemonTrainerState {
   battleTowerBest?: number;
   towerLootLogs?: PokemonTowerLootLogEntry[];
   hasShinyCharm?: boolean;
+  hasExpCharm?: boolean;
+  hasAmuletCrown?: boolean;
   shinyChainDexId?: number | null;
   shinyChainCount?: number;
   activeRadar?: PokemonRadarState | null;
@@ -1504,6 +1506,7 @@ export type PokemonActionPayload =
   | { type: 'discard_egg'; eggId: string }
   | { type: 'start_battle_tower' }
   | { type: 'buy_bp_item'; itemKey: string; qty?: number }
+  | { type: 'use_shiny_prism'; partyIndex: number }
   | { type: 'hyper_train'; partyIndex: number; stat: keyof PokemonStatSpread | 'all' }
   | { type: 'toggle_favorite'; location: 'party' | 'box'; index: number }
   | { type: 'claim_quest_reward'; questId: string }

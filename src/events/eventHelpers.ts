@@ -5,6 +5,7 @@
 
 import type {
   CommunityEventQuestMetric,
+  CommunityEventQuestSpec,
   CommunityEventRepeatCycle,
   CommunityEventReward,
   CommunityEventStatus,
@@ -177,6 +178,37 @@ export function hasAnyReward(reward: CommunityEventReward | null | undefined): b
   );
 }
 
+/** @brief Canonical D1 event ID for the Battle Tower Conquest event (`tower-conquest`). */
+export const TOWER_CONQUEST_EVENT_ID = 'tower-conquest';
+
+/** @brief Zero-JSON human-readable labels for curated Pokémon items granted by Events. */
+const ITEM_SLUG_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  'rare-candy': 'Rare Candy',
+  'sitrus-berry': 'Sitrus Berry',
+  'leppa-berry': 'Leppa Berry',
+  nugget: 'Nugget',
+  'fire-stone': 'Fire Stone',
+  'water-stone': 'Water Stone',
+  'thunder-stone': 'Thunder Stone',
+  'leaf-stone': 'Leaf Stone',
+  'moon-stone': 'Moon Stone',
+  'sun-stone': 'Sun Stone',
+  'shiny-stone': 'Shiny Stone',
+  'dusk-stone': 'Dusk Stone',
+  'dawn-stone': 'Dawn Stone',
+  'bottle-cap': 'Bottle Cap',
+  'gold-bottle-cap': 'Gold Bottle Cap',
+  'ability-patch': 'Ability Patch',
+  'focus-sash': 'Focus Sash',
+  'rocky-helmet': 'Rocky Helmet',
+  'assault-vest': 'Assault Vest',
+  'life-orb': 'Life Orb',
+  'choice-band': 'Choice Band',
+  'choice-specs': 'Choice Specs',
+  'choice-scarf': 'Choice Scarf',
+  'shiny-prism': 'Shiny Prism',
+};
+
 /**
  * @brief Converts a {@link CommunityEventReward} into crisp Vietnamese badge strings for display & audit logs.
  * @param reward Sanitized reward bundle.
@@ -209,7 +241,8 @@ export function formatRewardParts(reward: CommunityEventReward | null | undefine
   if (reward.pokemonItems) {
     for (const [slug, qty] of Object.entries(reward.pokemonItems)) {
       if (qty > 0) {
-        parts.push(`+${qty}x ${slug}`);
+        const displayName = ITEM_SLUG_DISPLAY_NAMES[slug] ?? slug;
+        parts.push(`+${qty}x ${displayName}`);
       }
     }
   }
@@ -314,4 +347,251 @@ export function resolveEventStatus(
     }
   }
   return 'active';
+}
+
+interface TowerMilestoneEntry {
+  floor: number;
+  description: string;
+  reward: CommunityEventReward;
+}
+
+const TOWER_FIRST_100_MILESTONES: readonly TowerMilestoneEntry[] = [
+  {
+    floor: 1,
+    description: 'Khởi động Battle Tower: chút lộ phí nhập môn cùng Red Ball & Sitrus Berry.',
+    reward: { pokemonYen: 5_000, redBalls: 5, pokemonItems: { 'sitrus-berry': 2 } },
+  },
+  {
+    floor: 5,
+    description: 'Thử thách sớm Tầng 5: tiếp sức Ultra Ball, Rare Candy & Leppa Berry.',
+    reward: { pokemonYen: 10_000, ultraBalls: 3, pokemonItems: { 'rare-candy': 1, 'leppa-berry': 2 } },
+  },
+  {
+    floor: 10,
+    description: 'Mốc 10 tầng đầu: tặng Vé Leo Tháp, 5 BP và Fire Stone.',
+    reward: { pokemonYen: 15_000, pokemonBp: 5, towerTickets: 1, pokemonItems: { 'fire-stone': 1 } },
+  },
+  {
+    floor: 15,
+    description: 'Vượt Tầng 15: nhận Water Stone, Ultra Ball & Rare Candy.',
+    reward: { pokemonYen: 18_000, ultraBalls: 4, pokemonItems: { 'water-stone': 1, 'rare-candy': 1 } },
+  },
+  {
+    floor: 20,
+    description: 'Mốc 20 tầng: tặng Vé Leo Tháp, Thunder Stone & chút vốn VNĐ Bistro.',
+    reward: {
+      pokemonYen: 22_000,
+      pokemonBp: 8,
+      towerTickets: 1,
+      gardenVnd: 15_000,
+      pokemonItems: { 'thunder-stone': 1 },
+    },
+  },
+  {
+    floor: 25,
+    description: 'Tứ kết 100 tầng: nhận Leaf Stone, BP & Rare Candy.',
+    reward: { pokemonYen: 25_000, pokemonBp: 10, pokemonItems: { 'leaf-stone': 1, 'rare-candy': 2 } },
+  },
+  {
+    floor: 30,
+    description: 'Mốc 30 tầng: tặng Vé Leo Tháp, Moon Stone & Ultra Ball.',
+    reward: {
+      pokemonYen: 30_000,
+      pokemonBp: 12,
+      towerTickets: 1,
+      ultraBalls: 5,
+      pokemonItems: { 'moon-stone': 1 },
+    },
+  },
+  {
+    floor: 35,
+    description: 'Vượt Tầng 35: bổ sung Sun Stone & Rare Candy.',
+    reward: { pokemonYen: 35_000, pokemonBp: 12, pokemonItems: { 'sun-stone': 1, 'rare-candy': 2 } },
+  },
+  {
+    floor: 40,
+    description: 'Mốc 40 tầng: tặng Vé Leo Tháp & 1 Bottle Cap rèn IV.',
+    reward: { pokemonYen: 40_000, pokemonBp: 15, towerTickets: 1, pokemonItems: { 'bottle-cap': 1 } },
+  },
+  {
+    floor: 45,
+    description: 'Áp sát Tầng 50: Shiny Stone, Rare Candy & quỹ VNĐ Bistro.',
+    reward: {
+      pokemonYen: 45_000,
+      pokemonBp: 15,
+      gardenVnd: 25_000,
+      pokemonItems: { 'shiny-stone': 1, 'rare-candy': 2 },
+    },
+  },
+  {
+    floor: 50,
+    description: 'Đại mốc Tầng 50: tặng Vé Leo Tháp, 1 Master Ball & 3 Nugget!',
+    reward: {
+      pokemonYen: 60_000,
+      pokemonBp: 25,
+      towerTickets: 1,
+      masterBalls: 1,
+      pokemonItems: { nugget: 3 },
+    },
+  },
+  {
+    floor: 55,
+    description: 'Nửa sau Battle Tower: Dusk Stone, Ultra Ball & Rare Candy.',
+    reward: { pokemonYen: 50_000, pokemonBp: 15, ultraBalls: 6, pokemonItems: { 'dusk-stone': 1, 'rare-candy': 2 } },
+  },
+  {
+    floor: 60,
+    description: 'Mốc 60 tầng: tặng Vé Leo Tháp, Dawn Stone & Sitrus Berry.',
+    reward: {
+      pokemonYen: 55_000,
+      pokemonBp: 20,
+      towerTickets: 1,
+      pokemonItems: { 'dawn-stone': 1, 'sitrus-berry': 5 },
+    },
+  },
+  {
+    floor: 65,
+    description: 'Vượt Tầng 65: Rare Candy, Nugget & VNĐ Bistro.',
+    reward: {
+      pokemonYen: 60_000,
+      pokemonBp: 20,
+      gardenVnd: 35_000,
+      pokemonItems: { 'rare-candy': 3, nugget: 2 },
+    },
+  },
+  {
+    floor: 70,
+    description: 'Mốc 70 tầng: tặng Vé Leo Tháp & 1 Bottle Cap.',
+    reward: { pokemonYen: 65_000, pokemonBp: 25, towerTickets: 1, pokemonItems: { 'bottle-cap': 1 } },
+  },
+  {
+    floor: 75,
+    description: 'Tam phần tư 100 tầng: Ultra Ball, Rare Candy & Leppa Berry.',
+    reward: {
+      pokemonYen: 70_000,
+      pokemonBp: 25,
+      ultraBalls: 8,
+      pokemonItems: { 'rare-candy': 3, 'leppa-berry': 5 },
+    },
+  },
+  {
+    floor: 80,
+    description: 'Mốc 80 tầng: tặng Vé Leo Tháp & 1 Ability Patch đổi Trait.',
+    reward: { pokemonYen: 75_000, pokemonBp: 30, towerTickets: 1, pokemonItems: { 'ability-patch': 1 } },
+  },
+  {
+    floor: 85,
+    description: 'Chặng nước rút: Rare Candy, Nugget & VNĐ Bistro.',
+    reward: {
+      pokemonYen: 80_000,
+      pokemonBp: 30,
+      gardenVnd: 50_000,
+      pokemonItems: { 'rare-candy': 4, nugget: 3 },
+    },
+  },
+  {
+    floor: 90,
+    description: 'Mốc 90 tầng: tặng Vé Leo Tháp & 1 Bottle Cap.',
+    reward: { pokemonYen: 90_000, pokemonBp: 35, towerTickets: 1, pokemonItems: { 'bottle-cap': 1 } },
+  },
+  {
+    floor: 95,
+    description: 'Ngưỡng cửa Tầng 100: 10 Ultra Ball & 5 Rare Candy.',
+    reward: { pokemonYen: 100_000, pokemonBp: 35, ultraBalls: 10, pokemonItems: { 'rare-candy': 5 } },
+  },
+  {
+    floor: 100,
+    description: 'Hoàn tất 100 tầng đầu tiên: Vé Leo Tháp, 1 Master Ball & 1 Gold Bottle Cap!',
+    reward: {
+      pokemonYen: 150_000,
+      pokemonBp: 60,
+      towerTickets: 1,
+      masterBalls: 1,
+      pokemonItems: { 'gold-bottle-cap': 1 },
+    },
+  },
+];
+
+/**
+ * @brief Builds the 21 curated Battle Tower milestone quests spanning Floors 1 to 100 with diverse rewards.
+ * @return Ordered list of {@link CommunityEventQuestSpec} stored as base quests in D1.
+ */
+export function buildTowerConquestFirst100Quests(): CommunityEventQuestSpec[] {
+  return TOWER_FIRST_100_MILESTONES.map((entry) => ({
+    id: `q-tower-f${entry.floor}`,
+    title: `Chinh Phục Tầng ${entry.floor} Battle Tower`,
+    description: entry.description,
+    metric: 'pokemon_tower_best',
+    target: entry.floor,
+    reward: {
+      ...entry.reward,
+      ...(entry.reward.pokemonItems ? { pokemonItems: { ...entry.reward.pokemonItems } } : {}),
+    },
+  }));
+}
+
+/**
+ * @brief Generates an endless Battle Tower milestone quest for floors above 100 (every 10 floors).
+ * @details Rewards scale cleanly in PokéYen and BP without inflating endgame shops, guaranteeing +1 Tower Ticket every 10 floors and +1 Master Ball every 50 floors.
+ * @param floor Target Battle Tower floor greater than 100 and divisible by 10.
+ * @return Dynamically synthesized {@link CommunityEventQuestSpec}.
+ */
+export function buildTowerConquestEndlessMilestone(floor: number): CommunityEventQuestSpec {
+  const normalizedFloor = Math.max(110, Math.floor(floor / 10) * 10);
+  const step = Math.floor((normalizedFloor - 100) / 10);
+  const isFiftyMilestone = normalizedFloor % 50 === 0;
+  const reward: CommunityEventReward = {
+    pokemonYen: Math.min(200_000, 40_000 + step * 5_000),
+    pokemonBp: Math.min(40, 10 + step),
+    towerTickets: 1,
+    ...(isFiftyMilestone ? { masterBalls: 1 } : {}),
+  };
+
+  return {
+    id: `q-tower-f${normalizedFloor}`,
+    title: `Chinh Phục Tầng ${normalizedFloor} Battle Tower`,
+    description: isFiftyMilestone
+      ? `Mốc Vô Hạn 50 tầng #${normalizedFloor}: thưởng PokéYen + BP + 1 Vé Leo Tháp + 1 Master Ball!`
+      : `Mốc Vô Hạn #${normalizedFloor}: thưởng PokéYen + BP + 1 Vé Leo Tháp.`,
+    metric: 'pokemon_tower_best',
+    target: normalizedFloor,
+    reward,
+  };
+}
+
+/**
+ * @brief Appends dynamic Battle Tower endless milestones (F110, F120, ...) ahead of the player's current record.
+ * @param baseQuests Stored quests from D1 `community_events.quests_json` (e.g., Floors 1–100 plus any Admin edits).
+ * @param towerBest Player's highest Battle Tower floor record.
+ * @param claimedKeys Claim keys already recorded for this player in `community_event_claims`.
+ * @return Combined ordered list of base quests and dynamic endless milestones up to the lookahead horizon.
+ */
+export function expandTowerConquestQuests(
+  baseQuests: CommunityEventQuestSpec[],
+  towerBest: number,
+  claimedKeys: ReadonlySet<string>,
+): CommunityEventQuestSpec[] {
+  let maxClaimedFloor = 0;
+  for (const key of claimedKeys) {
+    const match = /^quest:q-tower-f(\d+)/.exec(key);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed) && parsed > maxClaimedFloor) {
+        maxClaimedFloor = parsed;
+      }
+    }
+  }
+
+  const anchorFloor = Math.max(Math.max(0, Math.floor(towerBest || 0)), maxClaimedFloor);
+  const horizonFloor = Math.min(10_000, Math.max(200, Math.ceil((anchorFloor + 50) / 50) * 50));
+
+  const seenIds = new Set(baseQuests.map((q) => q.id));
+  const combined = [...baseQuests];
+  for (let floor = 110; floor <= horizonFloor; floor += 10) {
+    const id = `q-tower-f${floor}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    combined.push(buildTowerConquestEndlessMilestone(floor));
+  }
+  return combined;
 }

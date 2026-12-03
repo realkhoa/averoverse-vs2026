@@ -79,6 +79,8 @@ export interface TeamEffectBadgeInput {
   terrainTurns?: number;
   side?: PokemonSideEffects | null;
   hasShinyCharm?: boolean;
+  hasExpCharm?: boolean;
+  hasAmuletCrown?: boolean;
   dispatchedUids?: ReadonlySet<string>;
   levelCap?: number;
 }
@@ -482,6 +484,22 @@ export function buildTeamEffectBadges(input: TeamEffectBadgeInput): PokemonEffec
       label: '🔮 Shiny Charm',
       title: 'Shiny Charm active: 3x Shiny encounter & hatch multiplier',
       tone: 'purple',
+    });
+  }
+  if (input.hasExpCharm) {
+    badges.push({
+      id: 'team-exp-charm',
+      label: '✨ Exp. Charm (+50% EXP)',
+      title: 'Exp. Charm active: +50% EXP earned from PvE and Battle Tower wins',
+      tone: 'info',
+    });
+  }
+  if (input.hasAmuletCrown) {
+    badges.push({
+      id: 'team-amulet-crown',
+      label: '👑 Amulet Crown (+35% ¥)',
+      title: 'Amulet Crown active: +35% PokéYen earned from PvE and Battle Tower wins',
+      tone: 'warning',
     });
   }
 

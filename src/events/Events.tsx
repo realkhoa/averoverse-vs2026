@@ -80,6 +80,7 @@ interface RewardFormDraft {
   ultraBalls: string;
   masterBalls: string;
   gardenVnd: string;
+  pokemonItems?: Record<string, number>;
 }
 
 interface QuestFormDraft {
@@ -129,6 +130,7 @@ const rewardToDraft = (r?: CommunityEventReward | null): RewardFormDraft => ({
   ultraBalls: r?.ultraBalls ? String(r.ultraBalls) : '',
   masterBalls: r?.masterBalls ? String(r.masterBalls) : '',
   gardenVnd: r?.gardenVnd ? String(r.gardenVnd) : '',
+  pokemonItems: r?.pokemonItems ? { ...r.pokemonItems } : undefined,
 });
 
 const draftToReward = (d: RewardFormDraft): CommunityEventReward | null => {
@@ -141,6 +143,9 @@ const draftToReward = (d: RewardFormDraft): CommunityEventReward | null => {
   if (num(d.ultraBalls) > 0) out.ultraBalls = num(d.ultraBalls);
   if (num(d.masterBalls) > 0) out.masterBalls = num(d.masterBalls);
   if (num(d.gardenVnd) > 0) out.gardenVnd = num(d.gardenVnd);
+  if (d.pokemonItems && Object.keys(d.pokemonItems).length > 0) {
+    out.pokemonItems = { ...d.pokemonItems };
+  }
   return Object.keys(out).length > 0 ? out : null;
 };
 
@@ -200,6 +205,9 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
   const [bannerMsg, setBannerMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [viewFilter, setViewFilter] = useState<'active' | 'all' | 'admin'>('active');
   const [formDraft, setFormDraft] = useState<EventFormDraft>(() => EMPTY_EVENT_DRAFT());
+  const [questFilters, setQuestFilters] = useState<
+    Record<string, 'all' | 'claimable' | 'unclaimed' | 'claimed'>
+  >({});
 
   const loadEvents = useCallback(async () => {
     setLoading(true);
@@ -997,79 +1005,134 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                 )}
 
                 {/* Event Quests */}
-                {ev.quests.length > 0 && (
-                  <>
-                    <UiDivider />
-                    <div className="space-y-1.5">
-                      <div className="font-bold text-[11px] text-info flex items-center gap-1.5">
-                        <UiIcon icon={Trophy} ascii="[Q]" className="h-3.5 w-3.5" />
-                        <span>
-                          NHIỆM VỤ EVENT ({ev.quests.filter((q) => q.completed || q.claimed).length}/{ev.quests.length})
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                        {ev.quests.map((q) => {
-                          const claimKey = `quest:${q.id}` as const;
-                          const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
-                          return (
-                            <div
-                              key={q.id}
-                              className={`rounded-sm border p-2 space-y-1.5 flex flex-col justify-between ${
-                                q.claimed
-                                  ? 'border-success/40 bg-success/5'
-                                  : q.completed
-                                    ? 'border-info/55 bg-info/10'
-                                    : 'border-base-300 bg-base-100'
-                              }`}
-                            >
-                              <div className="space-y-1">
-                                <div className="flex items-start justify-between gap-1">
-                                  <span className="font-bold text-[11px] leading-tight">{q.title}</span>
-                                  <span className="font-mono text-[10px] font-bold shrink-0">
-                                    {Math.min(q.progress, q.target)}/{q.target}
-                                  </span>
-                                </div>
-                                {q.description && (
-                                  <div className="text-[10px] opacity-75 leading-snug">{q.description}</div>
-                                )}
-                                <UiProgressBar
-                                  value={Math.min(q.progress, q.target)}
-                                  max={q.target}
-                                  tone={q.completed ? 'success' : 'info'}
-                                  className="w-full h-1.5"
-                                />
-                                <div className="text-[9px] opacity-60 flex justify-between">
-                                  <span>{EVENT_QUEST_METRIC_LABELS[q.metric]}</span>
-                                  <span>{pct}%</span>
-                                </div>
-                              </div>
+                {ev.quests.length > 0 && (() => {
+                  const activeQuestFilter = questFilters[ev.id] ?? 'all';
+                  const claimableCount = ev.quests.filter((q) => q.canClaim).length;
+                  const visibleQuests = ev.quests.filter((q) => {
+                    if (activeQuestFilter === 'claimable') return q.canClaim;
+                    if (activeQuestFilter === 'unclaimed') return !q.claimed;
+                    if (activeQuestFilter === 'claimed') return q.claimed;
+                    return true;
+                  });
 
-                              <div className="pt-1 flex flex-wrap items-center justify-between gap-1.5 border-t border-base-300/60">
-                                {renderRewardBadges(q.reward)}
-                                {q.claimed ? (
-                                  <span className="badge badge-xs badge-success font-bold">Đã nhận ✓</span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={!q.canClaim || busyKey === `${ev.id}:${claimKey}`}
-                                    onClick={() => void handleClaim(ev.id, claimKey)}
-                                    className="btn btn-xs btn-info h-6 min-h-0 px-2 font-bold"
-                                  >
-                                    {busyKey === `${ev.id}:${claimKey}`
-                                      ? '...'
-                                      : q.completed
-                                        ? 'Nhận Thưởng'
-                                        : 'Chưa đạt'}
-                                  </button>
-                                )}
-                              </div>
+                  return (
+                    <>
+                      <UiDivider />
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-bold text-[11px] text-info flex flex-wrap items-center gap-1.5">
+                            <UiIcon icon={Trophy} ascii="[Q]" className="h-3.5 w-3.5" />
+                            <span>
+                              NHIỆM VỤ EVENT ({ev.quests.filter((q) => q.completed || q.claimed).length}/{ev.quests.length})
+                            </span>
+                            {claimableCount > 0 && (
+                              <span className="badge badge-xs badge-success font-mono font-bold">
+                                {claimableCount} sẵn sàng nhận
+                              </span>
+                            )}
+                          </div>
+
+                          {ev.quests.length > 6 && (
+                            <div className="join">
+                              {(
+                                [
+                                  ['all', 'Tất cả'],
+                                  ['claimable', 'Có thể nhận'],
+                                  ['unclaimed', 'Chưa nhận'],
+                                  ['claimed', 'Đã nhận'],
+                                ] as const
+                              ).map(([mode, lbl]) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  onClick={() =>
+                                    setQuestFilters((prev) => ({ ...prev, [ev.id]: mode }))
+                                  }
+                                  className={`btn btn-xs join-item h-5 min-h-0 px-2 text-[9px] ${
+                                    activeQuestFilter === mode
+                                      ? 'btn-info'
+                                      : 'btn-ghost border border-base-300'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
                             </div>
-                          );
-                        })}
+                          )}
+                        </div>
+
+                        <div className={ev.quests.length > 9 ? 'max-h-[460px] overflow-y-auto pr-1' : undefined}>
+                          {visibleQuests.length === 0 ? (
+                            <div className="rounded-sm border border-base-300 bg-base-100 p-3 text-center text-[10px] opacity-65">
+                              Không có nhiệm vụ nào khớp bộ lọc hiện tại.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                              {visibleQuests.map((q) => {
+                                const claimKey = `quest:${q.id}` as const;
+                                const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
+                                return (
+                                  <div
+                                    key={q.id}
+                                    className={`rounded-sm border p-2 space-y-1.5 flex flex-col justify-between ${
+                                      q.claimed
+                                        ? 'border-success/40 bg-success/5'
+                                        : q.completed
+                                          ? 'border-info/55 bg-info/10'
+                                          : 'border-base-300 bg-base-100'
+                                    }`}
+                                  >
+                                    <div className="space-y-1">
+                                      <div className="flex items-start justify-between gap-1">
+                                        <span className="font-bold text-[11px] leading-tight">{q.title}</span>
+                                        <span className="font-mono text-[10px] font-bold shrink-0">
+                                          {Math.min(q.progress, q.target)}/{q.target}
+                                        </span>
+                                      </div>
+                                      {q.description && (
+                                        <div className="text-[10px] opacity-75 leading-snug">{q.description}</div>
+                                      )}
+                                      <UiProgressBar
+                                        value={Math.min(q.progress, q.target)}
+                                        max={q.target}
+                                        tone={q.completed ? 'success' : 'info'}
+                                        className="w-full h-1.5"
+                                      />
+                                      <div className="text-[9px] opacity-60 flex justify-between">
+                                        <span>{EVENT_QUEST_METRIC_LABELS[q.metric]}</span>
+                                        <span>{pct}%</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1.5 border-t border-base-300/60">
+                                      {renderRewardBadges(q.reward)}
+                                      {q.claimed ? (
+                                        <span className="badge badge-xs badge-success font-bold">Đã nhận ✓</span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={!q.canClaim || busyKey === `${ev.id}:${claimKey}`}
+                                          onClick={() => void handleClaim(ev.id, claimKey)}
+                                          className="btn btn-xs btn-info h-6 min-h-0 px-2 font-bold"
+                                        >
+                                          {busyKey === `${ev.id}:${claimKey}`
+                                            ? '...'
+                                            : q.completed
+                                              ? 'Nhận Thưởng'
+                                              : 'Chưa đạt'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </>
-                )}
+                    </>
+                  );
+                })()}
 
                 {/* Completion Bonus Footer */}
                 {ev.completionBonus && (

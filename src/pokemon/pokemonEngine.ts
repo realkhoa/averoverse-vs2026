@@ -1999,6 +1999,8 @@ export function normalizeTrainerState(
     battleTowerBest: state.battleTowerBest ?? 0,
     towerLootLogs: Array.isArray(state.towerLootLogs) ? state.towerLootLogs.slice(0, 50) : [],
     hasShinyCharm: Boolean(state.hasShinyCharm),
+    hasExpCharm: Boolean(state.hasExpCharm),
+    hasAmuletCrown: Boolean(state.hasAmuletCrown),
     shinyChainDexId: state.shinyChainDexId ?? null,
     shinyChainCount: state.shinyChainCount ?? 0,
     activeRadar:
@@ -3100,6 +3102,8 @@ export function createInitialTrainerState(): PokemonTrainerState {
     battleTowerBest: 0,
     towerLootLogs: [],
     hasShinyCharm: false,
+    hasExpCharm: false,
+    hasAmuletCrown: false,
     shinyChainDexId: null,
     shinyChainCount: 0,
     pvpElo: 1000,
@@ -5023,7 +5027,7 @@ export function applyPokemonActionPure(
           Array.isArray(nextEnc.bossQueue) &&
           nextEnc.bossQueue.length > 0
         ) {
-          const splitExp = nextEnc.isMirrorPvp
+          const baseSplitExp = nextEnc.isMirrorPvp
             ? Math.max(250, Math.round(nextEnc.level * 40))
             : nextEnc.isTower
               ? Math.max(
@@ -5034,6 +5038,8 @@ export function applyPokemonActionPure(
                   500,
                   Math.floor((bossSpec?.rewardExp ?? 20_000) / Math.max(2, nextEnc.bossPartyTotal ?? 3)),
                 );
+          const splitExp =
+            !nextEnc.isMirrorPvp && prev.hasExpCharm ? Math.round(baseSplitExp * 1.5) : baseSplitExp;
           const benchSplitExp = Math.max(200, Math.floor(splitExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
@@ -5107,8 +5113,10 @@ export function applyPokemonActionPure(
           // Only first-time clears award full BP/Yen/EXP & rare milestones; re-clears grant 1 BP & basic supply
           const bpGain = isFirstClear ? profile.rewardBp : 1;
           const fullFloorYen = floor * TOWER_FLOOR_BASE_YEN;
-          const rewardYen = isFirstClear ? fullFloorYen : Math.max(300, Math.round(fullFloorYen * 0.3));
-          const gainedExp = isFirstClear ? floor * 1_500 : Math.max(300, Math.round(floor * 1_500 * 0.35));
+          const baseTowerYen = isFirstClear ? fullFloorYen : Math.max(300, Math.round(fullFloorYen * 0.3));
+          const rewardYen = prev.hasAmuletCrown ? Math.round(baseTowerYen * 1.35) : baseTowerYen;
+          const baseTowerExp = isFirstClear ? floor * 1_500 : Math.max(300, Math.round(floor * 1_500 * 0.35));
+          const gainedExp = prev.hasExpCharm ? Math.round(baseTowerExp * 1.5) : baseTowerExp;
           const benchExp = Math.max(200, Math.floor(gainedExp * 0.5));
           for (let i = 0; i < party.length; i += 1) {
             const member = party[i];
@@ -5336,13 +5344,15 @@ export function applyPokemonActionPure(
 
         const mult = nextEnc.rarity ? RARITY_CONFIG[nextEnc.rarity].rewardMultiplier : 1;
         const zoneReward = ZONE_REWARD_CONFIG[nextEnc.zoneId] ?? ZONE_REWARD_CONFIG['route-1']!;
-        const gainedExp = bossSpec
+        const baseGainedExp = bossSpec
           ? bossSpec.rewardExp
           : Math.max(15, Math.round(nextEnc.level * 12 * mult * zoneReward.battleExpMult));
+        const gainedExp = prev.hasExpCharm ? Math.round(baseGainedExp * 1.5) : baseGainedExp;
         const benchExp = Math.max(10, Math.floor(gainedExp * 0.5));
-        const rewardYen = bossSpec
+        const baseRewardYen = bossSpec
           ? bossSpec.rewardYen
           : Math.max(80, Math.round(nextEnc.level * 25 * mult * zoneReward.battleYenMult));
+        const rewardYen = prev.hasAmuletCrown ? Math.round(baseRewardYen * 1.35) : baseRewardYen;
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {
@@ -7475,9 +7485,13 @@ export function applyPokemonActionPure(
         return { ok: false, state: prev, actionLog: 'Vật phẩm BP Shop không hợp lệ.' };
       }
       const curBp = prev.battlePoints ?? 0;
-      if (spec.isKeyUnlock && spec.key === 'shiny-charm') {
-        if (prev.hasShinyCharm) {
-          return { ok: false, state: prev, actionLog: 'Bạn đã sở hữu Shiny Charm rồi!' };
+      if (spec.isKeyUnlock) {
+        const alreadyOwned =
+          (spec.key === 'shiny-charm' && prev.hasShinyCharm) ||
+          (spec.key === 'exp-charm' && prev.hasExpCharm) ||
+          (spec.key === 'amulet-crown' && prev.hasAmuletCrown);
+        if (alreadyOwned) {
+          return { ok: false, state: prev, actionLog: `Bạn đã sở hữu ${spec.name} rồi!` };
         }
         if (curBp < spec.bpCost) {
           return {
@@ -7486,10 +7500,21 @@ export function applyPokemonActionPure(
             actionLog: `Không đủ Battle Points! Cần ${spec.bpCost} BP (hiện có ${curBp} BP).`,
           };
         }
-        const log = `🔮 Đổi ${spec.bpCost} BP nhận bảo vật SHINY CHARM (3x tỉ lệ Shiny vĩnh viễn)!`;
+        const unlockPatch: Partial<PokemonTrainerState> =
+          spec.key === 'exp-charm'
+            ? { hasExpCharm: true }
+            : spec.key === 'amulet-crown'
+              ? { hasAmuletCrown: true }
+              : { hasShinyCharm: true };
+        const log =
+          spec.key === 'exp-charm'
+            ? `✨ Đổi ${spec.bpCost} BP nhận bảo vật EXP. CHARM (+50% EXP PvE & Battle Tower vĩnh viễn)!`
+            : spec.key === 'amulet-crown'
+              ? `👑 Đổi ${spec.bpCost} BP nhận bảo vật AMULET CROWN (+35% PokéYen thắng PvE & Battle Tower vĩnh viễn)!`
+              : `🔮 Đổi ${spec.bpCost} BP nhận bảo vật SHINY CHARM (3x tỉ lệ Shiny vĩnh viễn)!`;
         return {
           ok: true,
-          state: pushLogs({ ...prev, battlePoints: curBp - spec.bpCost, hasShinyCharm: true }, log),
+          state: pushLogs({ ...prev, battlePoints: curBp - spec.bpCost, ...unlockPatch }, log),
           actionLog: log,
         };
       }
@@ -7515,6 +7540,33 @@ export function applyPokemonActionPure(
       return {
         ok: true,
         state: pushLogs({ ...prev, battlePoints: curBp - totalCost, bag: nextBag }, log),
+        actionLog: log,
+      };
+    }
+
+    case 'use_shiny_prism': {
+      if (prev.activeEncounter) {
+        return { ok: false, state: prev, actionLog: 'Hãy kết thúc trận đấu trước khi dùng Shiny Prism!' };
+      }
+      const target = prev.party[action.partyIndex];
+      if (!target) {
+        return { ok: false, state: prev, actionLog: 'Không tìm thấy Pokémon trong đội hình.' };
+      }
+      if (target.isShiny) {
+        return { ok: false, state: prev, actionLog: `${target.name.toUpperCase()} đã ở dạng ★ Shiny rồi!` };
+      }
+      const count = prev.bag.items?.['shiny-prism'] ?? 0;
+      if (count <= 0) {
+        return { ok: false, state: prev, actionLog: 'Bạn cần 1x Shiny Prism trong Bag/BP Shop!' };
+      }
+      const nextParty = prev.party.map((m, i) =>
+        i === action.partyIndex ? { ...m, isShiny: true } : m,
+      );
+      const nextItems = { ...(prev.bag.items ?? {}), 'shiny-prism': count - 1 };
+      const log = `💎✨ SHINY PRISM! ${target.name.toUpperCase()} chính thức hóa ★ SHINY vĩnh viễn!`;
+      return {
+        ok: true,
+        state: pushLogs({ ...prev, party: nextParty, bag: { ...prev.bag, items: nextItems } }, log),
         actionLog: log,
       };
     }
@@ -7967,8 +8019,10 @@ export function applyPokemonActionPure(
 
         // Floor re-clear credit (strictly 1 BP & reduced Yen/EXP & basic supply, preserving First-Clear integrity)
         const floorBp = 1;
-        const floorYen = Math.max(300, Math.round(floor * TOWER_FLOOR_BASE_YEN * 0.3));
-        const floorExp = Math.max(300, Math.round(floor * 1_500 * 0.35));
+        const baseFloorYen = Math.max(300, Math.round(floor * TOWER_FLOOR_BASE_YEN * 0.3));
+        const floorYen = prev.hasAmuletCrown ? Math.round(baseFloorYen * 1.35) : baseFloorYen;
+        const baseFloorExp = Math.max(300, Math.round(floor * 1_500 * 0.35));
+        const floorExp = prev.hasExpCharm ? Math.round(baseFloorExp * 1.5) : baseFloorExp;
         const benchExp = Math.max(200, Math.floor(floorExp * 0.5));
         for (let i = 0; i < workingParty.length; i += 1) {
           const mem = workingParty[i]!;

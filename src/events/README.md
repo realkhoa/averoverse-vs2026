@@ -38,6 +38,11 @@ bun run test -- --fileParallelism=false && bun run build && bunx wrangler deploy
   - **Direct Gift:** `+100,000 ¥` (`pokemonYen`) + `+1` `tower-ticket` (Battle Tower entry ticket).
   - **Quests:** Starter chosen (`+10,000 ¥`, `+5 Ultra Ball`), 3 Pokémon caught (`+25,000 ¥`, `+5 BP`), Battle Tower F5 (`+50,000 ¥`, `+1 Tower Ticket`).
   - **Completion Bonus:** `+50,000 ¥`, `+1 Master Ball`.
+- **Pre-seeded Battle Tower Conquest Event (`tower-conquest`):**
+  - Idempotently tracked in `community_event_seeds` so existing D1 databases receive it without overwriting deleted/edited events.
+  - **Floors 1–100 (`buildTowerConquestFirst100Quests`):** 21 curated milestones (F1, F5, F10, ..., F100) granting balanced progression rewards: Evolution Stones, Rare Candy, Berries, Nuggets, Bottle Caps, 1 Ability Patch (F80), 1 Gold Bottle Cap (F100), Bistro VNĐ, Ultra/Master Balls, BP, and PokéYen.
+  - **Floors 100+ (`expandTowerConquestQuests`):** Unlimited dynamic milestones generated every 10 floors scaling PokéYen + BP cleanly (`+40,000 ¥ + 5,000 * step` up to `200,000 ¥`, `+10 BP + 1 * step` up to `40 BP`).
+  - **Guaranteed Tower Rules:** Every 10 floors awards `+1 Vé Leo Tháp` (`towerTickets: 1`), and every 50 floors awards `+1 Master Ball` (`masterBalls: 1`).
 - **Files:**
   - `shared/eventTypes.ts` — Shared request/response, reward, quest, and D1 view interfaces.
   - `src/events/eventHelpers.ts` — Zero-JSON reward sanitizer, formatter, metric evaluator, and schedule status resolver.

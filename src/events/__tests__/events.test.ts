@@ -8,10 +8,14 @@ import { createInitialGardenState } from '../../garden/gardenEngine';
 import { createInitialTrainerState } from '../../pokemon/pokemonEngine';
 import { syncQuestBoard } from '../../pokemon/pokemonQuests';
 import {
+  TOWER_CONQUEST_EVENT_ID,
   buildScopedClaimKey,
+  buildTowerConquestEndlessMilestone,
+  buildTowerConquestFirst100Quests,
   computeEventCycleKey,
   computeNextEventResetIso,
   evaluateQuestMetricValue,
+  expandTowerConquestQuests,
   formatRewardParts,
   hasAnyReward,
   resolveEventStatus,
@@ -40,12 +44,13 @@ describe('Community Event Helpers', () => {
     expect(hasAnyReward(clean)).toBe(true);
     expect(hasAnyReward({})).toBe(false);
 
-    const parts = formatRewardParts(clean);
+    const parts = formatRewardParts({ ...clean, pokemonItems: { 'life-orb': 2, 'gold-bottle-cap': 1 } });
     expect(parts).toContain('+100,000 ¥');
     expect(parts).toContain('+1 Vé Leo Tháp');
     expect(parts).toContain('+5 Ultra Ball');
     expect(parts).toContain('+25,000đ VNĐ');
-    expect(parts).toContain('+2x life-orb');
+    expect(parts).toContain('+2x Life Orb');
+    expect(parts).toContain('+1x Gold Bottle Cap');
   });
 
   it('computes UTC+7 cycle keys, next reset boundaries, and cycle-scoped claim keys cleanly', () => {
@@ -143,5 +148,52 @@ describe('Community Event Helpers', () => {
         now,
       ),
     ).toBe('active');
+  });
+
+  it('builds 21 diverse Tower Conquest milestones for Floors 1-100 and scales Yen + BP + Tickets + Master Balls endlessly past 100', () => {
+    expect(TOWER_CONQUEST_EVENT_ID).toBe('tower-conquest');
+
+    const first100 = buildTowerConquestFirst100Quests();
+    expect(first100).toHaveLength(21);
+    expect(first100[0]?.target).toBe(1);
+    expect(first100[first100.length - 1]?.target).toBe(100);
+
+    // Every multiple of 10 in 1..100 grants +1 Tower Ticket; every multiple of 50 grants +1 Master Ball
+    for (const q of first100) {
+      if (q.target % 10 === 0) {
+        expect(q.reward.towerTickets).toBe(1);
+      }
+      if (q.target % 50 === 0) {
+        expect(q.reward.masterBalls).toBe(1);
+      }
+    }
+
+    // 100+ endless milestones give strictly Yen + BP + 1 Tower Ticket (+1 Master Ball every 50 floors)
+    const f110 = buildTowerConquestEndlessMilestone(110);
+    expect(f110.id).toBe('q-tower-f110');
+    expect(f110.target).toBe(110);
+    expect(f110.reward).toEqual({
+      pokemonYen: 45_000,
+      pokemonBp: 11,
+      towerTickets: 1,
+    });
+
+    const f150 = buildTowerConquestEndlessMilestone(150);
+    expect(f150.id).toBe('q-tower-f150');
+    expect(f150.target).toBe(150);
+    expect(f150.reward).toEqual({
+      pokemonYen: 65_000,
+      pokemonBp: 15,
+      towerTickets: 1,
+      masterBalls: 1,
+    });
+
+    const expanded0 = expandTowerConquestQuests(first100, 0, new Set());
+    expect(expanded0[0]?.target).toBe(1);
+    expect(expanded0[expanded0.length - 1]?.target).toBe(200);
+
+    const expandedHigh = expandTowerConquestQuests(first100, 260, new Set());
+    expect(expandedHigh[expandedHigh.length - 1]?.target).toBe(350);
+    expect(expandedHigh.some((q) => q.id === 'q-tower-f300' && q.reward.masterBalls === 1)).toBe(true);
   });
 });

@@ -456,6 +456,7 @@ function createMockD1(): D1Database {
       repeat_cycle: string;
     }
   >();
+  const communityEventSeeds = new Set<string>();
   const communityEventClaims = new Map<
     string,
     {
@@ -694,6 +695,10 @@ function createMockD1(): D1Database {
           if (q.includes('SELECT id FROM community_events LIMIT 1')) {
             const firstEv = communityEvents.values().next().value;
             return (firstEv ? { id: firstEv.id } : null) as unknown as T | null;
+          }
+          if (q.includes('SELECT seed_id FROM community_event_seeds WHERE seed_id = ?1')) {
+            const [seedId] = bound as [string];
+            return (communityEventSeeds.has(seedId) ? { seed_id: seedId } : null) as unknown as T | null;
           }
           if (q.includes('FROM mutant_market_listings WHERE id = ?1')) {
             const [id] = bound as [string];
@@ -1194,6 +1199,10 @@ function createMockD1(): D1Database {
               repeat_cycle: repeat_cycle ?? 'once',
             });
             return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('INSERT OR IGNORE INTO community_event_seeds')) {
+            const [seed_id] = bound as [string, string];
+            communityEventSeeds.add(seed_id);
+            return { success: true, meta: { changes: 1 } };
           } else if (query.startsWith('INSERT OR IGNORE INTO community_event_claims')) {
             const [id, event_id, owner_id, username, display_name, claim_key, reward_json, claimed_at] =
               bound as [string, string, string, string, string, string, string, string];
@@ -1216,6 +1225,16 @@ function createMockD1(): D1Database {
             const existing = communityEvents.get(id);
             if (!existing) return { success: true, meta: { changes: 0 } };
             existing.enabled = enabled;
+            existing.updated_at = updated_at;
+            return { success: true, meta: { changes: 1 } };
+          } else if (query.startsWith('UPDATE community_events SET quests_json = ?1')) {
+            const [quests_json, description, updated_at, id] = bound as [string, string, string, string];
+            const existing = communityEvents.get(id);
+            if (!existing || existing.created_by !== 'system') {
+              return { success: true, meta: { changes: 0 } };
+            }
+            existing.quests_json = quests_json;
+            existing.description = description;
             existing.updated_at = updated_at;
             return { success: true, meta: { changes: 1 } };
           } else if (query.startsWith('DELETE FROM community_event_claims WHERE event_id = ?1')) {
@@ -8005,5 +8024,162 @@ describe('Community Events Module (D1 Events & Quests)', () => {
     expect(day2Claim.ok).toBe(true);
     expect(day2Claim.overview.events.find((e) => e.id === 'daily-checkin')?.directClaimed).toBe(true);
     expect(day2Claim.overview.playerSummary.pokemonYen).toBe(yenAfterDay1 + 15_000);
+  });
+
+  it('auto-seeds Battle Tower Conquest with diverse F1-F100 gifts, endless 100+ Yen/BP scaling, +1 Ticket per 10F, +1 Master Ball per 50F, and respects admin deletion', async () => {
+    const env = createMockEnv();
+
+    // Seed trainer at Tower F155
+    await env.DB.prepare(
+      'INSERT INTO pokemon_trainers (owner_id, username, display_name, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+    )
+      .bind(
+        'tower-climber-1',
+        'tower-climber-1',
+        'Tower Climber',
+        JSON.stringify({
+          starterChosen: true,
+          battleTowerBest: 155,
+          yen: 0,
+          battlePoints: 0,
+          bag: { redBall: 0, masterBall: 0, items: {} },
+          party: [{ dexId: 25, name: 'pikachu', level: 100 }],
+        }),
+        '2026-12-03T01:00:00Z',
+      )
+      .run();
+
+    // Initial GET seeds newbie-welcome-pack (sort_order=1) and tower-conquest (sort_order=2)
+    const listRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events?guestId=tower-climber-1'),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const overview = (await listRes.json()) as CommunityEventsOverviewResponse;
+    expect(overview.events[0]?.id).toBe('newbie-welcome-pack');
+    const towerEvent = overview.events.find((e) => e.id === 'tower-conquest');
+    expect(towerEvent).toBeDefined();
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f1')).toBe(true);
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f50' && q.reward.masterBalls === 1)).toBe(true);
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f100' && q.reward.masterBalls === 1)).toBe(true);
+    // battleTowerBest=155 -> lookahead horizon ceil((155+50)/50)*50 = 250
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f110' && q.canClaim)).toBe(true);
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f150' && q.canClaim)).toBe(true);
+    expect(towerEvent!.quests.some((q) => q.id === 'q-tower-f250' && !q.completed)).toBe(true);
+
+    // Claim F50 diverse milestone -> +60k Yen, +25 BP, +1 Tower Ticket, +1 Master Ball, 3x Nugget
+    const claimF50 = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'tower-climber-1',
+          eventId: 'tower-conquest',
+          claimKey: 'quest:q-tower-f50',
+        }),
+      }),
+      env,
+    );
+    expect(claimF50.status).toBe(200);
+
+    // Claim endless F110 milestone -> +45k Yen, +11 BP, +1 Tower Ticket (no Master Ball, no extra items)
+    const claimF110 = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'tower-climber-1',
+          eventId: 'tower-conquest',
+          claimKey: 'quest:q-tower-f110',
+        }),
+      }),
+      env,
+    );
+    expect(claimF110.status).toBe(200);
+    const f110Json = (await claimF110.json()) as CommunityEventClaimResponse;
+    expect(f110Json.reward).toEqual({
+      pokemonYen: 45_000,
+      pokemonBp: 11,
+      towerTickets: 1,
+    });
+
+    // Claim endless F150 milestone -> +65k Yen, +15 BP, +1 Tower Ticket, +1 Master Ball
+    const claimF150 = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'tower-climber-1',
+          eventId: 'tower-conquest',
+          claimKey: 'quest:q-tower-f150',
+        }),
+      }),
+      env,
+    );
+    expect(claimF150.status).toBe(200);
+
+    // Verify trainer wallet totals: 60k + 45k + 65k = 170k Yen, 25+11+15 = 51 BP, 3 tickets, 2 Master Balls
+    const stateRes = await handleRequest(
+      new Request('https://example.workers.dev/api/pokemon/state?guestId=tower-climber-1'),
+      env,
+    );
+    const stateJson = (await stateRes.json()) as {
+      state: {
+        yen: number;
+        battlePoints: number;
+        bag: { masterBall?: number; items?: Record<string, number> };
+      };
+    };
+    expect(stateJson.state.yen).toBe(170_000);
+    expect(stateJson.state.battlePoints).toBe(51);
+    expect(stateJson.state.bag.masterBall).toBe(2);
+    expect(stateJson.state.bag.items?.['tower-ticket']).toBe(3);
+    expect(stateJson.state.bag.items?.nugget).toBe(3);
+
+    // F160 is locked when battleTowerBest === 155 -> 400
+    const claimF160 = await handleRequest(
+      new Request('https://example.workers.dev/api/events/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId: 'tower-climber-1',
+          eventId: 'tower-conquest',
+          claimKey: 'quest:q-tower-f160',
+        }),
+      }),
+      env,
+    );
+    expect(claimF160.status).toBe(400);
+
+    // Admin realkhoa deletes tower-conquest -> remains absent on next GET /api/events (seed table prevents resurrection)
+    const regAdmin = await handleRequest(
+      new Request('https://example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'realkhoa',
+          email: 'khoa-tower@averoverse.test',
+          password: 'Password123!',
+          displayName: 'Khoa Admin',
+        }),
+      }),
+      env,
+    );
+    const regJson = (await regAdmin.json()) as { token: string };
+    const delRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events/admin/tower-conquest', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${regJson.token}` },
+      }),
+      env,
+    );
+    expect(delRes.status).toBe(200);
+
+    const afterDeleteRes = await handleRequest(
+      new Request('https://example.workers.dev/api/events?guestId=tower-climber-1'),
+      env,
+    );
+    const afterDeleteJson = (await afterDeleteRes.json()) as CommunityEventsOverviewResponse;
+    expect(afterDeleteJson.events.some((e) => e.id === 'tower-conquest')).toBe(false);
   });
 });

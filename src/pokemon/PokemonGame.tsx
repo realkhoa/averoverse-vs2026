@@ -1826,6 +1826,8 @@ export function PokemonGame() {
                       terrainTurns: trainer.battleField?.terrainTurns,
                       side: trainer.battleField?.playerSide,
                       hasShinyCharm: trainer.hasShinyCharm,
+                      hasExpCharm: trainer.hasExpCharm,
+                      hasAmuletCrown: trainer.hasAmuletCrown,
                       dispatchedUids: getDispatchedUidSet(trainer),
                       levelCap,
                     })}
@@ -3450,6 +3452,8 @@ export function PokemonGame() {
                   badges={buildTeamEffectBadges({
                     party: trainer.party,
                     hasShinyCharm: trainer.hasShinyCharm,
+                    hasExpCharm: trainer.hasExpCharm,
+                    hasAmuletCrown: trainer.hasAmuletCrown,
                     dispatchedUids: getDispatchedUidSet(trainer),
                     levelCap,
                   })}
@@ -3792,8 +3796,9 @@ export function PokemonGame() {
                             ([bk, statKey]) => (trainer.bag.berries?.[bk] ?? 0) > 0 && (mon.evs?.[statKey] ?? 0) > 0,
                           );
                           const hasPrism = (trainer.bag.items?.['tera-prism'] ?? 0) > 0;
+                          const hasShinyPrism = (trainer.bag.items?.['shiny-prism'] ?? 0) > 0 && !mon.isShiny;
                           const hasMochi = (trainer.bag.items?.['fresh-start-mochi'] ?? 0) > 0 && totalEvs > 0;
-                          if (!hasPrism && !hasMochi && ownedEvBerries.length === 0) return null;
+                          if (!hasPrism && !hasShinyPrism && !hasMochi && ownedEvBerries.length === 0) return null;
                           return (
                             <div className="flex flex-wrap items-center gap-1 text-[9px] pt-0.5">
                               {hasPrism && (
@@ -3831,6 +3836,17 @@ export function PokemonGame() {
                                     </select>
                                   )}
                                 </div>
+                              )}
+                              {hasShinyPrism && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void runAction({ type: 'use_shiny_prism', partyIndex: idx })}
+                                  title="Dùng 1x Shiny Prism chuyển hóa vĩnh viễn Pokémon này thành ★ Shiny"
+                                  className="border border-purple-400/70 bg-purple-500/15 px-1.5 py-0 text-[9px] text-purple-300 font-semibold hover:bg-purple-500/25 disabled:opacity-40"
+                                >
+                                  {fmtUi(`✨ Hóa ★ Shiny (x${trainer.bag.items?.['shiny-prism'] ?? 0})`)}
+                                </button>
                               )}
                               {hasMochi && (
                                 <button
@@ -5254,7 +5270,12 @@ export function PokemonGame() {
                       bpItem.key === 'master-ball'
                         ? trainer.bag.masterBall
                         : (trainer.bag.items?.[bpItem.key] ?? 0);
-                    const unlockedCharm = Boolean(bpItem.isKeyUnlock && trainer.hasShinyCharm);
+                    const unlockedCharm = Boolean(
+                      bpItem.isKeyUnlock &&
+                        ((bpItem.key === 'shiny-charm' && trainer.hasShinyCharm) ||
+                          (bpItem.key === 'exp-charm' && trainer.hasExpCharm) ||
+                          (bpItem.key === 'amulet-crown' && trainer.hasAmuletCrown)),
+                    );
                     return (
                       <div
                         key={bpItem.key}

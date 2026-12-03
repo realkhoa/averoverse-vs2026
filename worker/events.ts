@@ -19,10 +19,13 @@ import type {
 import type { PokemonTrainerState } from '../shared/types';
 import type { GardenState } from '../src/garden/gardenEngine';
 import {
+  TOWER_CONQUEST_EVENT_ID,
   buildScopedClaimKey,
+  buildTowerConquestFirst100Quests,
   computeEventCycleKey,
   computeNextEventResetIso,
   evaluateQuestMetricValue,
+  expandTowerConquestQuests,
   formatRewardParts,
   hasAnyReward,
   resolveEventStatus,
@@ -175,6 +178,15 @@ async function ensureEventTablesAndSeed(db: D1Database): Promise<void> {
 
   await db
     .prepare(
+      `CREATE TABLE IF NOT EXISTS community_event_seeds (
+        seed_id TEXT PRIMARY KEY,
+        seeded_at TEXT NOT NULL
+      )`,
+    )
+    .run();
+
+  await db
+    .prepare(
       'CREATE INDEX IF NOT EXISTS idx_event_claims_owner ON community_event_claims(owner_id, event_id)',
     )
     .run();
@@ -183,8 +195,9 @@ async function ensureEventTablesAndSeed(db: D1Database): Promise<void> {
     .prepare('SELECT id FROM community_events LIMIT 1')
     .first<{ id: string }>();
 
+  const nowIso = new Date().toISOString();
+
   if (!existing) {
-    const nowIso = new Date().toISOString();
     const directReward: CommunityEventReward = {
       pokemonYen: 100_000,
       towerTickets: 1,
@@ -251,6 +264,85 @@ async function ensureEventTablesAndSeed(db: D1Database): Promise<void> {
         nowIso,
         'once',
       )
+      .run();
+
+    await db
+      .prepare('INSERT OR IGNORE INTO community_event_seeds (seed_id, seeded_at) VALUES (?1, ?2)')
+      .bind('newbie-welcome-pack', nowIso)
+      .run();
+  }
+
+  const TOWER_CONQUEST_V2_SEED_ID = 'tower-conquest-v2';
+  const [legacyTowerSeeded, v2TowerSeeded] = await Promise.all([
+    db
+      .prepare('SELECT seed_id FROM community_event_seeds WHERE seed_id = ?1 LIMIT 1')
+      .bind(TOWER_CONQUEST_EVENT_ID)
+      .first<{ seed_id: string }>(),
+    db
+      .prepare('SELECT seed_id FROM community_event_seeds WHERE seed_id = ?1 LIMIT 1')
+      .bind(TOWER_CONQUEST_V2_SEED_ID)
+      .first<{ seed_id: string }>(),
+  ]);
+
+  if (!legacyTowerSeeded && !v2TowerSeeded) {
+    const towerQuests = buildTowerConquestFirst100Quests();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO community_events (
+          id, slug, title, subtitle, description, category, badge_text, banner_tone,
+          enabled, sort_order, starts_at, ends_at, require_auth,
+          direct_reward_json, quests_json, completion_bonus_json,
+          created_by, created_at, updated_at, repeat_cycle
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)`,
+      )
+      .bind(
+        TOWER_CONQUEST_EVENT_ID,
+        TOWER_CONQUEST_EVENT_ID,
+        'Chinh Phục Tháp — Leo Tháp Vô Hạn',
+        '100 tầng đầu quà đa dạng · Từ tầng 100+ thưởng ¥ + BP vô hạn · Mỗi 10 tầng +1 Vé Leo Tháp · Mỗi 50 tầng +1 Master Ball!',
+        'Sự kiện thử thách Battle Tower dài hạn: 100 tầng đầu tặng đa dạng Berry, Đá Tiến Hóa, Rare Candy, Bottle Cap, Ability Patch & VNĐ Bistro; từ tầng 100 trở đi mở rộng mốc vô hạn thưởng PokéYen + BP cân bằng. Đặc biệt mỗi 10 tầng luôn tặng +1 Vé Leo Tháp và mỗi 50 tầng tặng thêm +1 Master Ball!',
+        'quest',
+        'LEO THÁP',
+        'info',
+        1,
+        2,
+        null,
+        null,
+        0,
+        null,
+        JSON.stringify(towerQuests),
+        null,
+        'system',
+        nowIso,
+        nowIso,
+        'once',
+      )
+      .run();
+
+    await db
+      .prepare('INSERT OR IGNORE INTO community_event_seeds (seed_id, seeded_at) VALUES (?1, ?2)')
+      .bind(TOWER_CONQUEST_EVENT_ID, nowIso)
+      .run();
+    await db
+      .prepare('INSERT OR IGNORE INTO community_event_seeds (seed_id, seeded_at) VALUES (?1, ?2)')
+      .bind(TOWER_CONQUEST_V2_SEED_ID, nowIso)
+      .run();
+  } else if (legacyTowerSeeded && !v2TowerSeeded) {
+    const towerQuests = buildTowerConquestFirst100Quests();
+    await db
+      .prepare(
+        "UPDATE community_events SET quests_json = ?1, description = ?2, updated_at = ?3 WHERE id = ?4 AND created_by = 'system'",
+      )
+      .bind(
+        JSON.stringify(towerQuests),
+        'Sự kiện thử thách Battle Tower dài hạn: 100 tầng đầu tặng đa dạng Berry, Đá Tiến Hóa, Rare Candy, Bottle Cap, Ability Patch & VNĐ Bistro; từ tầng 100 trở đi mở rộng mốc vô hạn thưởng PokéYen + BP cân bằng. Đặc biệt mỗi 10 tầng luôn tặng +1 Vé Leo Tháp và mỗi 50 tầng tặng thêm +1 Master Ball!',
+        nowIso,
+        TOWER_CONQUEST_EVENT_ID,
+      )
+      .run();
+    await db
+      .prepare('INSERT OR IGNORE INTO community_event_seeds (seed_id, seeded_at) VALUES (?1, ?2)')
+      .bind(TOWER_CONQUEST_V2_SEED_ID, nowIso)
       .run();
   }
 }
@@ -364,7 +456,11 @@ function hydrateEventView(
     ? sanitizeEventReward(bonusRaw)
     : null;
 
-  const questSpecs = sanitizeQuestList(parseJsonSafe<unknown[]>(row.quests_json));
+  const baseQuestSpecs = sanitizeQuestList(parseJsonSafe<unknown[]>(row.quests_json));
+  const questSpecs =
+    row.id === TOWER_CONQUEST_EVENT_ID
+      ? expandTowerConquestQuests(baseQuestSpecs, trainer.battleTowerBest ?? 0, claimedKeys)
+      : baseQuestSpecs;
   const repeatCycle: CommunityEventRepeatCycle =
     row.repeat_cycle && VALID_REPEAT_CYCLES.has(row.repeat_cycle) ? row.repeat_cycle : 'once';
   const cycleKey = computeEventCycleKey(repeatCycle, nowMs);
