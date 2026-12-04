@@ -114,6 +114,26 @@ const CELL_TONE_CLASS: Readonly<Record<AsciiCellKind, string>> = {
   stripes: 'text-secondary font-bold',
 };
 
+/**
+ * @brief Clamps rAF animation elapsed time into a safe `[0, totalFrames - 1]` keyframe index.
+ * @details Guards against browser `requestAnimationFrame` timestamps arriving slightly earlier than
+ *          `performance.now()` (`elapsedMs < 0`), which previously produced index `-1` and crashed rendering.
+ * @param elapsedMs Elapsed playback time in milliseconds.
+ * @param totalFrames Total captured simulation frames.
+ * @param keyframeMs Duration represented by each frame in milliseconds.
+ * @return Valid 0-based frame index, or `0` when `totalFrames <= 1`.
+ */
+export function computeBidaAnimFrameIndex(
+  elapsedMs: number,
+  totalFrames: number,
+  keyframeMs: number = BIDA_KEYFRAME_MS,
+): number {
+  if (!Number.isFinite(totalFrames) || totalFrames <= 1) return 0;
+  const safeElapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
+  const safeStepMs = Number.isFinite(keyframeMs) && keyframeMs > 0 ? keyframeMs : 33.333;
+  return Math.max(0, Math.min(totalFrames - 1, Math.floor(safeElapsed / safeStepMs)));
+}
+
 export interface BidaWorkspaceProps {
   /** Initial game variant (`pool` for 8-Ball Pool, `libre` for Carom/Phăng). */
   readonly initialMode: BidaGameMode;
@@ -182,7 +202,11 @@ export function BidaWorkspace({
     if (!animFrames || animFrames.length === 0) {
       return activeMatch.balls;
     }
-    const frame = animFrames[Math.min(animIdx, animFrames.length - 1)]!;
+    const safeIdx = Math.max(0, Math.min(animIdx, animFrames.length - 1));
+    const frame = animFrames[safeIdx];
+    if (!frame) {
+      return activeMatch.balls;
+    }
     const frameMap = new Map(frame.map((f) => [f.id, f]));
     return activeMatch.balls.map((b) => {
       const f = frameMap.get(b.id);
@@ -241,12 +265,15 @@ export function BidaWorkspace({
     }
 
     let rafId = 0;
-    const startAt = performance.now();
+    let startAt: number | null = null;
     const totalFrames = animFrames.length;
 
     const step = (now: number) => {
-      const elapsedMs = now - startAt;
-      const targetIdx = Math.min(totalFrames - 1, Math.floor(elapsedMs / BIDA_KEYFRAME_MS));
+      if (startAt === null) {
+        startAt = now;
+      }
+      const elapsedMs = Math.max(0, now - startAt);
+      const targetIdx = computeBidaAnimFrameIndex(elapsedMs, totalFrames, BIDA_KEYFRAME_MS);
       setAnimIdx(targetIdx);
       if (targetIdx >= totalFrames - 1) {
         setAnimFrames(null);

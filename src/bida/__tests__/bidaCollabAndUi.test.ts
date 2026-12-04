@@ -10,6 +10,7 @@ import { buildBidaWebSocketUrl } from '../../services/workerApi';
 import { UiModeProvider } from '../../utils/uiMode';
 import { BidaLibre } from '../BidaLibre';
 import { BidaPool } from '../BidaPool';
+import { computeBidaAnimFrameIndex } from '../BidaWorkspace';
 
 describe('Bida UI & Collab URL client integration', () => {
   afterEach(() => {
@@ -47,5 +48,15 @@ describe('Bida UI & Collab URL client integration', () => {
     expect(libreStealthHtml).toContain('[CAROM LIBRE / PHANG]');
     expect(libreStealthHtml).toContain('Target: 15 pts');
     expect(libreStealthHtml).not.toContain('<svg');
+  });
+
+  it('never produces negative or out-of-bounds animation frame indices when rAF timestamps lag behind performance.now()', () => {
+    expect(computeBidaAnimFrameIndex(-12.5, 45, 33.333)).toBe(0);
+    expect(computeBidaAnimFrameIndex(-0.001, 45, 33.333)).toBe(0);
+    expect(computeBidaAnimFrameIndex(Number.NaN, 45, 33.333)).toBe(0);
+    expect(computeBidaAnimFrameIndex(0, 45, 33.333)).toBe(0);
+    expect(computeBidaAnimFrameIndex(100, 45, 33.333)).toBe(3);
+    expect(computeBidaAnimFrameIndex(50_000, 45, 33.333)).toBe(44);
+    expect(computeBidaAnimFrameIndex(50, 0, 33.333)).toBe(0);
   });
 });

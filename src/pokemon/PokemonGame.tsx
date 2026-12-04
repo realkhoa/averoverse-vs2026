@@ -49,6 +49,7 @@ import {
 import { useStealthFormatter } from '../utils/stealthText';
 import { Pokedex, type PokedexLiveTarget } from './Pokedex';
 import { PokemonAsciiAvatar } from './PokemonAsciiAvatar';
+import { PokemonStatPopover, type PopoverAnchorRect } from './PokemonStatPopover';
 import {
   PokemonMirrorArenaPanel,
   PokemonPvpSeasonPanel,
@@ -422,6 +423,10 @@ export function PokemonGame() {
   const [editingAllowedMoves, setEditingAllowedMoves] = useState<Set<string> | null>(null);
   const [editingBuildGuide, setEditingBuildGuide] = useState<PokemonBuildGuide | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
+  const [statPopover, setStatPopover] = useState<{
+    partyIndex: number;
+    anchorRect: PopoverAnchorRect | null;
+  } | null>(null);
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<
     | 'all'
@@ -779,6 +784,12 @@ export function PokemonGame() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [tab, trainer.dispatches?.length, trainer.berryPlots, trainer.eggs?.length, trainer.party]);
+
+  useEffect(() => {
+    if (tab !== 'party') {
+      setStatPopover(null);
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (tab !== 'party' || !editingSkill) {
@@ -3507,6 +3518,7 @@ export function PokemonGame() {
                   {trainer.party.map((mon, idx) => {
                     const isLead = idx === trainer.activePartyIndex;
                     const isSwapSource = swapPartySlot === idx;
+                    const isPopoverOpen = statPopover?.partyIndex === idx;
                     const monBst =
                       mon.baseStats.hp +
                       mon.baseStats.atk +
@@ -3518,19 +3530,37 @@ export function PokemonGame() {
                     return (
                       <div
                         key={mon.uid}
+                        data-party-card-idx={idx}
                         onClick={(e) => {
                           if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
                           inspectPokemonInDex(mon.dexId);
                           setSelectedBoxUid(null);
-                          setSwapPartySlot((cur) => (cur === idx ? null : idx));
+                          setStatPopover((cur) =>
+                            cur?.partyIndex === idx
+                              ? null
+                              : {
+                                  partyIndex: idx,
+                                  anchorRect: {
+                                    left: rect.left,
+                                    top: rect.top,
+                                    right: rect.right,
+                                    bottom: rect.bottom,
+                                    width: rect.width,
+                                    height: rect.height,
+                                  },
+                                },
+                          );
                         }}
-                        title="Click thẻ để chọn &amp; xem chi tiết trong Pokédex"
+                        title="Click thẻ để mở Graph Popover EV/IV & menu nhanh"
                         className={`border p-2 space-y-1 transition-colors cursor-pointer ${
-                          isSwapSource
-                            ? 'border-warning bg-warning/10 ring-1 ring-warning/60'
-                            : isLead
-                              ? 'border-info/70 bg-info/10 hover:border-warning/60'
-                              : 'border-base-300 bg-base-100 hover:border-warning/60'
+                          isPopoverOpen
+                            ? 'border-info bg-info/15 ring-1 ring-info/80'
+                            : isSwapSource
+                              ? 'border-warning bg-warning/10 ring-1 ring-warning/60'
+                              : isLead
+                                ? 'border-info/70 bg-info/10 hover:border-warning/60'
+                                : 'border-base-300 bg-base-100 hover:border-warning/60'
                         }`}
                       >
                         <PokemonEffectBadgeBar
@@ -3756,6 +3786,9 @@ export function PokemonGame() {
                             ` | IV:${mon.ivs.hp + mon.ivs.atk + mon.ivs.def + mon.ivs.spa + mon.ivs.spd + mon.ivs.spe}/186`}
                           {mon.evs &&
                             ` EV:${mon.evs.hp + mon.evs.atk + mon.evs.def + mon.evs.spa + mon.evs.spd + mon.evs.spe}/510`}
+                          <span className="ml-1.5 text-[8px] text-info underline decoration-dotted">
+                            {fmtUi('[📊 Graph EV/IV]')}
+                          </span>
                           {mon.nextEvolution
                             ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
                             : ''}
@@ -4156,6 +4189,33 @@ export function PokemonGame() {
                     );
                   })}
                 </div>
+
+                {statPopover && trainer.party[statPopover.partyIndex] && (
+                  <PokemonStatPopover
+                    mon={trainer.party[statPopover.partyIndex]!}
+                    partyIndex={statPopover.partyIndex}
+                    levelCap={levelCap}
+                    isLead={statPopover.partyIndex === trainer.activePartyIndex}
+                    swapPartySlot={swapPartySlot}
+                    busy={busy}
+                    anchorRect={statPopover.anchorRect}
+                    onClose={() => setStatPopover(null)}
+                    onSetLead={(targetIdx) => void runAction({ type: 'set_lead', partyIndex: targetIdx })}
+                    onToggleSwap={(targetIdx) => {
+                      if (swapPartySlot !== null && swapPartySlot !== targetIdx) {
+                        const from = swapPartySlot;
+                        setSwapPartySlot(null);
+                        void runAction({ type: 'reorder_party', fromIndex: from, toIndex: targetIdx });
+                      } else {
+                        setSwapPartySlot((cur) => (cur === targetIdx ? null : targetIdx));
+                      }
+                    }}
+                    onInspectDex={(dexId) => {
+                      inspectPokemonInDex(dexId);
+                      setShowPokedex(true);
+                    }}
+                  />
+                )}
 
                 {(() => {
                   const allRoster = [...trainer.party, ...trainer.box];
