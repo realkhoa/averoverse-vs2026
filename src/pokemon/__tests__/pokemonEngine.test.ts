@@ -27,6 +27,7 @@ import {
   getEffectiveSpeed,
   getMovePriority,
   getNatureMultiplier,
+  getOwnedHeldItems,
   getTrainerLevelCap,
   getWorldBoss,
   grantExpAndLevelUp,
@@ -2353,5 +2354,56 @@ describe('pokemonEngine', () => {
     // 4. resolvePokemonRarity always enforces 'mythical' for MYTHICAL_DEX_IDS even with stale explicitRarity
     expect(resolvePokemonRarity(493, baseStats, 'epic')).toBe('mythical');
     expect(resolvePokemonRarity(150, baseStats, 'epic')).toBe('legendary');
+  });
+
+  it('lists owned held items cleanly and supports direct Party equip/swap/unequip', () => {
+    const base = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'pikachu',
+    }).state;
+    const withBag: PokemonTrainerState = {
+      ...base,
+      bag: {
+        ...base.bag,
+        items: {
+          'life-orb': 1,
+          'choice-band': 2,
+          'ultra-ball': 5,
+          'oran-berry': 3,
+        },
+      },
+    };
+
+    const owned = getOwnedHeldItems(withBag.bag.items);
+    expect(owned.map((i) => i.key)).toEqual(['choice-band', 'life-orb']);
+
+    const eq1 = applyPokemonActionPure(withBag, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: 'life-orb',
+    });
+    expect(eq1.ok).toBe(true);
+    expect(eq1.state.party[0]!.heldItem).toBe('life-orb');
+    expect(eq1.state.bag.items?.['life-orb']).toBe(0);
+
+    // Swapping directly to choice-band returns life-orb to bag
+    const eq2 = applyPokemonActionPure(eq1.state, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: 'choice-band',
+    });
+    expect(eq2.ok).toBe(true);
+    expect(eq2.state.party[0]!.heldItem).toBe('choice-band');
+    expect(eq2.state.bag.items?.['life-orb']).toBe(1);
+    expect(eq2.state.bag.items?.['choice-band']).toBe(1);
+
+    const unequipped = applyPokemonActionPure(eq2.state, {
+      type: 'equip_held_item',
+      partyIndex: 0,
+      itemKey: null,
+    });
+    expect(unequipped.ok).toBe(true);
+    expect(unequipped.state.party[0]!.heldItem).toBeUndefined();
+    expect(unequipped.state.bag.items?.['choice-band']).toBe(2);
   });
 });

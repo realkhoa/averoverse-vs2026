@@ -113,6 +113,7 @@ import {
   getDispatchedUidSet,
   getDispatchDailyStatus,
   getMatchingMegaStone,
+  getOwnedHeldItems,
   getTrainerLevelCap,
   getWildRarityWorldMultipliers,
   getWorldBoss,
@@ -469,6 +470,7 @@ export function PokemonGame() {
   >('all');
   const [pcTypeFilter, setPcTypeFilter] = useState<string>('all');
   const [hyperStat, setHyperStat] = useState<'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe'>('atk');
+  const ownedHeldItems = useMemo(() => getOwnedHeldItems(trainer.bag.items), [trainer.bag.items]);
   const [pcSort, setPcSort] = useState<
     'recent' | 'level_desc' | 'level_asc' | 'rarity_desc' | 'dex' | 'bst_desc' | 'iv_desc' | 'spe_desc'
   >('recent');
@@ -3817,23 +3819,74 @@ export function PokemonGame() {
                             ? ` // Next Evo: ${formatPokemonName(mon.nextEvolution.name)} @ Lv.${mon.nextEvolution.minLevel}`
                             : ''}
                         </div>
-                        {mon.heldItem && (
-                          <div className="flex items-center gap-1.5 text-[9px]">
-                            <span className="border border-warning/50 bg-warning/10 px-1.5 py-0 text-warning font-semibold">
-                              Held: {BAG_ITEM_CATALOG[mon.heldItem]?.name ?? mon.heldItem}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction({ type: 'equip_held_item', partyIndex: idx, itemKey: null })
-                              }
-                              className="border border-base-300 px-1 py-0 text-[9px] text-base-content/75 hover:border-error/60"
-                            >
-                              [Tháo]
-                            </button>
-                          </div>
-                        )}
+                        {(() => {
+                          const currentHeldSpec = mon.heldItem ? BAG_ITEM_CATALOG[mon.heldItem] : undefined;
+                          const canEditHeld = Boolean(mon.heldItem) || ownedHeldItems.length > 0;
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[9px] pt-0.5">
+                              <span
+                                title={currentHeldSpec?.description}
+                                className={`border px-1.5 py-0 font-semibold ${
+                                  mon.heldItem
+                                    ? 'border-warning/50 bg-warning/10 text-warning'
+                                    : 'border-base-300 bg-base-200/40 text-base-content/60'
+                                }`}
+                              >
+                                Held: {currentHeldSpec?.name ?? mon.heldItem ?? 'Trống'}
+                              </span>
+                              {canEditHeld ? (
+                                <select
+                                  aria-label={`Chọn Held Item cho ${formatPokemonName(mon.name)}`}
+                                  disabled={busy}
+                                  value={mon.heldItem ?? ''}
+                                  title={
+                                    currentHeldSpec?.description ??
+                                    'Chọn Held Item từ Bag để trang bị trực tiếp'
+                                  }
+                                  onChange={(e) => {
+                                    const nextKey = e.target.value;
+                                    void runAction({
+                                      type: 'equip_held_item',
+                                      partyIndex: idx,
+                                      itemKey: nextKey ? nextKey : null,
+                                    });
+                                  }}
+                                  className="max-w-[175px] border border-base-300 bg-base-100 px-1 py-0 text-[9px] disabled:opacity-40"
+                                >
+                                  <option value="">-- Không cầm --</option>
+                                  {mon.heldItem && (
+                                    <option value={mon.heldItem}>
+                                      ★ {currentHeldSpec?.name ?? mon.heldItem} (Đang cầm)
+                                    </option>
+                                  )}
+                                  {ownedHeldItems
+                                    .filter((item) => item.key !== mon.heldItem)
+                                    .map((item) => (
+                                      <option key={item.key} value={item.key}>
+                                        {item.spec.name} (x{item.qty})
+                                      </option>
+                                    ))}
+                                </select>
+                              ) : (
+                                <span className="text-base-content/45">
+                                  (Chưa có Held Item trong Bag)
+                                </span>
+                              )}
+                              {mon.heldItem && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction({ type: 'equip_held_item', partyIndex: idx, itemKey: null })
+                                  }
+                                  className="border border-base-300 px-1 py-0 text-[9px] text-base-content/75 hover:border-error/60 disabled:opacity-40"
+                                >
+                                  [Tháo]
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {((trainer.bag.items?.['bottle-cap'] ?? 0) > 0 ||
                           (trainer.bag.items?.['gold-bottle-cap'] ?? 0) > 0) && (
                           <div className="flex flex-wrap items-center gap-1 text-[9px] pt-0.5">

@@ -1957,6 +1957,21 @@ for (const item of COMPILED_ITEMS) {
 export const MAX_BERRY_PLOTS = 4;
 export const MAX_TEAM_PRESETS = 10;
 
+/**
+ * @brief Collects all owned held items with positive quantity in the trainer's Bag, sorted alphabetically.
+ * @param bagItems Optional bag items count map (`trainer.bag.items`).
+ * @return Sorted array of `{ key, spec, qty }` entries for `kind === 'held'` items.
+ */
+export function getOwnedHeldItems(
+  bagItems?: Record<string, number>,
+): Array<{ key: string; spec: BagItemSpec; qty: number }> {
+  if (!bagItems) return [];
+  return Object.entries(bagItems)
+    .filter(([key, qty]) => qty > 0 && BAG_ITEM_CATALOG[key]?.kind === 'held')
+    .map(([key, qty]) => ({ key, spec: BAG_ITEM_CATALOG[key]!, qty }))
+    .sort((a, b) => a.spec.name.localeCompare(b.spec.name));
+}
+
 export interface TmHmSpec {
   key: string;
   code: string;
