@@ -266,6 +266,78 @@ const WILD_ZONES: WildZoneSpec[] = [
     allowedRarities: new Set(['epic', 'legendary', 'mythical']),
     rareBonusMult: 1.6,
   },
+  {
+    id: 'aether-rift',
+    label: 'Aether Rift Sanctuary (Lv.295-365)',
+    minLv: 295,
+    maxLv: 365,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.75,
+  },
+  {
+    id: 'paradox-trench',
+    label: 'Paradox Trench Zero (Lv.366-440)',
+    minLv: 366,
+    maxLv: 440,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 1.9,
+  },
+  {
+    id: 'eclipse-sanctum',
+    label: 'Eclipse Sanctum (Lv.441-515)',
+    minLv: 441,
+    maxLv: 515,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 2.05,
+  },
+  {
+    id: 'tempest-spire',
+    label: 'Tempest Spire Zenith (Lv.516-590)',
+    minLv: 516,
+    maxLv: 590,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 2.2,
+  },
+  {
+    id: 'chronos-citadel',
+    label: 'Chronos Citadel (Lv.591-690)',
+    minLv: 591,
+    maxLv: 690,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 2.4,
+  },
+  {
+    id: 'stellar-forge',
+    label: 'Stellar Forge Core (Lv.691-790)',
+    minLv: 691,
+    maxLv: 790,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 2.6,
+  },
+  {
+    id: 'void-horizon',
+    label: 'Void Horizon Singularity (Lv.791-890)',
+    minLv: 791,
+    maxLv: 890,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 2.8,
+  },
+  {
+    id: 'omega-pantheon',
+    label: 'Omega Pantheon (Lv.891-990)',
+    minLv: 891,
+    maxLv: 990,
+    maxDexId: 1025,
+    allowedRarities: new Set(['epic', 'legendary', 'mythical']),
+    rareBonusMult: 3.0,
+  },
 ];
 
 /**
@@ -1485,7 +1557,7 @@ export function PokemonGame() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
                     {WILD_ZONES.map((z) => {
                       const boss = getWorldBoss(z.id);
                       const bossDefeated = defeatedBossSet.has(z.id);

@@ -1467,9 +1467,23 @@ export function computeTrainerAchievements(state: PokemonTrainerState): TrainerA
     {
       id: 'astral-apex-12',
       title: 'Astral Apex Conqueror',
-      detail: 'Chinh phục toàn bộ Worlds 1–12 & mở khóa trần Lv.300',
+      detail: 'Chinh phục Worlds 1–12 & mở khóa trần Lv.300',
       unlocked: bosses.has('astral-nexus'),
-      progress: `${bosses.size}/12`,
+      progress: `${Math.min(12, bosses.size)}/12`,
+    },
+    {
+      id: 'tempest-emperor-16',
+      title: 'Tempest Sovereign',
+      detail: 'Chinh phục Worlds 1–16 & mở khóa trần Lv.600',
+      unlocked: bosses.has('tempest-spire'),
+      progress: `${Math.min(16, bosses.size)}/16`,
+    },
+    {
+      id: 'omega-pantheon-20',
+      title: 'Omega Pantheon Overlord',
+      detail: 'Chinh phục toàn bộ Worlds 1–20 & mở khóa trần Lv.1000',
+      unlocked: bosses.has('omega-pantheon'),
+      progress: `${Math.min(20, bosses.size)}/20`,
     },
     {
       id: 'dex-50',

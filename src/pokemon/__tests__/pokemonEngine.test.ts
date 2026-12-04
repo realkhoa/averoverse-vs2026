@@ -25,6 +25,7 @@ import {
   computeBattleDamage,
   computeDispatchSuccessRate,
   computeScaledStats,
+  computeTrainerAchievements,
   createBattleFieldForMatch,
   createInitialTrainerState,
   DISPATCH_MISSIONS,
@@ -37,6 +38,7 @@ import {
   getOwnedHeldItems,
   getTrainerLevelCap,
   getWorldBoss,
+  getWorldTierIndex,
   grantExpAndLevelUp,
   isZoneUnlocked,
   MAX_AMBUSH_PACK_SIZE,
@@ -1642,7 +1644,7 @@ describe('pokemonEngine', () => {
   });
 
   it('supports Worlds 5-8 progression up to Lv.200 and 3-Pokemon World Boss sequences', () => {
-    expect(MAX_POKEMON_LEVEL).toBe(300);
+    expect(MAX_POKEMON_LEVEL).toBe(1000);
 
     // Level scaling beyond Lv.100 up to Lv.200
     const dragonBase = { hp: 91, atk: 134, def: 95, spa: 100, spd: 100, spe: 80 };
@@ -1657,8 +1659,8 @@ describe('pokemonEngine', () => {
       type: 'choose_starter',
       starterId: 'charmander',
     }).state;
-    const leveledHigh = grantExpAndLevelUp(state.party[0]!, 50_000_000, MAX_POKEMON_LEVEL).mon;
-    expect(leveledHigh.level).toBe(300);
+    const leveledHigh = grantExpAndLevelUp(state.party[0]!, 350_000_000, MAX_POKEMON_LEVEL).mon;
+    expect(leveledHigh.level).toBe(1000);
 
     // Check sequential unlock ladder and 3-Pokemon rosters on Worlds 5-8
     const newWorldIds = ['sinnoh-peak', 'kalos-citadel', 'ultra-space', 'hall-of-origin'];
@@ -1669,7 +1671,7 @@ describe('pokemonEngine', () => {
       expect(boss!.unlocksCap).toBe(expectedCaps[i]);
       expect(boss!.team?.length).toBe(3);
     }
-    expect(WORLD_BOSSES.length).toBe(12);
+    expect(WORLD_BOSSES.length).toBe(20);
     expect(getTrainerLevelCap({ defeatedBossZones: newWorldIds })).toBe(200);
 
     // Defeating World 1-4 unlocks World 5 (sinnoh-peak) while keeping World 6 locked
@@ -1803,8 +1805,8 @@ describe('pokemonEngine', () => {
   });
 
   it('supports Worlds 9-12 progression up to Lv.300, 4-5 Pokemon World Bosses, and boosted rare spawn weights', () => {
-    expect(MAX_POKEMON_LEVEL).toBe(300);
-    expect(WORLD_BOSSES.length).toBe(12);
+    expect(MAX_POKEMON_LEVEL).toBe(1000);
+    expect(WORLD_BOSSES.length).toBe(20);
 
     const w9to12 = [
       { id: 'paldea-crater', cap: 225, teamLen: 4, req: 'hall-of-origin' },
@@ -2690,5 +2692,82 @@ describe('pokemonEngine', () => {
       startHp - (fightCanon.state.activeEncounter?.hp ?? 0),
     );
     expect(fightBloated.state.party[0]!.baseStats.atk).toBe(canonBase.atk + 400);
+  });
+
+  it('supports Worlds 13-20 progression up to Lv.1000, 5-6 Pokemon Bosses, and monotonic zone rewards', () => {
+    expect(MAX_POKEMON_LEVEL).toBe(1000);
+    expect(WORLD_BOSSES.length).toBe(20);
+    expect(getWorldTierIndex('omega-pantheon')).toBe(20);
+
+    const w13to20 = [
+      { id: 'aether-rift', cap: 375, teamLen: 5, req: 'astral-nexus' },
+      { id: 'paradox-trench', cap: 450, teamLen: 5, req: 'aether-rift' },
+      { id: 'eclipse-sanctum', cap: 525, teamLen: 5, req: 'paradox-trench' },
+      { id: 'tempest-spire', cap: 600, teamLen: 5, req: 'eclipse-sanctum' },
+      { id: 'chronos-citadel', cap: 700, teamLen: 5, req: 'tempest-spire' },
+      { id: 'stellar-forge', cap: 800, teamLen: 6, req: 'chronos-citadel' },
+      { id: 'void-horizon', cap: 900, teamLen: 6, req: 'stellar-forge' },
+      { id: 'omega-pantheon', cap: 1000, teamLen: 6, req: 'void-horizon' },
+    ] as const;
+
+    let prevAceLevel = getWorldBoss('astral-nexus')!.level;
+    let prevExploreBase = ZONE_REWARD_CONFIG['astral-nexus']!.exploreBaseExp;
+    let prevBattleMult = ZONE_REWARD_CONFIG['astral-nexus']!.battleExpMult;
+    for (const spec of w13to20) {
+      const boss = getWorldBoss(spec.id);
+      expect(boss).toBeDefined();
+      expect(boss!.unlocksCap).toBe(spec.cap);
+      expect(boss!.requiresZoneId).toBe(spec.req);
+      expect(boss!.team?.length).toBe(spec.teamLen);
+      expect(boss!.level).toBeGreaterThan(prevAceLevel);
+      prevAceLevel = boss!.level;
+
+      const reward = ZONE_REWARD_CONFIG[spec.id];
+      expect(reward).toBeDefined();
+      expect(reward!.exploreBaseExp).toBeGreaterThan(prevExploreBase);
+      expect(reward!.battleExpMult).toBeGreaterThan(prevBattleMult);
+      prevExploreBase = reward!.exploreBaseExp;
+      prevBattleMult = reward!.battleExpMult;
+    }
+
+    // Sequential unlock chain up to Lv.1000
+    const clearedW12 = { defeatedBossZones: WORLD_BOSSES.slice(0, 12).map((b) => b.zoneId) };
+    expect(isZoneUnlocked(clearedW12, 'aether-rift')).toBe(true);
+    expect(isZoneUnlocked(clearedW12, 'paradox-trench')).toBe(false);
+    expect(getTrainerLevelCap({ defeatedBossZones: ['omega-pantheon'] })).toBe(1000);
+
+    // Compute stats & grant EXP cleanly up to Lv.1000
+    const arceusBase = { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 };
+    const s300 = computeScaledStats(arceusBase, 300, 'hardy', undefined, undefined, 'mythical');
+    const s600 = computeScaledStats(arceusBase, 600, 'hardy', undefined, undefined, 'mythical');
+    const s1000 = computeScaledStats(arceusBase, 1000, 'hardy', undefined, undefined, 'mythical');
+    expect(s600.maxHp).toBeGreaterThan(s300.maxHp);
+    expect(s1000.maxHp).toBeGreaterThan(s600.maxHp);
+    expect(s1000.atk).toBeGreaterThan(s600.atk);
+
+    const starterState = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const lv1000Mon = grantExpAndLevelUp(starterState.party[0]!, 350_000_000, MAX_POKEMON_LEVEL).mon;
+    expect(lv1000Mon.level).toBe(1000);
+
+    // World 20 Boss encounter builds full 6-Pokemon Pantheon gauntlet
+    const omegaEnc = buildWorldBossEncounter('omega-pantheon');
+    expect(omegaEnc).not.toBeNull();
+    expect(omegaEnc!.bossPartyTotal).toBe(6);
+    expect(omegaEnc!.bossQueue?.length).toBe(5);
+    const omegaAce = omegaEnc!.bossQueue?.[omegaEnc!.bossQueue.length - 1];
+    expect(omegaAce?.name).toBe('arceus');
+    expect(omegaAce?.level).toBe(998);
+
+    // Achievements recognize Worlds 16 and 20
+    const allClearedState: PokemonTrainerState = {
+      ...starterState,
+      defeatedBossZones: WORLD_BOSSES.map((b) => b.zoneId),
+    };
+    const achievements = computeTrainerAchievements(allClearedState);
+    expect(achievements.find((a) => a.id === 'tempest-emperor-16')?.unlocked).toBe(true);
+    expect(achievements.find((a) => a.id === 'omega-pantheon-20')?.unlocked).toBe(true);
   });
 });

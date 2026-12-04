@@ -50,6 +50,11 @@ export const CAVE_OR_DARK_ZONES = new Set([
   'distortion-abyss',
   'astral-nexus',
   'paldea-crater',
+  'aether-rift',
+  'paradox-trench',
+  'eclipse-sanctum',
+  'void-horizon',
+  'omega-pantheon',
 ]);
 
 /**

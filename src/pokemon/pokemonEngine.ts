@@ -284,9 +284,9 @@ export const RARITY_BADGE_CLASS: Record<PokemonRarity, string> = {
 export const BASE_LEVEL_CAP = 12;
 
 /**
- * @brief Maximum Pokémon level achievable across all unlocked Worlds (Worlds 1–12).
+ * @brief Maximum Pokémon level achievable across all unlocked Worlds (Worlds 1–20).
  */
-export const MAX_POKEMON_LEVEL = 300;
+export const MAX_POKEMON_LEVEL = 1000;
 
 /**
  * @brief Definition for an individual Pokémon fielded by a World Boss.
@@ -319,12 +319,12 @@ export interface WorldBossSpec {
   rarity: PokemonRarity;
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
   moves: PokemonBattleMove[];
-  /** Ordered roster for multi-Pokémon bosses (Worlds 5–12); last entry is the boss ace. */
+  /** Ordered roster for multi-Pokémon bosses (Worlds 5–20); last entry is the boss ace. */
   team?: WorldBossMemberSpec[];
 }
 
 /**
- * @brief Zone-tiered exploration EXP and PvE battle EXP/Yen multipliers across Worlds 1–12.
+ * @brief Zone-tiered exploration EXP and PvE battle EXP/Yen multipliers across Worlds 1–20.
  */
 export interface ZoneRewardSpec {
   exploreBaseExp: number;
@@ -346,6 +346,14 @@ export const ZONE_REWARD_CONFIG: Record<string, ZoneRewardSpec> = {
   'galar-summit': { exploreBaseExp: 8600, exploreSpanExp: 3400, battleExpMult: 19.5, battleYenMult: 10.5 },
   'distortion-abyss': { exploreBaseExp: 13500, exploreSpanExp: 5200, battleExpMult: 25.0, battleYenMult: 13.5 },
   'astral-nexus': { exploreBaseExp: 21000, exploreSpanExp: 8000, battleExpMult: 32.0, battleYenMult: 18.0 },
+  'aether-rift': { exploreBaseExp: 34_000, exploreSpanExp: 13_000, battleExpMult: 44.0, battleYenMult: 24.0 },
+  'paradox-trench': { exploreBaseExp: 52_000, exploreSpanExp: 20_000, battleExpMult: 60.0, battleYenMult: 32.0 },
+  'eclipse-sanctum': { exploreBaseExp: 78_000, exploreSpanExp: 30_000, battleExpMult: 80.0, battleYenMult: 42.0 },
+  'tempest-spire': { exploreBaseExp: 115_000, exploreSpanExp: 45_000, battleExpMult: 105.0, battleYenMult: 55.0 },
+  'chronos-citadel': { exploreBaseExp: 170_000, exploreSpanExp: 65_000, battleExpMult: 140.0, battleYenMult: 72.0 },
+  'stellar-forge': { exploreBaseExp: 245_000, exploreSpanExp: 95_000, battleExpMult: 185.0, battleYenMult: 95.0 },
+  'void-horizon': { exploreBaseExp: 350_000, exploreSpanExp: 135_000, battleExpMult: 240.0, battleYenMult: 125.0 },
+  'omega-pantheon': { exploreBaseExp: 500_000, exploreSpanExp: 200_000, battleExpMult: 320.0, battleYenMult: 165.0 },
 };
 
 export const WORLD_BOSSES: WorldBossSpec[] = [
@@ -1061,6 +1069,878 @@ export const WORLD_BOSSES: WorldBossSpec[] = [
       },
     ],
   },
+  {
+    zoneId: 'aether-rift',
+    zoneName: 'Aether Rift Sanctuary',
+    bossName: 'Aether Sovereign',
+    unlocksCap: 375,
+    requiresZoneId: 'astral-nexus',
+    rewardYen: 3_400_000,
+    rewardExp: 3_800_000,
+    dexId: 890,
+    pokemonName: 'eternatus',
+    types: ['poison', 'dragon'],
+    level: 372,
+    rarity: 'legendary',
+    baseStats: { hp: 140, atk: 85, def: 95, spa: 145, spd: 95, spe: 130 },
+    moves: [
+      { name: 'dynamax-cannon', type: 'dragon', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+    team: [
+      {
+        dexId: 793,
+        pokemonName: 'nihilego',
+        types: ['rock', 'poison'],
+        level: 335,
+        rarity: 'epic',
+        ability: 'beast-boost',
+        heldItem: 'focus-sash',
+        baseStats: { hp: 109, atk: 53, def: 47, spa: 127, spd: 131, spe: 103 },
+        moves: [
+          { name: 'power-gem', type: 'rock', category: 'special', power: 80, accuracy: 100, pp: 20, maxPp: 20 },
+          { name: 'sludge-wave', type: 'poison', category: 'special', power: 95, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 794,
+        pokemonName: 'buzzwole',
+        types: ['bug', 'fighting'],
+        level: 344,
+        rarity: 'epic',
+        ability: 'beast-boost',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 107, atk: 139, def: 139, spa: 53, spd: 53, spe: 79 },
+        moves: [
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'leech-life', type: 'bug', category: 'physical', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 795,
+        pokemonName: 'pheromosa',
+        types: ['bug', 'fighting'],
+        level: 353,
+        rarity: 'epic',
+        ability: 'beast-boost',
+        heldItem: 'life-orb',
+        baseStats: { hp: 71, atk: 137, def: 37, spa: 137, spd: 37, spe: 151 },
+        moves: [
+          { name: 'high-jump-kick', type: 'fighting', category: 'physical', power: 130, accuracy: 90, pp: 10, maxPp: 10 },
+          { name: 'bug-buzz', type: 'bug', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'drill-run', type: 'ground', category: 'physical', power: 80, accuracy: 95, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 798,
+        pokemonName: 'kartana',
+        types: ['grass', 'steel'],
+        level: 362,
+        rarity: 'epic',
+        ability: 'beast-boost',
+        heldItem: 'choice-scarf',
+        baseStats: { hp: 59, atk: 181, def: 131, spa: 59, spd: 31, spe: 109 },
+        moves: [
+          { name: 'leaf-blade', type: 'grass', category: 'physical', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'smart-strike', type: 'steel', category: 'physical', power: 70, accuracy: null, pp: 10, maxPp: 10 },
+          { name: 'sacred-sword', type: 'fighting', category: 'physical', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'night-slash', type: 'dark', category: 'physical', power: 70, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 890,
+        pokemonName: 'eternatus',
+        types: ['poison', 'dragon'],
+        level: 372,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'leftovers',
+        baseStats: { hp: 140, atk: 85, def: 95, spa: 145, spd: 95, spe: 130 },
+        moves: [
+          { name: 'dynamax-cannon', type: 'dragon', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'paradox-trench',
+    zoneName: 'Paradox Trench Zero',
+    bossName: 'Chronos Warden',
+    unlocksCap: 450,
+    requiresZoneId: 'aether-rift',
+    rewardYen: 5_000_000,
+    rewardExp: 6_000_000,
+    dexId: 1007,
+    pokemonName: 'koraidon',
+    types: ['fighting', 'dragon'],
+    level: 446,
+    rarity: 'legendary',
+    baseStats: { hp: 100, atk: 135, def: 115, spa: 85, spd: 100, spe: 135 },
+    moves: [
+      { name: 'collision-course', type: 'fighting', category: 'physical', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+    team: [
+      {
+        dexId: 987,
+        pokemonName: 'flutter-mane',
+        types: ['ghost', 'fairy'],
+        level: 405,
+        rarity: 'epic',
+        ability: 'magic-guard',
+        heldItem: 'focus-sash',
+        baseStats: { hp: 55, atk: 55, def: 55, spa: 135, spd: 135, spe: 135 },
+        moves: [
+          { name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'mystical-fire', type: 'fire', category: 'special', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 991,
+        pokemonName: 'iron-bundle',
+        types: ['ice', 'water'],
+        level: 415,
+        rarity: 'epic',
+        ability: 'sheer-force',
+        heldItem: 'life-orb',
+        baseStats: { hp: 56, atk: 80, def: 114, spa: 124, spd: 60, spe: 136 },
+        moves: [
+          { name: 'freeze-dry', type: 'ice', category: 'special', power: 70, accuracy: 100, pp: 20, maxPp: 20 },
+          { name: 'hydro-pump', type: 'water', category: 'special', power: 110, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'air-slash', type: 'flying', category: 'special', power: 75, accuracy: 95, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 1005,
+        pokemonName: 'roaring-moon',
+        types: ['dragon', 'dark'],
+        level: 425,
+        rarity: 'epic',
+        ability: 'intimidate',
+        heldItem: 'choice-band',
+        baseStats: { hp: 105, atk: 139, def: 71, spa: 55, spd: 101, spe: 119 },
+        moves: [
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'acrobatics', type: 'flying', category: 'physical', power: 110, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 1008,
+        pokemonName: 'miraidon',
+        types: ['electric', 'dragon'],
+        level: 436,
+        rarity: 'legendary',
+        ability: 'electric-surge',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 100, atk: 85, def: 100, spa: 135, spd: 115, spe: 135 },
+        moves: [
+          { name: 'electro-drift', type: 'electric', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dazzling-gleam', type: 'fairy', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'overheat', type: 'fire', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 1007,
+        pokemonName: 'koraidon',
+        types: ['fighting', 'dragon'],
+        level: 446,
+        rarity: 'legendary',
+        ability: 'drought',
+        heldItem: 'life-orb',
+        baseStats: { hp: 100, atk: 135, def: 115, spa: 85, spd: 100, spe: 135 },
+        moves: [
+          { name: 'collision-course', type: 'fighting', category: 'physical', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'eclipse-sanctum',
+    zoneName: 'Eclipse Sanctum',
+    bossName: 'Prism Monarch',
+    unlocksCap: 525,
+    requiresZoneId: 'paradox-trench',
+    rewardYen: 7_200_000,
+    rewardExp: 9_200_000,
+    dexId: 800,
+    pokemonName: 'necrozma',
+    types: ['psychic'],
+    level: 522,
+    rarity: 'legendary',
+    baseStats: { hp: 97, atk: 107, def: 101, spa: 127, spd: 89, spe: 79 },
+    moves: [
+      { name: 'photon-geyser', type: 'psychic', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'heat-wave', type: 'fire', category: 'special', power: 95, accuracy: 90, pp: 10, maxPp: 10 },
+      { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'power-gem', type: 'rock', category: 'special', power: 80, accuracy: 100, pp: 20, maxPp: 20 },
+    ],
+    team: [
+      {
+        dexId: 791,
+        pokemonName: 'solgaleo',
+        types: ['psychic', 'steel'],
+        level: 480,
+        rarity: 'legendary',
+        ability: 'full-metal-body',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 137, atk: 137, def: 107, spa: 113, spd: 89, spe: 97 },
+        moves: [
+          { name: 'sunsteel-strike', type: 'steel', category: 'physical', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'zen-headbutt', type: 'psychic', category: 'physical', power: 80, accuracy: 90, pp: 15, maxPp: 15 },
+          { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 792,
+        pokemonName: 'lunala',
+        types: ['psychic', 'ghost'],
+        level: 490,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        heldItem: 'leftovers',
+        baseStats: { hp: 137, atk: 113, def: 89, spa: 137, spd: 107, spe: 97 },
+        moves: [
+          { name: 'moongeist-beam', type: 'ghost', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 717,
+        pokemonName: 'yveltal',
+        types: ['dark', 'flying'],
+        level: 500,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'life-orb',
+        baseStats: { hp: 126, atk: 131, def: 95, spa: 131, spd: 98, spe: 99 },
+        moves: [
+          { name: 'oblivion-wing', type: 'flying', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'dark-pulse', type: 'dark', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'sucker-punch', type: 'dark', category: 'physical', power: 70, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'heat-wave', type: 'fire', category: 'special', power: 95, accuracy: 90, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 716,
+        pokemonName: 'xerneas',
+        types: ['fairy'],
+        level: 511,
+        rarity: 'legendary',
+        ability: 'serene-grace',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 126, atk: 131, def: 95, spa: 131, spd: 98, spe: 99 },
+        moves: [
+          { name: 'moonblast', type: 'fairy', category: 'special', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'focus-blast', type: 'fighting', category: 'special', power: 120, accuracy: 70, pp: 5, maxPp: 5 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 800,
+        pokemonName: 'necrozma',
+        types: ['psychic'],
+        level: 522,
+        rarity: 'legendary',
+        ability: 'filter',
+        heldItem: 'expert-belt',
+        baseStats: { hp: 97, atk: 107, def: 101, spa: 127, spd: 89, spe: 79 },
+        moves: [
+          { name: 'photon-geyser', type: 'psychic', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'heat-wave', type: 'fire', category: 'special', power: 95, accuracy: 90, pp: 10, maxPp: 10 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'power-gem', type: 'rock', category: 'special', power: 80, accuracy: 100, pp: 20, maxPp: 20 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'tempest-spire',
+    zoneName: 'Tempest Spire Zenith',
+    bossName: 'Sky Emperor',
+    unlocksCap: 600,
+    requiresZoneId: 'eclipse-sanctum',
+    rewardYen: 10_500_000,
+    rewardExp: 14_000_000,
+    dexId: 384,
+    pokemonName: 'rayquaza',
+    types: ['dragon', 'flying'],
+    level: 596,
+    rarity: 'legendary',
+    baseStats: { hp: 105, atk: 150, def: 90, spa: 150, spd: 90, spe: 95 },
+    moves: [
+      { name: 'dragon-ascent', type: 'flying', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 382,
+        pokemonName: 'kyogre',
+        types: ['water'],
+        level: 555,
+        rarity: 'legendary',
+        ability: 'drizzle',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 100, atk: 100, def: 90, spa: 150, spd: 140, spe: 90 },
+        moves: [
+          { name: 'origin-pulse', type: 'water', category: 'special', power: 110, accuracy: 85, pp: 10, maxPp: 10 },
+          { name: 'thunder', type: 'electric', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'surf', type: 'water', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 383,
+        pokemonName: 'groudon',
+        types: ['ground'],
+        level: 565,
+        rarity: 'legendary',
+        ability: 'drought',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 100, atk: 150, def: 140, spa: 100, spd: 90, spe: 90 },
+        moves: [
+          { name: 'precipice-blades', type: 'ground', category: 'physical', power: 120, accuracy: 85, pp: 10, maxPp: 10 },
+          { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'stone-edge', type: 'rock', category: 'physical', power: 100, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 250,
+        pokemonName: 'ho-oh',
+        types: ['fire', 'flying'],
+        level: 575,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'heavy-duty-boots',
+        baseStats: { hp: 106, atk: 130, def: 90, spa: 110, spd: 154, spe: 90 },
+        moves: [
+          { name: 'sacred-fire', type: 'fire', category: 'physical', power: 100, accuracy: 95, pp: 5, maxPp: 5 },
+          { name: 'brave-bird', type: 'flying', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 249,
+        pokemonName: 'lugia',
+        types: ['psychic', 'flying'],
+        level: 586,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        heldItem: 'leftovers',
+        baseStats: { hp: 106, atk: 90, def: 130, spa: 90, spd: 154, spe: 110 },
+        moves: [
+          { name: 'aeroblast', type: 'flying', category: 'special', power: 100, accuracy: 95, pp: 5, maxPp: 5 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'roost', type: 'flying', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 384,
+        pokemonName: 'rayquaza',
+        types: ['dragon', 'flying'],
+        level: 596,
+        rarity: 'legendary',
+        ability: 'clear-body',
+        heldItem: 'life-orb',
+        baseStats: { hp: 105, atk: 150, def: 90, spa: 150, spd: 90, spe: 95 },
+        moves: [
+          { name: 'dragon-ascent', type: 'flying', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'chronos-citadel',
+    zoneName: 'Chronos Citadel',
+    bossName: 'Creation Triumvir',
+    unlocksCap: 700,
+    requiresZoneId: 'tempest-spire',
+    rewardYen: 15_000_000,
+    rewardExp: 21_000_000,
+    dexId: 487,
+    pokemonName: 'giratina-altered',
+    types: ['ghost', 'dragon'],
+    level: 696,
+    rarity: 'legendary',
+    baseStats: { hp: 150, atk: 100, def: 120, spa: 100, spd: 120, spe: 90 },
+    moves: [
+      { name: 'shadow-force', type: 'ghost', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+      { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 486,
+        pokemonName: 'regigigas',
+        types: ['normal'],
+        level: 645,
+        rarity: 'legendary',
+        ability: 'clear-body',
+        heldItem: 'leftovers',
+        baseStats: { hp: 110, atk: 160, def: 110, spa: 80, spd: 110, spe: 100 },
+        moves: [
+          { name: 'crush-grip', type: 'normal', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'drain-punch', type: 'fighting', category: 'physical', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'knock-off', type: 'dark', category: 'physical', power: 65, accuracy: 100, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 483,
+        pokemonName: 'dialga',
+        types: ['steel', 'dragon'],
+        level: 658,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 100, atk: 120, def: 120, spa: 150, spd: 100, spe: 90 },
+        moves: [
+          { name: 'roar-of-time', type: 'dragon', category: 'special', power: 150, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'flash-cannon', type: 'steel', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'fire-blast', type: 'fire', category: 'special', power: 110, accuracy: 85, pp: 5, maxPp: 5 },
+        ],
+      },
+      {
+        dexId: 484,
+        pokemonName: 'palkia',
+        types: ['water', 'dragon'],
+        level: 670,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'life-orb',
+        baseStats: { hp: 90, atk: 120, def: 100, spa: 150, spd: 120, spe: 100 },
+        moves: [
+          { name: 'spacial-rend', type: 'dragon', category: 'special', power: 100, accuracy: 95, pp: 5, maxPp: 5 },
+          { name: 'hydro-pump', type: 'water', category: 'special', power: 110, accuracy: 80, pp: 5, maxPp: 5 },
+          { name: 'thunder', type: 'electric', category: 'special', power: 110, accuracy: 70, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 643,
+        pokemonName: 'reshiram',
+        types: ['dragon', 'fire'],
+        level: 683,
+        rarity: 'legendary',
+        ability: 'mold-breaker',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 100, atk: 120, def: 100, spa: 150, spd: 120, spe: 90 },
+        moves: [
+          { name: 'blue-flare', type: 'fire', category: 'special', power: 130, accuracy: 85, pp: 5, maxPp: 5 },
+          { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 487,
+        pokemonName: 'giratina-altered',
+        types: ['ghost', 'dragon'],
+        level: 696,
+        rarity: 'legendary',
+        ability: 'levitate',
+        heldItem: 'leftovers',
+        baseStats: { hp: 150, atk: 100, def: 120, spa: 100, spd: 120, spe: 90 },
+        moves: [
+          { name: 'shadow-force', type: 'ghost', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'dragon-pulse', type: 'dragon', category: 'special', power: 85, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'stellar-forge',
+    zoneName: 'Stellar Forge Core',
+    bossName: 'Tera Architect',
+    unlocksCap: 800,
+    requiresZoneId: 'chronos-citadel',
+    rewardYen: 22_000_000,
+    rewardExp: 32_000_000,
+    dexId: 1024,
+    pokemonName: 'terapagos',
+    types: ['normal'],
+    level: 796,
+    rarity: 'legendary',
+    baseStats: { hp: 90, atk: 65, def: 85, spa: 65, spd: 85, spe: 60 },
+    moves: [
+      { name: 'tera-starstorm', type: 'normal', category: 'special', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 888,
+        pokemonName: 'zacian',
+        types: ['fairy'],
+        level: 735,
+        rarity: 'legendary',
+        ability: 'sheer-force',
+        heldItem: 'choice-band',
+        baseStats: { hp: 92, atk: 120, def: 115, spa: 80, spd: 115, spe: 138 },
+        moves: [
+          { name: 'play-rough', type: 'fairy', category: 'physical', power: 90, accuracy: 90, pp: 10, maxPp: 10 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'wild-charge', type: 'electric', category: 'physical', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 889,
+        pokemonName: 'zamazenta',
+        types: ['fighting'],
+        level: 747,
+        rarity: 'legendary',
+        ability: 'filter',
+        heldItem: 'rocky-helmet',
+        baseStats: { hp: 92, atk: 120, def: 115, spa: 80, spd: 115, spe: 138 },
+        moves: [
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-fang', type: 'ice', category: 'physical', power: 65, accuracy: 95, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 898,
+        pokemonName: 'calyrex',
+        types: ['psychic', 'grass'],
+        level: 760,
+        rarity: 'legendary',
+        ability: 'magic-guard',
+        heldItem: 'focus-sash',
+        baseStats: { hp: 100, atk: 80, def: 80, spa: 80, spd: 80, spe: 80 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'energy-ball', type: 'grass', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'draining-kiss', type: 'fairy', category: 'special', power: 50, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'giga-drain', type: 'grass', category: 'special', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 1017,
+        pokemonName: 'ogerpon',
+        types: ['grass'],
+        level: 772,
+        rarity: 'legendary',
+        ability: 'technician',
+        heldItem: 'life-orb',
+        baseStats: { hp: 80, atk: 120, def: 84, spa: 60, spd: 96, spe: 110 },
+        moves: [
+          { name: 'horn-leech', type: 'grass', category: 'physical', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'superpower', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'knock-off', type: 'dark', category: 'physical', power: 65, accuracy: 100, pp: 20, maxPp: 20 },
+          { name: 'play-rough', type: 'fairy', category: 'physical', power: 90, accuracy: 90, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 646,
+        pokemonName: 'kyurem',
+        types: ['dragon', 'ice'],
+        level: 784,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 125, atk: 130, def: 90, spa: 130, spd: 90, spe: 95 },
+        moves: [
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'draco-meteor', type: 'dragon', category: 'special', power: 130, accuracy: 90, pp: 5, maxPp: 5 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flash-cannon', type: 'steel', category: 'special', power: 80, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 1024,
+        pokemonName: 'terapagos',
+        types: ['normal'],
+        level: 796,
+        rarity: 'legendary',
+        ability: 'multiscale',
+        heldItem: 'leftovers',
+        baseStats: { hp: 90, atk: 65, def: 85, spa: 65, spd: 85, spe: 60 },
+        moves: [
+          { name: 'tera-starstorm', type: 'normal', category: 'special', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'void-horizon',
+    zoneName: 'Void Horizon Singularity',
+    bossName: 'Singularity Lord',
+    unlocksCap: 900,
+    requiresZoneId: 'stellar-forge',
+    rewardYen: 32_000_000,
+    rewardExp: 48_000_000,
+    dexId: 1025,
+    pokemonName: 'pecharunt',
+    types: ['poison', 'ghost'],
+    level: 896,
+    rarity: 'mythical',
+    baseStats: { hp: 88, atk: 88, def: 160, spa: 88, spd: 88, spe: 88 },
+    moves: [
+      { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'foul-play', type: 'dark', category: 'physical', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+      { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+    ],
+    team: [
+      {
+        dexId: 150,
+        pokemonName: 'mewtwo',
+        types: ['psychic'],
+        level: 835,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'life-orb',
+        baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+        moves: [
+          { name: 'psystrike', type: 'psychic', category: 'special', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 151,
+        pokemonName: 'mew',
+        types: ['psychic'],
+        level: 847,
+        rarity: 'mythical',
+        ability: 'synchronize',
+        heldItem: 'leftovers',
+        baseStats: { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+        moves: [
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'thunderbolt', type: 'electric', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 251,
+        pokemonName: 'celebi',
+        types: ['psychic', 'grass'],
+        level: 860,
+        rarity: 'mythical',
+        ability: 'natural-cure',
+        heldItem: 'focus-sash',
+        baseStats: { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+        moves: [
+          { name: 'energy-ball', type: 'grass', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'psychic', type: 'psychic', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 385,
+        pokemonName: 'jirachi',
+        types: ['steel', 'psychic'],
+        level: 872,
+        rarity: 'mythical',
+        ability: 'serene-grace',
+        heldItem: 'choice-scarf',
+        baseStats: { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+        moves: [
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'zen-headbutt', type: 'psychic', category: 'physical', power: 80, accuracy: 90, pp: 15, maxPp: 15 },
+          { name: 'fire-punch', type: 'fire', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'ice-punch', type: 'ice', category: 'physical', power: 75, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 893,
+        pokemonName: 'zarude',
+        types: ['dark', 'grass'],
+        level: 884,
+        rarity: 'mythical',
+        ability: 'tough-claws',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 105, atk: 120, def: 105, spa: 70, spd: 95, spe: 105 },
+        moves: [
+          { name: 'power-whip', type: 'grass', category: 'physical', power: 120, accuracy: 85, pp: 10, maxPp: 10 },
+          { name: 'crunch', type: 'dark', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'close-combat', type: 'fighting', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'drain-punch', type: 'fighting', category: 'physical', power: 75, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 1025,
+        pokemonName: 'pecharunt',
+        types: ['poison', 'ghost'],
+        level: 896,
+        rarity: 'mythical',
+        ability: 'filter',
+        heldItem: 'rocky-helmet',
+        baseStats: { hp: 88, atk: 88, def: 160, spa: 88, spd: 88, spe: 88 },
+        moves: [
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'foul-play', type: 'dark', category: 'physical', power: 95, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+    ],
+  },
+  {
+    zoneId: 'omega-pantheon',
+    zoneName: 'Omega Pantheon',
+    bossName: 'Omega Creator',
+    unlocksCap: 1000,
+    requiresZoneId: 'void-horizon',
+    rewardYen: 50_000_000,
+    rewardExp: 75_000_000,
+    dexId: 493,
+    pokemonName: 'arceus',
+    types: ['normal'],
+    level: 998,
+    rarity: 'mythical',
+    baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+    moves: [
+      { name: 'judgment', type: 'normal', category: 'special', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+      { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+      { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+    ],
+    team: [
+      {
+        dexId: 150,
+        pokemonName: 'mewtwo',
+        types: ['psychic'],
+        level: 935,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'choice-specs',
+        baseStats: { hp: 106, atk: 110, def: 90, spa: 154, spd: 90, spe: 130 },
+        moves: [
+          { name: 'psystrike', type: 'psychic', category: 'special', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'aura-sphere', type: 'fighting', category: 'special', power: 80, accuracy: null, pp: 20, maxPp: 20 },
+          { name: 'ice-beam', type: 'ice', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 384,
+        pokemonName: 'rayquaza',
+        types: ['dragon', 'flying'],
+        level: 948,
+        rarity: 'legendary',
+        ability: 'clear-body',
+        heldItem: 'life-orb',
+        baseStats: { hp: 105, atk: 150, def: 90, spa: 150, spd: 90, spe: 95 },
+        moves: [
+          { name: 'dragon-ascent', type: 'flying', category: 'physical', power: 120, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'outrage', type: 'dragon', category: 'physical', power: 120, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 800,
+        pokemonName: 'necrozma',
+        types: ['psychic'],
+        level: 960,
+        rarity: 'legendary',
+        ability: 'filter',
+        heldItem: 'assault-vest',
+        baseStats: { hp: 97, atk: 107, def: 101, spa: 127, spd: 89, spe: 79 },
+        moves: [
+          { name: 'photon-geyser', type: 'psychic', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'heat-wave', type: 'fire', category: 'special', power: 95, accuracy: 90, pp: 10, maxPp: 10 },
+          { name: 'earth-power', type: 'ground', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'power-gem', type: 'rock', category: 'special', power: 80, accuracy: 100, pp: 20, maxPp: 20 },
+        ],
+      },
+      {
+        dexId: 890,
+        pokemonName: 'eternatus',
+        types: ['poison', 'dragon'],
+        level: 973,
+        rarity: 'legendary',
+        ability: 'pressure',
+        heldItem: 'leftovers',
+        baseStats: { hp: 140, atk: 85, def: 95, spa: 145, spd: 95, spe: 130 },
+        moves: [
+          { name: 'dynamax-cannon', type: 'dragon', category: 'special', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'sludge-bomb', type: 'poison', category: 'special', power: 90, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'flamethrower', type: 'fire', category: 'special', power: 90, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'recover', type: 'normal', category: 'status', power: null, accuracy: null, pp: 10, maxPp: 10 },
+        ],
+      },
+      {
+        dexId: 1007,
+        pokemonName: 'koraidon',
+        types: ['fighting', 'dragon'],
+        level: 985,
+        rarity: 'legendary',
+        ability: 'drought',
+        heldItem: 'focus-sash',
+        baseStats: { hp: 100, atk: 135, def: 115, spa: 85, spd: 100, spe: 135 },
+        moves: [
+          { name: 'collision-course', type: 'fighting', category: 'physical', power: 100, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'dragon-claw', type: 'dragon', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'flare-blitz', type: 'fire', category: 'physical', power: 120, accuracy: 100, pp: 15, maxPp: 15 },
+          { name: 'iron-head', type: 'steel', category: 'physical', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+      {
+        dexId: 493,
+        pokemonName: 'arceus',
+        types: ['normal'],
+        level: 998,
+        rarity: 'mythical',
+        ability: 'multiscale',
+        heldItem: 'life-orb',
+        baseStats: { hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120 },
+        moves: [
+          { name: 'judgment', type: 'normal', category: 'special', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'extreme-speed', type: 'normal', category: 'physical', power: 80, accuracy: 100, pp: 5, maxPp: 5 },
+          { name: 'earthquake', type: 'ground', category: 'physical', power: 100, accuracy: 100, pp: 10, maxPp: 10 },
+          { name: 'shadow-ball', type: 'ghost', category: 'special', power: 80, accuracy: 100, pp: 15, maxPp: 15 },
+        ],
+      },
+    ],
+  },
 ];
 
 /**
@@ -1179,17 +2059,61 @@ function buildBossMemberEncounter(
   total: number,
 ): PokemonWildEncounter {
   const scaled = computeScaledStats(member.baseStats, member.level);
-  // Final two Mythical gauntlets (Maps 11–12) carry steeper stat multipliers while preserving exploitable type/defense gaps.
+  // High-tier gauntlets (Maps 11–20) scale progressively while preserving exploitable type/defense gaps.
+  const worldTier = getWorldTierIndex(boss.zoneId);
+  const isOmegaPantheon = boss.zoneId === 'omega-pantheon';
   const isFinalZenith = boss.zoneId === 'astral-nexus';
   const isMythicAbyss = boss.zoneId === 'distortion-abyss';
-  const hpMult = isFinalZenith ? 2.2 : isMythicAbyss ? 2.0 : total > 1 ? 1.65 : 2.4;
-  const atkMult = isFinalZenith ? 1.38 : isMythicAbyss ? 1.32 : total > 1 ? 1.2 : 1.25;
-  const defMult = isFinalZenith ? 1.28 : isMythicAbyss ? 1.22 : total > 1 ? 1.15 : 1.2;
-  const speMult = isFinalZenith ? 1.2 : isMythicAbyss ? 1.15 : total > 1 ? 1.1 : 1.15;
+  const cosmosStep = worldTier >= 13 && worldTier <= 19 ? worldTier - 12 : 0;
+  const round2 = (v: number) => Number(v.toFixed(2));
+  const hpMult = isOmegaPantheon
+    ? 2.9
+    : cosmosStep > 0
+      ? round2(2.25 + cosmosStep * 0.08)
+      : isFinalZenith
+        ? 2.2
+        : isMythicAbyss
+          ? 2.0
+          : total > 1
+            ? 1.65
+            : 2.4;
+  const atkMult = isOmegaPantheon
+    ? 1.62
+    : cosmosStep > 0
+      ? round2(1.4 + cosmosStep * 0.03)
+      : isFinalZenith
+        ? 1.38
+        : isMythicAbyss
+          ? 1.32
+          : total > 1
+            ? 1.2
+            : 1.25;
+  const defMult = isOmegaPantheon
+    ? 1.5
+    : cosmosStep > 0
+      ? round2(1.3 + cosmosStep * 0.025)
+      : isFinalZenith
+        ? 1.28
+        : isMythicAbyss
+          ? 1.22
+          : total > 1
+            ? 1.15
+            : 1.2;
+  const speMult = isOmegaPantheon
+    ? 1.38
+    : cosmosStep > 0
+      ? round2(1.22 + cosmosStep * 0.02)
+      : isFinalZenith
+        ? 1.2
+        : isMythicAbyss
+          ? 1.15
+          : total > 1
+            ? 1.1
+            : 1.15;
   const bossHp = Math.round(scaled.maxHp * hpMult);
   const bossIvs =
     member.ivs ??
-    (isFinalZenith || isMythicAbyss ? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } : undefined);
+    (worldTier >= 11 ? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } : undefined);
   return {
     uid: `boss-${boss.zoneId}-${idx + 1}-${Date.now()}`,
     dexId: member.dexId,
