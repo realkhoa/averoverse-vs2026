@@ -85,7 +85,7 @@ export function UpgradesQuestsPanel() {
                 <div className="space-y-0.5">
                   <div className="font-bold">{q.title}</div>
                   <div className="font-num text-[11px]" style={{ color: ready ? 'var(--herb)' : 'var(--ink-muted)' }}>
-                    {q.progress}/{q.target} · Thưởng {formatVnd(q.rewardVnd)} + {q.rewardTickets} Vé
+                    {q.progress}/{q.target} · Thưởng {formatVnd(q.rewardVnd)}
                   </div>
                 </div>
                 {q.claimed ? (

@@ -202,7 +202,9 @@ import {
   buyRestaurantSurface,
   computeRestaurantRoiDashboard,
   createInitialRestaurantState,
+  ensureStaffRecruitmentPool,
   expandRestaurantFloor,
+  getBaristaSlotCapacity,
   getChefSlotCapacity,
   getDishMasteryInfo,
   getFridgeUsedCount,
@@ -211,10 +213,10 @@ import {
   getRestaurantIngredientCatalog,
   getRestaurantState,
   getStationSlotBoard,
+  hireStaffCandidate,
   MAX_ACTIVE_MENU,
   MAX_TIP_RATE,
   prioritizeRestaurantOrder,
-  pullStaffGacha,
   RESTAURANT_DISHES,
   saveRestaurantLayout,
   sellRestaurantAsset,
@@ -3852,7 +3854,8 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
       plotAttachments: Record<string, unknown>;
       restaurantConfig: {
         maxTables: number;
-        gachaPityLimit: number;
+        staffSystemVersion: number;
+        recruitmentPoolSize: number;
         facilities: {
           table: { baseCostVnd: number; stepCostVnd: number };
           stove: { maxTier: number; tierCostsVnd: Record<string, number> };
@@ -3867,41 +3870,62 @@ describe('Backend-Authoritative API, Auth Tokens, CORS & GameSessionDO', () => {
     expect(Object.keys(catalog.cowCheeseRecipes).length).toBeGreaterThan(0);
     expect(Object.keys(catalog.plotAttachments).length).toBeGreaterThan(0);
     expect(catalog.restaurantConfig.maxTables).toBe(40);
-    expect(catalog.restaurantConfig.gachaPityLimit).toBe(30);
+    expect(catalog.restaurantConfig.staffSystemVersion).toBe(2);
+    expect(catalog.restaurantConfig.recruitmentPoolSize).toBe(6);
     expect(catalog.restaurantConfig.facilities.table.baseCostVnd).toBe(900_000);
     expect(catalog.restaurantConfig.facilities.stove.tierCostsVnd['2']).toBe(2_200_000);
     expect(catalog.restaurantConfig.facilities.fridge.maxCapacityKg).toBe(260);
 
-    // Authoritative POST /api/restaurant/action gacha_pull returns structured actionMeta.pulledResults
-    const gachaRes = await handleRequest(
-      new Request('https://averoverse.workers.dev/api/restaurant/action?guestId=gacha-meta-guest', {
+    // Authoritative POST /api/restaurant/action Workforce v2 refresh_candidates + hire_staff
+    const refreshRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/restaurant/action?guestId=workforce-v2-guest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: { type: 'gacha_pull', count: 1, useTicket: true } }),
+        body: JSON.stringify({ action: { type: 'refresh_candidates' } }),
       }),
       env,
     );
-    expect(gachaRes.status).toBe(200);
-    const gachaJson = (await gachaRes.json()) as {
+    expect(refreshRes.status).toBe(200);
+    const refreshJson = (await refreshRes.json()) as {
       ok: boolean;
-      actionMeta?: {
-        pulledResults?: Array<{
-          templateId: string;
-          rarity: string;
-          isDuplicate: boolean;
-          newStars: number;
-          newLevel: number;
-        }>;
+      state: {
+        restaurant?: {
+          recruitmentPool?: {
+            candidates: Array<{ candidateId: string; role: string; rank: number; hireCostVnd: number }>;
+          };
+        };
       };
     };
-    expect(gachaJson.ok).toBe(true);
-    expect(gachaJson.actionMeta?.pulledResults?.length).toBe(1);
-    const pullEntry = gachaJson.actionMeta?.pulledResults?.[0];
-    expect(pullEntry?.templateId).toBeTruthy();
-    expect(['N', 'R', 'SR', 'SSR']).toContain(pullEntry?.rarity);
-    expect(typeof pullEntry?.isDuplicate).toBe('boolean');
-    expect(pullEntry?.newStars).toBeGreaterThanOrEqual(1);
-    expect(pullEntry?.newLevel).toBeGreaterThanOrEqual(1);
+    expect(refreshJson.ok).toBe(true);
+    const candidates = refreshJson.state.restaurant?.recruitmentPool?.candidates ?? [];
+    expect(candidates.length).toBe(6);
+    const affordableCand = [...candidates].sort((a, b) => a.hireCostVnd - b.hireCostVnd)[0]!;
+
+    const hireRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/restaurant/action?guestId=workforce-v2-guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: { type: 'hire_staff', candidateId: affordableCand.candidateId } }),
+      }),
+      env,
+    );
+    expect(hireRes.status).toBe(200);
+    const hireJson = (await hireRes.json()) as {
+      ok: boolean;
+      actionMeta?: {
+        hired?: {
+          id: string;
+          role: string;
+          rank: number;
+          level: number;
+        };
+      };
+    };
+    expect(hireJson.ok).toBe(true);
+    expect(hireJson.actionMeta?.hired?.id).toBeTruthy();
+    expect(['chef', 'barista', 'waiter']).toContain(hireJson.actionMeta?.hired?.role);
+    expect(hireJson.actionMeta?.hired?.rank).toBeGreaterThanOrEqual(1);
+    expect(hireJson.actionMeta?.hired?.level).toBeGreaterThanOrEqual(1);
 
     const protocolRes = await handleRequest(
       new Request('https://averoverse.workers.dev/api/game/protocol'),
@@ -6121,15 +6145,22 @@ describe('Stock Watchlist Collections API', () => {
         staffRoster: [
           ...waitSeed.staffRoster,
           {
-            id: 's-elodie',
-            templateId: 'waiter_sr_elodie',
+            id: 's-warm-host',
             name: 'Quản Lý Sảnh Élodie',
-            role: 'waiter',
-            rarity: 'SR',
+            role: 'waiter' as const,
+            rank: 3 as const,
             avatar: '🤵',
-            level: 1,
-            stars: 1,
+            appearanceSeed: 701,
+            level: 5,
+            xp: 0,
+            energy: 100,
+            stats: { speed: 60, technique: 50, hospitality: 80, stamina: 65 },
+            trainCount: 0,
+            traits: ['warm_smile' as const],
+            hireCostVnd: 1_500_000,
+            cycleSalaryVnd: 320_000,
             assigned: true,
+            station: { itemUid: 'init_reg_1', slotIndex: 2 },
             unpaid: false,
             busyOrderId: null,
           },
@@ -6144,7 +6175,7 @@ describe('Stock Watchlist Collections API', () => {
     expect(criticNoElodie).toBeLessThan(regularNoElodie);
     expect(regularWithElodie).toBeGreaterThan(regularNoElodie);
 
-    // 4. Tip Cap (MAX_TIP_RATE = 0.45) + Service Streak + Charles + Flower + Special + Lumiere floor
+    // 4. Tip Cap (MAX_TIP_RATE = 0.45) + Service Streak + VIP Charmer + Flower + Special + Master quality floor
     const cappedEatState = {
       ...base,
       spawnCooldownSec: 50,
@@ -6156,27 +6187,41 @@ describe('Stock Watchlist Collections API', () => {
         ...base.staffRoster,
         {
           id: 's-charles',
-          templateId: 'waiter_ssr_charles',
           name: 'Maître D’ Charles',
           role: 'waiter' as const,
-          rarity: 'SSR' as const,
+          rank: 4 as const,
           avatar: '👑',
-          level: 1,
-          stars: 1,
+          appearanceSeed: 702,
+          level: 10,
+          xp: 0,
+          energy: 100,
+          stats: { speed: 80, technique: 70, hospitality: 92, stamina: 80 },
+          trainCount: 0,
+          traits: ['vip_charmer' as const, 'floor_captain_aura' as const],
+          hireCostVnd: 4_500_000,
+          cycleSalaryVnd: 580_000,
           assigned: true,
+          station: { itemUid: 'init_reg_1', slotIndex: 2 },
           unpaid: false,
           busyOrderId: null,
         },
         {
           id: 's-lumiere',
-          templateId: 'chef_ssr_lumiere',
           name: 'Michelin Chef Lumière',
           role: 'chef' as const,
-          rarity: 'SSR' as const,
+          rank: 4 as const,
           avatar: '🌟',
-          level: 1,
-          stars: 1,
+          appearanceSeed: 703,
+          level: 10,
+          xp: 0,
+          energy: 100,
+          stats: { speed: 85, technique: 95, hospitality: 60, stamina: 80 },
+          trainCount: 0,
+          traits: ['fine_dining_touch' as const, 'head_chef_aura' as const],
+          hireCostVnd: 4_500_000,
+          cycleSalaryVnd: 580_000,
           assigned: true,
+          station: { itemUid: 'init_stove_1', slotIndex: 1 },
           unpaid: false,
           busyOrderId: null,
         },
@@ -6188,7 +6233,7 @@ describe('Stock Watchlist Collections API', () => {
               status: 'eating' as const,
               customerName: 'Food Critic',
               customerType: 'critic' as const,
-              patiencePct: 40, // Would be 3★ normally, Lumiere guarantees 4★+!
+              patiencePct: 40, // Would be 3★ normally, high technique/Rank 4 chef guarantees 4★+!
               eatRemainingSec: 0.5,
               activeOrderId: 'ord-eat-1',
             }
@@ -6206,7 +6251,7 @@ describe('Stock Watchlist Collections API', () => {
           cookProgressSec: 5,
           cookDurationSec: 5,
           serveProgressSec: 2,
-          chefId: null,
+          chefId: 's-lumiere',
           waiterId: null,
         },
       ],
@@ -8137,36 +8182,49 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     expect(BUILD_ASSET_BY_ID.drink_bar_t3.width).toBe(3);
     expect(BUILD_ASSET_BY_ID.drink_bar_t3.workSlots).toBe(3);
 
-    // 2. Chef assignment cap strictly follows accessible kitchen station slots (2 stove + 1 drinkBar = 3)
+    // 2. Chef assignment cap strictly follows accessible stove slots (2 on stove_t1; drinkBar belongs to barista!)
     const rest = createInitialRestaurantState();
-    expect(getChefSlotCapacity(rest)).toBe(3);
-    const withThirdChef = {
+    expect(getChefSlotCapacity(rest)).toBe(2);
+    expect(getBaristaSlotCapacity(rest)).toBe(1);
+    const withExtraChefs = {
       ...rest,
       staffRoster: [
         ...rest.staffRoster,
         {
-          id: 'chef-3',
-          templateId: 'chef_sr_kai',
+          id: 'chef-2',
           name: 'Đầu Bếp Kai',
           role: 'chef' as const,
-          rarity: 'SR' as const,
+          rank: 3 as const,
           avatar: '👩‍🍳',
-          level: 1,
-          stars: 1,
+          appearanceSeed: 704,
+          level: 4,
+          xp: 0,
+          energy: 100,
+          stats: { speed: 60, technique: 65, hospitality: 40, stamina: 60 },
+          trainCount: 0,
+          traits: ['wok_master' as const],
+          hireCostVnd: 1_500_000,
+          cycleSalaryVnd: 320_000,
           assigned: false,
           station: null,
           unpaid: false,
           busyOrderId: null,
         },
         {
-          id: 'chef-4',
-          templateId: 'chef_ssr_lumiere',
+          id: 'chef-3',
           name: 'Siêu Đầu Bếp Lumière',
           role: 'chef' as const,
-          rarity: 'SSR' as const,
+          rank: 4 as const,
           avatar: '👑',
-          level: 1,
-          stars: 1,
+          appearanceSeed: 705,
+          level: 8,
+          xp: 0,
+          energy: 100,
+          stats: { speed: 80, technique: 90, hospitality: 50, stamina: 75 },
+          trainCount: 0,
+          traits: ['fine_dining_touch' as const],
+          hireCostVnd: 4_500_000,
+          cycleSalaryVnd: 580_000,
           assigned: false,
           station: null,
           unpaid: false,
@@ -8175,21 +8233,21 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       ],
     };
 
-    // Assign 3rd chef to drinkBar, then 4th chef is blocked (3/3)
-    const okBar = toggleStaffShiftWithResult(withThirdChef, 'chef-3');
-    expect(okBar.ok).toBe(true);
-    expect(okBar.state.staffRoster.find((s) => s.id === 'chef-3')?.station).toEqual({
-      itemUid: 'init_bar_1',
-      slotIndex: 0,
+    // Assign 2nd chef to stove slot #1, then 3rd chef is blocked (2/2 stove slots)
+    const okSecond = toggleStaffShiftWithResult(withExtraChefs, 'chef-2');
+    expect(okSecond.ok).toBe(true);
+    expect(okSecond.state.staffRoster.find((s) => s.id === 'chef-2')?.station).toEqual({
+      itemUid: 'init_stove_1',
+      slotIndex: 1,
     });
 
-    const blockedAssign = toggleStaffShiftWithResult(okBar.state, 'chef-4');
+    const blockedAssign = toggleStaffShiftWithResult(okSecond.state, 'chef-3');
     expect(blockedAssign.ok).toBe(false);
-    expect(blockedAssign.error).toContain('Hết slot bếp');
-    expect(blockedAssign.state.staffRoster.find((s) => s.id === 'chef-4')?.assigned).toBe(false);
+    expect(blockedAssign.error).toContain('Hết slot');
+    expect(blockedAssign.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(false);
 
-    // Upgrading to stove_t2 (3x1 = 3 slots + 1 drinkBar = 4) unlocks the 4th chef slot!
-    const boughtT2 = buyRestaurantAsset(okBar.state, 5_000_000, 'stove_t2');
+    // Upgrading to stove_t2 (3x1 = 3 stove slots) unlocks the 3rd chef slot!
+    const boughtT2 = buyRestaurantAsset(okSecond.state, 5_000_000, 'stove_t2');
     const savedT2 = saveRestaurantLayout(boughtT2.state, {
       ...boughtT2.state.layout!,
       items: boughtT2.state.layout!.items.map((it) =>
@@ -8197,27 +8255,27 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       ),
     });
     expect(savedT2.valid).toBe(true);
-    expect(getChefSlotCapacity(savedT2.state)).toBe(4);
+    expect(getChefSlotCapacity(savedT2.state)).toBe(3);
 
-    const okFourth = toggleStaffShiftWithResult(savedT2.state, 'chef-4');
-    expect(okFourth.ok).toBe(true);
-    expect(okFourth.state.staffRoster.find((s) => s.id === 'chef-4')?.station).toEqual({
+    const okThird = toggleStaffShiftWithResult(savedT2.state, 'chef-3');
+    expect(okThird.ok).toBe(true);
+    expect(okThird.state.staffRoster.find((s) => s.id === 'chef-3')?.station).toEqual({
       itemUid: 'init_stove_1',
       slotIndex: 2,
     });
 
-    // 3. Downgrading back to stove_t1 (2 stove + 1 drinkBar = 3) removes ONLY slot #2 on stove, keeping other stations intact
-    const backToT1 = saveRestaurantLayout(okFourth.state, {
-      ...okFourth.state.layout!,
-      items: okFourth.state.layout!.items.map((it) =>
+    // 3. Downgrading back to stove_t1 (2 slots) removes ONLY slot #2 on stove, keeping earlier chefs intact
+    const backToT1 = saveRestaurantLayout(okThird.state, {
+      ...okThird.state.layout!,
+      items: okThird.state.layout!.items.map((it) =>
         it.assetId === 'stove_t2' ? { ...it, assetId: 'stove_t1' } : it,
       ),
     });
     expect(backToT1.valid).toBe(true);
-    expect(getChefSlotCapacity(backToT1.state)).toBe(3);
-    expect(backToT1.state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length).toBe(3);
-    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-4')?.assigned).toBe(false);
-    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(true);
+    expect(getChefSlotCapacity(backToT1.state)).toBe(2);
+    expect(backToT1.state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length).toBe(2);
+    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-3')?.assigned).toBe(false);
+    expect(backToT1.state.staffRoster.find((s) => s.id === 'chef-2')?.assigned).toBe(true);
 
     // 4. Simulator stations 3 assigned chefs 1-to-1 across the 3x1 stove's 3 front tiles (gx = 0, 1, 2)
     const sim = new BistroAgentSimulator(savedT2.state.layout!);
@@ -8242,14 +8300,21 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       ...base.staffRoster,
       {
         id: 'waiter-ssr-fast',
-        templateId: 'waiter_ssr_charles',
         name: 'Quản Gia Charles',
         role: 'waiter' as const,
-        rarity: 'SSR' as const,
+        rank: 4 as const,
         avatar: '🤵',
-        level: 5,
-        stars: 3,
+        appearanceSeed: 706,
+        level: 8,
+        xp: 0,
+        energy: 100,
+        stats: { speed: 92, technique: 75, hospitality: 90, stamina: 85 },
+        trainCount: 0,
+        traits: ['swift_runner' as const, 'flash_busser' as const],
+        hireCostVnd: 4_500_000,
+        cycleSalaryVnd: 580_000,
         assigned: true,
+        station: { itemUid: 'init_reg_1', slotIndex: 2 },
         unpaid: false,
         busyOrderId: null,
       },
@@ -8285,8 +8350,8 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     const assignedOrder = tick1.state.orders.find((o) => o.id === 'ord-fast-1');
     expect(assignedOrder?.status).toBe('serving');
     expect(assignedOrder?.waiterId).toBe('waiter-ssr-fast');
-    // Second fastest waiter (R Linh over N An) picks up the dirty table!
-    expect(tick1.state.tables[1].cleaningWaiterId).toBe('staff-init-waiter-2');
+    // Second fastest waiter (Hoài An with swift_runner over Thùy Linh) picks up the dirty table!
+    expect(tick1.state.tables[1].cleaningWaiterId).toBe('staff-start-waiter-1');
 
     // 2. Separation steering does NOT push agents across a blocking interior edge wall
     const walledLayout = {
@@ -8355,21 +8420,27 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
     expect(wAgent.carryingDishName).toBe('Phở Bò');
   });
 
-  it('assigns staff directly to station slots without auto-reordering SSR staff, enforces stove vs drinkBar separation, and keeps gacha pulls unassigned', () => {
+  it('assigns staff directly to station slots without auto-reordering, enforces stove/drinkBar/register 3-role separation, and hires from recruitment board', () => {
     const base = createInitialRestaurantState();
-    const withSsr = {
+    const withMasterChef = {
       ...base,
       staffRoster: [
         ...base.staffRoster,
         {
-          id: 'chef-ssr-test',
-          templateId: 'chef_ssr_lumiere',
+          id: 'chef-master-test',
           name: 'Siêu Đầu Bếp Lumière',
           role: 'chef' as const,
-          rarity: 'SSR' as const,
+          rank: 4 as const,
           avatar: '👑',
-          level: 1,
-          stars: 1,
+          appearanceSeed: 707,
+          level: 8,
+          xp: 0,
+          energy: 100,
+          stats: { speed: 85, technique: 90, hospitality: 60, stamina: 80 },
+          trainCount: 0,
+          traits: ['fine_dining_touch' as const],
+          hireCostVnd: 4_500_000,
+          cycleSalaryVnd: 580_000,
           assigned: false,
           station: null,
           unpaid: false,
@@ -8378,35 +8449,38 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
       ],
     };
 
-    // 1. Swapping SSR chef into init_stove_1 slot 0 benches starter N chef and keeps SSR pinned across getRestaurantState & saveRestaurantLayout
-    const swapped = assignStaffToSlot(withSsr, 'init_stove_1', 0, 'chef-ssr-test');
+    // 1. Swapping Master chef into init_stove_1 slot 0 benches starter chef and stays pinned across getRestaurantState
+    const swapped = assignStaffToSlot(withMasterChef, 'init_stove_1', 0, 'chef-master-test');
     expect(swapped.ok).toBe(true);
-    expect(swapped.state.staffRoster.find((s) => s.id === 'staff-init-chef')?.assigned).toBe(false);
-    expect(swapped.state.staffRoster.find((s) => s.id === 'chef-ssr-test')?.station).toEqual({
+    expect(swapped.state.staffRoster.find((s) => s.id === 'staff-start-chef-1')?.assigned).toBe(false);
+    expect(swapped.state.staffRoster.find((s) => s.id === 'chef-master-test')?.station).toEqual({
       itemUid: 'init_stove_1',
       slotIndex: 0,
     });
 
     const reloaded = getRestaurantState(swapped.state);
-    expect(reloaded.staffRoster.find((s) => s.id === 'chef-ssr-test')?.station).toEqual({
+    expect(reloaded.staffRoster.find((s) => s.id === 'chef-master-test')?.station).toEqual({
       itemUid: 'init_stove_1',
       slotIndex: 0,
     });
 
-    // 2. Role validation rejects waiter on stove and chef on register
-    const wrongRole = assignStaffToSlot(reloaded, 'init_stove_1', 1, 'staff-init-waiter');
+    // 2. 3-Role validation rejects waiter on stove, chef on drinkBar, and chef on register
+    const wrongRole = assignStaffToSlot(reloaded, 'init_stove_1', 1, 'staff-start-waiter-1');
     expect(wrongRole.ok).toBe(false);
-    const wrongRole2 = assignStaffToSlot(reloaded, 'init_reg_1', 2, 'chef-ssr-test');
-    expect(wrongRole2.ok).toBe(false);
+    const wrongRoleBar = assignStaffToSlot(reloaded, 'init_bar_1', 0, 'chef-master-test');
+    expect(wrongRoleBar.ok).toBe(false);
+    const wrongRoleReg = assignStaffToSlot(reloaded, 'init_reg_1', 2, 'chef-master-test');
+    expect(wrongRoleReg.ok).toBe(false);
 
-    // 3. Drink orders require a chef stationed at drinkBar (stove chefs do not steal drinkBar orders)
+    // 3. Drink orders strictly require a barista stationed at drinkBar (stove chefs do not steal drinkBar orders)
+    const noBarista = assignStaffToSlot(reloaded, 'init_bar_1', 0, null).state;
     const drinkQueued = {
-      ...reloaded,
+      ...noBarista,
       spawnCooldownSec: 99,
       orders: [
         {
           id: 'ord-drink-only',
-          tableId: reloaded.tables[0].id,
+          tableId: noBarista.tables[0].id,
           tableIndex: 1,
           dishId: 'tra_dao_cam_sa',
           dishName: 'Trà Đào Cam Sả',
@@ -8420,23 +8494,22 @@ describe('ASCII Bida Module (Solution Explorer & BidaRoomDO Collab)', () => {
         },
       ],
     };
-    const withoutBarChef = stepRestaurantSimulation(drinkQueued, 0.5, 1_000_000, false, () => 0.5);
-    expect(withoutBarChef.state.orders[0].status).toBe('queued');
+    const withoutBarista = stepRestaurantSimulation(drinkQueued, 0.5, 1_000_000, false, () => 0.5);
+    expect(withoutBarista.state.orders[0].status).toBe('queued');
 
-    const withBarChef = assignStaffToSlot(drinkQueued, 'init_bar_1', 0, 'staff-init-chef').state;
-    const cookingBar = stepRestaurantSimulation(withBarChef, 0.5, 1_000_000, false, () => 0.5);
+    const withBarista = assignStaffToSlot(drinkQueued, 'init_bar_1', 0, 'staff-start-barista-1').state;
+    const cookingBar = stepRestaurantSimulation(withBarista, 0.5, 1_000_000, false, () => 0.5);
     expect(cookingBar.state.orders[0].status).toBe('cooking');
-    expect(cookingBar.state.orders[0].chefId).toBe('staff-init-chef');
+    expect(cookingBar.state.orders[0].chefId).toBe('staff-start-barista-1');
 
-    // 4. Station board lists stove, drinkBar, and register accurately; gacha pulls stay unassigned
-    const board = getStationSlotBoard(withBarChef);
+    // 4. Station board lists stove, drinkBar, and register accurately; hiring from recruitment pool works cleanly
+    const board = getStationSlotBoard(withBarista);
     expect(board.stations.map((s) => s.role)).toEqual(['stove', 'drinkBar', 'register']);
-    const pulled = pullStaffGacha({ ...withBarChef, gachaTickets: 1 }, 5_000_000, 1, () => 0.9);
-    const newStaff = pulled.state.staffRoster.slice(withBarChef.staffRoster.length);
-    for (const m of newStaff) {
-      expect(m.assigned).toBe(false);
-      expect(m.station).toBeNull();
-    }
+    const hydrated = ensureStaffRecruitmentPool(withBarista, 1, 'slot-test');
+    const firstCand = hydrated.recruitmentPool!.candidates[0]!;
+    const hired = hireStaffCandidate(hydrated, 5_000_000, firstCand.candidateId);
+    expect(hired.ok).toBe(true);
+    expect(hired.state.staffRoster.length).toBe(hydrated.staffRoster.length + 1);
   });
 
   it('expands restaurant floor tiers, removes 12-table limit, enforces chair-to-table pairing & connect masks, and migrates v2 saves to v3', () => {
@@ -9592,7 +9665,8 @@ describe('Community Events Module (D1 Events & Quests)', () => {
     expect(aliceSnap.ok).toBe(true);
     expect(aliceSnap.player?.pokemon.hasExpCharm).toBe(true);
     expect(aliceSnap.player?.pokemon.partyCount).toBe(1);
-    expect(aliceSnap.player?.garden.bistroGachaTickets).toBeGreaterThanOrEqual(2);
+    expect(aliceSnap.player?.garden.balanceVnd).toBeGreaterThanOrEqual(725_000);
+    expect(aliceSnap.player?.garden.staffCount).toBeGreaterThanOrEqual(4);
     expect(aliceSnap.player?.garden.restaurantLevel).toBeGreaterThanOrEqual(2);
     expect(aliceSnap.player?.mutant.coins).toBe(7530);
     expect(aliceSnap.player?.stock?.cashVnd).toBeGreaterThanOrEqual(1_500_000);

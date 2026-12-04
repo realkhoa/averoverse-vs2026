@@ -417,7 +417,7 @@ export function formatRewardParts(reward: CommunityEventReward | null | undefine
     parts.push(`+${reward.gardenVnd.toLocaleString('en-US')}đ VNĐ Nông trại`);
   }
   if (reward.bistroGachaTickets && reward.bistroGachaTickets > 0) {
-    parts.push(`+${reward.bistroGachaTickets} Vé Gacha Bistro`);
+    parts.push(`+${(reward.bistroGachaTickets * 350_000).toLocaleString('en-US')}đ Quỹ Nhân Sự Bistro`);
   }
   if (reward.bistroXp && reward.bistroXp > 0) {
     parts.push(`+${reward.bistroXp.toLocaleString('en-US')} EXP Bistro`);

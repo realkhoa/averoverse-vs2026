@@ -1,4 +1,10 @@
-import { computeStaffWorkSpeed, getStationSlotBoard } from '@averoverse-restaurant';
+import {
+  computeStaffWorkSpeed,
+  getStationSlotBoard,
+  STAFF_RANK_META,
+  STAFF_ROLE_LABELS,
+  type StaffRank,
+} from '@averoverse-restaurant';
 import { Plus, UserMinus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { selectActiveRestaurant, useBistroStore } from '../store/useBistroStore';
@@ -6,15 +12,15 @@ import { selectActiveRestaurant, useBistroStore } from '../store/useBistroStore'
 /**
  * @file bistro-3d/src/hud/StationSlotPanel.tsx
  * @brief Live Mode floating panel when clicking a Stove, Drink Bar, or Register:
- *        displays each physical work slot, lets you click a slot to pick from available staff,
- *        or remove/swap the current occupant.
+ *        displays each physical work slot, lets you click a slot to pick from available staff
+ *        (Chef / Barista / Waiter), or remove/swap the current occupant.
  */
 
-const RARITY_COLOR: Record<string, string> = {
-  SSR: '#f59e0b',
-  SR: '#c084fc',
-  R: '#38bdf8',
-  N: '#d6d3d1',
+const RANK_COLOR: Record<StaffRank, string> = {
+  4: '#f59e0b',
+  3: '#c084fc',
+  2: '#38bdf8',
+  1: '#d6d3d1',
 };
 
 export function StationSlotPanel() {
@@ -54,10 +60,15 @@ export function StationSlotPanel() {
 
   const isReadOnly = Boolean(visitingOwner);
   const roleIcon = station.role === 'stove' ? '🍳' : station.role === 'drinkBar' ? '🍹' : '💳';
-  const roleTitle = station.staffRole === 'chef' ? 'Đầu bếp' : 'Phục vụ';
+  const roleTitle = STAFF_ROLE_LABELS[station.staffRole].label;
   const filledCount = station.slots.filter((sl) => Boolean(sl.occupant)).length;
 
-  const freePool = station.staffRole === 'chef' ? board.availableChefs : board.availableWaiters;
+  const freePool =
+    station.staffRole === 'chef'
+      ? board.availableChefs
+      : station.staffRole === 'barista'
+        ? board.availableBaristas
+        : board.availableWaiters;
   const stationNameByUid = new Map(board.stations.map((s) => [s.itemUid, s.name]));
   const stationedElsewhere = restaurant.staffRoster.filter(
     (m) =>
@@ -151,7 +162,7 @@ export function StationSlotPanel() {
                     className="flex items-center gap-1.5 text-left disabled:opacity-60"
                     title={
                       occ
-                        ? `${occ.name} (${occ.rarity} · x${computeStaffWorkSpeed(occ).toFixed(2)}) — Bấm để đổi`
+                        ? `${occ.name} (Bậc ${occ.rank} · ${STAFF_RANK_META[occ.rank].label} · ⚡${Math.round(occ.energy)}% · x${computeStaffWorkSpeed(occ).toFixed(2)}) — Bấm để đổi`
                         : `Bấm để chọn ${roleTitle} vào Slot #${sl.slotIndex + 1}`
                     }
                   >
@@ -162,9 +173,9 @@ export function StationSlotPanel() {
                         <span className="truncate max-w-[110px]">{occ.name}</span>
                         <span
                           className="font-num text-[10px] font-extrabold"
-                          style={{ color: RARITY_COLOR[occ.rarity] ?? '#d6d3d1' }}
+                          style={{ color: RANK_COLOR[occ.rank] ?? '#d6d3d1' }}
                         >
-                          {occ.rarity}
+                          B{occ.rank} · ⚡{Math.round(occ.energy)}%
                         </span>
                       </>
                     ) : (
@@ -231,9 +242,9 @@ export function StationSlotPanel() {
                     <span>{m.name}</span>
                     <span
                       className="font-num text-[10px] font-extrabold"
-                      style={{ color: RARITY_COLOR[m.rarity] ?? '#d6d3d1' }}
+                      style={{ color: RANK_COLOR[m.rank] ?? '#d6d3d1' }}
                     >
-                      {m.rarity} · x{computeStaffWorkSpeed(m).toFixed(2)}
+                      B{m.rank} · ⚡{Math.round(m.energy)}% · x{computeStaffWorkSpeed(m).toFixed(2)}
                     </span>
                   </button>
                 ))}
@@ -255,9 +266,9 @@ export function StationSlotPanel() {
                     <span>{m.name}</span>
                     <span
                       className="font-num text-[10px] font-extrabold"
-                      style={{ color: RARITY_COLOR[m.rarity] ?? '#d6d3d1' }}
+                      style={{ color: RANK_COLOR[m.rank] ?? '#d6d3d1' }}
                     >
-                      {m.rarity}
+                      B{m.rank} · ⚡{Math.round(m.energy)}%
                     </span>
                     <span className="text-[9.5px] opacity-70">
                       (chuyển)

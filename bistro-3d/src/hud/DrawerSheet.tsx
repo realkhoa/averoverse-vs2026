@@ -5,7 +5,7 @@ import { FridgeMarketPanel } from './panels/FridgeMarketPanel';
 import { MenuPanel } from './panels/MenuPanel';
 import { RoiDashboardPanel } from './panels/RoiDashboardPanel';
 import { SocialReviewsPanel } from './panels/SocialReviewsPanel';
-import { StaffGachaPanel } from './panels/StaffGachaPanel';
+import { StaffManagementPanel } from './panels/StaffManagementPanel';
 import { UpgradesQuestsPanel } from './panels/UpgradesQuestsPanel';
 
 /**
@@ -16,7 +16,7 @@ import { UpgradesQuestsPanel } from './panels/UpgradesQuestsPanel';
 const TITLES: Record<Exclude<BistroDrawerTab, null>, { icon: string; title: string }> = {
   fridge: { icon: '🧊', title: 'Kho Lạnh & Chợ Nguyên Liệu' },
   menu: { icon: '📜', title: 'Thực Đơn Nhà Hàng' },
-  gacha: { icon: '👨‍🍳', title: 'Đội Ngũ & Chiêu Mộ' },
+  staff: { icon: '👥', title: 'Quản Lý Nhân Sự & Tuyển Dụng' },
   upgrades: { icon: '🛠️', title: 'Bảng Ghim Nhiệm Vụ & Xây Dựng' },
   roi: { icon: '📒', title: 'Sổ Kế Toán Thu Chi & ROI' },
   social: { icon: '⭐', title: 'Sổ Lưu Bút & Phố Ẩm Thực' },
@@ -143,7 +143,7 @@ export function DrawerSheet() {
               <div className="folio-page flex-1 overflow-y-auto rounded-2xl p-3 sm:p-4 hud-scroll">
                 {activeDrawer === 'fridge' && <FridgeMarketPanel />}
                 {activeDrawer === 'menu' && <MenuPanel />}
-                {activeDrawer === 'gacha' && <StaffGachaPanel />}
+                {activeDrawer === 'staff' && <StaffManagementPanel />}
                 {activeDrawer === 'upgrades' && <UpgradesQuestsPanel />}
                 {activeDrawer === 'roi' && <RoiDashboardPanel />}
                 {activeDrawer === 'social' && <SocialReviewsPanel />}

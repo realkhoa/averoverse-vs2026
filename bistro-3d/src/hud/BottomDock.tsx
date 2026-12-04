@@ -23,9 +23,10 @@ export const HOTBAR_ITEMS: Array<{
 }> = [
   { id: 'fridge', keyHint: '1', emoji: '🧊', label: 'Kho & Chợ' },
   { id: 'menu', keyHint: '2', emoji: '📜', label: 'Thực Đơn' },
-  { id: 'upgrades', keyHint: '3', emoji: '📌', label: 'Nhiệm Vụ' },
-  { id: 'roi', keyHint: '4', emoji: '📒', label: 'Kế Toán' },
-  { id: 'social', keyHint: '5', emoji: '⭐', label: 'Sổ Khách' },
+  { id: 'staff', keyHint: '3', emoji: '👥', label: 'Nhân Sự' },
+  { id: 'upgrades', keyHint: '4', emoji: '📌', label: 'Nhiệm Vụ' },
+  { id: 'roi', keyHint: '5', emoji: '📒', label: 'Kế Toán' },
+  { id: 'social', keyHint: '6', emoji: '⭐', label: 'Sổ Khách' },
 ];
 
 export function BottomDock() {

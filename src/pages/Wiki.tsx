@@ -23,12 +23,11 @@ import {
 } from '../mutant/mutantCatalog';
 import {
   formatIngredientPortion,
-  GACHA_PITY_LIMIT,
-  GACHA_SINGLE_COST_VND,
-  GACHA_TEN_COST_VND,
   MAX_TABLES,
   RESTAURANT_DISHES,
-  STAFF_POOL,
+  STAFF_RANK_META,
+  STAFF_ROLE_LABELS,
+  STAFF_TRAIT_LIST,
   TARGET_STOCK_PER_ACTIVE_INGREDIENT,
 } from '../restaurant/restaurantEngine';
 import { CropIcon } from '../garden/CropIcon';
@@ -678,29 +677,56 @@ export function Wiki() {
 
               <div className="space-y-1.5">
                 <h3 className="text-xs font-bold text-warning">
-                  Nhân sự & Gacha ({STAFF_POOL.length} mẫu · 1x: {formatVnd(GACHA_SINGLE_COST_VND)} · 10x: {formatVnd(GACHA_TEN_COST_VND)} · Bảo hiểm SSR: {GACHA_PITY_LIMIT} lượt)
+                  Hệ thống Nhân sự v2 (3 Vai trò: Đầu bếp / Pha chế / Phục vụ · 4 Bậc nghề · Thể lực &amp; Tự xoay ca)
                 </h3>
                 <div className="overflow-x-auto rounded-sm border border-base-300">
                   <table className="table table-xs w-full">
                     <thead>
                       <tr className="bg-base-200 text-[10px]">
-                        <th>Nhân sự</th>
-                        <th>Vai trò</th>
-                        <th>Hiếm</th>
-                        <th className="text-right">Tốc độ</th>
-                        <th className="text-right">Lương / cycle</th>
-                        <th>Đặc tính</th>
+                        <th>Bậc</th>
+                        <th>Danh hiệu</th>
+                        <th className="text-right">Trần chỉ số</th>
+                        <th className="text-right">Lương cơ bản / cycle</th>
+                        <th className="text-right">Phí thăng bậc</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {STAFF_POOL.map((s) => (
-                        <tr key={s.templateId} className="hover:bg-base-200/50">
-                          <td className="font-medium"><StealthText text={`${s.avatar} ${s.name}`} /></td>
-                          <td className="font-mono text-[10px]">{s.role === 'chef' ? 'Đầu bếp' : 'Phục vụ'}</td>
-                          <td><span className="badge badge-xs font-mono">{s.rarity}</span></td>
-                          <td className="text-right font-mono">x{s.workSpeed.toFixed(2)}</td>
-                          <td className="text-right font-mono text-warning">{formatVnd(s.cycleSalaryVnd)}</td>
-                          <td className="text-[10px] opacity-85">{s.traitDesc}</td>
+                      {Object.values(STAFF_RANK_META).map((rm) => (
+                        <tr key={rm.rank} className="hover:bg-base-200/50">
+                          <td className="font-mono font-bold">Bậc {rm.rank}</td>
+                          <td className="font-medium">{rm.label}</td>
+                          <td className="text-right font-mono">{rm.statCap}</td>
+                          <td className="text-right font-mono text-warning">{formatVnd(rm.baseSalaryVnd)}</td>
+                          <td className="text-right font-mono">
+                            {rm.promoteCostVnd > 0 && rm.promoteAtLevel
+                              ? `${formatVnd(rm.promoteCostVnd)} (Lv.${rm.promoteAtLevel})`
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="overflow-x-auto rounded-sm border border-base-300">
+                  <table className="table table-xs w-full">
+                    <thead>
+                      <tr className="bg-base-200 text-[10px]">
+                        <th>Kỹ năng (Trait)</th>
+                        <th>Vai trò</th>
+                        <th>Mô tả hiệu ứng</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {STAFF_TRAIT_LIST.map((tr) => (
+                        <tr key={tr.id} className="hover:bg-base-200/50">
+                          <td className="font-medium">
+                            <StealthText text={`${tr.icon} ${tr.name}`} />
+                          </td>
+                          <td className="font-mono text-[10px]">
+                            {tr.role === 'any' ? 'Tất cả' : STAFF_ROLE_LABELS[tr.role].label}
+                          </td>
+                          <td className="text-[10px] opacity-85">{tr.desc}</td>
                         </tr>
                       ))}
                     </tbody>

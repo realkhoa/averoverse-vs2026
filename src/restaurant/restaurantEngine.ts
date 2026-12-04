@@ -43,14 +43,95 @@ import {
   normalizeBistroLayout,
   validateBistroLayout,
 } from './bistroSpatialEngine';
+import {
+  MAX_STAFF_LEVEL,
+  RECRUITMENT_POOL_SIZE,
+  STAFF_EXHAUSTED_THRESHOLD,
+  STAFF_RANK_META,
+  STAFF_RESTED_THRESHOLD,
+  STAFF_ROLE_LABELS,
+  STAFF_STAT_LABELS,
+  STAFF_SYSTEM_VERSION,
+  STAFF_TRAITS,
+  STAFF_TRAIT_LIST,
+  awardStaffXp,
+  canPromoteStaff,
+  computeChefCraftSpeedBonus,
+  computeCraftQualityTipBonus,
+  computeDiningHospitalityTipBonus,
+  computeDiningPatienceScale,
+  computeRecruitmentPrestige,
+  computeRosterCap,
+  computeStaffEnergyDrainPerSec,
+  computeStaffEnergyRecoveryPerSec,
+  computeStaffWorkSpeed,
+  computeTrainingCostVnd,
+  computeWaiterCleanSpeedMult,
+  createStarterStaffRoster,
+  generateRecruitmentCandidates,
+  getCandidateRefreshCost,
+  getStaffXpForNextLevel,
+  hasStaffTrait,
+  isStaffExhausted,
+  pickTraitsForRoleAndRank,
+  type RestaurantStaffMember,
+  type StaffCandidate,
+  type StaffRank,
+  type StaffRankMeta,
+  type StaffRecruitmentPoolState,
+  type StaffRole,
+  type StaffStatKey,
+  type StaffStationSlot,
+  type StaffStats,
+  type StaffTraitId,
+  type StaffTraitSpec,
+} from './staffSystem';
+
+export {
+  MAX_STAFF_LEVEL,
+  RECRUITMENT_POOL_SIZE,
+  STAFF_EXHAUSTED_THRESHOLD,
+  STAFF_RANK_META,
+  STAFF_RESTED_THRESHOLD,
+  STAFF_ROLE_LABELS,
+  STAFF_STAT_LABELS,
+  STAFF_SYSTEM_VERSION,
+  STAFF_TRAITS,
+  STAFF_TRAIT_LIST,
+  awardStaffXp,
+  canPromoteStaff,
+  computeChefCraftSpeedBonus,
+  computeCraftQualityTipBonus,
+  computeDiningHospitalityTipBonus,
+  computeDiningPatienceScale,
+  computeRecruitmentPrestige,
+  computeRosterCap,
+  computeStaffEnergyDrainPerSec,
+  computeStaffEnergyRecoveryPerSec,
+  computeStaffWorkSpeed,
+  computeTrainingCostVnd,
+  computeWaiterCleanSpeedMult,
+  createStarterStaffRoster,
+  generateRecruitmentCandidates,
+  getCandidateRefreshCost,
+  getStaffXpForNextLevel,
+  hasStaffTrait,
+  isStaffExhausted,
+  type RestaurantStaffMember,
+  type StaffCandidate,
+  type StaffRank,
+  type StaffRankMeta,
+  type StaffRecruitmentPoolState,
+  type StaffRole,
+  type StaffStatKey,
+  type StaffStationSlot,
+  type StaffStats,
+  type StaffTraitId,
+  type StaffTraitSpec,
+};
 
 export const MAX_ACTIVE_MENU = 10;
-export const MAX_STAFF_PER_ROLE = 4;
-export const MAX_STAFF_LEVEL = 20;
-export const MAX_STAFF_STARS = 5;
 export const MAX_TABLES = MAX_TABLES_LIMIT;
-export const GACHA_SINGLE_COST_VND = 350_000;
-export const GACHA_TEN_COST_VND = 3_150_000;
 export const DISH_MASTERY_THRESHOLDS = [10, 30, 80, 150, 300] as const;
 export const DISH_MASTERY_PRICE_BONUS_PER_LEVEL = 0.04;
 export const DISH_MASTERY_TIP_BONUS_PER_LEVEL = 0.02;
@@ -65,13 +146,10 @@ export interface DishMasteryInfo {
   tipBonusPct: number;
   effectiveSellPriceVnd: number;
 }
-export const GACHA_PITY_LIMIT = 30;
 export const TARGET_STOCK_PER_ACTIVE_INGREDIENT = 10;
 export const RUSH_HOUR_WINDOW_MS = 3 * 60 * 1000;
 export const MAX_TIP_RATE = 0.45;
 
-export type StaffRole = 'chef' | 'waiter';
-export type StaffRarity = 'N' | 'R' | 'SR' | 'SSR';
 export type OrderStatus = 'queued' | 'cooking' | 'ready' | 'serving' | 'eating';
 export type CustomerArchetype = 'regular' | 'critic' | 'tourist';
 
@@ -94,37 +172,6 @@ export interface RestaurantDishSpec {
   minLevel: number;
   /** Live Market / Garden item IDs required per serving. */
   ingredients: Record<string, number>;
-}
-
-export interface StaffTemplate {
-  templateId: string;
-  name: string;
-  role: StaffRole;
-  rarity: StaffRarity;
-  avatar: string;
-  workSpeed: number;
-  cycleSalaryVnd: number;
-  traitDesc: string;
-}
-
-export interface StaffStationSlot {
-  itemUid: string;
-  slotIndex: number;
-}
-
-export interface RestaurantStaffMember {
-  id: string;
-  templateId: string;
-  name: string;
-  role: StaffRole;
-  rarity: StaffRarity;
-  avatar: string;
-  level: number;
-  stars: number;
-  assigned: boolean;
-  station?: StaffStationSlot | null;
-  unpaid: boolean;
-  busyOrderId: string | null;
 }
 
 export interface RestaurantTableSlot {
@@ -164,9 +211,8 @@ export interface RestaurantQuest {
   target: number;
   progress: number;
   rewardVnd: number;
-  rewardTickets: number;
   claimed: boolean;
-  metric: 'served' | 'gacha' | 'market_buys';
+  metric: 'served' | 'staff_ops' | 'market_buys';
 }
 
 export interface RestaurantIngredientCatalogEntry {
@@ -180,8 +226,10 @@ export interface RestaurantIngredientCatalogEntry {
 }
 
 export interface RestaurantState {
-  gachaTickets: number;
-  pityCounter: number;
+  staffSystemVersion?: number;
+  recruitmentPool?: StaffRecruitmentPoolState;
+  autoRotateStaff?: boolean;
+  staffActionsCount?: number;
   cycleRevenueVnd: number;
   totalRevenueVnd: number;
   totalServed: number;
@@ -205,7 +253,6 @@ export interface RestaurantState {
   quests: RestaurantQuest[];
   spawnCooldownSec: number;
   marketBuysCount: number;
-  gachaPullsCount: number;
   cycleIngredientSpendVnd?: number;
   totalIngredientSpendVnd?: number;
   totalPayrollPaidVnd?: number;
@@ -684,17 +731,6 @@ export function formatIngredientPortion(itemId: string, qty: number): string {
   return `${clean} kg`;
 }
 
-export const STAFF_POOL: StaffTemplate[] = [
-  { templateId: 'chef_n_minh', name: 'Bếp Phụ Minh', role: 'chef', rarity: 'N', avatar: '🧑🏻‍🍳', workSpeed: 1.0, cycleSalaryVnd: 90_000, traitDesc: 'Nấu ổn định mọi món cơ bản' },
-  { templateId: 'chef_r_hung', name: 'Đầu Bếp Hùng', role: 'chef', rarity: 'R', avatar: '👨‍🍳', workSpeed: 1.25, cycleSalaryVnd: 150_000, traitDesc: '+25% tốc độ nấu món Việt' },
-  { templateId: 'chef_sr_kai', name: 'Bếp Trưởng Kai', role: 'chef', rarity: 'SR', avatar: '🧑‍🍳', workSpeed: 1.55, cycleSalaryVnd: 260_000, traitDesc: '+55% tốc độ chế biến món Âu & Hải sản' },
-  { templateId: 'chef_ssr_lumiere', name: 'Michelin Chef Lumière', role: 'chef', rarity: 'SSR', avatar: '🌟', workSpeed: 2.0, cycleSalaryVnd: 450_000, traitDesc: 'Tốc độ gấp đôi, tăng sao đánh giá khách' },
-  { templateId: 'waiter_n_an', name: 'Phục Vụ An', role: 'waiter', rarity: 'N', avatar: '🧑', workSpeed: 1.0, cycleSalaryVnd: 75_000, traitDesc: 'Phục vụ bàn nhanh nhẹn' },
-  { templateId: 'waiter_r_linh', name: 'Phục Vụ Linh', role: 'waiter', rarity: 'R', avatar: '👩', workSpeed: 1.3, cycleSalaryVnd: 130_000, traitDesc: '+30% tốc độ dọn & bưng món' },
-  { templateId: 'waiter_sr_elodie', name: 'Quản Lý Sảnh Élodie', role: 'waiter', rarity: 'SR', avatar: '🤵', workSpeed: 1.65, cycleSalaryVnd: 220_000, traitDesc: 'Giữ kiên nhẫn khách hàng tốt hơn' },
-  { templateId: 'waiter_ssr_charles', name: 'Maître D’ Charles', role: 'waiter', rarity: 'SSR', avatar: '👑', workSpeed: 2.1, cycleSalaryVnd: 380_000, traitDesc: 'Tăng +15% tip từ khách hàng' },
-];
-
 const CUSTOMER_NAMES = ['Anh Khoa', 'Chị Mai', 'Bác Tuấn', 'Cô Hương', 'Minh Trí', 'Ngọc Diệp', 'Food Critic', 'Khách Tây'];
 
 /**
@@ -721,14 +757,29 @@ export function createEmptyTable(index: number): RestaurantTableSlot {
   };
 }
 
+function createInitialRestaurantQuests(): RestaurantQuest[] {
+  return [
+    { id: 'q_serve_10', title: 'Phục vụ 10 lượt khách', target: 10, progress: 0, rewardVnd: 800_000, claimed: false, metric: 'served' },
+    { id: 'q_market_5', title: 'Nhập hàng 5 lần từ Chợ Market', target: 5, progress: 0, rewardVnd: 600_000, claimed: false, metric: 'market_buys' },
+    { id: 'q_staff_3', title: 'Tuyển dụng hoặc đào tạo nhân sự 3 lần', target: 3, progress: 0, rewardVnd: 900_000, claimed: false, metric: 'staff_ops' },
+  ];
+}
+
 /**
  * @brief Creates the initial RestaurantState synced with Garden wallet & server cycles.
  * @return Initialized RestaurantState.
  */
 export function createInitialRestaurantState(): RestaurantState {
+  const defaultLayout = createDefaultBistroLayout(4);
   return {
-    gachaTickets: 2,
-    pityCounter: 0,
+    staffSystemVersion: STAFF_SYSTEM_VERSION,
+    recruitmentPool: {
+      cycle: 1,
+      refreshCount: 0,
+      candidates: generateRecruitmentCandidates('init:c1:r0', RECRUITMENT_POOL_SIZE, 1, 4.5, 26),
+    },
+    autoRotateStaff: true,
+    staffActionsCount: 0,
     cycleRevenueVnd: 0,
     totalRevenueVnd: 0,
     totalServed: 0,
@@ -750,74 +801,12 @@ export function createInitialRestaurantState(): RestaurantState {
     },
     currentCycleShortages: {},
     lastCycleShortages: {},
-    staffRoster: [
-      {
-        id: 'staff-init-chef',
-        templateId: 'chef_n_minh',
-        name: 'Bếp Phụ Minh',
-        role: 'chef',
-        rarity: 'N',
-        avatar: '🧑🏻‍🍳',
-        level: 1,
-        stars: 1,
-        assigned: true,
-        station: { itemUid: 'init_stove_1', slotIndex: 0 },
-        unpaid: false,
-        busyOrderId: null,
-      },
-      {
-        id: 'staff-init-chef-2',
-        templateId: 'chef_r_hung',
-        name: 'Đầu Bếp Hùng',
-        role: 'chef',
-        rarity: 'R',
-        avatar: '👨‍🍳',
-        level: 1,
-        stars: 1,
-        assigned: true,
-        station: { itemUid: 'init_stove_1', slotIndex: 1 },
-        unpaid: false,
-        busyOrderId: null,
-      },
-      {
-        id: 'staff-init-waiter',
-        templateId: 'waiter_n_an',
-        name: 'Phục Vụ An',
-        role: 'waiter',
-        rarity: 'N',
-        avatar: '🧑',
-        level: 1,
-        stars: 1,
-        assigned: true,
-        station: { itemUid: 'init_reg_1', slotIndex: 0 },
-        unpaid: false,
-        busyOrderId: null,
-      },
-      {
-        id: 'staff-init-waiter-2',
-        templateId: 'waiter_r_linh',
-        name: 'Phục Vụ Linh',
-        role: 'waiter',
-        rarity: 'R',
-        avatar: '👩',
-        level: 1,
-        stars: 1,
-        assigned: true,
-        station: { itemUid: 'init_reg_1', slotIndex: 1 },
-        unpaid: false,
-        busyOrderId: null,
-      },
-    ],
+    staffRoster: createStarterStaffRoster(),
     tables: Array.from({ length: 4 }, (_, i) => createEmptyTable(i + 1)),
     orders: [],
-    quests: [
-      { id: 'q_serve_10', title: 'Phục vụ 10 lượt khách', target: 10, progress: 0, rewardVnd: 800_000, rewardTickets: 1, claimed: false, metric: 'served' },
-      { id: 'q_market_5', title: 'Nhập hàng 5 lần từ Chợ Market', target: 5, progress: 0, rewardVnd: 600_000, rewardTickets: 1, claimed: false, metric: 'market_buys' },
-      { id: 'q_gacha_3', title: 'Chiêu mộ Gacha 3 lần', target: 3, progress: 0, rewardVnd: 500_000, rewardTickets: 1, claimed: false, metric: 'gacha' },
-    ],
+    quests: createInitialRestaurantQuests(),
     spawnCooldownSec: 1.5,
     marketBuysCount: 0,
-    gachaPullsCount: 0,
     cycleIngredientSpendVnd: 0,
     totalIngredientSpendVnd: 0,
     totalPayrollPaidVnd: 0,
@@ -833,8 +822,8 @@ export function createInitialRestaurantState(): RestaurantState {
     dailySpecialDishId: null,
     operatingStatus: 'OPEN',
     unifiedBuildV2: true,
-    layout: createDefaultBistroLayout(4),
-    ownedAssets: deriveDefaultOwnedAssetsFromLayout(createDefaultBistroLayout(4)),
+    layout: defaultLayout,
+    ownedAssets: deriveDefaultOwnedAssetsFromLayout(defaultLayout),
     ownedDecor: {},
     ownedSurfaces: [...DEFAULT_OWNED_SURFACES],
     totalAmbienceUpkeepVnd: 0,
@@ -883,10 +872,12 @@ function reconcileStaffOrderLocks(
 
   for (const ord of orders) {
     if (ord.status === 'cooking') {
-      const chef = ord.chefId ? assignedById.get(ord.chefId) : undefined;
-      if (chef && chef.role === 'chef' && !claimedStaffIds.has(chef.id)) {
-        claimedStaffIds.add(chef.id);
-        staffToLock.set(chef.id, ord.id);
+      const maker = ord.chefId ? assignedById.get(ord.chefId) : undefined;
+      const dish = RESTAURANT_DISHES[ord.dishId];
+      const expectedRole: StaffRole = dish?.itemKind === 'drink' ? 'barista' : 'chef';
+      if (maker && maker.role === expectedRole && !claimedStaffIds.has(maker.id)) {
+        claimedStaffIds.add(maker.id);
+        staffToLock.set(maker.id, ord.id);
       } else {
         ord.status = 'queued';
         ord.chefId = null;
@@ -922,19 +913,13 @@ function reconcileStaffOrderLocks(
   }
 }
 
-const RARITY_SORT_WEIGHT: Record<StaffRarity, number> = {
-  SSR: 4,
-  SR: 3,
-  R: 2,
-  N: 1,
-};
-
 /**
- * Returns the maximum number of Chefs assignable across all accessible kitchen stations
- * (stoves + drink bars, `1 open front tile = 1 workSlot`).
+ * Returns the maximum number of staff assignable across placed stations of a given role
+ * (`chef` -> Stoves, `barista` -> Drink Bars, `waiter` -> Registers).
  */
-export function getChefSlotCapacity(
+export function getRoleSlotCapacity(
   state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
+  role: StaffRole,
 ): number {
   const layout = normalizeBistroLayout(state.layout, {
     tableCount: state.tableCount,
@@ -943,14 +928,32 @@ export function getChefSlotCapacity(
     fridgeCapacity: state.fridgeCapacity,
   });
   return listStaffStations(layout)
-    .filter((s) => s.staffRole === 'chef')
+    .filter((s) => s.staffRole === role)
     .reduce((sum, s) => sum + s.slots.length, 0);
+}
+
+export function getChefSlotCapacity(
+  state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
+): number {
+  return getRoleSlotCapacity(state, 'chef');
+}
+
+export function getBaristaSlotCapacity(
+  state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
+): number {
+  return getRoleSlotCapacity(state, 'barista');
+}
+
+export function getWaiterSlotCapacity(
+  state: Pick<RestaurantState, 'layout' | 'tableCount' | 'stoveTier' | 'drinkBarTier' | 'fridgeCapacity'>,
+): number {
+  return getRoleSlotCapacity(state, 'waiter');
 }
 
 /**
  * Validates explicit per-station slot assignments without auto-reordering existing staff.
  * Only benches staff whose station was removed, blocked, or shrunk.
- * Legacy saves (`assigned: true` with `station === undefined`) are migrated once by rarity & speed.
+ * Unassigned starter/migrated staff with `station === undefined && assigned` are placed into open matching slots.
  */
 function reconcileStationSlots(
   roster: RestaurantStaffMember[],
@@ -958,7 +961,7 @@ function reconcileStationSlots(
 ): void {
   const stationByUid = new Map(stations.map((s) => [s.itemUid, s]));
   const occupied = new Set<string>();
-  const legacyToMigrate: RestaurantStaffMember[] = [];
+  const needsAutoPlace: RestaurantStaffMember[] = [];
 
   for (const member of roster) {
     if (member.station) {
@@ -978,7 +981,7 @@ function reconcileStationSlots(
         member.busyOrderId = null;
       }
     } else if (member.station === undefined && member.assigned) {
-      legacyToMigrate.push(member);
+      needsAutoPlace.push(member);
     } else {
       member.station = null;
       member.assigned = false;
@@ -986,17 +989,16 @@ function reconcileStationSlots(
     }
   }
 
-  if (legacyToMigrate.length > 0) {
-    legacyToMigrate.sort((a, b) => {
-      const rarDiff = (RARITY_SORT_WEIGHT[b.rarity] ?? 0) - (RARITY_SORT_WEIGHT[a.rarity] ?? 0);
-      if (rarDiff !== 0) return rarDiff;
+  if (needsAutoPlace.length > 0) {
+    needsAutoPlace.sort((a, b) => {
+      if (b.rank !== a.rank) return b.rank - a.rank;
       return computeStaffWorkSpeed(b) - computeStaffWorkSpeed(a);
     });
     const orderedStations = [...stations].sort((a, b) => {
       const rank = (r: StaffStationInfo['role']) => (r === 'stove' ? 0 : r === 'drinkBar' ? 1 : 2);
       return rank(a.role) - rank(b.role);
     });
-    for (const member of legacyToMigrate) {
+    for (const member of needsAutoPlace) {
       let placed = false;
       for (const st of orderedStations) {
         if (st.staffRole !== member.role) continue;
@@ -1030,13 +1032,14 @@ export interface StationBoardItem {
   assetId: string;
   name: string;
   role: StaffStationInfo['role'];
-  staffRole: 'chef' | 'waiter';
+  staffRole: StaffRole;
   slots: StationSlotBoardEntry[];
 }
 
 export interface StationSlotBoard {
   stations: StationBoardItem[];
   availableChefs: RestaurantStaffMember[];
+  availableBaristas: RestaurantStaffMember[];
   availableWaiters: RestaurantStaffMember[];
 }
 
@@ -1053,6 +1056,8 @@ export function getStationSlotBoard(state: RestaurantState): StationSlotBoard {
   const stations = listStaffStations(layout);
   const roster = state.staffRoster.map((s) => ({
     ...s,
+    stats: { ...s.stats },
+    traits: [...s.traits],
     station: s.station ? { ...s.station } : s.station,
   }));
   reconcileStationSlots(roster, stations);
@@ -1065,8 +1070,7 @@ export function getStationSlotBoard(state: RestaurantState): StationSlotBoard {
   }
 
   const sortStaff = (a: RestaurantStaffMember, b: RestaurantStaffMember) => {
-    const rarDiff = (RARITY_SORT_WEIGHT[b.rarity] ?? 0) - (RARITY_SORT_WEIGHT[a.rarity] ?? 0);
-    if (rarDiff !== 0) return rarDiff;
+    if (b.rank !== a.rank) return b.rank - a.rank;
     return computeStaffWorkSpeed(b) - computeStaffWorkSpeed(a);
   };
 
@@ -1083,6 +1087,7 @@ export function getStationSlotBoard(state: RestaurantState): StationSlotBoard {
       })),
     })),
     availableChefs: roster.filter((s) => s.role === 'chef' && !s.station).sort(sortStaff),
+    availableBaristas: roster.filter((s) => s.role === 'barista' && !s.station).sort(sortStaff),
     availableWaiters: roster.filter((s) => s.role === 'waiter' && !s.station).sort(sortStaff),
   };
 }
@@ -1223,14 +1228,10 @@ export function getDishMasteryInfo(dishId: string, soldCount: number): DishMaste
 export function getRestaurantState(raw?: RestaurantState | null): RestaurantState {
   if (!raw) return createInitialRestaurantState();
   const base = createInitialRestaurantState();
-  let roster = raw.staffRoster ?? base.staffRoster;
-  if (
-    roster.length === 2 &&
-    (raw.gachaPullsCount ?? 0) === 0 &&
-    !roster.some((s) => s.id === 'staff-init-chef-2')
-  ) {
-    roster = base.staffRoster;
-  }
+  const needsStaffReset =
+    !raw.staffSystemVersion ||
+    raw.staffSystemVersion < STAFF_SYSTEM_VERSION ||
+    !Array.isArray(raw.staffRoster);
 
   const wasAlreadyNormalized = isAlreadyNormalizedLayout(raw.layout);
   const normalizedLayout =
@@ -1277,17 +1278,83 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     resolvedTableCount,
   ).map((t) => ({ ...t }));
   const stations = listStaffStations(normalizedLayout, readiness.validation.grid);
-  const cleanedRoster = roster.map((s) => ({
+
+  // Clean reset migration for legacy Gacha rosters (user opted for clean Workforce v2 reset)
+  const rawRoster = needsStaffReset
+    ? createStarterStaffRoster().map((s) => ({ ...s, station: undefined }))
+    : raw.staffRoster;
+  const cleanedRoster: RestaurantStaffMember[] = rawRoster.map((s) => ({
     ...s,
+    stats: {
+      speed: s.stats?.speed ?? 30,
+      technique: s.stats?.technique ?? 30,
+      hospitality: s.stats?.hospitality ?? 30,
+      stamina: s.stats?.stamina ?? 30,
+    },
+    traits: Array.isArray(s.traits) ? [...s.traits] : [],
+    energy: typeof s.energy === 'number' && Number.isFinite(s.energy) ? Math.max(0, Math.min(100, s.energy)) : 100,
+    xp: typeof s.xp === 'number' && Number.isFinite(s.xp) ? Math.max(0, s.xp) : 0,
+    trainCount: typeof s.trainCount === 'number' ? Math.max(0, s.trainCount) : 0,
     station: s.station ? { ...s.station } : s.station,
   }));
   reconcileStationSlots(cleanedRoster, stations);
   const cleanedOrders = (raw.orders ?? base.orders).map((o) => ({ ...o }));
   reconcileStaffOrderLocks(cleanedRoster, cleanedOrders, syncedTables);
 
+  // Clean quest list: replace legacy q_gacha_3 with q_staff_3
+  const rawQuests = Array.isArray(raw.quests) ? raw.quests : base.quests;
+  const staffActionsCount = needsStaffReset ? 0 : Math.max(0, raw.staffActionsCount ?? 0);
+  const cleanedQuests: RestaurantQuest[] = rawQuests.map((q) => {
+    const legacyMetric = String((q as { metric?: unknown }).metric ?? '');
+    if (q.id === 'q_gacha_3' || legacyMetric === 'gacha') {
+      return {
+        id: 'q_staff_3',
+        title: 'Tuyển dụng hoặc đào tạo nhân sự 3 lần',
+        target: 3,
+        progress: Math.min(3, staffActionsCount),
+        rewardVnd: 900_000,
+        claimed: false,
+        metric: 'staff_ops',
+      };
+    }
+    return {
+      id: q.id,
+      title: q.title,
+      target: q.target,
+      progress: q.progress,
+      rewardVnd: q.rewardVnd,
+      claimed: Boolean(q.claimed),
+      metric:
+        q.metric === 'served' || q.metric === 'market_buys' || q.metric === 'staff_ops'
+          ? q.metric
+          : 'served',
+    };
+  });
+
+  const resolvedLevel = raw.level ?? base.level;
+  const resolvedRating = raw.rating ?? base.rating;
+  const recruitmentPool: StaffRecruitmentPoolState =
+    !needsStaffReset && raw.recruitmentPool && Array.isArray(raw.recruitmentPool.candidates)
+      ? raw.recruitmentPool
+      : {
+          cycle: 1,
+          refreshCount: 0,
+          candidates: generateRecruitmentCandidates(
+            `migrated:c1:r0:l${resolvedLevel}`,
+            RECRUITMENT_POOL_SIZE,
+            resolvedLevel,
+            resolvedRating,
+            ambience.score,
+          ),
+        };
+
   return {
     ...base,
     ...raw,
+    staffSystemVersion: STAFF_SYSTEM_VERSION,
+    recruitmentPool,
+    autoRotateStaff: raw.autoRotateStaff ?? true,
+    staffActionsCount,
     unifiedBuildV2: true,
     operatingStatus,
     tableCount: resolvedTableCount,
@@ -1297,6 +1364,7 @@ export function getRestaurantState(raw?: RestaurantState | null): RestaurantStat
     tables: syncedTables,
     orders: cleanedOrders,
     staffRoster: cleanedRoster,
+    quests: cleanedQuests,
     currentCycleShortages: raw.currentCycleShortages ?? {},
     lastCycleShortages: raw.lastCycleShortages ?? {},
     cycleIngredientSpendVnd: raw.cycleIngredientSpendVnd ?? 0,
@@ -1416,19 +1484,6 @@ export function getRestaurantIngredientCatalog(
       };
     })
     .sort((a, b) => Number(b.inActiveMenu) - Number(a.inActiveMenu) || b.shortageLastCycle - a.shortageLastCycle);
-}
-
-/**
- * @brief Computes effective work speed multiplier for a staff member based on level and star rank.
- * @param member RestaurantStaffMember.
- * @return Speed multiplier >= 1.0.
- */
-export function computeStaffWorkSpeed(member: RestaurantStaffMember): number {
-  const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
-  const base = tpl?.workSpeed ?? 1;
-  const starMult = 1 + (member.stars - 1) * 0.14;
-  const levelMult = 1 + (member.level - 1) * 0.04;
-  return base * starMult * levelMult * (member.unpaid ? 0.5 : 1);
 }
 
 const EGG_FRIDGE_WEIGHT_KG = 0.1;
@@ -1596,132 +1651,400 @@ export function buyIngredientIntoFridge(
   };
 }
 
-export interface StaffGachaPullEntry {
-  templateId: string;
-  name: string;
-  role: StaffRole;
-  rarity: StaffRarity;
-  avatar: string;
-  isDuplicate: boolean;
-  newStars: number;
-  newLevel: number;
+/**
+ * Ensures the Recruitment Board matches the current server cycle and always has fresh candidates.
+ */
+export function ensureStaffRecruitmentPool(
+  state: RestaurantState,
+  cycle: number,
+  ownerSeed = 'bistro',
+): RestaurantState {
+  const safeCycle = Math.max(1, Math.floor(cycle || 1));
+  if (
+    state.recruitmentPool &&
+    state.recruitmentPool.cycle === safeCycle &&
+    Array.isArray(state.recruitmentPool.candidates)
+  ) {
+    return state;
+  }
+  const ambience = state.ambienceScore ?? 26;
+  const candidates = generateRecruitmentCandidates(
+    `${ownerSeed}:c${safeCycle}:r0`,
+    RECRUITMENT_POOL_SIZE,
+    state.level,
+    state.rating,
+    ambience,
+  );
+  return {
+    ...state,
+    recruitmentPool: {
+      cycle: safeCycle,
+      refreshCount: 0,
+      candidates,
+    },
+  };
 }
 
 /**
- * @brief Performs a Gacha recruitment pull (1x or 10x) using tickets or shared balanceVnd.
- * @param state Current RestaurantState.
- * @param balanceVnd Shared player balance in VND.
- * @param count 1 or 10 pulls.
- * @param rng Random provider (0..1).
- * @return Updated RestaurantState, nextBalanceVnd, and structured pulledResults.
+ * Pays a scaling fee to refresh the Recruitment Board with a brand new batch of candidates.
  */
-export function pullStaffGacha(
+export function refreshStaffCandidates(
   state: RestaurantState,
   balanceVnd: number,
-  count: 1 | 10,
-  rng: () => number = Math.random,
-): { state: RestaurantState; nextBalanceVnd: number; pulledResults: StaffGachaPullEntry[] } {
-  const cost = count === 10 ? GACHA_TEN_COST_VND : GACHA_SINGLE_COST_VND;
-  const useTicket = count === 1 && state.gachaTickets > 0;
-  if (!useTicket && balanceVnd < cost) {
+  cycle: number,
+  ownerSeed = 'bistro',
+): { state: RestaurantState; nextBalanceVnd: number; ok: boolean; error?: string } {
+  const hydrated = ensureStaffRecruitmentPool(state, cycle, ownerSeed);
+  const pool = hydrated.recruitmentPool!;
+  const cost = getCandidateRefreshCost(pool.refreshCount);
+  if (balanceVnd < cost) {
     return {
-      state: {
-        ...state,
-        logs: [`Không đủ tiền quay Gacha (cần ${cost.toLocaleString('en-US')} đ).`, ...state.logs].slice(0, 25),
-      },
+      state: hydrated,
       nextBalanceVnd: balanceVnd,
-      pulledResults: [],
+      ok: false,
+      error: `Không đủ ${cost.toLocaleString('en-US')} đ để làm mới hồ sơ ứng viên.`,
+    };
+  }
+  const nextRefresh = pool.refreshCount + 1;
+  const candidates = generateRecruitmentCandidates(
+    `${ownerSeed}:c${pool.cycle}:r${nextRefresh}`,
+    RECRUITMENT_POOL_SIZE,
+    hydrated.level,
+    hydrated.rating,
+    hydrated.ambienceScore ?? 26,
+  );
+  return {
+    ok: true,
+    nextBalanceVnd: balanceVnd - cost,
+    state: {
+      ...hydrated,
+      recruitmentPool: {
+        cycle: pool.cycle,
+        refreshCount: nextRefresh,
+        candidates,
+      },
+      totalUpgradeSpendVnd: (hydrated.totalUpgradeSpendVnd ?? 0) + cost,
+      logs: [
+        `📋 Đã làm mới Sàn Tuyển Dụng (${candidates.length} ứng viên mới · -${cost.toLocaleString('en-US')} đ).`,
+        ...hydrated.logs,
+      ].slice(0, 25),
+    },
+  };
+}
+
+/**
+ * Hires a transparent candidate from the Recruitment Board into `staffRoster`,
+ * respecting scaling roster cap and auto-assigning into an open matching station slot if available.
+ */
+export function hireStaffCandidate(
+  state: RestaurantState,
+  balanceVnd: number,
+  candidateId: string,
+  cycle = 1,
+  ownerSeed = 'bistro',
+): { state: RestaurantState; nextBalanceVnd: number; ok: boolean; error?: string; hired?: RestaurantStaffMember } {
+  const hydrated = ensureStaffRecruitmentPool(state, cycle, ownerSeed);
+  const pool = hydrated.recruitmentPool!;
+  const candidate = pool.candidates.find((c) => c.candidateId === candidateId);
+  if (!candidate) {
+    return {
+      state: hydrated,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: 'Hồ sơ ứng viên này không còn khả dụng. Hãy làm mới danh sách.',
+    };
+  }
+  const dims = getLayoutGridSize(hydrated.layout);
+  const cap = computeRosterCap(hydrated.level, dims.expansionLevel);
+  if (hydrated.staffRoster.length >= cap) {
+    return {
+      state: hydrated,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Biên chế nhân sự đã đầy (${hydrated.staffRoster.length}/${cap}). Mở rộng mặt bằng hoặc sa thải bớt để tuyển thêm.`,
+    };
+  }
+  if (balanceVnd < candidate.hireCostVnd) {
+    return {
+      state: hydrated,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Không đủ ${candidate.hireCostVnd.toLocaleString('en-US')} đ phí ký hợp đồng tuyển ${candidate.name}.`,
     };
   }
 
-  let pity = state.pityCounter;
-  const roster = state.staffRoster.map((s) => ({
-    ...s,
-    station: s.station ? { ...s.station } : s.station,
-  }));
-  const pulledNames: string[] = [];
-  const pulledResults: StaffGachaPullEntry[] = [];
+  const newMember: RestaurantStaffMember = {
+    id: `staff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: candidate.name,
+    role: candidate.role,
+    rank: candidate.rank,
+    avatar: candidate.avatar,
+    appearanceSeed: candidate.appearanceSeed,
+    level: candidate.level,
+    xp: 0,
+    stats: { ...candidate.stats },
+    trainCount: 0,
+    traits: [...candidate.traits],
+    energy: 100,
+    hireCostVnd: candidate.hireCostVnd,
+    cycleSalaryVnd: candidate.cycleSalaryVnd,
+    assigned: false,
+    station: null,
+    unpaid: false,
+    busyOrderId: null,
+  };
 
-  for (let i = 0; i < count; i += 1) {
-    pity += 1;
-    let rarity: StaffRarity = 'N';
-    if (pity >= GACHA_PITY_LIMIT) {
-      rarity = 'SSR';
-      pity = 0;
-    } else {
-      const r = rng();
-      if (r < 0.04) {
-        rarity = 'SSR';
-        pity = 0;
-      } else if (r < 0.18) {
-        rarity = 'SR';
-      } else if (r < 0.48) {
-        rarity = 'R';
-      }
-    }
-    const candidates = STAFF_POOL.filter((t) => t.rarity === rarity);
-    const tpl = candidates[Math.floor(rng() * candidates.length)] ?? STAFF_POOL[0];
-    pulledNames.push(`${tpl.name} (${tpl.rarity})`);
-
-    const existing = roster.find((m) => m.templateId === tpl.templateId);
-    if (existing) {
-      existing.stars = Math.min(MAX_STAFF_STARS, existing.stars + 1);
-      existing.level = Math.min(MAX_STAFF_LEVEL, existing.level + 1);
-      pulledResults.push({
-        templateId: tpl.templateId,
-        name: tpl.name,
-        role: tpl.role,
-        rarity: tpl.rarity,
-        avatar: tpl.avatar,
-        isDuplicate: true,
-        newStars: existing.stars,
-        newLevel: existing.level,
-      });
-    } else {
-      roster.push({
-        id: `staff-${Date.now()}-${i}-${Math.floor(rng() * 1000)}`,
-        templateId: tpl.templateId,
-        name: tpl.name,
-        role: tpl.role,
-        rarity: tpl.rarity,
-        avatar: tpl.avatar,
-        level: 1,
-        stars: 1,
-        assigned: false,
-        station: null,
-        unpaid: false,
-        busyOrderId: null,
-      });
-      pulledResults.push({
-        templateId: tpl.templateId,
-        name: tpl.name,
-        role: tpl.role,
-        rarity: tpl.rarity,
-        avatar: tpl.avatar,
-        isDuplicate: false,
-        newStars: 1,
-        newLevel: 1,
-      });
+  // Auto-assign to first free matching station slot so newly hired staff can start immediately
+  const board = getStationSlotBoard(hydrated);
+  for (const st of board.stations) {
+    if (st.staffRole !== newMember.role) continue;
+    const freeSlot = st.slots.find((sl) => !sl.occupant);
+    if (freeSlot) {
+      newMember.station = { itemUid: st.itemUid, slotIndex: freeSlot.slotIndex };
+      newMember.assigned = true;
+      break;
     }
   }
 
-  const nextPulls = state.gachaPullsCount + count;
-  const actualSpent = useTicket ? 0 : cost;
+  const nextStaffOps = (hydrated.staffActionsCount ?? 0) + 1;
+  const roleLabel = STAFF_ROLE_LABELS[newMember.role].label;
+  const rankLabel = STAFF_RANK_META[newMember.rank].label;
+
   return {
+    ok: true,
+    nextBalanceVnd: balanceVnd - candidate.hireCostVnd,
+    hired: newMember,
+    state: {
+      ...hydrated,
+      staffRoster: [...hydrated.staffRoster, newMember],
+      recruitmentPool: {
+        ...pool,
+        candidates: pool.candidates.filter((c) => c.candidateId !== candidateId),
+      },
+      staffActionsCount: nextStaffOps,
+      totalUpgradeSpendVnd: (hydrated.totalUpgradeSpendVnd ?? 0) + candidate.hireCostVnd,
+      quests: hydrated.quests.map((q) =>
+        q.metric === 'staff_ops' ? { ...q, progress: Math.min(q.target, nextStaffOps) } : q,
+      ),
+      logs: [
+        `🤝 Đã tuyển ${roleLabel} ${newMember.name} (${rankLabel} Lv.${newMember.level}) -${candidate.hireCostVnd.toLocaleString('en-US')} đ!`,
+        ...hydrated.logs,
+      ].slice(0, 25),
+    },
+  };
+}
+
+/**
+ * Dismisses a staff member from the roster, freeing roster cap, station slot, and ongoing payroll.
+ */
+export function dismissStaffMember(
+  state: RestaurantState,
+  staffId: string,
+): { state: RestaurantState; ok: boolean; error?: string } {
+  const target = state.staffRoster.find((s) => s.id === staffId);
+  if (!target) {
+    return { state, ok: false, error: 'Không tìm thấy nhân sự.' };
+  }
+  if (target.busyOrderId) {
+    return { state, ok: false, error: `${target.name} đang xử lý đơn, chưa thể sa thải lúc này.` };
+  }
+  const sameRoleCount = state.staffRoster.filter((s) => s.role === target.role).length;
+  if (sameRoleCount <= 1) {
+    return {
+      state,
+      ok: false,
+      error: `Không thể sa thải ${STAFF_ROLE_LABELS[target.role].label} cuối cùng của quán.`,
+    };
+  }
+  const nextRoster = state.staffRoster
+    .filter((s) => s.id !== staffId)
+    .map((s) => ({ ...s, station: s.station ? { ...s.station } : s.station }));
+  const nextTables = state.tables.map((t) => ({ ...t }));
+  const nextOrders = state.orders.map((o) => ({ ...o }));
+  reconcileStaffOrderLocks(nextRoster, nextOrders, nextTables);
+  return {
+    ok: true,
     state: {
       ...state,
-      gachaTickets: useTicket ? state.gachaTickets - 1 : state.gachaTickets,
-      pityCounter: pity,
-      staffRoster: roster,
-      gachaPullsCount: nextPulls,
-      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + actualSpent,
-      quests: state.quests.map((q) =>
-        q.metric === 'gacha' ? { ...q, progress: Math.min(q.target, nextPulls) } : q,
-      ),
-      logs: [`Gacha (${count}x): ${pulledNames.slice(0, 3).join(', ')}${count > 3 ? '...' : ''}`, ...state.logs].slice(0, 25),
+      staffRoster: nextRoster,
+      tables: nextTables,
+      orders: nextOrders,
+      logs: [`👋 Đã thanh lý hợp đồng với ${target.name}.`, ...state.logs].slice(0, 25),
     },
-    nextBalanceVnd: balanceVnd - actualSpent,
-    pulledResults,
+  };
+}
+
+/**
+ * Trains a specific stat (`speed`, `technique`, `hospitality`, `stamina`) for a staff member.
+ * Increases stat within current rank cap and adjusts salary modestly (+6%) for realistic ROI balance.
+ */
+export function trainStaffMember(
+  state: RestaurantState,
+  balanceVnd: number,
+  staffId: string,
+  stat: StaffStatKey,
+): { state: RestaurantState; nextBalanceVnd: number; ok: boolean; error?: string } {
+  const target = state.staffRoster.find((s) => s.id === staffId);
+  if (!target) {
+    return { state, nextBalanceVnd: balanceVnd, ok: false, error: 'Không tìm thấy nhân sự.' };
+  }
+  const meta = STAFF_RANK_META[target.rank];
+  if (target.trainCount >= meta.maxTrain) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `${target.name} đã đạt giới hạn đào tạo của ${meta.label} (${meta.maxTrain}/${meta.maxTrain}). Hãy thăng chức!`,
+    };
+  }
+  if (target.stats[stat] >= meta.statCap) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Chỉ số ${STAFF_STAT_LABELS[stat].label} đã chạm trần ${meta.statCap} của ${meta.label}.`,
+    };
+  }
+  const cost = computeTrainingCostVnd(target);
+  if (balanceVnd < cost) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Không đủ ${cost.toLocaleString('en-US')} đ để đào tạo ${target.name}.`,
+    };
+  }
+
+  const gain = 5;
+  const nextVal = Math.min(meta.statCap, target.stats[stat] + gain);
+  const nextSalary = Math.round((target.cycleSalaryVnd * 1.06) / 5_000) * 5_000;
+  const nextStaffOps = (state.staffActionsCount ?? 0) + 1;
+
+  return {
+    ok: true,
+    nextBalanceVnd: balanceVnd - cost,
+    state: {
+      ...state,
+      staffRoster: state.staffRoster.map((s) =>
+        s.id === staffId
+          ? {
+              ...s,
+              stats: { ...s.stats, [stat]: nextVal },
+              trainCount: s.trainCount + 1,
+              cycleSalaryVnd: nextSalary,
+            }
+          : s,
+      ),
+      staffActionsCount: nextStaffOps,
+      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + cost,
+      quests: state.quests.map((q) =>
+        q.metric === 'staff_ops' ? { ...q, progress: Math.min(q.target, nextStaffOps) } : q,
+      ),
+      logs: [
+        `🎓 Đào tạo ${target.name}: ${STAFF_STAT_LABELS[stat].label} → ${nextVal} (-${cost.toLocaleString('en-US')} đ).`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
+  };
+}
+
+/**
+ * Promotes a staff member to the next career rank (1 -> 2 -> 3 -> 4), raising stat/training caps
+ * and unlocking an additional role-appropriate Trait (including Leadership Auras at Rank 3+).
+ */
+export function promoteStaffMember(
+  state: RestaurantState,
+  balanceVnd: number,
+  staffId: string,
+  rng: () => number = Math.random,
+): { state: RestaurantState; nextBalanceVnd: number; ok: boolean; error?: string } {
+  const target = state.staffRoster.find((s) => s.id === staffId);
+  if (!target) {
+    return { state, nextBalanceVnd: balanceVnd, ok: false, error: 'Không tìm thấy nhân sự.' };
+  }
+  const check = canPromoteStaff(target);
+  if (!check.eligible || !check.nextRank) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: check.reason ?? 'Chưa đủ điều kiện thăng chức.',
+    };
+  }
+  if (balanceVnd < check.costVnd) {
+    return {
+      state,
+      nextBalanceVnd: balanceVnd,
+      ok: false,
+      error: `Không đủ ${check.costVnd.toLocaleString('en-US')} đ để thăng chức ${target.name}.`,
+    };
+  }
+
+  const nextRank = check.nextRank;
+  const nextMeta = STAFF_RANK_META[nextRank];
+  const nextTraits = pickTraitsForRoleAndRank(
+    target.role,
+    nextRank,
+    target.traits,
+    nextMeta.maxTraits,
+    rng,
+  );
+  const boost = (val: number) => Math.min(nextMeta.statCap, val + 4);
+  const nextStats: StaffStats = {
+    speed: boost(target.stats.speed),
+    technique: boost(target.stats.technique),
+    hospitality: boost(target.stats.hospitality),
+    stamina: boost(target.stats.stamina),
+  };
+  const nextSalary = Math.max(
+    nextMeta.baseSalaryVnd,
+    Math.round((target.cycleSalaryVnd * 1.35) / 5_000) * 5_000,
+  );
+  const nextStaffOps = (state.staffActionsCount ?? 0) + 1;
+
+  return {
+    ok: true,
+    nextBalanceVnd: balanceVnd - check.costVnd,
+    state: {
+      ...state,
+      staffRoster: state.staffRoster.map((s) =>
+        s.id === staffId
+          ? {
+              ...s,
+              rank: nextRank,
+              stats: nextStats,
+              traits: nextTraits,
+              energy: 100,
+              cycleSalaryVnd: nextSalary,
+            }
+          : s,
+      ),
+      staffActionsCount: nextStaffOps,
+      totalUpgradeSpendVnd: (state.totalUpgradeSpendVnd ?? 0) + check.costVnd,
+      quests: state.quests.map((q) =>
+        q.metric === 'staff_ops' ? { ...q, progress: Math.min(q.target, nextStaffOps) } : q,
+      ),
+      logs: [
+        `🏅 Thăng chức ${target.name} lên ${nextMeta.label} (+4 mọi chỉ số${
+          nextTraits.length > target.traits.length ? ' · mở khóa Kỹ năng mới' : ''
+        })!`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
+  };
+}
+
+export function toggleAutoRotateStaff(state: RestaurantState): RestaurantState {
+  const next = !(state.autoRotateStaff ?? true);
+  return {
+    ...state,
+    autoRotateStaff: next,
+    logs: [
+      next
+        ? '🔄 Đã BẬT Tự động xoay ca khi nhân sự mệt mỏi (<25% thể lực).'
+        : '⏸️ Đã TẮT Tự động xoay ca nhân sự.',
+      ...state.logs,
+    ].slice(0, 25),
   };
 }
 
@@ -1753,6 +2076,8 @@ export function assignStaffToSlot(
 
   const roster = state.staffRoster.map((s) => ({
     ...s,
+    stats: { ...s.stats },
+    traits: [...s.traits],
     station: s.station ? { ...s.station } : s.station,
   }));
   const tables = state.tables.map((t) => ({ ...t }));
@@ -1784,10 +2109,7 @@ export function assignStaffToSlot(
     return {
       state,
       ok: false,
-      error:
-        targetStation.staffRole === 'chef'
-          ? 'Vị trí này chỉ nhận Đầu bếp.'
-          : 'Vị trí này chỉ nhận Phục vụ.',
+      error: `Vị trí này chỉ nhận ${STAFF_ROLE_LABELS[targetStation.staffRole].label}.`,
     };
   }
 
@@ -1851,21 +2173,15 @@ export function toggleStaffShiftWithResult(
     }
   }
 
-  if (target.role === 'chef') {
-    const cap = getChefSlotCapacity(state);
-    return {
-      state,
-      ok: false,
-      error:
-        cap === 0
-          ? 'Chưa có slot Bếp! Hãy đặt Bếp Nấu trong Xưởng Xây Dựng 3D.'
-          : `Hết slot bếp (${cap}/${cap})! Hãy nâng cấp hoặc đặt thêm Bếp để xếp thêm đầu bếp.`,
-    };
-  }
+  const cap = getRoleSlotCapacity(state, target.role);
+  const roleInfo = STAFF_ROLE_LABELS[target.role];
   return {
     state,
     ok: false,
-    error: `Hết slot phục vụ tại Quầy Thu Ngân!`,
+    error:
+      cap === 0
+        ? `Chưa có slot ${roleInfo.stationHint}! Hãy đặt thêm trong Xây Dựng 3D.`
+        : `Hết slot ${roleInfo.stationHint} (${cap}/${cap})! Đặt thêm hoặc nâng cấp thiết bị để xếp thêm ${roleInfo.label}.`,
   };
 }
 
@@ -2147,9 +2463,8 @@ export function claimRestaurantQuest(
   return {
     state: {
       ...state,
-      gachaTickets: state.gachaTickets + q.rewardTickets,
       quests: state.quests.map((item) => (item.id === questId ? { ...item, claimed: true } : item)),
-      logs: [`Nhận thưởng nhiệm vụ "${q.title}": +${q.rewardVnd.toLocaleString('en-US')} đ & +${q.rewardTickets} Vé Gacha!`, ...state.logs].slice(0, 25),
+      logs: [`Nhận thưởng nhiệm vụ "${q.title}": +${q.rewardVnd.toLocaleString('en-US')} đ!`, ...state.logs].slice(0, 25),
     },
     nextBalanceVnd: balanceVnd + q.rewardVnd,
   };
@@ -2285,20 +2600,6 @@ export function assistRestaurantTable(
  * @param rng Deterministic random provider (0..1).
  * @return Next RestaurantState and updated balanceVnd.
  */
-function computeChefDishSpeedBonus(
-  chef: RestaurantStaffMember | undefined,
-  dish: RestaurantDishSpec | undefined,
-): number {
-  if (!chef || chef.unpaid || !dish) return 1;
-  if (chef.templateId === 'chef_r_hung' && dish.itemKind === 'food' && dish.requiredTier <= 2) {
-    return 1.2;
-  }
-  if (chef.templateId === 'chef_sr_kai' && dish.requiredTier >= 2) {
-    return 1.25;
-  }
-  return 1;
-}
-
 export function stepRestaurantSimulation(
   prev: RestaurantState,
   dt: number,
@@ -2326,8 +2627,10 @@ export function stepRestaurantSimulation(
   const totalDishSales = { ...(prev.totalDishSales ?? {}) };
   const reviews = [...(prev.reviews ?? [])];
   const logs = [...prev.logs];
-  const roster = prev.staffRoster.map((s) => ({
+  const roster: RestaurantStaffMember[] = prev.staffRoster.map((s) => ({
     ...s,
+    stats: { ...s.stats },
+    traits: [...s.traits],
     station: s.station ? { ...s.station } : s.station,
   }));
   const tables = prev.tables.map((t) => ({ ...t }));
@@ -2354,14 +2657,21 @@ export function stepRestaurantSimulation(
   reconcileStationSlots(roster, stations);
   reconcileStaffOrderLocks(roster, orders, tables);
 
-  // Prep / Build / Missing-Equipment Phase (CLOSED): pause service cleanly without draining patience
+  // Prep / Build / Missing-Equipment Phase (CLOSED): pause service cleanly and let staff recover stamina
   if (prev.operatingStatus === 'CLOSED' || !readiness.canOpen) {
+    for (const s of roster) {
+      if (s.energy < 100) {
+        const rec = computeStaffEnergyRecoveryPerSec(s) * safeDt;
+        s.energy = Math.min(100, Math.round((s.energy + rec) * 100) / 100);
+      }
+    }
     return {
       state: {
         ...prev,
         operatingStatus: 'CLOSED',
         ambienceScore: ambience.score,
         dailySpecialDishId: activeSpecialDishId,
+        staffRoster: roster,
         lastSimMs: Date.now(),
       },
       nextBalanceVnd: balanceVnd,
@@ -2483,7 +2793,24 @@ export function stepRestaurantSimulation(
 
   const tableById = new Map(tables.map((t) => [t.id, t]));
 
-  // 2. Assign idle chefs strictly bound to matching station role (stove <-> food, drinkBar <-> drink)
+  const hasKitchenAura = roster.some(
+    (s) => s.assigned && !s.unpaid && !isStaffExhausted(s) && hasStaffTrait(s, 'head_chef_aura'),
+  );
+  const staffSpeedOpts = { isRushHour, hasKitchenAura };
+
+  const grantStaffXp = (member: RestaurantStaffMember | undefined, amount: number): void => {
+    if (!member || member.unpaid || amount <= 0) return;
+    const idx = roster.findIndex((r) => r.id === member.id);
+    if (idx < 0) return;
+    const prevLvl = roster[idx].level;
+    const nextMember = awardStaffXp(roster[idx], amount);
+    roster[idx] = nextMember;
+    if (nextMember.level > prevLvl) {
+      logs.unshift(`⭐ ${nextMember.name} lên Cấp ${nextMember.level}!`);
+    }
+  };
+
+  // 2. Assign idle chefs (stove <-> food) & baristas (drinkBar <-> drink) strictly bound to matching station role
   const activeStoveChefs = roster.filter(
     (s) =>
       s.role === 'chef' &&
@@ -2491,9 +2818,9 @@ export function stepRestaurantSimulation(
       s.station &&
       stationByUid.get(s.station.itemUid)?.role === 'stove',
   );
-  const activeBarChefs = roster.filter(
+  const activeBarBaristas = roster.filter(
     (s) =>
-      s.role === 'chef' &&
+      s.role === 'barista' &&
       s.assigned &&
       s.station &&
       stationByUid.get(s.station.itemUid)?.role === 'drinkBar',
@@ -2523,23 +2850,27 @@ export function stepRestaurantSimulation(
         : cookingStoveCount < Math.max(1, capacities.stoveSlots);
     if (!hasOpenSlot) continue;
 
-    const pool = station === 'drinkBar' ? activeBarChefs : activeStoveChefs;
-    const freeChefs = pool.filter((c) => !c.busyOrderId);
-    if (freeChefs.length === 0) continue;
+    const pool = station === 'drinkBar' ? activeBarBaristas : activeStoveChefs;
+    const freeMakers = pool.filter((c) => !c.busyOrderId);
+    if (freeMakers.length === 0) continue;
 
-    let bestChef = freeChefs[0];
-    let bestScore = computeStaffWorkSpeed(bestChef) * computeChefDishSpeedBonus(bestChef, dish);
-    for (let i = 1; i < freeChefs.length; i += 1) {
-      const cand = freeChefs[i];
-      const sc = computeStaffWorkSpeed(cand) * computeChefDishSpeedBonus(cand, dish);
+    let bestMaker = freeMakers[0];
+    let bestScore =
+      computeStaffWorkSpeed(bestMaker, staffSpeedOpts) *
+      computeChefCraftSpeedBonus(bestMaker, dish?.requiredTier ?? 1, dish?.itemKind ?? 'food');
+    for (let i = 1; i < freeMakers.length; i += 1) {
+      const cand = freeMakers[i];
+      const sc =
+        computeStaffWorkSpeed(cand, staffSpeedOpts) *
+        computeChefCraftSpeedBonus(cand, dish?.requiredTier ?? 1, dish?.itemKind ?? 'food');
       if (sc > bestScore) {
-        bestChef = cand;
+        bestMaker = cand;
         bestScore = sc;
       }
     }
 
-    bestChef.busyOrderId = ord.id;
-    ord.chefId = bestChef.id;
+    bestMaker.busyOrderId = ord.id;
+    ord.chefId = bestMaker.id;
     ord.status = 'cooking';
     startedCookingThisTick.add(ord.id);
     if (station === 'drinkBar') cookingBarCount++;
@@ -2548,7 +2879,7 @@ export function stepRestaurantSimulation(
       const travelSec = computeOrderCookTravelSec(
         layoutValidation.metrics,
         station,
-        computeStaffWorkSpeed(bestChef),
+        computeStaffWorkSpeed(bestMaker, staffSpeedOpts),
       );
       ord.cookDurationSec = Math.round(((dish?.cookSeconds ?? ord.cookDurationSec) + travelSec) * 10) / 10;
     }
@@ -2558,16 +2889,30 @@ export function stepRestaurantSimulation(
     if (ord.status === 'cooking' && !startedCookingThisTick.has(ord.id)) {
       const dish = RESTAURANT_DISHES[ord.dishId];
       const station = dish?.itemKind === 'drink' ? 'drinkBar' : 'stove';
-      const chef = roster.find((c) => c.id === ord.chefId);
+      const maker = roster.find((c) => c.id === ord.chefId);
       const equipBonus = station === 'drinkBar' ? capacities.drinkBarSpeedBonus : capacities.stoveSpeedBonus;
-      const specialtyMult = computeChefDishSpeedBonus(chef, dish);
+      const specialtyMult = computeChefCraftSpeedBonus(
+        maker,
+        dish?.requiredTier ?? 1,
+        dish?.itemKind ?? 'food',
+      );
       const priorityMult = ord.priority ? 1.15 : 1;
-      const speed = (chef ? computeStaffWorkSpeed(chef) : 1) * equipBonus * specialtyMult * priorityMult;
+      const speed =
+        (maker ? computeStaffWorkSpeed(maker, staffSpeedOpts) : 1) *
+        equipBonus *
+        specialtyMult *
+        priorityMult;
       ord.cookProgressSec += safeDt * speed;
       if (ord.cookProgressSec >= ord.cookDurationSec) {
         ord.cookProgressSec = ord.cookDurationSec;
         ord.status = 'ready';
-        if (chef && chef.busyOrderId === ord.id) chef.busyOrderId = null;
+        if (maker && maker.busyOrderId === ord.id) maker.busyOrderId = null;
+        if (maker && !maker.unpaid && dish && hasStaffTrait(maker, 'thrifty_prep') && rng() < 0.15) {
+          for (const [k, req] of Object.entries(dish.ingredients)) {
+            fridge[k] = roundStockQty((fridge[k] ?? 0) + req);
+          }
+        }
+        grantStaffXp(maker, 8);
       }
     }
   }
@@ -2579,7 +2924,7 @@ export function stepRestaurantSimulation(
     let bestSpeed = -1;
     for (const w of activeWaiters) {
       if (w.busyOrderId) continue;
-      const sp = computeStaffWorkSpeed(w);
+      const sp = computeStaffWorkSpeed(w, staffSpeedOpts);
       if (sp > bestSpeed) {
         best = w;
         bestSpeed = sp;
@@ -2613,12 +2958,14 @@ export function stepRestaurantSimulation(
   for (const ord of orders) {
     if (ord.status === 'serving' && !startedServingThisTick.has(ord.id)) {
       const waiter = roster.find((w) => w.id === ord.waiterId);
-      const speed = (waiter ? computeStaffWorkSpeed(waiter) : 1) * (ord.priority ? 1.15 : 1);
+      const speed =
+        (waiter ? computeStaffWorkSpeed(waiter, staffSpeedOpts) : 1) * (ord.priority ? 1.15 : 1);
       const targetServeSec = ord.serveDurationSec ?? 2.8;
       ord.serveProgressSec += safeDt * speed;
       if (ord.serveProgressSec >= targetServeSec) {
         ord.status = 'eating';
         if (waiter && waiter.busyOrderId === ord.id) waiter.busyOrderId = null;
+        grantStaffXp(waiter, 7);
         const tbl = tables.find((t) => t.id === ord.tableId);
         if (tbl) {
           tbl.status = 'eating';
@@ -2628,7 +2975,7 @@ export function stepRestaurantSimulation(
     }
   }
 
-  // 3b. Auto-assign idle waiters to dirty tables and advance cleaning (dish_sink accelerates dishwashing)
+  // 3b. Auto-assign idle waiters to dirty tables and advance cleaning (dish_sink & flash_busser accelerate dishwashing)
   const dishSinkCount = layout.items.filter((it) => it.assetId === 'dish_sink').length;
   const baseDirtyCleanSec = Number((3.2 * Math.max(0.55, 1 - dishSinkCount * 0.25)).toFixed(2));
   const startedCleaningTableIds = new Set<string>();
@@ -2668,7 +3015,8 @@ export function stepRestaurantSimulation(
       tbl.cleaningWaiterId = null;
       continue;
     }
-    const cleanSpeed = computeStaffWorkSpeed(waiter);
+    const cleanSpeed =
+      computeStaffWorkSpeed(waiter, staffSpeedOpts) * computeWaiterCleanSpeedMult(waiter);
     const nextRem = Math.max(0, (tbl.dirtyRemainingSec ?? baseDirtyCleanSec) - safeDt * cleanSpeed);
     tbl.dirtyRemainingSec = Number(nextRem.toFixed(2));
     if (nextRem <= 0) {
@@ -2678,24 +3026,17 @@ export function stepRestaurantSimulation(
       if (waiter.busyOrderId === `clean:${tbl.id}`) {
         waiter.busyOrderId = null;
       }
+      grantStaffXp(waiter, 4);
     }
   }
 
-  // 4. Advance table patience & eating completion (with Staff traits, Archetypes, Streak & MAX_TIP_RATE cap)
+  // 4. Advance table patience & eating completion (with Workforce v2 Stats/Traits, Archetypes, Streak & MAX_TIP_RATE cap)
   const remainingOrders: RestaurantOrder[] = [];
   const completedOrderIds = new Set<string>();
 
   const hasFlowerDecor = (prev.flowerDecorCyclesLeft ?? 0) > 0;
   const basePatienceDecayScale = Math.max(0.65, (hasFlowerDecor ? 0.75 : 1) * ambience.patienceDecayScale);
-  const hasElodieOnDuty = roster.some(
-    (s) => s.assigned && !s.unpaid && s.templateId === 'waiter_sr_elodie',
-  );
-  const hasCharlesOnDuty = roster.some(
-    (s) => s.assigned && !s.unpaid && s.templateId === 'waiter_ssr_charles',
-  );
-  const hasLumiereOnDuty = roster.some(
-    (s) => s.assigned && !s.unpaid && s.templateId === 'chef_ssr_lumiere',
-  );
+  const staffPatienceScale = computeDiningPatienceScale(activeWaiters);
 
   for (const tbl of tables) {
     if (tbl.status === 'waiting_order') {
@@ -2706,7 +3047,7 @@ export function stepRestaurantSimulation(
       const effectivePatienceScale = Math.max(
         0.5,
         basePatienceDecayScale *
-          (hasElodieOnDuty ? 0.85 : 1) *
+          staffPatienceScale *
           (tableAura?.patienceDecayMult ?? 1) *
           archetypeDecayMult,
       );
@@ -2753,8 +3094,18 @@ export function stepRestaurantSimulation(
         const doneOrd = orders.find((o) => o.id === tbl.activeOrderId);
         const customerType = tbl.customerType ?? resolveCustomerType(tbl.customerName);
         if (doneOrd) {
+          const doneDish = RESTAURANT_DISHES[doneOrd.dishId];
+          const maker = doneOrd.chefId ? roster.find((s) => s.id === doneOrd.chefId) : undefined;
+          const isMasterQuality = Boolean(
+            maker &&
+              !maker.unpaid &&
+              (maker.stats.technique >= 70 ||
+                maker.rank >= 4 ||
+                hasStaffTrait(maker, 'fine_dining_touch') ||
+                hasStaffTrait(maker, 'signature_blend')),
+          );
           let stars: 3 | 4 | 5 = tbl.patiencePct >= 75 ? 5 : tbl.patiencePct >= 45 ? 4 : 3;
-          if (hasLumiereOnDuty && tbl.patiencePct >= 35) {
+          if (isMasterQuality && tbl.patiencePct >= 35) {
             stars = Math.max(4, stars) as 3 | 4 | 5;
           }
           if (stars >= 4) {
@@ -2769,7 +3120,11 @@ export function stepRestaurantSimulation(
           const auraTipBoost = (tableAura?.tipBonusPct ?? 0) / 100;
           const masteryTipBoost = masteryInfo.tipBonusPct / 100;
           const flowerBoost = hasFlowerDecor ? 0.15 : 0;
-          const charlesBoost = hasCharlesOnDuty ? 0.15 : 0;
+          const hospitalityBoost = computeDiningHospitalityTipBonus(activeWaiters, customerType);
+          const craftQualityBoost = computeCraftQualityTipBonus(
+            maker,
+            doneDish?.itemKind ?? 'food',
+          );
           const specialBoost = activeSpecialDishId === doneOrd.dishId ? 0.08 : 0;
           const streakTipBoost = Math.min(0.08, Math.floor(serviceStreak / 5) * 0.02);
           const archetypeTipBoost =
@@ -2785,7 +3140,8 @@ export function stepRestaurantSimulation(
               auraTipBoost +
               masteryTipBoost +
               flowerBoost +
-              charlesBoost +
+              hospitalityBoost +
+              craftQualityBoost +
               specialBoost +
               streakTipBoost +
               archetypeTipBoost,
@@ -2809,8 +3165,8 @@ export function stepRestaurantSimulation(
           }
 
           const baseRatingGain = customerType === 'critic' && stars >= 4 ? 0.05 : 0.02;
-          const lumiereRatingGain = hasLumiereOnDuty ? 0.01 : 0;
-          rating = Math.min(5, Math.round((rating + baseRatingGain + lumiereRatingGain) * 100) / 100);
+          const masterRatingGain = isMasterQuality ? 0.01 : 0;
+          rating = Math.min(5, Math.round((rating + baseRatingGain + masterRatingGain) * 100) / 100);
 
           const comment =
             stars === 5
@@ -2839,6 +3195,48 @@ export function stepRestaurantSimulation(
         tbl.activeOrderId = null;
         tbl.patiencePct = 100;
       }
+    }
+  }
+
+  // 5. Update staff stamina / energy & perform Auto-Rotate Shift for exhausted idle staff
+  for (const s of roster) {
+    if (s.assigned) {
+      const drain = computeStaffEnergyDrainPerSec(s, Boolean(s.busyOrderId), isRushHour) * safeDt;
+      s.energy = Math.max(0, Math.round((s.energy - drain) * 100) / 100);
+    } else if (s.energy < 100) {
+      const rec = computeStaffEnergyRecoveryPerSec(s) * safeDt;
+      s.energy = Math.min(100, Math.round((s.energy + rec) * 100) / 100);
+    }
+  }
+
+  if (prev.autoRotateStaff !== false) {
+    for (const tired of roster) {
+      if (
+        !tired.assigned ||
+        !tired.station ||
+        tired.busyOrderId ||
+        tired.energy >= STAFF_EXHAUSTED_THRESHOLD
+      ) {
+        continue;
+      }
+      const replacement = roster
+        .filter(
+          (cand) =>
+            !cand.assigned &&
+            !cand.station &&
+            !cand.unpaid &&
+            cand.role === tired.role &&
+            cand.energy >= STAFF_RESTED_THRESHOLD,
+        )
+        .sort((a, b) => b.energy - a.energy || b.level - a.level)[0];
+      if (!replacement) continue;
+      replacement.assigned = true;
+      replacement.station = { ...tired.station };
+      tired.assigned = false;
+      tired.station = null;
+      logs.unshift(
+        `🔄 Xoay ca tự động: ${replacement.name} (${Math.round(replacement.energy)}%) thay ${tired.name} (${Math.round(tired.energy)}%).`,
+      );
     }
   }
 
@@ -2993,8 +3391,7 @@ export function settleRestaurantCycle(
 
   const roster = prev.staffRoster.map((member) => {
     if (!member.assigned || !hasActivity) return member;
-    const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
-    const salary = tpl?.cycleSalaryVnd ?? 90_000;
+    const salary = member.cycleSalaryVnd ?? STAFF_RANK_META[member.rank ?? 1].baseSalaryVnd;
     if (nextBalance >= salary) {
       nextBalance -= salary;
       payroll += salary;
@@ -3065,22 +3462,29 @@ export function settleRestaurantCycle(
       ? `Bistro chốt cycle: Doanh thu ${prev.cycleRevenueVnd.toLocaleString('en-US')} đ · Lương ${payroll.toLocaleString('en-US')} đ${upkeepPaid > 0 ? ` · Bảo trì ${upkeepPaid.toLocaleString('en-US')} đ` : ''} · Lãi ròng ${netProfitVnd >= 0 ? '+' : ''}${netProfitVnd.toLocaleString('en-US')} đ (ROI ${roiPct >= 0 ? '+' : ''}${roiPct}%).`
       : null;
 
+  const nextStateBase: RestaurantState = {
+    ...prev,
+    cycleRevenueVnd: 0,
+    cycleIngredientSpendVnd: 0,
+    cycleDishSales: {},
+    settledCyclesCount: nextSettledCyclesCount,
+    cycleHistory: nextHistory,
+    totalPayrollPaidVnd: (prev.totalPayrollPaidVnd ?? 0) + payroll,
+    totalAmbienceUpkeepVnd: (prev.totalAmbienceUpkeepVnd ?? 0) + upkeepPaid,
+    ambienceScore: ambienceBreakdown.score,
+    lastCycleShortages: nextShortages,
+    currentCycleShortages: {},
+    staffRoster: roster,
+    logs: summaryLog ? [summaryLog, ...prev.logs].slice(0, 25) : prev.logs,
+  };
+
+  const hydratedState =
+    typeof cycleNumber === 'number'
+      ? ensureStaffRecruitmentPool(nextStateBase, cycleNumber + 1)
+      : nextStateBase;
+
   return {
-    state: {
-      ...prev,
-      cycleRevenueVnd: 0,
-      cycleIngredientSpendVnd: 0,
-      cycleDishSales: {},
-      settledCyclesCount: nextSettledCyclesCount,
-      cycleHistory: nextHistory,
-      totalPayrollPaidVnd: (prev.totalPayrollPaidVnd ?? 0) + payroll,
-      totalAmbienceUpkeepVnd: (prev.totalAmbienceUpkeepVnd ?? 0) + upkeepPaid,
-      ambienceScore: ambienceBreakdown.score,
-      lastCycleShortages: nextShortages,
-      currentCycleShortages: {},
-      staffRoster: roster,
-      logs: summaryLog ? [summaryLog, ...prev.logs].slice(0, 25) : prev.logs,
-    },
+    state: hydratedState,
     nextBalanceVnd: nextBalance,
     summaryLog,
   };
@@ -3138,13 +3542,10 @@ const FALLBACK_INGREDIENT_BUY_PRICE_VND: Record<string, number> = {
 
 export interface RestaurantConfigSpec {
   maxActiveMenu: number;
-  maxStaffPerRole: number;
+  staffSystemVersion: number;
+  recruitmentPoolSize: number;
   maxStaffLevel: number;
-  maxStaffStars: number;
   maxTables: number;
-  gachaSingleCostVnd: number;
-  gachaTenCostVnd: number;
-  gachaPityLimit: number;
   targetStockPerActiveIngredient: number;
   rushHourWindowMs: number;
   serveDurationSec: number;
@@ -3177,13 +3578,10 @@ export interface RestaurantConfigSpec {
 
 export const RESTAURANT_CONFIG: RestaurantConfigSpec = {
   maxActiveMenu: MAX_ACTIVE_MENU,
-  maxStaffPerRole: MAX_STAFF_PER_ROLE,
+  staffSystemVersion: STAFF_SYSTEM_VERSION,
+  recruitmentPoolSize: RECRUITMENT_POOL_SIZE,
   maxStaffLevel: MAX_STAFF_LEVEL,
-  maxStaffStars: MAX_STAFF_STARS,
   maxTables: MAX_TABLES,
-  gachaSingleCostVnd: GACHA_SINGLE_COST_VND,
-  gachaTenCostVnd: GACHA_TEN_COST_VND,
-  gachaPityLimit: GACHA_PITY_LIMIT,
   targetStockPerActiveIngredient: TARGET_STOCK_PER_ACTIVE_INGREDIENT,
   rushHourWindowMs: RUSH_HOUR_WINDOW_MS,
   serveDurationSec: 2.8,
@@ -3303,8 +3701,7 @@ export function computeRestaurantRoiDashboard(
 
   const cycleEstimatedPayrollVnd = state.staffRoster.reduce((sum, member) => {
     if (!member.assigned) return sum;
-    const tpl = STAFF_POOL.find((t) => t.templateId === member.templateId);
-    return sum + (tpl?.cycleSalaryVnd ?? 90_000);
+    return sum + (member.cycleSalaryVnd ?? STAFF_RANK_META[member.rank ?? 1].baseSalaryVnd);
   }, 0);
 
   const cycleIngredientSpendVnd = state.cycleIngredientSpendVnd ?? 0;
@@ -3372,11 +3769,13 @@ export function getRestaurantAmbienceOverview(state: RestaurantState): {
   });
   const menuInfo = menuKindsPresent(state.activeMenu);
   const chefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const baristas = state.staffRoster.filter((s) => s.role === 'barista' && s.assigned).length;
   const waiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
   const readiness = evaluateRestaurantReadiness(layout, {
     activeMenuHasFood: menuInfo.hasFood,
     activeMenuHasDrink: menuInfo.hasDrink,
     assignedChefs: chefs,
+    assignedBaristas: baristas,
     assignedWaiters: waiters,
   });
   const ambience = computeBistroAmbience(layout, undefined, readiness.validation.metrics);
@@ -3722,9 +4121,15 @@ export function saveRestaurantLayout(
   }
 
   const menuInfo = menuKindsPresent(state.activeMenu);
+  const chefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const baristas = state.staffRoster.filter((s) => s.role === 'barista' && s.assigned).length;
+  const waiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
   const readiness = evaluateRestaurantReadiness(normalized, {
     activeMenuHasFood: menuInfo.hasFood,
     activeMenuHasDrink: menuInfo.hasDrink,
+    assignedChefs: chefs,
+    assignedBaristas: baristas,
+    assignedWaiters: waiters,
   });
   const allErrors = [...errors, ...readiness.validation.errors];
   if (allErrors.length > 0) {
@@ -3887,11 +4292,13 @@ export function commitRestaurantBuild(
 
   const menuInfo = menuKindsPresent(state.activeMenu);
   const chefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const baristas = state.staffRoster.filter((s) => s.role === 'barista' && s.assigned).length;
   const waiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
   const readiness = evaluateRestaurantReadiness(normalized, {
     activeMenuHasFood: menuInfo.hasFood,
     activeMenuHasDrink: menuInfo.hasDrink,
     assignedChefs: chefs,
+    assignedBaristas: baristas,
     assignedWaiters: waiters,
   });
   errors.push(...readiness.validation.errors);

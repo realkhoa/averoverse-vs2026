@@ -605,9 +605,8 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                     directReward: {
                       ...EMPTY_REWARD_DRAFT(),
                       pokemonYen: '25000',
-                      gardenVnd: '50000',
+                      gardenVnd: '250000',
                       mutantCoins: '1000',
-                      bistroGachaTickets: '2',
                     },
                     quests: [
                       {
@@ -651,8 +650,8 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                       ...EMPTY_REWARD_DRAFT(),
                       pokemonYen: '50000',
                       towerTickets: '1',
+                      gardenVnd: '500000',
                       mutantCoins: '10000',
-                      bistroGachaTickets: '3',
                     },
                   })
                 }
@@ -1036,7 +1035,7 @@ export function Events({ currentUser, onOpenAuthModal, onNotify }: EventsProps) 
                   {inspectedPlayer.garden.restaurantServed} đơn)
                 </div>
                 <div className="opacity-75">
-                  Vé Gacha: {inspectedPlayer.garden.bistroGachaTickets} · Hoa: {inspectedPlayer.garden.flowersHarvested}
+                  Nhân sự: {inspectedPlayer.garden.staffCount} · Hoa: {inspectedPlayer.garden.flowersHarvested}
                 </div>
               </div>
               <div>

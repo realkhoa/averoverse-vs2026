@@ -33,7 +33,6 @@ export interface RewardFormDraft {
   pokemonUnlockCharms: CommunityEventCharmKey[];
   pokemonGrants: CommunityEventPokemonGrant[];
   gardenVnd: string;
-  bistroGachaTickets: string;
   bistroXp: string;
   gardenInventory: Record<string, number>;
   flowerSeeds: Record<string, number>;
@@ -65,7 +64,6 @@ export const EMPTY_REWARD_DRAFT = (): RewardFormDraft => ({
   pokemonUnlockCharms: [],
   pokemonGrants: [],
   gardenVnd: '',
-  bistroGachaTickets: '',
   bistroXp: '',
   gardenInventory: {},
   flowerSeeds: {},
@@ -98,7 +96,6 @@ export const rewardToDraft = (r?: CommunityEventReward | null): RewardFormDraft 
   pokemonUnlockCharms: r?.pokemonUnlockCharms ? [...r.pokemonUnlockCharms] : [],
   pokemonGrants: r?.pokemonGrants ? r.pokemonGrants.map((g) => ({ ...g })) : [],
   gardenVnd: r?.gardenVnd ? String(r.gardenVnd) : '',
-  bistroGachaTickets: r?.bistroGachaTickets ? String(r.bistroGachaTickets) : '',
   bistroXp: r?.bistroXp ? String(r.bistroXp) : '',
   gardenInventory: r?.gardenInventory ? { ...r.gardenInventory } : {},
   flowerSeeds: r?.flowerSeeds ? { ...r.flowerSeeds } : {},
@@ -134,7 +131,6 @@ export const draftToReward = (d: RewardFormDraft): CommunityEventReward | null =
   if (d.pokemonGrants.length > 0) out.pokemonGrants = d.pokemonGrants.map((g) => ({ ...g }));
 
   if (num(d.gardenVnd) > 0) out.gardenVnd = num(d.gardenVnd);
-  if (num(d.bistroGachaTickets) > 0) out.bistroGachaTickets = num(d.bistroGachaTickets);
   if (num(d.bistroXp) > 0) out.bistroXp = num(d.bistroXp);
   if (Object.keys(d.gardenInventory).length > 0) out.gardenInventory = { ...d.gardenInventory };
   if (Object.keys(d.flowerSeeds).length > 0) out.flowerSeeds = { ...d.flowerSeeds };
@@ -427,7 +423,6 @@ export function EventRewardEditor({
               ['pokemonSuperPotions', 'Super Potion'],
               ['pokemonRevives', 'Revive'],
               ['gardenVnd', 'VNĐ Nông trại'],
-              ['bistroGachaTickets', 'Vé Gacha Bistro'],
               ['bistroXp', 'EXP Bistro'],
               ['mutantCoins', 'Coin Đột Biến'],
               ['stockCashVnd', 'VNĐ Chứng khoán'],

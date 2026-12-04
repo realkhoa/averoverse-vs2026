@@ -96,7 +96,8 @@ export class EnvironmentLayer {
   private lastBoundsSig = '';
   private lastOpen: boolean | null = null;
   private lastRushHour: boolean | null = null;
-  private gachaTickets = 0;
+  private staffCount = 0;
+  private staffAssignedCount = 0;
   private cancelGlbFns: Array<() => void> = [];
 
   constructor() {
@@ -396,7 +397,7 @@ if (vLocalTilePos.y > 0.0) {
     this.group.add(this.rushHourSignGroup);
 
     // 9. Staff Board on back wall (Menu & Review wall boards removed)
-    this.setupInteractiveBoard(this.staffBoardGroup, [2.25, 2.05, -5.46], 'staff_board', 'staff', 'gacha', () => {
+    this.setupInteractiveBoard(this.staffBoardGroup, [2.25, 2.05, -5.46], 'staff_board', 'staff', 'staff', () => {
       const g = new THREE.Group();
       g.add(
         makeMesh(getBoxGeom(1.65, 1.05, 0.12), getStandardMat({ color: '#78350f', roughness: 0.7 }), {
@@ -503,7 +504,8 @@ if (vLocalTilePos.y > 0.0) {
     wallViewMode: WallViewMode = 'cutaway',
     cameraPos?: THREE.Vector3,
   ): void {
-    this.gachaTickets = restaurant.gachaTickets;
+    this.staffCount = restaurant.staffRoster.length;
+    this.staffAssignedCount = restaurant.staffRoster.filter((s) => s.assigned).length;
 
     const dims = getLayoutGridSize(layout);
     this.applyRoomBounds(dims.width, dims.height);
@@ -925,7 +927,7 @@ if (vLocalTilePos.y > 0.0) {
     }
 
     if (this.hovered === 'staff') {
-      const label = `✨ Tuyển dụng & Gacha (${this.gachaTickets} vé)`;
+      const label = `👥 Quản lý Nhân sự (${this.staffAssignedCount}/${this.staffCount} trực ca)`;
       configs.push({
         key: 'env:staff_board',
         anchorObj: this.staffBoardGroup,

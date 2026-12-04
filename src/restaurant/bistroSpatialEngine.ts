@@ -3300,13 +3300,16 @@ export interface StaffStationInfo {
   assetId: string;
   name: string;
   role: StaffStationRole;
-  staffRole: 'chef' | 'waiter';
+  staffRole: 'chef' | 'barista' | 'waiter';
   slots: StaffStationSlotInfo[];
 }
 
 /** Maps a placed asset role to the Staff role allowed on its work slots (null = no staff slots). */
-export function getStaffRoleForStation(role: BuildAssetRole | undefined): 'chef' | 'waiter' | null {
-  if (role === 'stove' || role === 'drinkBar') return 'chef';
+export function getStaffRoleForStation(
+  role: BuildAssetRole | undefined
+): 'chef' | 'barista' | 'waiter' | null {
+  if (role === 'stove') return 'chef';
+  if (role === 'drinkBar') return 'barista';
   if (role === 'register') return 'waiter';
   return null;
 }
@@ -3565,6 +3568,7 @@ export function evaluateRestaurantReadiness(
     activeMenuHasFood?: boolean;
     activeMenuHasDrink?: boolean;
     assignedChefs?: number;
+    assignedBaristas?: number;
     assignedWaiters?: number;
   } = {}
 ): RestaurantReadinessReport {
@@ -3702,18 +3706,26 @@ export function evaluateRestaurantReadiness(
     },
   ];
 
-  if (typeof options.assignedChefs === 'number' || typeof options.assignedWaiters === 'number') {
+  if (
+    typeof options.assignedChefs === 'number' ||
+    typeof options.assignedBaristas === 'number' ||
+    typeof options.assignedWaiters === 'number'
+  ) {
     const chefs = options.assignedChefs ?? 1;
+    const baristas = options.assignedBaristas ?? 0;
     const waiters = options.assignedWaiters ?? 1;
+    const needsBarista = hasDrink && capacities.drinkBarCount >= 1;
+    const staffOk = chefs >= 1 && waiters >= 1 && (!needsBarista || baristas >= 1);
     checks.push({
       id: 'opt_staff',
       label: 'Nhân sự trực ca',
       required: false,
-      passed: chefs >= 1 && waiters >= 1,
-      detail:
-        chefs >= 1 && waiters >= 1
-          ? `${chefs} Đầu bếp · ${waiters} Phục vụ đang trực`
-          : `Cần ≥1 Đầu bếp và ≥1 Phục vụ trực ca (hiện ${chefs} Bếp, ${waiters} PV)`,
+      passed: staffOk,
+      detail: staffOk
+        ? `${chefs} Đầu bếp · ${baristas} Pha chế · ${waiters} Phục vụ đang trực`
+        : needsBarista && baristas === 0
+          ? `Menu có đồ uống nhưng chưa có Pha chế đứng Quầy Bar (${chefs} Bếp · 0 Bar · ${waiters} PV)`
+          : `Cần ≥1 Đầu bếp & ≥1 Phục vụ trực ca (${chefs} Bếp · ${baristas} Bar · ${waiters} PV)`,
     });
   }
 
@@ -4063,7 +4075,7 @@ export function computeTableDecorAuras(
 export interface SimStaffMemberInput {
   id: string;
   name: string;
-  role: 'CHEF' | 'WAITER' | 'HOST';
+  role: 'CHEF' | 'BARISTA' | 'WAITER' | 'HOST';
   workSpeed: number;
   avatarEmoji?: string;
   station?: { itemUid: string; slotIndex: number } | null;
@@ -4106,7 +4118,7 @@ export type AgentVisualState =
 
 export interface SimulatedAgent {
   id: string;
-  kind: 'CHEF' | 'WAITER' | 'HOST' | 'CUSTOMER';
+  kind: 'CHEF' | 'BARISTA' | 'WAITER' | 'HOST' | 'CUSTOMER';
   label: string;
   x: number;
   z: number;
@@ -4534,6 +4546,10 @@ export class BistroAgentSimulator {
       const stoveSlots = this.getAllRoleFrontSlots('stove');
       if (stoveSlots.length > 0) return stoveSlots[idx % stoveSlots.length];
     }
+    if (role === 'BARISTA') {
+      const barSlots = this.getAllRoleFrontSlots('drinkBar');
+      if (barSlots.length > 0) return barSlots[idx % barSlots.length];
+    }
     if (role === 'HOST') {
       const regTiles = this.grid.roleInteractTiles.register;
       if (regTiles.length > 0) return regTiles[idx % regTiles.length];
@@ -4587,14 +4603,20 @@ export class BistroAgentSimulator {
   ): void {
     const curGrid = worldToGrid(agent.x, agent.z, this.gridW, this.gridH);
 
-    if (staff.role === 'CHEF') {
+    if (staff.role === 'CHEF' || staff.role === 'BARISTA') {
+      const expectedStation: 'stove' | 'drinkBar' = staff.role === 'BARISTA' ? 'drinkBar' : 'stove';
       const activeCook =
         orders.find(
-          (o) => o.status === 'COOKING' && o.assignedStaffId === staff.id && !claimedOrderIds.has(o.id)
+          (o) =>
+            o.status === 'COOKING' &&
+            o.station === expectedStation &&
+            o.assignedStaffId === staff.id &&
+            !claimedOrderIds.has(o.id)
         ) ??
         orders.find(
           (o) =>
             o.status === 'COOKING' &&
+            o.station === expectedStation &&
             (!o.assignedStaffId || !activeStaffIds.has(o.assignedStaffId)) &&
             !claimedOrderIds.has(o.id)
         );
@@ -4604,12 +4626,14 @@ export class BistroAgentSimulator {
         agent.carryingDishName = null;
         agent.assignedOrderId = null;
         const assigned = this.getAssignedStationSlotTile(staff);
-        const homeRole = assigned?.role ?? 'stove';
-        const stoveTiles = assigned ? [assigned.tile] : this.getUnitInteractTiles('stove', staffIdx);
-        const preferred = assigned?.tile ?? stoveTiles[0] ?? null;
+        const homeRole = assigned?.role ?? expectedStation;
+        const stationTiles = assigned
+          ? [assigned.tile]
+          : this.getUnitInteractTiles(expectedStation, staffIdx);
+        const preferred = assigned?.tile ?? stationTiles[0] ?? null;
         const home =
-          this.pickPreferredOrNearestInteractTile(curGrid, preferred, stoveTiles, claimedStationTiles) ??
-          this.getDefaultHomeTile('CHEF', staffIdx);
+          this.pickPreferredOrNearestInteractTile(curGrid, preferred, stationTiles, claimedStationTiles) ??
+          this.getDefaultHomeTile(staff.role, staffIdx);
         this.faceInteractTileIfArrived(agent, home, this.grid.roleTileFacing[homeRole]);
         this.setTarget(agent, home);
         return;

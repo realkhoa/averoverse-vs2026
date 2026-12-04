@@ -12,10 +12,10 @@ import {
   setRestaurantDailySpecial,
   setRestaurantOperatingStatus,
   stepRestaurantSimulation,
+  toggleAutoRotateStaff,
   toggleMenuDish,
   toggleStaffShiftWithResult,
   type RestaurantState,
-  type StaffGachaPullEntry,
 } from '@averoverse-restaurant';
 import {
   BISTRO_EXPANSION_TIERS,
@@ -91,7 +91,7 @@ export type BistroDrawerTab =
   | null
   | 'fridge'
   | 'menu'
-  | 'gacha'
+  | 'staff'
   | 'upgrades'
   | 'roi'
   | 'social';
@@ -236,7 +236,6 @@ interface BistroStoreState {
   cameraTarget: [number, number, number] | null;
   actionBusy: boolean;
   feedback: FeedbackToast | null;
-  lastGachaPulls: StaffGachaPullEntry[] | null;
   floatingFx: FloatingFxEvent[];
   musicMuted: boolean;
   musicVolume: number;
@@ -296,7 +295,6 @@ interface BistroStoreState {
   setUiTheme: (theme: UiTheme) => void;
   setAuthModalOpen: (open: boolean) => void;
   clearFeedback: () => void;
-  clearLastGachaPulls: () => void;
   toggleMusicMuted: () => void;
   setMusicVolume: (v: number) => void;
   toggleSfxMuted: () => void;
@@ -351,6 +349,7 @@ const IDEMPOTENT_HTTP_FALLBACK_ACTIONS = new Set<RestaurantActionPayload['type']
   'set_daily_special',
   'prioritize_order',
   'toggle_auto_restock',
+  'toggle_auto_rotate_staff',
   'apply_surface',
   'tick',
 ]);
@@ -398,6 +397,12 @@ export function applyOptimisticRestaurantAction(
       const nextFlag = !(rest.autoRestockFromMarket ?? false);
       return {
         nextRest: { ...rest, autoRestockFromMarket: nextFlag },
+        ok: true,
+      };
+    }
+    case 'toggle_auto_rotate_staff': {
+      return {
+        nextRest: toggleAutoRotateStaff(rest),
         ok: true,
       };
     }
@@ -486,10 +491,8 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           }
         },
         onActionResult: (evt) => {
-          const pulled = evt.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
-          if (evt.ok && Array.isArray(pulled) && pulled.length > 0) {
-            audioController.playSfx('gacha');
-            set({ lastGachaPulls: pulled });
+          if (evt.ok && evt.actionMeta?.hired) {
+            audioController.playSfx('hire');
           }
         },
         onError: (message) => {
@@ -506,7 +509,6 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
   ): Promise<{
     ok: boolean;
     logMsg: string;
-    pulled?: StaffGachaPullEntry[];
     actionMeta?: Record<string, unknown>;
     world?: GardenWorldInfo;
     state?: BistroGardenSnapshot;
@@ -516,11 +518,9 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     if (socketClient?.isOpen() && action.type !== 'buy_ingredient') {
       try {
         const wsRes = await socketClient.sendRestaurantAction(action, 30_000);
-        const pulled = wsRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
         return {
           ok: wsRes.ok,
           logMsg: wsRes.actionLog,
-          pulled,
           actionMeta: wsRes.actionMeta,
           world: wsRes.world,
           state: wsRes.state as BistroGardenSnapshot | undefined,
@@ -536,11 +536,9 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       }
     }
     const httpRes = await postRestaurantActionHttp(guestId, action);
-    const pulled = httpRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
     return {
       ok: httpRes.ok,
       logMsg: httpRes.actionLog,
-      pulled,
       actionMeta: httpRes.actionMeta,
       world: httpRes.world,
       state: httpRes.state,
@@ -610,7 +608,6 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     cameraTarget: null,
     actionBusy: false,
     feedback: null,
-    lastGachaPulls: null,
     floatingFx: [],
     musicMuted: audioController.isMusicMuted(),
     musicVolume: audioController.getMusicVolume(),
@@ -949,16 +946,15 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       const runTransactional = async (): Promise<boolean> => {
         try {
           const guestId = get().guestId;
-          const { ok, logMsg, pulled, world, state, market, httpRes } =
+          const { ok, logMsg, world, state, market, httpRes } =
             await sendActionWithFallback(guestId, action);
           if (world && state) {
             applyAuthoritativeState(world, state, market);
           } else if (httpRes) {
             applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
           }
-          if (ok && Array.isArray(pulled) && pulled.length > 0) {
-            if (httpRes) audioController.playSfx('gacha');
-            set({ lastGachaPulls: pulled });
+          if (ok && (action.type === 'hire_staff' || action.type === 'promote_staff')) {
+            audioController.playSfx('hire');
           }
           if (ok && action.type === 'buy_surface') {
             const surf = SURFACE_BY_ID[action.surfaceId];
@@ -1062,7 +1058,6 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         visitingState: null,
         authModalOpen: false,
         floatingFx: [],
-        lastGachaPulls: null,
         feedback: null,
         bootPhase: 'idle',
         bootProgress: 0,
@@ -1126,7 +1121,6 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     },
     setAuthModalOpen: (open) => set({ authModalOpen: open }),
     clearFeedback: () => set({ feedback: null }),
-    clearLastGachaPulls: () => set({ lastGachaPulls: null }),
     toggleMusicMuted: () => {
       audioController.unlockAndStart();
       const next = !audioController.isMusicMuted();

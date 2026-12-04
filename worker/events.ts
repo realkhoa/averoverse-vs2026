@@ -1046,8 +1046,9 @@ export async function disburseRewardToPlayer(
       if (qty > 0) nextInv[k] = (nextInv[k] ?? 0) + qty;
     }
 
+    const legacyTicketBonusVnd = (targetReward.bistroGachaTickets ?? 0) * 350_000;
     let nextRestaurant = loadedGarden.state.restaurant;
-    if (targetReward.bistroGachaTickets || targetReward.bistroXp) {
+    if (targetReward.bistroXp) {
       const baseRest = nextRestaurant ?? createInitialRestaurantState();
       let level = baseRest.level ?? 1;
       let xp = (baseRest.xp ?? 0) + (targetReward.bistroXp ?? 0);
@@ -1057,7 +1058,6 @@ export async function disburseRewardToPlayer(
       }
       nextRestaurant = {
         ...baseRest,
-        gachaTickets: (baseRest.gachaTickets ?? 0) + (targetReward.bistroGachaTickets ?? 0),
         level,
         xp,
       };
@@ -1082,7 +1082,7 @@ export async function disburseRewardToPlayer(
 
     const updatedGarden: GardenState = {
       ...loadedGarden.state,
-      balanceVnd: (loadedGarden.state.balanceVnd ?? 0) + (targetReward.gardenVnd ?? 0),
+      balanceVnd: (loadedGarden.state.balanceVnd ?? 0) + (targetReward.gardenVnd ?? 0) + legacyTicketBonusVnd,
       inventory: nextInv,
       ...(nextRestaurant ? { restaurant: nextRestaurant } : {}),
       ...(nextFlowers ? { flowerBackyard: nextFlowers } : {}),
@@ -1548,7 +1548,7 @@ export async function inspectPlayerForEventAdmin(
         cycle: states.garden?.cycle ?? 0,
         restaurantLevel: states.garden?.restaurant?.level ?? 1,
         restaurantServed: states.garden?.restaurant?.totalServed ?? 0,
-        bistroGachaTickets: states.garden?.restaurant?.gachaTickets ?? 0,
+        staffCount: states.garden?.restaurant?.staffRoster?.length ?? 0,
         flowersHarvested: states.garden?.flowerBackyard?.totalFlowersHarvested ?? 0,
       },
       mutant: {

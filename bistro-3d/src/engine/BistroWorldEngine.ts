@@ -15,6 +15,7 @@ import { BuildController3D } from './BuildController3D';
 import { EnvironmentLayer } from './EnvironmentLayer';
 import { StationsLayer, type StationHitMeta } from './StationsLayer';
 import { WeatherAndLighting } from './WeatherAndLighting';
+import { disposeWorldIconSpriteCache } from './WorldIconSprites';
 import { WorldOverlayManager } from './WorldOverlayManager';
 
 /**
@@ -663,6 +664,7 @@ export class BistroWorldEngine {
     this.buildCtrl.dispose();
     this.agents.dispose();
     this.overlays.dispose();
+    disposeWorldIconSpriteCache();
     this.controls.dispose();
     this.renderer.dispose();
     this.canvas.remove();
