@@ -1270,6 +1270,8 @@ export function resolvePokemonRarity(
   baseStats?: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
   explicitRarity?: PokemonRarity,
 ): PokemonRarity {
+  if (MYTHICAL_DEX_IDS.has(dexId)) return 'mythical';
+  if (LEGENDARY_DEX_IDS.has(dexId)) return 'legendary';
   if (explicitRarity) return explicitRarity;
   const bst = baseStats
     ? baseStats.hp + baseStats.atk + baseStats.def + baseStats.spa + baseStats.spd + baseStats.spe
@@ -1886,10 +1888,35 @@ interface CompiledItemRecord {
   berryBaseYield?: number;
 }
 
+const OFFENSIVE_CATALOG_HELD_ITEMS = new Set([
+  'muscle-band',
+  'wise-glasses',
+  'expert-belt',
+  'punching-glove',
+]);
+
 const COMPILED_ITEMS = itemsCatalogRaw as unknown as CompiledItemRecord[];
 export const ALL_SHOP_ITEM_KEYS: string[] = [];
 
 for (const item of COMPILED_ITEMS) {
+  const keepOffensiveHeld =
+    item.kind === 'held' &&
+    (Boolean(item.heldBoostType) ||
+      OFFENSIVE_CATALOG_HELD_ITEMS.has(item.key) ||
+      item.heldCategory === 'leftovers');
+  const sanitizedHeldCategory =
+    item.heldBoostType || item.key === 'expert-belt'
+      ? undefined
+      : keepOffensiveHeld
+        ? item.heldCategory
+        : undefined;
+  const sanitizedHeldMult =
+    item.key === 'expert-belt'
+      ? 1.2
+      : keepOffensiveHeld
+        ? item.heldMult
+        : undefined;
+
   if (!BAG_ITEM_CATALOG[item.key]) {
     BAG_ITEM_CATALOG[item.key] = {
       key: item.key,
@@ -1908,8 +1935,8 @@ for (const item of COMPILED_ITEMS) {
       vitaminStat: item.vitaminStat,
       stoneTypes: item.stoneTypes,
       heldBoostType: item.heldBoostType,
-      heldCategory: item.heldCategory,
-      heldMult: item.heldMult,
+      heldCategory: sanitizedHeldCategory,
+      heldMult: sanitizedHeldMult,
     };
   }
   if (item.buyYen > 0 && !(item.key in POKEMON_SHOP_PRICES)) {
@@ -3290,6 +3317,7 @@ export interface BattleDamageResult {
   targetStageDeltas?: Partial<Record<'atk' | 'def' | 'spa' | 'spd' | 'spe', number>>;
   weatherSet?: Exclude<PokemonWeather, 'none'>;
   terrainSet?: Exclude<PokemonTerrain, 'none'>;
+  modifierNotes?: string[];
 }
 
 /**
@@ -3517,7 +3545,8 @@ export function computeBattleDamage(
   const defStage = atkAb?.key === 'unaware' ? 0 : critical ? Math.min(0, defStageRaw) : defStageRaw;
 
   let atkStat = (move.category === 'physical' ? attacker.atk : attacker.spa) * getStageMultiplier(atkStage);
-  if (move.category === 'physical' && attacker.status === 'burn' && atkAb?.key !== 'guts') {
+  const burnedPhysicalAtk = move.category === 'physical' && attacker.status === 'burn' && atkAb?.key !== 'guts';
+  if (burnedPhysicalAtk) {
     atkStat *= 0.5;
   }
   let defStat = Math.max(1, (move.category === 'physical' ? defender.def : defender.spd) * getStageMultiplier(defStage));
@@ -3566,11 +3595,18 @@ export function computeBattleDamage(
   let heldMult = 1;
   const heldSpec = attacker.heldItem ? BAG_ITEM_CATALOG[attacker.heldItem] : undefined;
   if (heldSpec?.kind === 'held' && heldSpec.heldMult) {
-    if (
+    if (heldSpec.key === 'expert-belt') {
+      if (effectiveness >= 2) {
+        heldMult = heldSpec.heldMult;
+      }
+    } else if (heldSpec.heldBoostType) {
+      if (heldSpec.heldBoostType === effectiveMoveType) {
+        heldMult = heldSpec.heldMult;
+      }
+    } else if (
       heldSpec.heldCategory === 'all' ||
       (heldSpec.heldCategory === 'physical' && move.category === 'physical') ||
-      (heldSpec.heldCategory === 'special' && move.category === 'special') ||
-      (heldSpec.heldBoostType && heldSpec.heldBoostType === effectiveMoveType)
+      (heldSpec.heldCategory === 'special' && move.category === 'special')
     ) {
       heldMult = heldSpec.heldMult;
     }
@@ -3591,7 +3627,15 @@ export function computeBattleDamage(
 
   let abilityOffMult = convertMult;
   if (atkAb) {
-    if (
+    if (atkAb.key === 'defeatist') {
+      if (
+        attacker.hp !== undefined &&
+        attacker.maxHp !== undefined &&
+        attacker.hp <= attacker.maxHp / 2
+      ) {
+        abilityOffMult *= 0.5;
+      }
+    } else if (
       atkAb.boostCategory === 'all' ||
       (atkAb.boostCategory && atkAb.boostCategory === move.category)
     ) {
@@ -3782,6 +3826,14 @@ export function computeBattleDamage(
       ? { ...mech.targetStages }
       : undefined;
 
+  const modifierNotes: string[] = [];
+  if (stabMult > 1) modifierNotes.push(`STAB x${Number(stabMult.toFixed(2))}`);
+  if (burnedPhysicalAtk) modifierNotes.push('Burn x0.5');
+  if (heldMult !== 1) modifierNotes.push(`${heldSpec?.name ?? 'Item'} x${Number(heldMult.toFixed(2))}`);
+  if (abilityOffMult !== 1) modifierNotes.push(`${atkAb?.name ?? 'Trait'} x${Number(abilityOffMult.toFixed(2))}`);
+  if (abilityDefMult !== 1) modifierNotes.push(`${defAb?.name ?? 'Def Trait'} x${Number(abilityDefMult.toFixed(2))}`);
+  if (screenMult < 1) modifierNotes.push(`Screen x${screenMult}`);
+
   return {
     hit: true,
     damage: finalDamage,
@@ -3800,6 +3852,7 @@ export function computeBattleDamage(
     flinched,
     selfStageDeltas: mech?.selfStages ? { ...mech.selfStages } : undefined,
     targetStageDeltas,
+    modifierNotes: modifierNotes.length > 0 ? modifierNotes : undefined,
   };
 }
 
@@ -4871,6 +4924,7 @@ export function applyPokemonActionPure(
           if (res.effectiveness >= 2) tags.push(`Siêu hiệu quả x${res.effectiveness}!`);
           else if (res.effectiveness === 0) tags.push('Vô hiệu x0!');
           else if (res.effectiveness < 1) tags.push(`Giảm sát thương x${res.effectiveness}`);
+          if (res.modifierNotes?.length) tags.push(...res.modifierNotes);
           if (res.sturdyTriggered) tags.push('Sturdy (1 HP)!');
           const tagStr = tags.length > 0 ? ` [${tags.join(' ')}]` : '';
           logs.push(`${playerMon.name.toUpperCase()} dùng ${move.name} gây ${res.damage} dmg${tagStr}.`);
@@ -5026,6 +5080,7 @@ export function applyPokemonActionPure(
           if (res.critical) eTags.push('CRIT!');
           if (res.effectiveness >= 2) eTags.push(`x${res.effectiveness}!`);
           else if (res.effectiveness < 1 && res.effectiveness > 0) eTags.push(`x${res.effectiveness}`);
+          if (res.modifierNotes?.length) eTags.push(...res.modifierNotes);
           if (res.sturdyTriggered) eTags.push('Sturdy!');
           const eTagStr = eTags.length > 0 ? ` [${eTags.join(' ')}]` : '';
           logs.push(`${nextEnc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg${eTagStr}!`);

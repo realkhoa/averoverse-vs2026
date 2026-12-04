@@ -297,6 +297,23 @@ function buildHpBar(hp: number, maxHp: number, width = 16): string {
 }
 
 /**
+ * @brief Extracts a plain viewport rectangle snapshot from a clicked DOM element for {@link PokemonStatPopover}.
+ * @param el Clicked Party or PC Box card DOM node.
+ * @return Clamped {@link PopoverAnchorRect} values.
+ */
+function toPopoverAnchorRect(el: HTMLElement): PopoverAnchorRect {
+  const rect = el.getBoundingClientRect();
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/**
  * @brief Renders a battle skill button with effectiveness-colored border (green/amber/red) and hover overlay.
  * @param props Skill metadata, attacker/opponent types, disabled flag, optional effect text, and click handler.
  * @return Interactive button with hover detail overlay.
@@ -423,10 +440,19 @@ export function PokemonGame() {
   const [editingAllowedMoves, setEditingAllowedMoves] = useState<Set<string> | null>(null);
   const [editingBuildGuide, setEditingBuildGuide] = useState<PokemonBuildGuide | null>(null);
   const [swapPartySlot, setSwapPartySlot] = useState<number | null>(null);
-  const [statPopover, setStatPopover] = useState<{
-    partyIndex: number;
-    anchorRect: PopoverAnchorRect | null;
-  } | null>(null);
+  const [statPopover, setStatPopover] = useState<
+    | {
+        location: 'party';
+        partyIndex: number;
+        anchorRect: PopoverAnchorRect | null;
+      }
+    | {
+        location: 'box';
+        boxUid: string;
+        anchorRect: PopoverAnchorRect | null;
+      }
+    | null
+  >(null);
   const [pcSearch, setPcSearch] = useState('');
   const [pcFilter, setPcFilter] = useState<
     | 'all'
@@ -3518,7 +3544,8 @@ export function PokemonGame() {
                   {trainer.party.map((mon, idx) => {
                     const isLead = idx === trainer.activePartyIndex;
                     const isSwapSource = swapPartySlot === idx;
-                    const isPopoverOpen = statPopover?.partyIndex === idx;
+                    const isPopoverOpen =
+                      statPopover?.location === 'party' && statPopover.partyIndex === idx;
                     const monBst =
                       mon.baseStats.hp +
                       mon.baseStats.atk +
@@ -3533,22 +3560,16 @@ export function PokemonGame() {
                         data-party-card-idx={idx}
                         onClick={(e) => {
                           if ((e.target as HTMLElement).closest('button, select, input, a')) return;
-                          const rect = e.currentTarget.getBoundingClientRect();
+                          const anchorRect = toPopoverAnchorRect(e.currentTarget);
                           inspectPokemonInDex(mon.dexId);
                           setSelectedBoxUid(null);
                           setStatPopover((cur) =>
-                            cur?.partyIndex === idx
+                            cur?.location === 'party' && cur.partyIndex === idx
                               ? null
                               : {
+                                  location: 'party',
                                   partyIndex: idx,
-                                  anchorRect: {
-                                    left: rect.left,
-                                    top: rect.top,
-                                    right: rect.right,
-                                    bottom: rect.bottom,
-                                    width: rect.width,
-                                    height: rect.height,
-                                  },
+                                  anchorRect,
                                 },
                           );
                         }}
@@ -3681,6 +3702,9 @@ export function PokemonGame() {
                               disabled={busy || trainer.party.length <= 1}
                               onClick={() => {
                                 if (swapPartySlot === idx) setSwapPartySlot(null);
+                                if (statPopover?.location === 'party' && statPopover.partyIndex === idx) {
+                                  setStatPopover(null);
+                                }
                                 void runAction({ type: 'deposit_pc', partyIndex: idx });
                               }}
                               title="Cất Pokémon vào PC Box"
@@ -4190,33 +4214,6 @@ export function PokemonGame() {
                   })}
                 </div>
 
-                {statPopover && trainer.party[statPopover.partyIndex] && (
-                  <PokemonStatPopover
-                    mon={trainer.party[statPopover.partyIndex]!}
-                    partyIndex={statPopover.partyIndex}
-                    levelCap={levelCap}
-                    isLead={statPopover.partyIndex === trainer.activePartyIndex}
-                    swapPartySlot={swapPartySlot}
-                    busy={busy}
-                    anchorRect={statPopover.anchorRect}
-                    onClose={() => setStatPopover(null)}
-                    onSetLead={(targetIdx) => void runAction({ type: 'set_lead', partyIndex: targetIdx })}
-                    onToggleSwap={(targetIdx) => {
-                      if (swapPartySlot !== null && swapPartySlot !== targetIdx) {
-                        const from = swapPartySlot;
-                        setSwapPartySlot(null);
-                        void runAction({ type: 'reorder_party', fromIndex: from, toIndex: targetIdx });
-                      } else {
-                        setSwapPartySlot((cur) => (cur === targetIdx ? null : targetIdx));
-                      }
-                    }}
-                    onInspectDex={(dexId) => {
-                      inspectPokemonInDex(dexId);
-                      setShowPokedex(true);
-                    }}
-                  />
-                )}
-
                 {(() => {
                   const allRoster = [...trainer.party, ...trainer.box];
                   const selectedCompare = compareUids
@@ -4490,21 +4487,38 @@ export function PokemonGame() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {indexed.map(({ mon, originalIdx }) => {
                         const isOverCap = mon.level > levelCap;
+                        const isBoxPopoverOpen =
+                          statPopover?.location === 'box' && statPopover.boxUid === mon.uid;
+                        const boxIvSum = ivSumOf(mon);
+                        const boxEvSum = evSumOf(mon);
                         return (
                           <div
                             key={mon.uid}
+                            data-box-card-uid={mon.uid}
                             onClick={(e) => {
                               if ((e.target as HTMLElement).closest('button, select, input, a')) return;
+                              const anchorRect = toPopoverAnchorRect(e.currentTarget);
                               inspectPokemonInDex(mon.dexId);
                               setSelectedBoxUid((cur) => (cur === mon.uid ? null : mon.uid));
+                              setStatPopover((cur) =>
+                                cur?.location === 'box' && cur.boxUid === mon.uid
+                                  ? null
+                                  : {
+                                      location: 'box',
+                                      boxUid: mon.uid,
+                                      anchorRect,
+                                    },
+                              );
                             }}
-                            title="Click thẻ để xem chi tiết trong Pokédex"
+                            title="Click thẻ để mở Graph Popover EV/IV & xem Pokédex"
                             className={`border p-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                              selectedBoxUid === mon.uid
-                                ? 'border-warning bg-warning/10'
-                                : isOverCap
-                                  ? 'border-error/40 bg-error/5 hover:border-warning/60'
-                                  : 'border-base-300 bg-base-100 hover:border-warning/60'
+                              isBoxPopoverOpen
+                                ? 'border-info bg-info/15 ring-1 ring-info/80'
+                                : selectedBoxUid === mon.uid
+                                  ? 'border-warning bg-warning/10'
+                                  : isOverCap
+                                    ? 'border-error/40 bg-error/5 hover:border-warning/60'
+                                    : 'border-base-300 bg-base-100 hover:border-warning/60'
                             }`}
                           >
                             <div className="min-w-0">
@@ -4543,7 +4557,10 @@ export function PokemonGame() {
                                 )}
                               </div>
                               <div className="text-[9px] text-base-content/60">
-                                Lv.{mon.level} [{mon.types.join('/')}] | ATK:{mon.atk} SPE:{mon.spe}
+                                Lv.{mon.level} [{mon.types.join('/')}] | ATK:{mon.atk} SPE:{mon.spe} | IV:{boxIvSum}/186 EV:{boxEvSum}/510
+                                <span className="ml-1.5 text-[8px] text-info underline decoration-dotted">
+                                  {fmtUi('[📊 Graph EV/IV]')}
+                                </span>
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
@@ -4588,6 +4605,9 @@ export function PokemonGame() {
                                 type="button"
                                 disabled={busy || isOverCap}
                                 onClick={() => {
+                                  if (statPopover?.location === 'box' && statPopover.boxUid === mon.uid) {
+                                    setStatPopover(null);
+                                  }
                                   if (targetSlot !== null) {
                                     setSwapPartySlot(null);
                                     void runAction({
@@ -4613,7 +4633,12 @@ export function PokemonGame() {
                               <button
                                 type="button"
                                 disabled={busy || Boolean(mon.isFavorite)}
-                                onClick={() => void runAction({ type: 'transfer_pc', boxIndex: originalIdx })}
+                                onClick={() => {
+                                  if (statPopover?.location === 'box' && statPopover.boxUid === mon.uid) {
+                                    setStatPopover(null);
+                                  }
+                                  void runAction({ type: 'transfer_pc', boxIndex: originalIdx });
+                                }}
                                 title={
                                   mon.isFavorite
                                     ? 'Đã khóa Favorite — hãy mở khóa trước khi Release'
@@ -4631,6 +4656,83 @@ export function PokemonGame() {
                   );
                 })()}
               </div>
+
+              {statPopover &&
+                (() => {
+                  if (statPopover.location === 'party') {
+                    const mon = trainer.party[statPopover.partyIndex];
+                    if (!mon) return null;
+                    return (
+                      <PokemonStatPopover
+                        mon={mon}
+                        location="party"
+                        partyIndex={statPopover.partyIndex}
+                        levelCap={levelCap}
+                        isLead={statPopover.partyIndex === trainer.activePartyIndex}
+                        swapPartySlot={swapPartySlot}
+                        busy={busy}
+                        anchorRect={statPopover.anchorRect}
+                        onClose={() => setStatPopover(null)}
+                        onSetLead={(targetIdx) => void runAction({ type: 'set_lead', partyIndex: targetIdx })}
+                        onToggleSwap={(targetIdx) => {
+                          if (swapPartySlot !== null && swapPartySlot !== targetIdx) {
+                            const from = swapPartySlot;
+                            setSwapPartySlot(null);
+                            void runAction({ type: 'reorder_party', fromIndex: from, toIndex: targetIdx });
+                          } else {
+                            setSwapPartySlot((cur) => (cur === targetIdx ? null : targetIdx));
+                          }
+                        }}
+                        onInspectDex={(dexId) => {
+                          inspectPokemonInDex(dexId);
+                          setShowPokedex(true);
+                        }}
+                      />
+                    );
+                  }
+                  const boxIndex = trainer.box.findIndex((m) => m.uid === statPopover.boxUid);
+                  const boxMon = boxIndex >= 0 ? trainer.box[boxIndex] : undefined;
+                  if (!boxMon) return null;
+                  const targetSlot =
+                    swapPartySlot !== null && trainer.party[swapPartySlot]
+                      ? swapPartySlot
+                      : trainer.party.length >= 6
+                        ? trainer.party.length - 1
+                        : null;
+                  const moveToPartyLabel =
+                    targetSlot !== null
+                      ? `Swap → #${targetSlot + 1}`
+                      : '+ To Party';
+                  return (
+                    <PokemonStatPopover
+                      mon={boxMon}
+                      location="box"
+                      boxIndex={boxIndex}
+                      levelCap={levelCap}
+                      swapPartySlot={swapPartySlot}
+                      busy={busy}
+                      anchorRect={statPopover.anchorRect}
+                      moveToPartyLabel={moveToPartyLabel}
+                      onMoveToParty={() => {
+                        if (targetSlot !== null) {
+                          setSwapPartySlot(null);
+                          void runAction({
+                            type: 'swap_party_box',
+                            partyIndex: targetSlot,
+                            boxIndex,
+                          });
+                        } else {
+                          void runAction({ type: 'withdraw_pc', boxIndex });
+                        }
+                      }}
+                      onClose={() => setStatPopover(null)}
+                      onInspectDex={(dexId) => {
+                        inspectPokemonInDex(dexId);
+                        setShowPokedex(true);
+                      }}
+                    />
+                  );
+                })()}
             </div>
           ) : tab === 'dispatch' ? (
             /* Dispatch Missions (Non-blocking EXP farming) */

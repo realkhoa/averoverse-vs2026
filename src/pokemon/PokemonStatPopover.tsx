@@ -1,8 +1,8 @@
 /**
  * @file src/pokemon/PokemonStatPopover.tsx
- * @brief Floating Party Pokémon Menu & Dual-Layer EV/IV Radar Graph Popover.
+ * @brief Floating Party & PC Box Pokémon Menu & Dual-Layer EV/IV Radar Graph Popover.
  * @details Renders an interactive hexagon radar graph (`IV 0..31` vs `EV 0..252`), 6-stat progress breakdown
- *          with Nature `+10% / -10%` indicators, and quick party actions (`Set Lead`, `Swap Slot`, `Pokédex`).
+ *          with Nature `+10% / -10%` indicators, and quick actions (`Set Lead`, `Swap Slot`, `To Party`, `Pokédex`).
  *          Switches seamlessly to a pure monospace ASCII bar layout in Stealth Mode (`zero <svg>` elements).
  */
 
@@ -84,14 +84,18 @@ export interface PopoverAnchorRect {
  * @brief Props for {@link PokemonStatPopover}.
  */
 export interface PokemonStatPopoverProps {
-  /** Target owned Pokémon inspected from the trainer's Party. */
+  /** Target owned Pokémon inspected from the trainer's Party or PC Box. */
   readonly mon: PokemonOwnedInstance;
-  /** Zero-based Party slot index (`0..5`). */
-  readonly partyIndex: number;
-  /** Current Party obedience level cap used to enable/disable `Set Lead`. */
+  /** Storage container origin (`'party'` default or `'box'` for PC Storage). */
+  readonly location?: 'party' | 'box';
+  /** Zero-based Party slot index (`0..5`) when `location === 'party'`. */
+  readonly partyIndex?: number;
+  /** Zero-based PC Box index when `location === 'box'`. */
+  readonly boxIndex?: number;
+  /** Current Party obedience level cap used to enable/disable `Set Lead` and `To Party`. */
   readonly levelCap: number;
   /** Whether this Pokémon is currently the active Battle Lead (`partyIndex === activePartyIndex`). */
-  readonly isLead: boolean;
+  readonly isLead?: boolean;
   /** Currently selected source slot index for manual Party/PC swapping, or `null`. */
   readonly swapPartySlot: number | null;
   /** Disable interactive mutation buttons while an async Worker request is running. */
@@ -104,6 +108,10 @@ export interface PokemonStatPopoverProps {
   readonly onSetLead?: (partyIndex: number) => void;
   /** Callback selecting this slot for Swap Mode (or immediately swapping with `swapPartySlot`). */
   readonly onToggleSwap?: (partyIndex: number) => void;
+  /** Callback withdrawing or swapping a PC Box Pokémon into the active Party. */
+  readonly onMoveToParty?: () => void;
+  /** Custom label for the PC Box `To Party` / `Swap` action button. */
+  readonly moveToPartyLabel?: string;
   /** Callback jumping to this species in the Pokédex drawer/tab. */
   readonly onInspectDex?: (dexId: number) => void;
 }
@@ -250,15 +258,19 @@ export function computeClampedPopoverPosition(
  */
 export function PokemonStatPopover({
   mon,
-  partyIndex,
+  location = 'party',
+  partyIndex = 0,
+  boxIndex = 0,
   levelCap,
-  isLead,
+  isLead = false,
   swapPartySlot,
   busy = false,
   anchorRect,
   onClose,
   onSetLead,
   onToggleSwap,
+  onMoveToParty,
+  moveToPartyLabel,
   onInspectDex,
 }: PokemonStatPopoverProps) {
   const { isStealth } = useUiMode();
@@ -280,7 +292,7 @@ export function PokemonStatPopover({
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (popoverRef.current?.contains(target)) return;
-      if (target.closest('[data-party-card-idx]')) return;
+      if (target.closest('[data-party-card-idx], [data-box-card-uid]')) return;
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -354,7 +366,9 @@ export function PokemonStatPopover({
       <div className="flex items-start justify-between gap-2 border-b border-base-300 pb-1.5">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-base-content/50 font-semibold">#{partyIndex + 1}</span>
+            <span className="text-base-content/50 font-semibold">
+              {location === 'box' ? `PC #${boxIndex + 1}` : `#${partyIndex + 1}`}
+            </span>
             <span className="font-bold text-[11px] truncate">
               {formatDexId(mon.dexId)} {displayName}
             </span>
@@ -629,7 +643,7 @@ export function PokemonStatPopover({
       {/* Menu Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-base-300">
         <div className="flex flex-wrap items-center gap-1">
-          {!isLead && onSetLead && (
+          {location === 'party' && !isLead && onSetLead && (
             <button
               type="button"
               disabled={busy || mon.level > levelCap}
@@ -643,7 +657,7 @@ export function PokemonStatPopover({
               <span>Đặt Lead</span>
             </button>
           )}
-          {onToggleSwap && (
+          {location === 'party' && onToggleSwap && (
             <button
               type="button"
               disabled={busy}
@@ -667,6 +681,20 @@ export function PokemonStatPopover({
                     ? `Đổi ↔ #${swapPartySlot + 1}`
                     : 'Chọn đổi Slot'}
               </span>
+            </button>
+          )}
+          {location === 'box' && onMoveToParty && (
+            <button
+              type="button"
+              disabled={busy || mon.level > levelCap}
+              onClick={() => {
+                onMoveToParty();
+                onClose();
+              }}
+              className="border border-info/60 bg-info/15 px-1.5 py-0.5 text-[9px] text-info font-semibold hover:bg-info/25 disabled:opacity-35 inline-flex items-center gap-1"
+            >
+              <UiIcon icon={RefreshCw} ascii="[PTY]" className="h-3 w-3" />
+              <span>{moveToPartyLabel ?? '+ To Party'}</span>
             </button>
           )}
           {onInspectDex && (

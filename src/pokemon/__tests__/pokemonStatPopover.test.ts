@@ -130,4 +130,30 @@ describe('PokemonStatPopover helpers & rendering', () => {
     expect(stealthHtml).toContain('IV 163/186');
     expect(stealthHtml).toContain('EV 508/510');
   });
+
+  it('renders PC Box inspection metadata and Swap/To-Party button when location is box', () => {
+    const mon = makeSampleMon({ uid: 'box-mon-7', level: 160 });
+    const html = renderToStaticMarkup(
+      createElement(UiModeProvider, {
+        initialMode: 'normal',
+        children: createElement(PokemonStatPopover, {
+          mon,
+          location: 'box',
+          boxIndex: 6,
+          levelCap: 150,
+          swapPartySlot: 1,
+          moveToPartyLabel: 'Swap → #2',
+          onMoveToParty: () => undefined,
+          onInspectDex: () => undefined,
+          onClose: () => undefined,
+        }),
+      }),
+    );
+
+    expect(html).toContain('PC #7');
+    expect(html).toContain('Garchomp');
+    expect(html).toContain('Swap → #2');
+    expect(html).toContain('Pokédex');
+    expect(html).not.toContain('Đặt Lead');
+  });
 });

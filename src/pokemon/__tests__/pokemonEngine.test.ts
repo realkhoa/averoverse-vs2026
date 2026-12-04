@@ -41,6 +41,7 @@ import {
   pickWeightedWildIds,
   RARITY_CONFIG,
   recommendPartyCounters,
+  resolvePokemonRarity,
   rollAmbushPackSize,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
@@ -2291,5 +2292,66 @@ describe('pokemonEngine', () => {
       battleState = applyPokemonActionPure(battleState, { type: 'pve_fight', moveIndex: 0 }, () => 0.5).state;
     }
     expect(battleState.activeEncounter).toBeNull();
+  });
+
+  it('scales battle damage strictly via IV/EV stats, fixes held item / defeatist bugs, and enforces Mythical rarity', () => {
+    // 1. IV 31 + EV 252 meaningfully increases ATK and dealt battle damage vs IV 0 + EV 0
+    const baseStats = { hp: 100, atk: 120, def: 100, spa: 100, spd: 100, spe: 100 };
+    const zeroStats = computeScaledStats(
+      baseStats,
+      100,
+      'hardy',
+      { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      'mythical',
+    );
+    const maxStats = computeScaledStats(
+      baseStats,
+      100,
+      'adamant',
+      { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+      { hp: 0, atk: 252, def: 0, spa: 0, spd: 0, spe: 252 },
+      'mythical',
+    );
+    expect(maxStats.atk).toBeGreaterThan(zeroStats.atk + 150);
+
+    const target = { types: ['normal'], def: 150, spd: 150 };
+    const physMove = { name: 'brick-break', type: 'fighting', category: 'physical' as const, power: 75, accuracy: 100, pp: 15, maxPp: 15 };
+    const dmgZero = computeBattleDamage({ level: 100, types: ['fighting'], atk: zeroStats.atk, spa: zeroStats.spa }, target, physMove, () => 0.5);
+    const dmgMax = computeBattleDamage({ level: 100, types: ['fighting'], atk: maxStats.atk, spa: maxStats.spa }, target, physMove, () => 0.5);
+    expect(dmgMax.damage).toBeGreaterThan(Math.round(dmgZero.damage * 1.45));
+    expect(dmgMax.modifierNotes).toContain('STAB x1.5');
+
+    // 2. Type plates/boosters only boost matching move type; utility held items (eviolite, heavy-duty-boots) do NOT add damage; expert-belt only boosts SE hits
+    const waterMove = { name: 'surf', type: 'water', category: 'special' as const, power: 90, accuracy: 100, pp: 15, maxPp: 15 };
+    const fireMove = { name: 'flamethrower', type: 'fire', category: 'special' as const, power: 90, accuracy: 100, pp: 15, maxPp: 15 };
+    const neutralWaterNoItem = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150 }, target, waterMove, () => 0.5).damage;
+    const waterWithFlamePlate = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150, heldItem: 'flame-plate' }, target, waterMove, () => 0.5).damage;
+    const fireWithFlamePlate = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150, heldItem: 'flame-plate' }, target, fireMove, () => 0.5);
+    expect(waterWithFlamePlate).toBe(neutralWaterNoItem);
+    expect(fireWithFlamePlate.damage).toBeGreaterThan(neutralWaterNoItem);
+    expect(fireWithFlamePlate.modifierNotes?.some((n) => n.includes('Flame Plate'))).toBe(true);
+
+    const waterWithBoots = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150, heldItem: 'heavy-duty-boots' }, target, waterMove, () => 0.5).damage;
+    const waterWithEviolite = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150, heldItem: 'eviolite' }, target, waterMove, () => 0.5).damage;
+    expect(waterWithBoots).toBe(neutralWaterNoItem);
+    expect(waterWithEviolite).toBe(neutralWaterNoItem);
+
+    const neutralExpertBelt = computeBattleDamage({ level: 50, types: ['dragon'], atk: 120, spa: 150, heldItem: 'expert-belt' }, target, waterMove, () => 0.5).damage;
+    const seNoItem = computeBattleDamage({ level: 50, types: ['dragon'], atk: 150, spa: 120 }, target, physMove, () => 0.5).damage;
+    const seExpertBelt = computeBattleDamage({ level: 50, types: ['dragon'], atk: 150, spa: 120, heldItem: 'expert-belt' }, target, physMove, () => 0.5).damage;
+    expect(neutralExpertBelt).toBe(neutralWaterNoItem);
+    expect(seExpertBelt).toBeGreaterThan(seNoItem);
+
+    // 3. Defeatist only halves damage at <= 50% HP
+    const fullDefeatist = computeBattleDamage({ level: 50, types: ['fighting'], atk: 150, spa: 100, hp: 100, maxHp: 100, ability: 'defeatist' }, target, physMove, () => 0.5).damage;
+    const noAbDmg = computeBattleDamage({ level: 50, types: ['fighting'], atk: 150, spa: 100, hp: 100, maxHp: 100 }, target, physMove, () => 0.5).damage;
+    const lowDefeatist = computeBattleDamage({ level: 50, types: ['fighting'], atk: 150, spa: 100, hp: 40, maxHp: 100, ability: 'defeatist' }, target, physMove, () => 0.5).damage;
+    expect(fullDefeatist).toBe(noAbDmg);
+    expect(lowDefeatist).toBeLessThanOrEqual(Math.ceil(noAbDmg * 0.52));
+
+    // 4. resolvePokemonRarity always enforces 'mythical' for MYTHICAL_DEX_IDS even with stale explicitRarity
+    expect(resolvePokemonRarity(493, baseStats, 'epic')).toBe('mythical');
+    expect(resolvePokemonRarity(150, baseStats, 'epic')).toBe('legendary');
   });
 });
