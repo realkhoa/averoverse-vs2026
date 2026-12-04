@@ -3,6 +3,7 @@ import {
   getRestaurantAmbienceOverview,
   RUSH_HOUR_WINDOW_MS,
 } from '@averoverse-restaurant';
+import { computeBuildCommitPlan, getLayoutGridSize } from '@averoverse-spatial';
 import {
   AlertTriangle,
   Camera,
@@ -18,7 +19,11 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { selectActiveRestaurant, useBistroStore } from '../store/useBistroStore';
+import {
+  getBaselineOwnedAssets,
+  selectActiveRestaurant,
+  useBistroStore,
+} from '../store/useBistroStore';
 import {
   GRAPHICS_PRESET_LABELS,
   type FpsLimit,
@@ -60,6 +65,10 @@ export function TopTelemetryBar() {
   const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
   const enterBuildMode = useBistroStore((s) => s.enterBuildMode);
   const buildMode = useBistroStore((s) => s.buildMode);
+  const draftLayout = useBistroStore((s) => s.draftLayout);
+  const draftBaselineLayout = useBistroStore((s) => s.draftBaselineLayout);
+  const draftPendingSales = useBistroStore((s) => s.draftPendingSales);
+  const draftTargetExpansionLevel = useBistroStore((s) => s.draftTargetExpansionLevel);
   const graphicsSettings = useBistroStore((s) => s.graphicsSettings);
   const measuredFps = useBistroStore((s) => s.measuredFps);
   const setGraphicsPreset = useBistroStore((s) => s.setGraphicsPreset);
@@ -103,6 +112,28 @@ export function TopTelemetryBar() {
 
   const restaurant = useBistroStore(selectActiveRestaurant);
   const balanceVnd = useBistroStore((s) => (s.visitingState ?? s.gardenState).balanceVnd);
+  const commitPlan = useMemo(() => {
+    if (!buildMode || !draftLayout) return null;
+    const baselineLayout = draftBaselineLayout ?? restaurant.layout;
+    const curExp = getLayoutGridSize(baselineLayout).expansionLevel;
+    return computeBuildCommitPlan({
+      baselineOwnedAssets: getBaselineOwnedAssets(restaurant),
+      draftLayout,
+      pendingSales: draftPendingSales,
+      currentExpansionLevel: curExp,
+      targetExpansionLevel: draftTargetExpansionLevel,
+      currentBalanceVnd: balanceVnd,
+      playerLevel: restaurant.level,
+    });
+  }, [
+    buildMode,
+    draftLayout,
+    draftBaselineLayout,
+    draftPendingSales,
+    draftTargetExpansionLevel,
+    restaurant,
+    balanceVnd,
+  ]);
   const overview = useMemo(() => getRestaurantAmbienceOverview(restaurant), [restaurant]);
   const isOpen = restaurant.operatingStatus !== 'CLOSED';
   const xpRequired = Math.max(120, restaurant.level * 120);
@@ -182,6 +213,30 @@ export function TopTelemetryBar() {
             <span className="inline lg:hidden font-num text-xs font-extrabold tracking-tight text-[#ffd369]">
               {formatVndCompact(balanceVnd)}
             </span>
+            {buildMode && commitPlan && commitPlan.netDeltaVnd !== 0 && (
+              <span
+                className="font-num rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none"
+                style={{
+                  background:
+                    commitPlan.netDeltaVnd > 0
+                      ? 'rgba(34, 197, 94, 0.25)'
+                      : commitPlan.projectedBalanceVnd < 0
+                        ? 'rgba(239, 68, 68, 0.35)'
+                        : 'rgba(244, 63, 94, 0.24)',
+                  color:
+                    commitPlan.netDeltaVnd > 0
+                      ? '#86efac'
+                      : commitPlan.projectedBalanceVnd < 0
+                        ? '#fecaca'
+                        : '#fda4af',
+                }}
+                title={`Số dư sau khi lưu: ${formatVnd(commitPlan.projectedBalanceVnd)}`}
+              >
+                {commitPlan.netDeltaVnd > 0
+                  ? `+${formatVndCompact(commitPlan.netDeltaVnd)}`
+                  : `-${formatVndCompact(Math.abs(commitPlan.netDeltaVnd))}`}
+              </span>
+            )}
           </button>
 
           {/* Compact Combined Rating · Ambience · Streak Capsule */}

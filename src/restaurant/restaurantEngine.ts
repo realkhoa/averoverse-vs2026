@@ -9,6 +9,7 @@ import {
   BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
   BistroLayoutState,
+  BuildCommitPlan,
   DECOR_BY_ID,
   DEFAULT_OWNED_SURFACES,
   DEFAULT_TABLE_COORDS,
@@ -26,6 +27,7 @@ import {
   WALL_EDGE_BY_ID,
   WallStyleSurfaceId,
   computeBistroAmbience,
+  computeBuildCommitPlan,
   computeOrderCookTravelSec,
   computeOrderServeDurationSec,
   computeTableDecorAuras,
@@ -3655,12 +3657,29 @@ export function saveRestaurantLayout(
   metrics?: SpatialRoutingMetrics;
   readiness?: RestaurantReadinessReport;
 } {
-  const normalized = normalizeBistroLayout(rawLayout, {
+  // Check asset ownership counts across ALL placed items
+  const prevLayout = normalizeBistroLayout(state.layout, {
     tableCount: state.tableCount,
     stoveTier: state.stoveTier,
     drinkBarTier: state.drinkBarTier,
     fridgeCapacity: state.fridgeCapacity,
   });
+  const prevDims = getLayoutGridSize(prevLayout);
+  const clampedTier = BISTRO_EXPANSION_TIERS[prevDims.expansionLevel] ?? BISTRO_EXPANSION_TIERS[0];
+  const normalized = normalizeBistroLayout(
+    {
+      ...rawLayout,
+      expansionLevel: clampedTier.level,
+      gridWidth: clampedTier.width,
+      gridHeight: clampedTier.height,
+    },
+    {
+      tableCount: state.tableCount,
+      stoveTier: state.stoveTier,
+      drinkBarTier: state.drinkBarTier,
+      fridgeCapacity: state.fridgeCapacity,
+    },
+  );
   const errors: string[] = [];
 
   // Check surface ownership
@@ -3675,13 +3694,6 @@ export function saveRestaurantLayout(
     errors.push('Kiểu tường chưa được mở khóa.');
   }
 
-  // Check asset ownership counts across ALL placed items
-  const prevLayout = normalizeBistroLayout(state.layout, {
-    tableCount: state.tableCount,
-    stoveTier: state.stoveTier,
-    drinkBarTier: state.drinkBarTier,
-    fridgeCapacity: state.fridgeCapacity,
-  });
   const ownedAssets =
     state.unifiedBuildV2 && state.ownedAssets
       ? state.ownedAssets
@@ -3747,6 +3759,7 @@ export function saveRestaurantLayout(
     state: {
       ...state,
       unifiedBuildV2: true,
+      ownedAssets: { ...ownedAssets },
       layout: normalized,
       tableCount: cap.tableCount,
       stoveTier: cap.stoveTier,
@@ -3769,5 +3782,234 @@ export function saveRestaurantLayout(
     ambience,
     metrics: readiness.validation.metrics,
     readiness,
+  };
+}
+
+export interface CommitRestaurantBuildPayload {
+  layout: BistroLayoutState;
+  pendingSales?: Record<string, number>;
+  targetExpansionLevel?: number;
+  desiredOperatingStatus?: 'OPEN' | 'CLOSED';
+}
+
+export interface CommitRestaurantBuildResult {
+  ok: boolean;
+  state: RestaurantState;
+  nextBalanceVnd: number;
+  errors: string[];
+  ambience?: AmbienceBreakdown;
+  metrics?: SpatialRoutingMetrics;
+  readiness?: RestaurantReadinessReport;
+  plan?: BuildCommitPlan;
+  summary?: {
+    boughtCount: number;
+    soldCount: number;
+    expansionLabel: string | null;
+    netDeltaVnd: number;
+  };
+}
+
+/**
+ * Atomic server-authoritative build commit:
+ * Validates expansion tier, surface unlocks, warehouse vs needed purchases, staged 65% resales,
+ * net VND affordability, spatial collisions, BFS reachability, and table-chair pairing BEFORE mutating state.
+ * Reopens restaurant automatically when `desiredOperatingStatus === 'OPEN'` and readiness passes.
+ */
+export function commitRestaurantBuild(
+  state: RestaurantState,
+  balanceVnd: number,
+  payload: CommitRestaurantBuildPayload,
+): CommitRestaurantBuildResult {
+  const prevLayout = normalizeBistroLayout(state.layout, {
+    tableCount: state.tableCount,
+    stoveTier: state.stoveTier,
+    drinkBarTier: state.drinkBarTier,
+    fridgeCapacity: state.fridgeCapacity,
+  });
+  const prevDims = getLayoutGridSize(prevLayout);
+  const baselineOwnedAssets =
+    state.unifiedBuildV2 && state.ownedAssets
+      ? { ...state.ownedAssets }
+      : deriveDefaultOwnedAssetsFromLayout(prevLayout, state.ownedDecor);
+
+  const requestedExpansion =
+    typeof payload.targetExpansionLevel === 'number'
+      ? Math.floor(payload.targetExpansionLevel)
+      : prevDims.expansionLevel;
+  const expansionValid =
+    requestedExpansion >= prevDims.expansionLevel &&
+    requestedExpansion < BISTRO_EXPANSION_TIERS.length;
+  const effectiveExpansionLevel = expansionValid ? requestedExpansion : prevDims.expansionLevel;
+  const targetTier = BISTRO_EXPANSION_TIERS[effectiveExpansionLevel] ?? BISTRO_EXPANSION_TIERS[0];
+
+  // Enforce authoritative server dimensions matching validated expansion tier
+  const normalized = normalizeBistroLayout(
+    {
+      ...payload.layout,
+      expansionLevel: targetTier.level,
+      gridWidth: targetTier.width,
+      gridHeight: targetTier.height,
+    },
+    {
+      tableCount: state.tableCount,
+      stoveTier: state.stoveTier,
+      drinkBarTier: state.drinkBarTier,
+      fridgeCapacity: state.fridgeCapacity,
+    },
+  );
+
+  const errors: string[] = [];
+  if (!expansionValid) {
+    errors.push('Cấp độ mở rộng mặt bằng không hợp lệ.');
+  }
+
+  const ownedSurfaces = new Set([...DEFAULT_OWNED_SURFACES, ...(state.ownedSurfaces ?? [])]);
+  if (!ownedSurfaces.has(normalized.surfaces.diningFloor)) {
+    errors.push('Sàn khu ăn uống chưa được mở khóa.');
+  }
+  if (!ownedSurfaces.has(normalized.surfaces.kitchenTile)) {
+    errors.push('Gạch bếp chưa được mở khóa.');
+  }
+  if (!ownedSurfaces.has(normalized.surfaces.wallStyle)) {
+    errors.push('Kiểu tường chưa được mở khóa.');
+  }
+
+  const plan = computeBuildCommitPlan({
+    baselineOwnedAssets,
+    draftLayout: normalized,
+    pendingSales: payload.pendingSales,
+    currentExpansionLevel: prevDims.expansionLevel,
+    targetExpansionLevel: effectiveExpansionLevel,
+    currentBalanceVnd: balanceVnd,
+    playerLevel: state.level,
+  });
+  errors.push(...plan.errors);
+
+  const menuInfo = menuKindsPresent(state.activeMenu);
+  const chefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const waiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
+  const readiness = evaluateRestaurantReadiness(normalized, {
+    activeMenuHasFood: menuInfo.hasFood,
+    activeMenuHasDrink: menuInfo.hasDrink,
+    assignedChefs: chefs,
+    assignedWaiters: waiters,
+  });
+  errors.push(...readiness.validation.errors);
+
+  const cap = readiness.capacities;
+  if (cap.tableCount > MAX_TABLES) {
+    errors.push(`Tối đa ${MAX_TABLES} bàn ăn trên sàn.`);
+  }
+
+  if (errors.length > 0) {
+    return {
+      ok: false,
+      state,
+      nextBalanceVnd: balanceVnd,
+      errors,
+      readiness,
+      plan,
+    };
+  }
+
+  const nextOwnedAssets: Record<string, number> = { ...baselineOwnedAssets };
+  let boughtCount = 0;
+  let soldCount = 0;
+  for (const [id, qty] of Object.entries(plan.toBuyById)) {
+    if (qty > 0) {
+      nextOwnedAssets[id] = (nextOwnedAssets[id] ?? 0) + qty;
+      boughtCount += qty;
+    }
+  }
+  for (const [id, qty] of Object.entries(plan.toSellById)) {
+    if (qty > 0) {
+      const rem = (nextOwnedAssets[id] ?? 0) - qty;
+      if (rem > 0) nextOwnedAssets[id] = rem;
+      else delete nextOwnedAssets[id];
+      soldCount += qty;
+    }
+  }
+  for (const [id, qty] of Object.entries(nextOwnedAssets)) {
+    if (qty <= 0) delete nextOwnedAssets[id];
+  }
+
+  const nextBalanceVnd = balanceVnd + plan.netDeltaVnd;
+  const ambience = computeBistroAmbience(normalized, undefined, readiness.validation.metrics);
+  const desired = payload.desiredOperatingStatus;
+  const nextOperatingStatus: 'OPEN' | 'CLOSED' = !readiness.canOpen
+    ? 'CLOSED'
+    : desired === 'OPEN'
+      ? 'OPEN'
+      : desired === 'CLOSED'
+        ? 'CLOSED'
+        : state.operatingStatus ?? 'OPEN';
+
+  const stations = listStaffStations(normalized, readiness.validation.grid);
+  const syncedTables = syncTableSlotsToCount(state.tables, cap.tableCount);
+  const syncedRoster = state.staffRoster.map((s) => ({
+    ...s,
+    station: s.station ? { ...s.station } : s.station,
+  }));
+  const syncedOrders = state.orders.map((o) => ({ ...o }));
+  reconcileStationSlots(syncedRoster, stations);
+  reconcileStaffOrderLocks(syncedRoster, syncedOrders, syncedTables);
+
+  const expansionLabel =
+    plan.expansionSteps.length > 0
+      ? `${targetTier.width}×${targetTier.height}m`
+      : null;
+
+  const billParts: string[] = [];
+  if (expansionLabel) billParts.push(`Mở rộng ${expansionLabel}`);
+  if (boughtCount > 0) billParts.push(`Mua +${boughtCount} món`);
+  if (soldCount > 0) billParts.push(`Bán ${soldCount} món`);
+  if (plan.netDeltaVnd < 0) {
+    billParts.push(`-${Math.abs(plan.netDeltaVnd).toLocaleString('en-US')} đ`);
+  } else if (plan.netDeltaVnd > 0) {
+    billParts.push(`+${plan.netDeltaVnd.toLocaleString('en-US')} đ`);
+  }
+  const billNote = billParts.length > 0 ? ` (${billParts.join(' · ')})` : '';
+  const statusNote =
+    nextOperatingStatus === 'CLOSED' && !readiness.canOpen
+      ? ` — Tạm đóng (thiếu ${readiness.hardMissingCount} mục mở cửa)`
+      : nextOperatingStatus === 'OPEN'
+        ? ' — Đã mở cửa đón khách!'
+        : '';
+
+  return {
+    ok: true,
+    nextBalanceVnd,
+    errors: [],
+    ambience,
+    metrics: readiness.validation.metrics,
+    readiness,
+    plan,
+    summary: {
+      boughtCount,
+      soldCount,
+      expansionLabel,
+      netDeltaVnd: plan.netDeltaVnd,
+    },
+    state: {
+      ...state,
+      unifiedBuildV2: true,
+      ownedAssets: nextOwnedAssets,
+      layout: normalized,
+      tableCount: cap.tableCount,
+      stoveTier: cap.stoveTier,
+      drinkBarTier: cap.drinkBarTier,
+      fridgeCapacity: cap.fridgeCapacityKg,
+      tables: syncedTables,
+      orders: syncedOrders,
+      staffRoster: syncedRoster,
+      operatingStatus: nextOperatingStatus,
+      ambienceScore: ambience.score,
+      totalUpgradeSpendVnd:
+        (state.totalUpgradeSpendVnd ?? 0) + plan.buyCostVnd + plan.expansionCostVnd,
+      logs: [
+        `🏗️ Lưu bố cục ${ambience.score}/100 Amb · ${cap.tableCount} bàn${billNote}${statusNote}`,
+        ...state.logs,
+      ].slice(0, 25),
+    },
   };
 }

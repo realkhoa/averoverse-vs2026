@@ -11,7 +11,11 @@ import {
 import { storageAdapter } from '../platform/platformAdapter';
 import { fetchGameCatalog, fetchGameState } from '../sdk/bistroApi';
 import { BistroSocketClient } from '../sdk/bistroSocket';
-import { applyOptimisticRestaurantAction, useBistroStore } from '../store/useBistroStore';
+import {
+  applyOptimisticRestaurantAction,
+  selectBuildCommitPlan,
+  useBistroStore,
+} from '../store/useBistroStore';
 import {
   AUTH_TOKEN_KEY,
   buildApiUrl,
@@ -240,7 +244,7 @@ describe('bistro-3d SDK URL, auth storage & remember account config', () => {
     expect(useBistroStore.getState().draftLayout?.surfaces.kitchenTile).toBe('quarry_slate');
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Selecting a 1x1 floor tile or 1m wallpaper from Shop places & deducts on placement click
+    // Selecting a 1x1 floor tile or 1m wallpaper from Shop stages changes locally (0 premature charge / 0 network call)
     useBistroStore.getState().setSelectedBuildTarget({
       kind: 'surface_unit',
       surfaceId: 'terracotta_checker',
@@ -249,18 +253,23 @@ describe('bistro-3d SDK URL, auth storage & remember account config', () => {
     const balanceBeforeTile = useBistroStore.getState().gardenState.balanceVnd;
     useBistroStore.getState().placeOrMoveAtCell(6, 5);
     expect(useBistroStore.getState().draftLayout?.floorTiles?.['6,5']).toBe('terracotta_checker');
-    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeTile - 12_000);
+    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeTile);
+    expect(selectBuildCommitPlan(useBistroStore.getState())?.buyCostVnd).toBe(12_000);
+    expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Selecting a 1m wallpaper panel places on back wall & deducts unit price
+    // Selecting a 1m wallpaper panel stages on back wall & updates live bill projection without mutating wallet
     useBistroStore.getState().setSelectedBuildTarget({
       kind: 'surface_unit',
       surfaceId: 'cedar_wainscot',
       mode: 'buy',
     });
-    const balanceBeforeWall = useBistroStore.getState().gardenState.balanceVnd;
     useBistroStore.getState().placeWallPanel('back:4');
     expect(useBistroStore.getState().draftLayout?.wallPanels?.['back:4']).toBe('cedar_wainscot');
-    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeWall - 15_000);
+    expect(useBistroStore.getState().gardenState.balanceVnd).toBe(balanceBeforeTile);
+    expect(selectBuildCommitPlan(useBistroStore.getState())?.projectedBalanceVnd).toBe(
+      balanceBeforeTile - 12_000 - 15_000,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
 
     store.exitBuildMode();
   });

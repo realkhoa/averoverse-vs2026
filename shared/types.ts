@@ -443,6 +443,13 @@ export type RestaurantActionPayload =
   | { type: 'buy_surface'; surfaceId: string }
   | { type: 'apply_surface'; surfaceId: string }
   | { type: 'save_layout'; layout: BistroLayoutState }
+  | {
+      type: 'commit_build';
+      layout: BistroLayoutState;
+      pendingSales?: Record<string, number>;
+      targetExpansionLevel?: number;
+      desiredOperatingStatus?: 'OPEN' | 'CLOSED';
+    }
   | { type: 'set_daily_special'; dishId: string | null }
   | { type: 'prioritize_order'; tableIndex: number }
   | { type: 'assist_table'; tableIndex: number }
@@ -574,6 +581,9 @@ export type GameSocketServerEvent =
       actionType: string;
       actionLog: string;
       actionMeta?: Record<string, unknown>;
+      world?: GardenWorldInfo;
+      state?: unknown;
+      market?: unknown;
       error?: string;
     }
   | {

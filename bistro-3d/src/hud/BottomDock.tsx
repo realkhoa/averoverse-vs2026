@@ -3,7 +3,12 @@ import {
   RESTAURANT_DISHES,
 } from '@averoverse-restaurant';
 import { useEffect, useMemo } from 'react';
-import { selectActiveRestaurant, useBistroStore, type BistroDrawerTab } from '../store/useBistroStore';
+import {
+  isBuildDraftDirty,
+  selectActiveRestaurant,
+  useBistroStore,
+  type BistroDrawerTab,
+} from '../store/useBistroStore';
 
 /**
  * @file bistro-3d/src/hud/BottomDock.tsx
@@ -42,6 +47,10 @@ export function BottomDock() {
   const enterBuildMode = useBistroStore((s) => s.enterBuildMode);
   const rotateBuildTarget = useBistroStore((s) => s.rotateBuildTarget);
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
+  const undoBuildDraft = useBistroStore((s) => s.undoBuildDraft);
+  const redoBuildDraft = useBistroStore((s) => s.redoBuildDraft);
+  const saveDraftLayoutToServer = useBistroStore((s) => s.saveDraftLayoutToServer);
+  const setBuildExitConfirmOpen = useBistroStore((s) => s.setBuildExitConfirmOpen);
   const setSelectedBuildTarget = useBistroStore((s) => s.setSelectedBuildTarget);
   const exitBuildMode = useBistroStore((s) => s.exitBuildMode);
 
@@ -79,8 +88,13 @@ export function BottomDock() {
         if (authModalOpen) {
           setAuthModalOpen(false);
         } else if (buildMode) {
-          if (useBistroStore.getState().selectedBuildTarget) {
+          const st = useBistroStore.getState();
+          if (st.selectedBuildTarget) {
             setSelectedBuildTarget(null);
+          } else if (st.buildExitConfirmOpen) {
+            setBuildExitConfirmOpen(false);
+          } else if (isBuildDraftDirty(st)) {
+            setBuildExitConfirmOpen(true);
           } else {
             exitBuildMode();
           }
@@ -95,9 +109,26 @@ export function BottomDock() {
       if (authModalOpen) return;
 
       if (buildMode) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) redoBuildDraft();
+          else undoBuildDraft();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+          e.preventDefault();
+          redoBuildDraft();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          void saveDraftLayoutToServer();
+          return;
+        }
         if (e.key === 'r' || e.key === 'R') {
           rotateBuildTarget();
-        } else if (e.key === 'x' || e.key === 'X') {
+        } else if (e.key === 'x' || e.key === 'X' || e.key === 'Delete' || e.key === 'Backspace') {
+          if (e.key === 'Backspace') e.preventDefault();
           storeSelectedItem();
         }
         return;
@@ -128,17 +159,21 @@ export function BottomDock() {
     cozyMode,
     enterBuildMode,
     exitBuildMode,
+    redoBuildDraft,
     resetCameraView,
     rotateBuildTarget,
     storeSelectedItem,
     running,
+    saveDraftLayoutToServer,
     setActiveDrawer,
     setAuthModalOpen,
+    setBuildExitConfirmOpen,
     setCozyMode,
     setRunning,
     setSelectedBuildTarget,
     setSelectedStationUid,
     setSelectedTableIndex,
+    undoBuildDraft,
     visitingOwner,
   ]);
 

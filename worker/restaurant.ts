@@ -13,6 +13,7 @@ import {
   buyRestaurantDecor,
   buyRestaurantSurface,
   claimRestaurantQuest,
+  commitRestaurantBuild,
   expandRestaurantFloor,
   getRestaurantAmbienceOverview,
   getRestaurantState,
@@ -266,6 +267,29 @@ export async function executeRestaurantAction(
         : { errors: res.errors, readiness: res.readiness };
       break;
     }
+    case 'commit_build': {
+      const res = commitRestaurantBuild(currentRest, nextState.balanceVnd, action);
+      ok = res.ok;
+      if (res.ok) {
+        nextState = {
+          ...nextState,
+          balanceVnd: res.nextBalanceVnd,
+          restaurant: res.state,
+        };
+      }
+      actionLog = res.ok
+        ? res.state.logs[0] ?? 'Saved Bistro layout'
+        : res.errors[0] ?? 'Bố cục chưa hợp lệ';
+      actionMeta = res.ok
+        ? {
+            ambience: res.ambience,
+            metrics: res.metrics,
+            readiness: res.readiness,
+            summary: res.summary,
+          }
+        : { errors: res.errors, readiness: res.readiness };
+      break;
+    }
     case 'set_daily_special': {
       const res = setRestaurantDailySpecial(currentRest, action.dishId);
       ok = res.ok;
@@ -316,7 +340,8 @@ export async function executeRestaurantAction(
     season: loaded.world.season,
   };
 
-  if (!options?.skipPersist) {
+  const shouldPersist = !options?.skipPersist && !(action.type === 'commit_build' && !ok);
+  if (shouldPersist) {
     await savePlayerGarden(db, ownerId, username, displayName, normalizedState, loaded.world);
   }
 
