@@ -29,6 +29,7 @@ import {
   applyMegaEvolution,
   applyStageDeltas,
   applyVolatileEndOfTurn,
+  capPokemonForCompetitiveBattle,
   clampStage,
   computeBattleDamage,
   createBattleFieldForMatch,
@@ -868,13 +869,16 @@ export class PokemonArenaDO {
       }
 
       const healCopy = (party: PokemonOwnedInstance[]) =>
-        party.map((m) => ({
-          ...m,
-          hp: m.maxHp,
-          status: null,
-          statusTurns: 0,
-          moves: m.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
-        }));
+        party.map((m) => {
+          const capped = capPokemonForCompetitiveBattle(m);
+          return {
+            ...capped,
+            hp: capped.maxHp,
+            status: null,
+            statusTurns: 0,
+            moves: capped.moves.map((mv) => ({ ...mv, pp: mv.maxPp })),
+          };
+        });
 
       const p1Ready = healCopy(p1Party);
       const p2Ready = healCopy(p2Party);
@@ -981,7 +985,7 @@ export class PokemonArenaDO {
           this.emit({ type: 'pvp_error', error: megaRes.log }, att.ownerId);
           return;
         }
-        actor.party[actor.activeIndex] = megaRes.mon;
+        actor.party[actor.activeIndex] = capPokemonForCompetitiveBattle(megaRes.mon);
         const oppMon = opponent.party[opponent.activeIndex];
         let extraNote = '';
         if (oppMon) {

@@ -140,6 +140,237 @@ export const COMPETITIVE_HELD_ITEMS: CompetitiveHeldItemSpec[] = [
 ];
 
 /**
+ * @brief Complete Pokédex held items (`bad-held-items`, `effort-training`, `training`, `leek`, and Gen 7 Z-Crystals)
+ *        omitted from `itemsCatalogStatic.json` so Mart, Bag, and Party match the Pokédex items registry.
+ */
+export const POKEDEX_EXTRA_HELD_ITEMS: CompetitiveHeldItemSpec[] = [
+  {
+    key: 'flame-orb',
+    name: 'Flame Orb',
+    kind: 'held',
+    description: 'Tự gây trạng thái Burn vào cuối lượt (kích hoạt Guts / Facade / Flare Boost).',
+    buyYen: 45_000,
+    sellYen: 12_000,
+  },
+  {
+    key: 'toxic-orb',
+    name: 'Toxic Orb',
+    kind: 'held',
+    description: 'Tự gây trạng thái Kịch Độc vào cuối lượt (kích hoạt Poison Heal / Toxic Boost / Facade).',
+    buyYen: 45_000,
+    sellYen: 12_000,
+  },
+  {
+    key: 'iron-ball',
+    name: 'Iron Ball',
+    kind: 'held',
+    description: 'Giảm 50% Tốc độ (SPE) và kéo Pokémon Flying/Levitate xuống đất.',
+    buyYen: 30_000,
+    sellYen: 8_000,
+  },
+  {
+    key: 'lagging-tail',
+    name: 'Lagging Tail',
+    kind: 'held',
+    description: 'Giảm 50% Tốc độ (SPE) để đi sau (phù hợp Trick / phòng thủ chậm).',
+    buyYen: 25_000,
+    sellYen: 6_000,
+  },
+  {
+    key: 'sticky-barb',
+    name: 'Sticky Barb',
+    kind: 'held',
+    description: 'Gây 12.5% (1/8) Max HP sát thương mỗi cuối lượt lên vật chủ.',
+    buyYen: 20_000,
+    sellYen: 5_000,
+  },
+  {
+    key: 'full-incense',
+    name: 'Full Incense',
+    kind: 'held',
+    description: 'Giảm 50% Tốc độ (SPE) trong trận; vật phẩm phối giống dòng Snorlax.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'macho-brace',
+    name: 'Macho Brace',
+    kind: 'held',
+    description: 'Nhân đôi (×2) điểm EV nhận được khi hạ đối thủ, giảm 50% SPE trong trận.',
+    buyYen: 35_000,
+    sellYen: 9_000,
+  },
+  {
+    key: 'power-weight',
+    name: 'Power Weight',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV HP mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'power-bracer',
+    name: 'Power Bracer',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV ATK mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'power-belt',
+    name: 'Power Belt',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV DEF mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'power-lens',
+    name: 'Power Lens',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV SPA mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'power-band',
+    name: 'Power Band',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV SPD mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'power-anklet',
+    name: 'Power Anklet',
+    kind: 'held',
+    description: 'Tặng thêm +8 EV SPE mỗi lần hạ gục đối thủ (giảm 50% SPE trong trận).',
+    buyYen: 40_000,
+    sellYen: 10_000,
+  },
+  {
+    key: 'lucky-egg',
+    name: 'Lucky Egg',
+    kind: 'held',
+    description: 'Tăng +50% (×1.5) EXP nhận được cho Pokémon mang vật phẩm này.',
+    buyYen: 60_000,
+    sellYen: 15_000,
+  },
+  {
+    key: 'amulet-coin',
+    name: 'Amulet Coin',
+    kind: 'held',
+    description: 'Nhân đôi (×2) PokéYen nhận được khi Pokémon Lead mang khi thắng trận.',
+    buyYen: 65_000,
+    sellYen: 16_000,
+  },
+  {
+    key: 'luck-incense',
+    name: 'Luck Incense',
+    kind: 'held',
+    description: 'Nhân đôi (×2) PokéYen nhận được khi Pokémon Lead mang khi thắng trận.',
+    buyYen: 65_000,
+    sellYen: 16_000,
+  },
+  {
+    key: 'exp-share',
+    name: 'Exp. Share',
+    kind: 'held',
+    description: 'Tăng +25% EXP chia sẻ cho đồng đội giữ trong Party.',
+    buyYen: 50_000,
+    sellYen: 12_000,
+  },
+  {
+    key: 'soothe-bell',
+    name: 'Soothe Bell',
+    kind: 'held',
+    description: 'Tăng mức thân thiết khi Pokémon cầm trong Party.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'cleanse-tag',
+    name: 'Cleanse Tag',
+    kind: 'held',
+    description: 'Bùa hộ mệnh cầm tay giúp tránh quấy nhiễu từ quái yếu.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'everstone',
+    name: 'Everstone',
+    kind: 'held',
+    description: 'Giữ nguyên dạng tiến hóa khi lên cấp và giữ Nature khi lai tạo.',
+    buyYen: 25_000,
+    sellYen: 6_000,
+  },
+  {
+    key: 'pure-incense',
+    name: 'Pure Incense',
+    kind: 'held',
+    description: 'Hương cầm tay truyền thống giúp giữ nhịp ổn định khi phối giống.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'leek',
+    name: 'Leek',
+    kind: 'held',
+    description: 'Tăng +2 bậc tỉ lệ Chí mạng cho Farfetch’d & Sirfetch’d.',
+    buyYen: 22_000,
+    sellYen: 5_000,
+  },
+  {
+    key: 'solganium-z--held',
+    name: 'Solganium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Solgaleo.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'lunalium-z--held',
+    name: 'Lunalium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Lunala.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'ultranecrozium-z--held',
+    name: 'Ultranecrozium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Ultra Necrozma.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'mimikium-z--held',
+    name: 'Mimikium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Mimikyu.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'lycanium-z--held',
+    name: 'Lycanium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Lycanroc.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+  {
+    key: 'kommonium-z--held',
+    name: 'Kommonium Z',
+    kind: 'held',
+    description: 'Held Z-Crystal dành riêng cho Kommo-o.',
+    buyYen: 18_000,
+    sellYen: 3_600,
+  },
+];
+
+/**
  * @brief Bottle Cap specifications used for Hyper Training Pokémon IVs up to 31.
  */
 export interface HyperTrainItemSpec {
@@ -384,13 +615,29 @@ export function isChoiceItem(itemKey?: string | null): boolean {
   return itemKey === 'choice-band' || itemKey === 'choice-specs' || itemKey === 'choice-scarf';
 }
 
+const SPEED_HALVING_HELD_ITEMS = new Set([
+  'iron-ball',
+  'macho-brace',
+  'lagging-tail',
+  'full-incense',
+  'power-weight',
+  'power-bracer',
+  'power-belt',
+  'power-lens',
+  'power-band',
+  'power-anklet',
+]);
+
 /**
- * @brief Returns the passive Speed multiplier granted by a held item (e.g. 1.5x for Choice Scarf).
+ * @brief Returns the passive Speed multiplier granted by a held item (`1.5x` for Choice Scarf, `0.5x` for Iron Ball / Power / Lagging items).
  * @param itemKey Held item slug.
- * @return Multiplier >= 1.
+ * @return Speed multiplier (`0.5`, `1`, or `1.5`).
  */
 export function getHeldItemSpeedMultiplier(itemKey?: string | null): number {
-  return itemKey === 'choice-scarf' ? 1.5 : 1;
+  if (!itemKey) return 1;
+  if (itemKey === 'choice-scarf') return 1.5;
+  if (SPEED_HALVING_HELD_ITEMS.has(itemKey)) return 0.5;
+  return 1;
 }
 
 /**

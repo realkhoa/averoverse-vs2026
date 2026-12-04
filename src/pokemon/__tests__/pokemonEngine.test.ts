@@ -5,16 +5,22 @@
 
 import { describe, expect, it } from 'vitest';
 import type { PokemonTrainerState, PokemonWildEncounter } from '../../../shared/types';
+import itemsStaticRaw from '../itemsStatic.json';
+import pokedexStaticRaw from '../pokedexStatic.json';
 import {
   ABILITY_KEYS,
   ALL_SHOP_ITEM_KEYS,
   applyEndOfTurnEffects,
+  applyMegaEvolution,
   applyPokemonActionPure,
   attemptCatchWildPokemon,
   BAG_ITEM_CATALOG,
   BERRY_GROWTH_SPECS,
   BREED_PARENT_COOLDOWN_MS,
+  buildMirrorPvpEncounter,
   buildWorldBossEncounter,
+  capEvSpreadForCompetitive,
+  capPokemonForCompetitiveBattle,
   classifyPokemonRarity,
   computeBattleDamage,
   computeDispatchSuccessRate,
@@ -23,6 +29,7 @@ import {
   createInitialTrainerState,
   DISPATCH_MISSIONS,
   EGG_HATCH_COST_YEN,
+  getCanonicalSpeciesBaseStats,
   getDailyEggHatchStatus,
   getEffectiveSpeed,
   getMovePriority,
@@ -35,6 +42,7 @@ import {
   MAX_AMBUSH_PACK_SIZE,
   MAX_DAILY_EGG_HATCHES,
   MAX_POKEMON_LEVEL,
+  MEGA_STONE_CATALOG,
   MEGA_STONE_KEYS,
   MYTHICAL_DEX_IDS,
   NATURE_KEYS,
@@ -46,6 +54,7 @@ import {
   rollAmbushPackSize,
   SPECIES_ABILITIES,
   TM_HM_KEYS,
+  TOWER_TICKET_ITEM_KEY,
   WORLD_BOSSES,
   ZONE_REWARD_CONFIG,
 } from '../pokemonEngine';
@@ -2405,5 +2414,281 @@ describe('pokemonEngine', () => {
     expect(unequipped.ok).toBe(true);
     expect(unequipped.state.party[0]!.heldItem).toBeUndefined();
     expect(unequipped.state.bag.items?.['choice-band']).toBe(2);
+  });
+
+  it('includes every Pokedex held item in BAG_ITEM_CATALOG & Mart and honors Orb/Iron Ball/Power EV items', () => {
+    const heldCategories = new Set([
+      'held-items',
+      'choice',
+      'bad-held-items',
+      'effort-training',
+      'training',
+      'type-enhancement',
+      'plates',
+      'memories',
+      'mega-stones',
+      'jewels',
+      'z-crystals',
+      'scarves',
+      'species-specific',
+    ]);
+    const staticArr = Array.isArray(itemsStaticRaw)
+      ? itemsStaticRaw
+      : Object.values(itemsStaticRaw as Record<string, { n: string; c: string }>);
+    const missingHeld = (staticArr as Array<{ n: string; c: string }>).filter(
+      (it) =>
+        heldCategories.has(it.c) &&
+        BAG_ITEM_CATALOG[it.n]?.kind !== 'berry' &&
+        (BAG_ITEM_CATALOG[it.n]?.kind !== 'held' || !ALL_SHOP_ITEM_KEYS.includes(it.n)),
+    );
+    expect(missingHeld).toEqual([]);
+    expect(BAG_ITEM_CATALOG['flame-orb']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['toxic-orb']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['iron-ball']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['macho-brace']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['power-bracer']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['lucky-egg']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG['amulet-coin']?.kind).toBe('held');
+    expect(BAG_ITEM_CATALOG.leek?.kind).toBe('held');
+
+    // Flame Orb & Toxic Orb apply end-of-turn Burn / Toxic; Iron Ball halves effective speed
+    const orbMon = { name: 'ursaring', hp: 100, maxHp: 100, types: ['normal'], heldItem: 'flame-orb', status: null as null | 'burn' | 'toxic' };
+    const burnLogs = applyEndOfTurnEffects(orbMon, undefined, 'none', 'none');
+    expect(orbMon.status).toBe('burn');
+    expect(burnLogs.some((l) => l.includes('Flame Orb'))).toBe(true);
+
+    const toxMon = { name: 'gliscor', hp: 100, maxHp: 100, types: ['ground', 'flying'], heldItem: 'toxic-orb', status: null as null | 'burn' | 'toxic' };
+    const toxLogs = applyEndOfTurnEffects(toxMon, undefined, 'none', 'none');
+    expect(toxMon.status).toBe('toxic');
+    expect(toxLogs.some((l) => l.includes('Toxic Orb'))).toBe(true);
+
+    expect(getEffectiveSpeed({ spe: 100, heldItem: 'iron-ball' })).toBe(50);
+  });
+
+  it('matches canonical Pokedex baseStats for every species and caps EV/IV/Base in capPokemonForCompetitiveBattle', () => {
+    const dexList = pokedexStaticRaw as Array<{ id: number; st: Array<{ s: string; v: number }> }>;
+    expect(dexList.length).toBeGreaterThanOrEqual(1025);
+    for (const entry of dexList) {
+      const canonical = getCanonicalSpeciesBaseStats(entry.id);
+      expect(canonical).not.toBeNull();
+      const byKey: Record<string, number> = {};
+      for (const s of entry.st) byKey[s.s.trim().toUpperCase()] = s.v;
+      expect(canonical).toEqual({
+        hp: byKey.HP,
+        atk: byKey.ATK,
+        def: byKey.DEF,
+        spa: byKey.SPA,
+        spd: byKey.SPD,
+        spe: byKey.SPE,
+      });
+    }
+
+    // Clamp EVs per stat (<= 252) and combined total (<= 510)
+    const clampedEv = capEvSpreadForCompetitive({
+      hp: 300,
+      atk: 400,
+      def: 252,
+      spa: 252,
+      spd: 252,
+      spe: 252,
+    });
+    expect(Math.max(...Object.values(clampedEv))).toBeLessThanOrEqual(252);
+    expect(
+      clampedEv.hp + clampedEv.atk + clampedEv.def + clampedEv.spa + clampedEv.spd + clampedEv.spe,
+    ).toBeLessThanOrEqual(510);
+
+    // Stripping Vitamin bloat while preserving proportional HP and Mega Stone bonuses
+    const baseState = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const starter = baseState.party[0]!;
+    const charStone = MEGA_STONE_CATALOG['charizardite-x'] ?? Object.values(MEGA_STONE_CATALOG)[0]!;
+    const bloatedBase = {
+      ...starter,
+      dexId: 6,
+      name: 'charizard',
+      types: ['fire', 'flying'],
+      level: 50,
+      heldItem: charStone.speciesName === 'charizard' ? charStone.key : 'charizardite-x',
+      ivs: { hp: 99, atk: 99, def: 31, spa: 31, spd: 31, spe: 31 },
+      evs: { hp: 400, atk: 400, def: 100, spa: 0, spd: 0, spe: 0 },
+      baseStats: { hp: 300, atk: 600, def: 200, spa: 109, spd: 85, spe: 100 },
+      hp: 500,
+      maxHp: 1000,
+      atk: 999,
+    };
+    const cappedChar = capPokemonForCompetitiveBattle(bloatedBase);
+    expect(cappedChar.baseStats).toEqual(getCanonicalSpeciesBaseStats(6));
+    expect(cappedChar.evs?.hp).toBe(252);
+    expect(cappedChar.evs?.atk).toBe(252);
+    expect(cappedChar.evs?.def).toBe(6);
+    expect(cappedChar.ivs?.hp).toBe(31);
+    expect(cappedChar.ivs?.atk).toBe(31);
+    expect(cappedChar.atk).toBeLessThan(bloatedBase.atk);
+    // 50% HP fraction maps proportionally into capped maxHp
+    expect(cappedChar.hp).toBe(Math.round(0.5 * cappedChar.maxHp));
+
+    // Mega Evolution preserves official Mega Stone statBoosts while still stripping Vitamin bloat
+    const megaRes = applyMegaEvolution(bloatedBase);
+    expect(megaRes.ok).toBe(true);
+    const cappedMega = capPokemonForCompetitiveBattle(megaRes.mon);
+    const zardCanon = getCanonicalSpeciesBaseStats(6)!;
+    const stoneUsed = MEGA_STONE_CATALOG[bloatedBase.heldItem]!;
+    expect(cappedMega.baseStats.atk).toBe(Math.max(10, zardCanon.atk + stoneUsed.statBoosts.atk));
+    expect(cappedMega.baseStats.hp).toBe(zardCanon.hp);
+  });
+
+  it('keeps unlimited Vitamins in PvE while capping Battle Tower (manual & Auto-Climb) without mutating PvE stats', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+
+    // Feed 50 Proteins in PvE: baseStats.atk grows by +250 without cap
+    let pveFed: PokemonTrainerState = {
+      ...start,
+      bag: {
+        ...start.bag,
+        items: {
+          ...(start.bag.items ?? {}),
+          protein: 50,
+          [TOWER_TICKET_ITEM_KEY]: 2,
+        },
+      },
+    };
+    for (let i = 0; i < 50; i += 1) {
+      const eatRes = applyPokemonActionPure(pveFed, {
+        type: 'use_bag_item',
+        itemKey: 'protein',
+        partyIndex: 0,
+      });
+      expect(eatRes.ok).toBe(true);
+      pveFed = eatRes.state;
+    }
+    const charmanderCanon = getCanonicalSpeciesBaseStats(4)!;
+    expect(pveFed.party[0]!.baseStats.atk).toBe(charmanderCanon.atk + 250);
+    expect(pveFed.party[0]!.evs?.atk).toBe(252);
+
+    // Wild PvE combat uses the uncapped Vitamin ATK
+    const wildTarget: PokemonWildEncounter = {
+      uid: 'wild-dummy',
+      dexId: 19,
+      name: 'rattata',
+      types: ['normal'],
+      level: 5,
+      hp: 500,
+      maxHp: 500,
+      atk: 5,
+      def: 40,
+      spa: 5,
+      spd: 40,
+      spe: 1,
+      baseStats: { hp: 30, atk: 56, def: 35, spa: 25, spd: 35, spe: 72 },
+      moves: [{ name: 'tackle', type: 'normal', category: 'physical', power: 20, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 255,
+      zoneId: 'route-1',
+    };
+    const canonicalPeer = capPokemonForCompetitiveBattle(pveFed.party[0]!);
+    const wildBloated = applyPokemonActionPure(
+      { ...pveFed, activeEncounter: { ...wildTarget } },
+      { type: 'pve_fight', moveIndex: 0 },
+      () => 0.5,
+    );
+    const wildCanon = applyPokemonActionPure(
+      {
+        ...pveFed,
+        party: [canonicalPeer],
+        activeEncounter: { ...wildTarget },
+      },
+      { type: 'pve_fight', moveIndex: 0 },
+      () => 0.5,
+    );
+    const dmgWildBloated = 500 - (wildBloated.state.activeEncounter?.hp ?? 0);
+    const dmgWildCanon = 500 - (wildCanon.state.activeEncounter?.hp ?? 0);
+    expect(dmgWildBloated).toBeGreaterThan(dmgWildCanon);
+
+    // Battle Tower caps combat damage cleanly to canonicalPeer and keeps PvE baseStats untouched
+    const towerEnter = applyPokemonActionPure(pveFed, { type: 'start_battle_tower' }, () => 0.5);
+    expect(towerEnter.ok).toBe(true);
+    expect(towerEnter.actionLog).toContain('[Cap 252 EV · Base chuẩn]');
+    const towerEncounter = { ...towerEnter.state.activeEncounter! };
+    const towerCanonEnter = {
+      ...towerEnter.state,
+      party: [canonicalPeer],
+      activeEncounter: { ...towerEncounter },
+    };
+
+    const towerFightBloated = applyPokemonActionPure(towerEnter.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    const towerFightCanon = applyPokemonActionPure(towerCanonEnter, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    const dmgTowerBloated =
+      towerEncounter.hp - (towerFightBloated.state.activeEncounter?.hp ?? 0);
+    const dmgTowerCanon =
+      towerEncounter.hp - (towerFightCanon.state.activeEncounter?.hp ?? 0);
+    expect(dmgTowerBloated).toBe(dmgTowerCanon);
+    // Persisted PvE baseStats remain bloated after Tower turn
+    expect(towerFightBloated.state.party[0]!.baseStats.atk).toBe(charmanderCanon.atk + 250);
+
+    // Auto-Climb Tower preserves uncapped PvE baseStats on workingParty
+    const autoClimbState: PokemonTrainerState = {
+      ...pveFed,
+      battleTowerStreak: 0,
+      battleTowerBest: 1,
+    };
+    const autoRes = applyPokemonActionPure(autoClimbState, { type: 'auto_climb_tower', maxFloors: 1 }, () => 0.5);
+    expect(autoRes.ok).toBe(true);
+    expect(autoRes.state.party[0]!.baseStats.atk).toBe(charmanderCanon.atk + 250);
+  });
+
+  it('caps Mirror PvP for both player and opponent while preserving PvE Vitamin stats', () => {
+    const start = applyPokemonActionPure(createInitialTrainerState(), {
+      type: 'choose_starter',
+      starterId: 'charmander',
+    }).state;
+    const canonBase = getCanonicalSpeciesBaseStats(4)!;
+    const bloatedMon = {
+      ...start.party[0]!,
+      baseStats: { ...canonBase, atk: canonBase.atk + 400 },
+      evs: { hp: 252, atk: 350, def: 252, spa: 0, spd: 0, spe: 0 },
+      ivs: { hp: 31, atk: 99, def: 31, spa: 31, spd: 31, spe: 31 },
+      atk: 500,
+    };
+    const cappedPeer = capPokemonForCompetitiveBattle(bloatedMon);
+
+    // Opponent party in Mirror PvP is stripped to canonical base + 252/510 EV cap
+    const mirrorEnc = buildMirrorPvpEncounter('Rival', [bloatedMon], 'rival-1', 'rival');
+    expect(mirrorEnc).not.toBeNull();
+    expect(mirrorEnc!.baseStats).toEqual(canonBase);
+    expect(mirrorEnc!.atk).toBe(cappedPeer.atk);
+    expect(mirrorEnc!.maxHp).toBe(cappedPeer.maxHp);
+
+    // Player fighting in Mirror PvP uses strictly capped stats while keeping PvE baseStats untouched
+    const mirrorStartBloated = applyPokemonActionPure(
+      { ...start, party: [{ ...bloatedMon }] },
+      {
+        type: 'start_mirror_pvp',
+        targetOwnerId: 'rival-1',
+        targetUsername: 'rival',
+        targetDisplayName: 'Rival',
+        opponentParty: [bloatedMon],
+      },
+      () => 0.5,
+    );
+    expect(mirrorStartBloated.ok).toBe(true);
+    expect(mirrorStartBloated.actionLog).toContain('[Cap 252 EV · Base chuẩn]');
+
+    const mirrorStartCanon = {
+      ...mirrorStartBloated.state,
+      party: [{ ...cappedPeer }],
+      activeEncounter: { ...mirrorStartBloated.state.activeEncounter! },
+    };
+    const fightBloated = applyPokemonActionPure(mirrorStartBloated.state, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+    const fightCanon = applyPokemonActionPure(mirrorStartCanon, { type: 'pve_fight', moveIndex: 0 }, () => 0.5);
+
+    const startHp = mirrorStartBloated.state.activeEncounter!.hp;
+    expect(startHp - (fightBloated.state.activeEncounter?.hp ?? 0)).toBe(
+      startHp - (fightCanon.state.activeEncounter?.hp ?? 0),
+    );
+    expect(fightBloated.state.party[0]!.baseStats.atk).toBe(canonBase.atk + 400);
   });
 });

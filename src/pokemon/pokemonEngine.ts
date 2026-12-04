@@ -51,6 +51,7 @@ import {
   isChoiceItem,
   MAX_DAILY_MIRROR_REWARDS,
   MIN_PVP_SEASON_GAMES,
+  POKEDEX_EXTRA_HELD_ITEMS,
   resolveVolatilePreMove,
   tickSideScreens,
   TOWER_FLOOR_BASE_YEN,
@@ -90,6 +91,12 @@ import itemsCatalogRaw from './itemsCatalogStatic.json';
 import naturesStaticRaw from './naturesStatic.json';
 import abilitiesCatalogRaw from './abilitiesCatalogStatic.json';
 import battleMechanicsRaw from './battleMechanicsStatic.json';
+import speciesBaseStatsRaw from './speciesBaseStatsStatic.json';
+
+const SPECIES_BASE_STATS_MAP = speciesBaseStatsRaw as Record<
+  string,
+  [number, number, number, number, number, number]
+>;
 
 export {
   applyAutoHeldBerry,
@@ -2076,7 +2083,12 @@ export function normalizeTrainerState(
   const syncOwnedRarityPower = (m: PokemonOwnedInstance): PokemonOwnedInstance => {
     const withMoves = backfillMoves(m);
     const teraType = withMoves.teraType ?? withMoves.types[0] ?? 'normal';
-    const rarity = resolvePokemonRarity(withMoves.dexId, withMoves.baseStats, withMoves.rarity);
+    const canonForRarity = getCanonicalSpeciesBaseStats(withMoves.dexId);
+    const rarity = resolvePokemonRarity(
+      withMoves.dexId,
+      canonForRarity ?? withMoves.baseStats,
+      withMoves.rarity,
+    );
     if (withMoves.isMega || RARITY_CONFIG[rarity].ownedStatMult <= 1) {
       return withMoves.rarity && withMoves.teraType ? withMoves : { ...withMoves, rarity, teraType };
     }
@@ -2438,7 +2450,7 @@ for (const ms of BATTLE_MECH_DATA.megaStones) {
   }
 }
 
-for (const item of COMPETITIVE_HELD_ITEMS) {
+for (const item of [...COMPETITIVE_HELD_ITEMS, ...POKEDEX_EXTRA_HELD_ITEMS]) {
   BAG_ITEM_CATALOG[item.key] = { ...item };
   POKEMON_SHOP_PRICES[item.key] = item.buyYen;
   if (!ALL_SHOP_ITEM_KEYS.includes(item.key)) {
@@ -2609,6 +2621,188 @@ export function getEffectiveSpeed(
  * @return Effective priority bracket integer.
  */
 /**
+ * @brief Looks up official Pokédex canonical base stats (`[hp, atk, def, spa, spd, spe]`) for a species ID.
+ * @param dexId Numeric National Pokédex ID (`1..1025`).
+ * @return Canonical `PokemonStatSpread`, or null if the species ID is absent from the static map.
+ */
+export function getCanonicalSpeciesBaseStats(dexId: number): PokemonStatSpread | null {
+  const tuple = SPECIES_BASE_STATS_MAP[String(dexId)];
+  if (!tuple || tuple.length < 6) return null;
+  return {
+    hp: tuple[0],
+    atk: tuple[1],
+    def: tuple[2],
+    spa: tuple[3],
+    spd: tuple[4],
+    spe: tuple[5],
+  };
+}
+
+/**
+ * @brief Clamps a Pokémon EV spread to competitive limits (`0..252` per stat and `<= 510` total).
+ * @details Truncates each numeric stat entry into `[0, 252]` and deterministically trims any excess over `510`
+ *          from `spe` back toward `hp` so competitive totals never exceed `510`.
+ * @param rawEvs Optional EV spread attached to a Pokémon (missing entries default to `0`).
+ * @return Normalized `PokemonStatSpread` bounded by `[0, 252]` per stat and `<= 510` combined.
+ */
+export function capEvSpreadForCompetitive(rawEvs?: PokemonStatSpread): PokemonStatSpread {
+  const clampOne = (value: unknown): number => {
+    const num = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 0;
+    return Math.max(0, Math.min(252, num));
+  };
+  const capped: PokemonStatSpread = {
+    hp: clampOne(rawEvs?.hp),
+    atk: clampOne(rawEvs?.atk),
+    def: clampOne(rawEvs?.def),
+    spa: clampOne(rawEvs?.spa),
+    spd: clampOne(rawEvs?.spd),
+    spe: clampOne(rawEvs?.spe),
+  };
+  const orderedKeys: Array<keyof PokemonStatSpread> = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+  let total = capped.hp + capped.atk + capped.def + capped.spa + capped.spd + capped.spe;
+  if (total > 510) {
+    let excess = total - 510;
+    for (let i = orderedKeys.length - 1; i >= 0 && excess > 0; i -= 1) {
+      const key = orderedKeys[i]!;
+      const drop = Math.min(capped[key], excess);
+      capped[key] -= drop;
+      excess -= drop;
+      total -= drop;
+    }
+  }
+  return capped;
+}
+
+/**
+ * @brief Clamps IV values to `[0, 31]` for competitive battle normalization.
+ * @param rawIvs Existing IV spread attached to a Pokémon instance.
+ * @return Normalized `PokemonStatSpread` with every stat clamped in `[0, 31]`.
+ */
+function capIvSpreadForCompetitive(rawIvs: PokemonStatSpread): PokemonStatSpread {
+  const clampIv = (value: unknown): number => {
+    const num = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 15;
+    return Math.max(0, Math.min(31, num));
+  };
+  return {
+    hp: clampIv(rawIvs.hp),
+    atk: clampIv(rawIvs.atk),
+    def: clampIv(rawIvs.def),
+    spa: clampIv(rawIvs.spa),
+    spd: clampIv(rawIvs.spd),
+    spe: clampIv(rawIvs.spe),
+  };
+}
+
+/**
+ * @brief Produces a non-mutating combat snapshot capped to canonical species base stats, `EV <= 252` (`<= 510` total), and `IV <= 31`.
+ * @details Preserves unlimited PvE Vitamin `baseStats` growth on persisted trainer party data while recalculating
+ *          HP, ATK, DEF, SPA, SPD, and SPE for Battle Tower and PvP using canonical Pokédex base stats (plus
+ *          matching Mega Stone boosts when Mega Evolved). Current HP scales proportionally without rounding drift
+ *          when unbloated.
+ * @param mon Owned Pokémon instance to normalize for competitive combat.
+ * @return Clamped `PokemonOwnedInstance` snapshot safe for Battle Tower and PvP resolution.
+ */
+export function capPokemonForCompetitiveBattle(mon: PokemonOwnedInstance): PokemonOwnedInstance {
+  const canonBase = getCanonicalSpeciesBaseStats(mon.dexId);
+  let baseLimit: PokemonStatSpread | null = canonBase;
+  if (canonBase && mon.isMega) {
+    const stone = mon.heldItem ? MEGA_STONE_CATALOG[mon.heldItem] : undefined;
+    if (stone) {
+      baseLimit = {
+        hp: canonBase.hp,
+        atk: Math.max(10, canonBase.atk + stone.statBoosts.atk),
+        def: Math.max(10, canonBase.def + stone.statBoosts.def),
+        spa: Math.max(10, canonBase.spa + stone.statBoosts.spa),
+        spd: Math.max(10, canonBase.spd + stone.statBoosts.spd),
+        spe: Math.max(10, canonBase.spe + stone.statBoosts.spe),
+      };
+    }
+  }
+  const cappedBase: PokemonStatSpread = baseLimit
+    ? {
+        hp: Math.min(mon.baseStats.hp, baseLimit.hp),
+        atk: Math.min(mon.baseStats.atk, baseLimit.atk),
+        def: Math.min(mon.baseStats.def, baseLimit.def),
+        spa: Math.min(mon.baseStats.spa, baseLimit.spa),
+        spd: Math.min(mon.baseStats.spd, baseLimit.spd),
+        spe: Math.min(mon.baseStats.spe, baseLimit.spe),
+      }
+    : { ...mon.baseStats };
+
+  const cappedEvs = capEvSpreadForCompetitive(mon.evs);
+  const cappedIvs = mon.ivs ? capIvSpreadForCompetitive(mon.ivs) : undefined;
+  const monRarity = resolvePokemonRarity(
+    mon.dexId,
+    canonBase ?? cappedBase,
+    canonBase ? undefined : mon.rarity,
+  );
+  const scaled = computeScaledStats(cappedBase, mon.level, mon.nature, cappedIvs, cappedEvs, monRarity);
+
+  let nextHp = 0;
+  if (mon.hp > 0) {
+    if (scaled.maxHp === mon.maxHp) {
+      nextHp = Math.min(scaled.maxHp, mon.hp);
+    } else if (mon.hp >= mon.maxHp) {
+      nextHp = scaled.maxHp;
+    } else {
+      nextHp = Math.max(1, Math.min(scaled.maxHp, Math.round((mon.hp / Math.max(1, mon.maxHp)) * scaled.maxHp)));
+    }
+  }
+
+  return {
+    ...mon,
+    baseStats: cappedBase,
+    ...(cappedIvs ? { ivs: cappedIvs } : {}),
+    evs: cappedEvs,
+    rarity: monRarity,
+    maxHp: scaled.maxHp,
+    hp: nextHp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spa: scaled.spa,
+    spd: scaled.spd,
+    spe: scaled.spe,
+  };
+}
+
+/**
+ * @brief Synchronizes HP ratio, status conditions, and consumed held items from a capped combat snapshot back to a persisted party member.
+ * @param target Persisted party Pokémon instance mutated in place after a Battle Tower or Mirror PvP combat step.
+ * @param combat Capped combat snapshot reflecting turn damage, status changes, and berry consumption.
+ */
+function syncCombatSnapshotToTarget(target: PokemonOwnedInstance, combat: PokemonOwnedInstance): void {
+  target.status = combat.status;
+  target.statusTurns = combat.statusTurns;
+  target.heldItem = combat.heldItem;
+  if (combat.hp <= 0) {
+    target.hp = 0;
+  } else if (combat.maxHp === target.maxHp) {
+    target.hp = Math.min(target.maxHp, combat.hp);
+  } else if (combat.hp >= combat.maxHp) {
+    target.hp = target.maxHp;
+  } else {
+    target.hp = Math.max(1, Math.min(target.maxHp, Math.round((combat.hp / Math.max(1, combat.maxHp)) * target.maxHp)));
+  }
+}
+
+/**
+ * @brief Checks whether a Pokémon's persisted stats or EVs exceed its competitive Battle Tower / PvP cap.
+ * @param mon Owned Pokémon instance to inspect.
+ * @return True if any stat, baseStat, or EV exceeds its competitive cap.
+ */
+function hasStatAboveCompetitiveCap(mon: PokemonOwnedInstance): boolean {
+  const capped = capPokemonForCompetitiveBattle(mon);
+  return (
+    mon.maxHp > capped.maxHp ||
+    mon.atk > capped.atk ||
+    mon.def > capped.def ||
+    mon.spa > capped.spa ||
+    mon.spd > capped.spd ||
+    mon.spe > capped.spe
+  );
+}
+
+/**
  * @brief Converts an opponent trainer's real party into a full multi-Pokémon AI Mirror PvP encounter (strictly 0 ELO).
  * @param opponentDisplayName Opponent display name shown in battle UI.
  * @param opponentParty Up to 6 opponent Pokémon preserving moves, nature, ability, IVs, EVs, held items, and Tera Type.
@@ -2625,42 +2819,45 @@ export function buildMirrorPvpEncounter(
   const valid = opponentParty.filter((m) => m && m.level > 0).slice(0, 6);
   if (valid.length === 0) return null;
 
-  const toMirrorMember = (mon: PokemonOwnedInstance, idx: number): PokemonWildEncounter => ({
-    uid: `mirror-${targetOwnerId ?? 'ai'}-${idx}-${mon.dexId}-${Date.now().toString(36)}`,
-    dexId: mon.dexId,
-    name: mon.nickname ? `${mon.nickname} (${mon.name})` : mon.name,
-    types: Array.isArray(mon.types) && mon.types.length > 0 ? [...mon.types] : ['normal'],
-    teraType: mon.teraType ?? mon.types?.[0] ?? 'normal',
-    rarity: mon.rarity,
-    nature: mon.nature,
-    ability: mon.ability,
-    heldItem: mon.heldItem,
-    ivs: mon.ivs ? { ...mon.ivs } : undefined,
-    isShiny: mon.isShiny,
-    level: mon.level,
-    hp: Math.max(1, mon.maxHp),
-    maxHp: Math.max(1, mon.maxHp),
-    atk: Math.max(1, mon.atk),
-    def: Math.max(1, mon.def),
-    spa: Math.max(1, mon.spa),
-    spd: Math.max(1, mon.spd),
-    spe: Math.max(1, mon.spe),
-    baseStats: { ...mon.baseStats },
-    moves:
-      Array.isArray(mon.moves) && mon.moves.length > 0
-        ? mon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }))
-        : [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
-    catchRate: 0,
-    zoneId: 'mirror-arena',
-    isMirrorPvp: true,
-    isBoss: false,
-    isTower: false,
-    mirrorOwnerId: targetOwnerId,
-    mirrorUsername: targetUsername,
-    bossTitle: `Mirror: ${opponentDisplayName}`,
-    bossPartyIndex: idx + 1,
-    bossPartyTotal: valid.length,
-  });
+  const toMirrorMember = (rawMon: PokemonOwnedInstance, idx: number): PokemonWildEncounter => {
+    const mon = capPokemonForCompetitiveBattle(rawMon);
+    return {
+      uid: `mirror-${targetOwnerId ?? 'ai'}-${idx}-${mon.dexId}-${Date.now().toString(36)}`,
+      dexId: mon.dexId,
+      name: mon.nickname ? `${mon.nickname} (${mon.name})` : mon.name,
+      types: Array.isArray(mon.types) && mon.types.length > 0 ? [...mon.types] : ['normal'],
+      teraType: mon.teraType ?? mon.types?.[0] ?? 'normal',
+      rarity: mon.rarity,
+      nature: mon.nature,
+      ability: mon.ability,
+      heldItem: mon.heldItem,
+      ivs: mon.ivs ? { ...mon.ivs } : undefined,
+      isShiny: mon.isShiny,
+      level: mon.level,
+      hp: Math.max(1, mon.maxHp),
+      maxHp: Math.max(1, mon.maxHp),
+      atk: Math.max(1, mon.atk),
+      def: Math.max(1, mon.def),
+      spa: Math.max(1, mon.spa),
+      spd: Math.max(1, mon.spd),
+      spe: Math.max(1, mon.spe),
+      baseStats: { ...mon.baseStats },
+      moves:
+        Array.isArray(mon.moves) && mon.moves.length > 0
+          ? mon.moves.map((mv) => ({ ...mv, pp: mv.maxPp }))
+          : [{ name: 'tackle', type: 'normal', category: 'physical', power: 40, accuracy: 100, pp: 35, maxPp: 35 }],
+      catchRate: 0,
+      zoneId: 'mirror-arena',
+      isMirrorPvp: true,
+      isBoss: false,
+      isTower: false,
+      mirrorOwnerId: targetOwnerId,
+      mirrorUsername: targetUsername,
+      bossTitle: `Mirror: ${opponentDisplayName}`,
+      bossPartyIndex: idx + 1,
+      bossPartyTotal: valid.length,
+    };
+  };
 
   const members = valid.map(toMirrorMember);
   const [lead, ...rest] = members;
@@ -3261,12 +3458,14 @@ export function createStarterInstance(
   };
   const evs = createEmptyEvs();
   const isShiny = rollIsShiny(rng);
-  const scaled = computeScaledStats(preset.baseStats, level, nature, ivs, evs);
+  const rarity = resolvePokemonRarity(preset.dexId, preset.baseStats);
+  const scaled = computeScaledStats(preset.baseStats, level, nature, ivs, evs, rarity);
   return {
     uid: `starter-${preset.id}-${Date.now().toString(36)}`,
     dexId: preset.dexId,
     name: preset.name,
     types: [...preset.types],
+    rarity,
     nature,
     ability,
     ivs,
@@ -4000,13 +4199,26 @@ export function applyEndOfTurnEffects(
     logs.push(`❄ ${mon.name.toUpperCase()} hồi +${heal} HP [Ice Body].`);
   }
 
-  // Leftovers & Ability general heals
+  // Leftovers, Flame/Toxic Orb, Sticky Barb & Ability general heals
   if (mon.heldItem) {
     const heldSpec = BAG_ITEM_CATALOG[mon.heldItem];
     if (heldSpec?.heldCategory === 'leftovers' && mon.hp < mon.maxHp) {
       const healAmt = Math.max(1, Math.round(mon.maxHp * 0.08));
       mon.hp = Math.min(mon.maxHp, mon.hp + healAmt);
       logs.push(`${mon.name.toUpperCase()} hồi +${healAmt} HP nhờ ${heldSpec.name}!`);
+    } else if (mon.heldItem === 'flame-orb' && canInflictStatus(mon, 'burn', terrain)) {
+      mon.status = 'burn';
+      mon.statusTurns = 0;
+      logs.push(`🔥 ${mon.name.toUpperCase()} kích hoạt Flame Orb tự gây Burn!`);
+    } else if (mon.heldItem === 'toxic-orb' && canInflictStatus(mon, 'toxic', terrain)) {
+      mon.status = 'toxic';
+      mon.statusTurns = 0;
+      logs.push(`☣ ${mon.name.toUpperCase()} kích hoạt Toxic Orb tự gây Kịch Độc!`);
+    } else if (mon.heldItem === 'sticky-barb' && !magicGuard) {
+      const barbDmg = Math.max(1, Math.round(mon.maxHp * 0.125));
+      mon.hp = Math.max(0, mon.hp - barbDmg);
+      logs.push(`🌵 ${mon.name.toUpperCase()} mất -${barbDmg} HP do Sticky Barb!`);
+      if (mon.hp <= 0) return logs;
     }
   }
   if (ab && ab !== 'poison-heal' && ab !== 'rain-dish' && ab !== 'ice-body') {
@@ -4320,8 +4532,18 @@ function tryAutoHealLeadAfterVictory(
   return null;
 }
 
+const POWER_EV_ITEM_STAT: Record<string, keyof PokemonStatSpread> = {
+  'power-weight': 'hp',
+  'power-bracer': 'atk',
+  'power-belt': 'def',
+  'power-lens': 'spa',
+  'power-band': 'spd',
+  'power-anklet': 'spe',
+};
+
 /**
- * @brief Grants +2 EV points to the attacking Pokémon based on the defeated opponent's highest base stat.
+ * @brief Grants EV points to the attacking Pokémon based on the defeated opponent's highest base stat
+ *        (and honors held Power training items / Macho Brace).
  * @param mon Active Pokémon receiving EV points.
  * @param baseStats Defeated opponent's base stat spread.
  * @return Updated Pokémon instance with EV points added.
@@ -4330,6 +4552,7 @@ function awardDefeatedPokemonEvs(
   mon: PokemonOwnedInstance,
   baseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number },
 ): PokemonOwnedInstance {
+  const powerStat = mon.heldItem ? POWER_EV_ITEM_STAT[mon.heldItem] : undefined;
   const topStat = (
     [
       ['hp', baseStats.hp],
@@ -4340,7 +4563,11 @@ function awardDefeatedPokemonEvs(
       ['spe', baseStats.spe],
     ] as Array<[keyof PokemonStatSpread, number]>
   ).sort((a, b) => b[1] - a[1])[0]![0];
-  return awardEvPoints(mon, topStat, 2);
+  let updated = awardEvPoints(mon, topStat, mon.heldItem === 'macho-brace' ? 4 : 2);
+  if (powerStat) {
+    updated = awardEvPoints(updated, powerStat, 8);
+  }
+  return updated;
 }
 
 /**
@@ -4442,19 +4669,24 @@ export function applyPokemonActionPure(
         f.playerStages = createEmptyStages();
         f.playerProtected = false;
         f.playerVolatile = createEmptyVolatileState();
+        const isCompetitive = Boolean(params.enc.isTower || params.enc.isMirrorPvp);
+        const combatNext = isCompetitive ? capPokemonForCompetitiveBattle(nextMon) : nextMon;
         params.logs.push(
           ...applyEntryHazards(
-            nextMon,
+            combatNext,
             f.playerSide ?? createEmptySideEffects(),
             f.playerStages,
             getBattleTypeMultiplier,
           ),
         );
+        if (isCompetitive) {
+          syncCombatSnapshotToTarget(nextMon, combatNext);
+        }
         if (nextMon.hp <= 0) {
           params.logs.push(`${nextMon.name.toUpperCase()} gục ngay khi vào sân vì bẫy!`);
           continue;
         }
-        params.logs.push(...applyPokemonEntryAbility(nextMon, params.enc, f, f.enemyStages));
+        params.logs.push(...applyPokemonEntryAbility(combatNext, params.enc, f, f.enemyStages));
       }
       return {
         party: workingParty,
@@ -4756,30 +4988,32 @@ export function applyPokemonActionPure(
     case 'pve_fight': {
       const enc = prev.activeEncounter;
       let party = prev.party.map((m) => ({ ...m, moves: m.moves.map((mv) => ({ ...mv })) }));
-      let playerMon = party[prev.activePartyIndex];
-      if (!enc || !playerMon || playerMon.hp <= 0) {
+      const rawPlayerMon = party[prev.activePartyIndex];
+      if (!enc || !rawPlayerMon || rawPlayerMon.hp <= 0) {
         return { ok: false, state: prev, actionLog: 'Không có trận PvE hợp lệ hoặc Pokémon đã gục.' };
       }
       const levelCap = getTrainerLevelCap(prev);
-      if (playerMon.level > levelCap) {
+      if (rawPlayerMon.level > levelCap) {
         return {
           ok: false,
           state: prev,
-          actionLog: `${playerMon.name.toUpperCase()} (Lv.${playerMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss hoặc đổi Pokémon hợp lệ.`,
+          actionLog: `${rawPlayerMon.name.toUpperCase()} (Lv.${rawPlayerMon.level}) vượt giới hạn Lv.${levelCap}! Hãy hạ World Boss hoặc đổi Pokémon hợp lệ.`,
         };
       }
-      if (getDispatchedUidSet(prev).has(playerMon.uid)) {
+      if (getDispatchedUidSet(prev).has(rawPlayerMon.uid)) {
         return {
           ok: false,
           state: prev,
-          actionLog: `${playerMon.name.toUpperCase()} đang đi Dispatch, không thể chiến đấu PvE! Hãy đổi Pokémon khác.`,
+          actionLog: `${rawPlayerMon.name.toUpperCase()} đang đi Dispatch, không thể chiến đấu PvE! Hãy đổi Pokémon khác.`,
         };
       }
-      const move = playerMon.moves[action.moveIndex] ?? playerMon.moves[0];
+      const move = rawPlayerMon.moves[action.moveIndex] ?? rawPlayerMon.moves[0];
       if (!move || move.pp <= 0) {
         return { ok: false, state: prev, actionLog: 'Chiêu thức đã hết PP!' };
       }
       move.pp -= 1;
+      const isCompetitiveMatch = Boolean(enc.isTower || enc.isMirrorPvp);
+      let playerMon = isCompetitiveMatch ? capPokemonForCompetitiveBattle(rawPlayerMon) : rawPlayerMon;
 
       const logs: string[] = [];
       let nextEnc = { ...enc };
@@ -5180,6 +5414,10 @@ export function applyPokemonActionPure(
         }
       }
 
+      if (isCompetitiveMatch) {
+        syncCombatSnapshotToTarget(rawPlayerMon, playerMon);
+      }
+
       if (nextEnc.hp <= 0) {
         const bossSpec = nextEnc.isBoss ? getWorldBoss(nextEnc.zoneId) : undefined;
         if (Array.isArray(nextEnc.bossQueue) && nextEnc.bossQueue.length > 0) {
@@ -5240,7 +5478,9 @@ export function applyPokemonActionPure(
           );
           const entryLogs = applyPokemonEntryAbility(
             nextBossEnc,
-            party[prev.activePartyIndex]!,
+            isCompetitiveMatch
+              ? capPokemonForCompetitiveBattle(party[prev.activePartyIndex]!)
+              : party[prev.activePartyIndex]!,
             field,
             field.playerStages,
           );
@@ -5515,14 +5755,23 @@ export function applyPokemonActionPure(
         const baseRewardYen = bossSpec
           ? bossSpec.rewardYen
           : Math.max(80, Math.round(nextEnc.level * 25 * mult * zoneReward.battleYenMult));
-        const rewardYen = prev.hasAmuletCrown ? Math.round(baseRewardYen * 1.35) : baseRewardYen;
+        const leadHeld = party[prev.activePartyIndex]?.heldItem;
+        const coinMult = leadHeld === 'amulet-coin' || leadHeld === 'luck-incense' ? 2 : 1;
+        const rewardYen = Math.round(baseRewardYen * (prev.hasAmuletCrown ? 1.35 : 1) * coinMult);
         let sharedCount = 0;
 
         for (let i = 0; i < party.length; i += 1) {
           const member = party[i];
           if (!member) continue;
           if (i !== prev.activePartyIndex && member.hp <= 0) continue;
-          const amount = i === prev.activePartyIndex ? gainedExp : benchExp;
+          const baseShare = i === prev.activePartyIndex ? gainedExp : benchExp;
+          const expHoldMult =
+            member.heldItem === 'lucky-egg'
+              ? 1.5
+              : i !== prev.activePartyIndex && member.heldItem === 'exp-share'
+                ? 1.25
+                : 1;
+          const amount = Math.round(baseShare * expHoldMult);
           if (i !== prev.activePartyIndex) sharedCount += 1;
           const lvl = grantExpAndLevelUp(member, amount, levelCap);
           party[i] = lvl.mon;
@@ -5914,6 +6163,8 @@ export function applyPokemonActionPure(
       let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
+        const isCompetitive = Boolean(enc.isTower || enc.isMirrorPvp);
+        const combatGuardMon = isCompetitive ? capPokemonForCompetitiveBattle(playerMon) : playerMon;
         const res = computeBattleDamage(
           {
             ...enc,
@@ -5921,11 +6172,11 @@ export function applyPokemonActionPure(
             teraType: nextField?.enemyTeraType ?? enc.teraType,
           },
           {
-            ...playerMon,
-            def: Math.round(playerMon.def * 2),
-            spd: Math.round(playerMon.spd * 2),
+            ...combatGuardMon,
+            def: Math.round(combatGuardMon.def * 2),
+            spd: Math.round(combatGuardMon.spd * 2),
             isTerastallized: nextField?.playerTerastallized,
-            teraType: nextField?.playerTeraType ?? playerMon.teraType,
+            teraType: nextField?.playerTeraType ?? combatGuardMon.teraType,
           },
           enemyMove,
           rng,
@@ -5933,7 +6184,10 @@ export function applyPokemonActionPure(
         if (!res.hit) {
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
         } else {
-          playerMon.hp = Math.max(0, playerMon.hp - res.damage);
+          combatGuardMon.hp = Math.max(0, combatGuardMon.hp - res.damage);
+          if (isCompetitive) {
+            syncCombatSnapshotToTarget(playerMon, combatGuardMon);
+          }
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} gây ${res.damage} dmg (đã đỡ).`);
         }
       }
@@ -6046,6 +6300,8 @@ export function applyPokemonActionPure(
       let nextField = cloneBattleField(prev.battleField);
       const enemyMove = enc.moves[Math.floor(rng() * enc.moves.length)] ?? enc.moves[0];
       if (enemyMove) {
+        const isCompetitive = Boolean(enc.isTower || enc.isMirrorPvp);
+        const combatItemMon = isCompetitive ? capPokemonForCompetitiveBattle(mon) : mon;
         const res = computeBattleDamage(
           {
             ...enc,
@@ -6053,9 +6309,9 @@ export function applyPokemonActionPure(
             teraType: nextField?.enemyTeraType ?? enc.teraType,
           },
           {
-            ...mon,
+            ...combatItemMon,
             isTerastallized: nextField?.playerTerastallized,
-            teraType: nextField?.playerTeraType ?? mon.teraType,
+            teraType: nextField?.playerTeraType ?? combatItemMon.teraType,
           },
           enemyMove,
           rng,
@@ -6063,7 +6319,10 @@ export function applyPokemonActionPure(
         if (!res.hit) {
           logs.push(`${enc.name.toUpperCase()} dùng ${enemyMove.name} nhưng trượt!`);
         } else {
-          mon.hp = Math.max(0, mon.hp - res.damage);
+          combatItemMon.hp = Math.max(0, combatItemMon.hp - res.damage);
+          if (isCompetitive) {
+            syncCombatSnapshotToTarget(mon, combatItemMon);
+          }
           logs.push(`${enc.name.toUpperCase()} phản công ${enemyMove.name} gây ${res.damage} dmg!`);
         }
       }
@@ -6167,13 +6426,17 @@ export function applyPokemonActionPure(
         : undefined;
       let extraLog = '';
       if (nextField && prev.activeEncounter) {
+        const isCompetitive = Boolean(prev.activeEncounter.isTower || prev.activeEncounter.isMirrorPvp);
+        const switchInTarget = isCompetitive
+          ? capPokemonForCompetitiveBattle(party[action.partyIndex]!)
+          : party[action.partyIndex]!;
         const hazardLogs = applyEntryHazards(
-          party[action.partyIndex]!,
+          switchInTarget,
           nextField.playerSide!,
           nextField.playerStages,
           getBattleTypeMultiplier,
         );
-        const switchIn = createBattleFieldForMatch(target, prev.activeEncounter);
+        const switchIn = createBattleFieldForMatch(switchInTarget, prev.activeEncounter);
         if (switchIn.field.weather !== 'none') {
           nextField.weather = switchIn.field.weather;
           nextField.weatherTurns = 5;
@@ -6185,7 +6448,10 @@ export function applyPokemonActionPure(
         if (switchIn.field.enemyStages.atk < 0) {
           nextField.enemyStages.atk = clampStage(nextField.enemyStages.atk + switchIn.field.enemyStages.atk);
         }
-        const berryLogs = applyAutoHeldBerry(party[action.partyIndex]!, nextField.playerVolatile!);
+        const berryLogs = applyAutoHeldBerry(switchInTarget, nextField.playerVolatile!);
+        if (isCompetitive) {
+          syncCombatSnapshotToTarget(party[action.partyIndex]!, switchInTarget);
+        }
         const notes = [...hazardLogs, ...switchIn.entryLogs.slice(0, 1), ...berryLogs];
         if (notes.length > 0) extraLog = ` | ${notes.join(' | ')}`;
       }
@@ -6524,7 +6790,11 @@ export function applyPokemonActionPure(
           target.baseStats = { ...target.baseStats, [statKey]: target.baseStats[statKey] + 5 };
           const evUpdated = awardEvPoints(target, statKey, 10);
           target.evs = evUpdated.evs;
-          const targetRarity = resolvePokemonRarity(target.dexId, target.baseStats, target.rarity);
+          const targetRarity = resolvePokemonRarity(
+            target.dexId,
+            getCanonicalSpeciesBaseStats(target.dexId) ?? target.baseStats,
+            target.rarity,
+          );
           target.rarity = targetRarity;
           const scaled = computeScaledStats(
             target.baseStats,
@@ -7371,7 +7641,11 @@ export function applyPokemonActionPure(
         : undefined;
       let entryNote = '';
       if (nextField) {
-        const megaField = createBattleFieldForMatch(res.mon, prev.activeEncounter);
+        const isCompetitive = Boolean(prev.activeEncounter.isTower || prev.activeEncounter.isMirrorPvp);
+        const megaField = createBattleFieldForMatch(
+          isCompetitive ? capPokemonForCompetitiveBattle(res.mon) : res.mon,
+          prev.activeEncounter,
+        );
         if (megaField.field.weather !== 'none') {
           nextField.weather = megaField.field.weather;
           nextField.weatherTurns = 5;
@@ -7659,15 +7933,18 @@ export function applyPokemonActionPure(
         : prev.bag;
       const profile = getBattleTowerFloorProfile(floor);
       const encounter = buildBattleTowerEncounter(floor, rng, computeScaledStats);
-      const towerField = createBattleFieldForMatch(prev.party[leadIdx]!, encounter);
+      const cappedLead = capPokemonForCompetitiveBattle(prev.party[leadIdx]!);
+      const capActive = prev.party.some((m) => hasStatAboveCompetitiveCap(m));
+      const towerField = createBattleFieldForMatch(cappedLead, encounter);
       const teamLabel = profile.teamSize > 1 ? `${profile.teamSize} Pokémon, ` : '';
       const bossNote = profile.isMajorBoss
         ? ' [APEX BOSS]'
         : profile.isMilestoneBoss
           ? ' [BOSS]'
           : '';
+      const capNote = capActive ? ' [Cap 252 EV · Base chuẩn]' : '';
       const ticketNote = needsTicket ? ' | 🎫 -1x Tower Ticket' : '';
-      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${ticketNote}${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
+      const log = `🗼 BATTLE TOWER — Tầng #${floor} (Tier ${profile.tier}${bossNote}): Đối thủ tung ${encounter.name.toUpperCase()} (${teamLabel}Lv.${encounter.level})!${capNote}${ticketNote}${towerField.entryLogs.length ? ` | ${towerField.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(
@@ -8128,11 +8405,15 @@ export function applyPokemonActionPure(
 
       for (let floor = curStreak + 1; floor <= endFloor; floor += 1) {
         let foe: PokemonWildEncounter | null = buildBattleTowerEncounter(floor, rng, computeScaledStats);
+        const simParty = workingParty.map((m) => ({
+          ...capPokemonForCompetitiveBattle(m),
+          moves: m.moves.map((mv) => ({ ...mv })),
+        }));
         let simIdx =
-          workingParty[prev.activePartyIndex] &&
-          workingParty[prev.activePartyIndex]!.hp > 0 &&
-          workingParty[prev.activePartyIndex]!.level <= levelCap &&
-          !dispatched.has(workingParty[prev.activePartyIndex]!.uid)
+          simParty[prev.activePartyIndex] &&
+          simParty[prev.activePartyIndex]!.hp > 0 &&
+          simParty[prev.activePartyIndex]!.level <= levelCap &&
+          !dispatched.has(simParty[prev.activePartyIndex]!.uid)
             ? prev.activePartyIndex
             : firstValidIdx;
         let safetyTurns = 0;
@@ -8140,9 +8421,9 @@ export function applyPokemonActionPure(
 
         while (foe && safetyTurns < 60) {
           safetyTurns += 1;
-          const pMon = workingParty[simIdx];
+          const pMon = simParty[simIdx];
           if (!pMon || pMon.hp <= 0) {
-            const nextAlly = workingParty.findIndex(
+            const nextAlly = simParty.findIndex(
               (m) => m.hp > 0 && m.level <= levelCap && !dispatched.has(m.uid),
             );
             if (nextAlly === -1) break;
@@ -8231,7 +8512,8 @@ export function applyPokemonActionPure(
         const benchExp = Math.max(200, Math.floor(floorExp * 0.5));
         for (let i = 0; i < workingParty.length; i += 1) {
           const mem = workingParty[i]!;
-          if (i !== simIdx && mem.hp <= 0) continue;
+          const simMem = simParty[i];
+          if (i !== simIdx && (!simMem || simMem.hp <= 0)) continue;
           const gained = i === simIdx ? floorExp : benchExp;
           workingParty[i] = grantExpAndLevelUp(mem, gained, levelCap).mon;
         }
@@ -8425,8 +8707,13 @@ export function applyPokemonActionPure(
       if (!mirrorEnc) {
         return { ok: false, state: prev, actionLog: 'Đội hình Mirror đối thủ đang trống hoặc không hợp lệ.' };
       }
-      const fieldInit = createBattleFieldForMatch(prev.party[leadIdx]!, mirrorEnc);
-      const log = `🤖 Bắt đầu Offline Mirror PvP gặp ${oppName} (${mirrorEnc.bossPartyTotal ?? 1} Pokémon — KHÔNG TÍNH ELO)!${fieldInit.entryLogs.length ? ` | ${fieldInit.entryLogs.join(' | ')}` : ''}`;
+      const cappedLead = capPokemonForCompetitiveBattle(prev.party[leadIdx]!);
+      const capActive =
+        prev.party.some((m) => hasStatAboveCompetitiveCap(m)) ||
+        (action.opponentParty ?? []).some((m) => hasStatAboveCompetitiveCap(m));
+      const capNote = capActive ? ' [Cap 252 EV · Base chuẩn]' : '';
+      const fieldInit = createBattleFieldForMatch(cappedLead, mirrorEnc);
+      const log = `🤖 Bắt đầu Offline Mirror PvP gặp ${oppName} (${mirrorEnc.bossPartyTotal ?? 1} Pokémon — KHÔNG TÍNH ELO)!${capNote}${fieldInit.entryLogs.length ? ` | ${fieldInit.entryLogs.join(' | ')}` : ''}`;
       return {
         ok: true,
         state: pushLogs(

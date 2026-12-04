@@ -5550,7 +5550,7 @@ export function PokemonGame() {
                       if (!q) return true;
                       return item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q);
                     })
-                    .slice(0, martSearch.trim() || martCategory !== 'all' ? 120 : 50)
+                    .slice(0, martSearch.trim() || martCategory !== 'all' ? 500 : 50)
                     .map((item) => {
                       const price = POKEMON_SHOP_PRICES[item.id];
                       if (!price) return null;

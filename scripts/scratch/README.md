@@ -11,10 +11,12 @@ Repository-local diagnostic and exploratory TypeScript scripts executed via the 
 | Script | Purpose | Arguments / Flags |
 | :--- | :--- | :--- |
 | `probe-stock-feeds.ts` | Benchmarks latency and HTTP status of open Vietnamese stock news JSON/RSS endpoints with strict `2.5s` timeout. | None (uses built-in target list). |
+| `export-species-base-stats.ts` | Generates compact `src/pokemon/speciesBaseStatsStatic.json` (`[hp, atk, def, spa, spd, spe]`) from `src/pokemon/pokedexStatic.json`. | None (reads/writes workspace `src/pokemon/`). |
 
 ## 4. Usage Examples
 ```powershell
 bun run scripts/scratch/probe-stock-feeds.ts
+bun run scripts/scratch/export-species-base-stats.ts
 ```
 
 ## 5. Output Structure & Schema
