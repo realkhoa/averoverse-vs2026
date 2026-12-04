@@ -37,12 +37,16 @@ import { useBackgroundMusic } from '../hooks/useBackgroundMusic';
 import type { MarketItemSnapshot } from '../market/marketEngine';
 import {
   ALL_RESTAURANT_INGREDIENT_IDS,
+  canPromoteStaff,
+  computeRecruitmentPrestige,
   computeRestaurantRoiDashboard,
+  computeRosterCap,
   computeStaffWorkSpeed,
+  computeTrainingCostVnd,
+  ensureStaffRecruitmentPool,
   formatIngredientPortion,
-  GACHA_PITY_LIMIT,
-  GACHA_SINGLE_COST_VND,
-  GACHA_TEN_COST_VND,
+  getBaristaSlotCapacity,
+  getCandidateRefreshCost,
   getChefSlotCapacity,
   getFridgeUsedCount,
   getRestaurantAmbienceOverview,
@@ -50,13 +54,17 @@ import {
   getRestaurantIngredientCatalog,
   getRestaurantState,
   getStationSlotBoard,
+  getWaiterSlotCapacity,
   MAX_ACTIVE_MENU,
-  MAX_STAFF_PER_ROLE,
   resolveCustomerType,
   RESTAURANT_DISHES,
   RUSH_HOUR_WINDOW_MS,
-  STAFF_POOL,
+  STAFF_RANK_META,
+  STAFF_ROLE_LABELS,
+  STAFF_STAT_LABELS,
+  STAFF_TRAITS,
   stepRestaurantSimulation,
+  type StaffStatKey,
 } from '../restaurant/restaurantEngine';
 import { BISTRO_EXPANSION_TIERS, getLayoutGridSize } from '../restaurant/bistroSpatialEngine';
 import { BistroFloorplan2D } from '../restaurant/BistroFloorplan2D';
@@ -77,7 +85,7 @@ import {
 const STORAGE_KEY = 'averoverse_garden_state_v1';
 const GUEST_ID_KEY = 'averoverse_garden_guest_id';
 
-type RestaurantTab = 'ops' | 'dashboard' | 'menu' | 'fridge' | 'gacha' | 'upgrades' | 'reviews' | 'friends';
+type RestaurantTab = 'ops' | 'dashboard' | 'menu' | 'fridge' | 'staff' | 'upgrades' | 'reviews' | 'friends';
 
 /**
  * @brief Returns or creates the shared guest ID matching Garden.tsx.
@@ -392,7 +400,14 @@ export function Restaurant() {
   };
 
   const chefs = restaurant.staffRoster.filter((s) => s.role === 'chef' && s.assigned);
+  const baristas = restaurant.staffRoster.filter((s) => s.role === 'barista' && s.assigned);
   const waiters = restaurant.staffRoster.filter((s) => s.role === 'waiter' && s.assigned);
+  const floorDims = getLayoutGridSize(restaurant.layout);
+  const rosterCap = computeRosterCap(restaurant.level, floorDims.expansionLevel);
+  const hydratedStaffRest = useMemo(
+    () => ensureStaffRecruitmentPool(restaurant, activeState.cycle || 1),
+    [restaurant, activeState.cycle],
+  );
   const cookableMenuCount = useMemo(
     () =>
       restaurant.activeMenu.filter((dishId) => {
@@ -571,7 +586,7 @@ export function Restaurant() {
               },
               { id: 'menu', label: `Thực đơn (${restaurant.activeMenu.length}/${MAX_ACTIVE_MENU})` },
               { id: 'fridge', label: `Tủ lạnh & Market (${fridgeUsed} kg · ∞)` },
-              { id: 'gacha', label: `Nhân sự & Gacha (${restaurant.gachaTickets} vé)` },
+              { id: 'staff', label: `Nhân sự (${restaurant.staffRoster.length}/${rosterCap})` },
               { id: 'upgrades', label: 'Nhiệm vụ & Nâng cấp' },
               { id: 'reviews', label: `Đánh giá ⭐ (${(restaurant.reviews ?? []).length})` },
               { id: 'friends', label: `Bạn bè (${neighbors.length})` },
@@ -901,13 +916,13 @@ export function Restaurant() {
                 <div className="flex items-center justify-between border-b border-base-300 pb-1.5">
                   <span className="flex items-center gap-1.5 font-semibold text-success">
                     <UiIcon icon={ChefHat} ascii="[STF]" className="h-3.5 w-3.5" />
-                    <span>Đầu bếp ({chefs.length}) &amp; Phục vụ ({waiters.length})</span>
+                    <span>Bếp ({chefs.length}) · Bar ({baristas.length}) · PV ({waiters.length})</span>
                   </span>
                 </div>
                 <div className="space-y-1.5">
-                  {[...chefs, ...waiters].map((staff) => {
-                    const tpl = STAFF_POOL.find((t) => t.templateId === staff.templateId);
+                  {[...chefs, ...baristas, ...waiters].map((staff) => {
                     const speedMult = computeStaffWorkSpeed(staff);
+                    const rankMeta = STAFF_RANK_META[staff.rank];
                     return (
                       <div
                         key={staff.id}
@@ -918,19 +933,21 @@ export function Restaurant() {
                             {fmtUi(`${staff.avatar} ${staff.name}`)}
                           </span>
                           <span className="badge badge-xs badge-ghost font-mono">
-                            {fmtUi(`${staff.rarity} · ${staff.stars}★ Lv.${staff.level}`)}
+                            {fmtUi(`B${staff.rank} ${rankMeta.label} · Lv.${staff.level}`)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between font-mono text-[10px] opacity-80">
                           <span>
-                            {staff.busyOrderId ? (
+                            {staff.unpaid ? (
+                              <span className="text-error font-semibold">⚠️ Nợ lương</span>
+                            ) : staff.busyOrderId ? (
                               <span className="text-warning font-semibold">Đang xử lý đơn</span>
                             ) : (
-                              <span className="text-success">Sẵn sàng</span>
+                              <span className="text-success">⚡ {Math.round(staff.energy)}% · Rảnh</span>
                             )}
                           </span>
                           <span>
-                            {fmtUi(`x${speedMult.toFixed(2)} · ${formatVnd(tpl?.cycleSalaryVnd ?? 90_000)}/c`)}
+                            {fmtUi(`x${speedMult.toFixed(2)} · ${formatVnd(staff.cycleSalaryVnd)}/c`)}
                           </span>
                         </div>
                       </div>
@@ -1743,130 +1760,281 @@ export function Restaurant() {
           </div>
         )}
 
-        {tab === 'gacha' && (
+        {tab === 'staff' && (
           <div className="space-y-3">
-            <div className="rounded-sm border border-warning/40 bg-warning/5 p-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5 font-semibold text-warning">
-                  <UiIcon icon={Sparkles} ascii="[GCH]" className="h-4 w-4" />
-                  <span>Gacha Tuyển dụng Nhân sự (Bảo hiểm SSR: {restaurant.pityCounter}/{GACHA_PITY_LIMIT})</span>
-                </div>
-                <div className="text-[10px] opacity-80">
-                  {fmtUi('Trùng nhân sự tự động tăng +1★ và +1 Level! Vé Gacha hiện có:')} <strong>{restaurant.gachaTickets}</strong>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    isReadOnly ||
-                    actionBusy ||
-                    (restaurant.gachaTickets <= 0 && activeState.balanceVnd < GACHA_SINGLE_COST_VND)
-                  }
-                  onClick={() =>
-                    void runBackendAction({
-                      type: 'gacha_pull',
-                      count: 1,
-                      useTicket: restaurant.gachaTickets > 0,
-                    })
-                  }
-                  className="btn btn-xs btn-primary h-7 min-h-0"
-                >
-                  Quay 1x ({restaurant.gachaTickets > 0 ? '1 Vé' : formatVnd(GACHA_SINGLE_COST_VND)})
-                </button>
-                <button
-                  type="button"
-                  disabled={isReadOnly || actionBusy || activeState.balanceVnd < GACHA_TEN_COST_VND}
-                  onClick={() => void runBackendAction({ type: 'gacha_pull', count: 10 })}
-                  className="btn btn-xs btn-warning h-7 min-h-0"
-                >
-                  Quay 10x · {formatVnd(GACHA_TEN_COST_VND)}
-                </button>
-              </div>
-            </div>
-
-            {/* Station Slot Board (shared with 3D Live Mode) */}
             {(() => {
+              const pool = hydratedStaffRest.recruitmentPool;
+              const candidates = pool?.candidates ?? [];
+              const refreshCost = getCandidateRefreshCost(pool?.refreshCount ?? 0);
+              const prestige = computeRecruitmentPrestige(
+                restaurant.level,
+                restaurant.rating,
+                restaurant.ambienceScore ?? 26,
+              );
               const board = getStationSlotBoard(restaurant);
-              const chefsActive = restaurant.staffRoster.filter((m) => m.role === 'chef' && m.assigned).length;
               const chefCap = getChefSlotCapacity(restaurant);
-              const waitersActive = restaurant.staffRoster.filter((m) => m.role === 'waiter' && m.assigned).length;
+              const barCap = getBaristaSlotCapacity(restaurant);
+              const waiterCap = getWaiterSlotCapacity(restaurant);
+              const statKeys: StaffStatKey[] = ['speed', 'technique', 'hospitality', 'stamina'];
+              const roleTotals = {
+                chef: restaurant.staffRoster.filter((m) => m.role === 'chef').length,
+                barista: restaurant.staffRoster.filter((m) => m.role === 'barista').length,
+                waiter: restaurant.staffRoster.filter((m) => m.role === 'waiter').length,
+              };
+
               return (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono opacity-80">
-                    <span>
-                      {fmtUi(
-                        `Vị trí làm việc: Đầu bếp ${chefsActive}/${chefCap} slot · Phục vụ ${waitersActive}/${MAX_STAFF_PER_ROLE}`,
-                      )}
-                    </span>
-                    <span>
-                      {fmtUi(`Rảnh: ${board.availableChefs.length} Bếp · ${board.availableWaiters.length} Phục vụ`)}
-                    </span>
+                <>
+                  {/* Recruitment Board Header */}
+                  <div className="rounded-sm border border-warning/40 bg-warning/5 p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-warning">
+                        <UiIcon icon={Sparkles} ascii="[HR]" className="h-4 w-4" />
+                        <span>
+                          Sàn Tuyển Dụng Minh Bạch · Đội ngũ {restaurant.staffRoster.length}/{rosterCap} · Danh tiếng{' '}
+                          {prestige.score}/100 ({prestige.tierLabel})
+                        </span>
+                      </div>
+                      <div className="text-[10px] opacity-80">
+                        {fmtUi(
+                          `Trực ca: 🍳 Bếp ${chefs.length}/${chefCap} · 🍹 Pha chế ${baristas.length}/${barCap} · 💳 Phục vụ ${waiters.length}/${waiterCap}`,
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isReadOnly || actionBusy}
+                        onClick={() => void runBackendAction({ type: 'toggle_auto_rotate_staff' })}
+                        className={`btn btn-xs h-7 min-h-0 ${
+                          restaurant.autoRotateStaff !== false ? 'btn-success' : 'btn-ghost border border-base-300'
+                        }`}
+                      >
+                        🔄 Xoay ca tự động: {restaurant.autoRotateStaff !== false ? 'BẬT' : 'TẮT'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isReadOnly || actionBusy || activeState.balanceVnd < refreshCost}
+                        onClick={() => void runBackendAction({ type: 'refresh_candidates' })}
+                        className="btn btn-xs btn-warning h-7 min-h-0"
+                      >
+                        Đổi hồ sơ mới · {formatVnd(refreshCost)}
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-                    {board.stations.map((st) => {
-                      const rolePool = restaurant.staffRoster.filter((m) => m.role === st.staffRole);
-                      const roleTag = st.role === 'stove' ? '🍳' : st.role === 'drinkBar' ? '🍹' : '💳';
-                      return (
-                        <div
-                          key={st.itemUid}
-                          className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-xs font-semibold">
-                            <span>{fmtUi(`${roleTag} ${st.name}`)}</span>
-                            <span className="font-mono text-[10px] opacity-75">
-                              {st.slots.filter((sl) => Boolean(sl.occupant)).length}/{st.slots.length} slot
+                  {/* Transparent Recruitment Candidates */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {candidates.map((cand) => (
+                      <div
+                        key={cand.candidateId}
+                        className="rounded-sm border border-base-300 bg-base-100 p-2.5 flex flex-col justify-between gap-2"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              {fmtUi(`${cand.avatar} ${cand.name}`)}
+                            </span>
+                            <span className="badge badge-xs badge-outline font-mono">
+                              B{cand.rank} · {STAFF_ROLE_LABELS[cand.role].label}
                             </span>
                           </div>
-                          {st.slots.length === 0 ? (
-                            <div className="text-[10px] text-warning">
-                              Bị chặn ô phía trước — hãy dọn lối đi trong Xưởng 3D.
-                            </div>
-                          ) : (
-                            <div className="space-y-1">
-                              {st.slots.map((sl) => (
-                                <div key={sl.slotIndex} className="flex items-center gap-2 text-[11px]">
-                                  <span className="font-mono text-[10px] opacity-70 w-11 shrink-0">
-                                    Slot #{sl.slotIndex + 1}
-                                  </span>
-                                  <select
-                                    className="select select-xs select-bordered flex-1 font-mono text-[11px]"
-                                    disabled={isReadOnly || actionBusy}
-                                    value={sl.occupant?.id ?? ''}
-                                    onChange={(e) => {
-                                      const nextId = e.target.value ? e.target.value : null;
-                                      void runBackendAction({
-                                        type: 'assign_staff_slot',
-                                        itemUid: st.itemUid,
-                                        slotIndex: sl.slotIndex,
-                                        staffId: nextId,
-                                      });
-                                    }}
-                                  >
-                                    <option value="">-- Trống --</option>
-                                    {rolePool.map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        {fmtUi(
-                                          `${m.avatar} ${m.name} (${m.rarity} · x${computeStaffWorkSpeed(m).toFixed(2)})${
-                                            m.station &&
-                                            !(m.station.itemUid === st.itemUid && m.station.slotIndex === sl.slotIndex)
-                                              ? ' [đang trực chỗ khác]'
-                                              : ''
-                                          }`,
-                                        )}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          <div className="font-mono text-[10px] opacity-80">
+                            Tốc {cand.stats.speed} · Kỹ {cand.stats.technique} · Khách {cand.stats.hospitality} · Bền{' '}
+                            {cand.stats.stamina}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {cand.traits.map((tid) => {
+                              const tr = STAFF_TRAITS[tid];
+                              return tr ? (
+                                <span key={tid} className="badge badge-xs badge-ghost text-[9.5px]" title={tr.desc}>
+                                  {fmtUi(`${tr.icon} ${tr.name}`)}
+                                </span>
+                              ) : null;
+                            })}
+                          </div>
+                          <div className="font-mono text-[10px] text-warning">
+                            Phí ký HĐ: {formatVnd(cand.hireCostVnd)} · Lương: {formatVnd(cand.cycleSalaryVnd)}/c
+                          </div>
                         </div>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          disabled={
+                            isReadOnly ||
+                            actionBusy ||
+                            restaurant.staffRoster.length >= rosterCap ||
+                            activeState.balanceVnd < cand.hireCostVnd
+                          }
+                          onClick={() =>
+                            void runBackendAction({ type: 'hire_staff', candidateId: cand.candidateId })
+                          }
+                          className="btn btn-xs btn-primary h-6 min-h-0 w-full"
+                        >
+                          Tuyển ngay
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                </div>
+
+                  {/* Roster Management (Energy, Training, Promotion, Shift, Dismiss) */}
+                  <div className="space-y-2">
+                    <div className="font-semibold text-xs">
+                      Đội ngũ hiện có ({restaurant.staffRoster.length}/{rosterCap})
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                      {restaurant.staffRoster.map((m) => {
+                        const promo = canPromoteStaff(m);
+                        const rankMeta = STAFF_RANK_META[m.rank];
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold">
+                                {fmtUi(`${m.avatar} ${m.name}`)} ({STAFF_ROLE_LABELS[m.role].label})
+                              </span>
+                              <span className="font-mono text-[10px]">
+                                B{m.rank} {rankMeta.label} · Lv.{m.level} · ⚡{Math.round(m.energy)}% · x
+                                {computeStaffWorkSpeed(m).toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {statKeys.map((sk) => {
+                                const cost = computeTrainingCostVnd(m);
+                                const atCap = m.stats[sk] >= rankMeta.statCap || m.trainCount >= rankMeta.maxTrain;
+                                return (
+                                  <button
+                                    key={sk}
+                                    type="button"
+                                    disabled={isReadOnly || actionBusy || atCap || activeState.balanceVnd < cost}
+                                    onClick={() =>
+                                      void runBackendAction({ type: 'train_staff', staffId: m.id, stat: sk })
+                                    }
+                                    className="btn btn-xs btn-ghost border border-base-300 h-5 min-h-0 text-[10px] font-mono"
+                                  >
+                                    {STAFF_STAT_LABELS[sk].label} {m.stats[sk]}
+                                    {atCap ? ' (MAX)' : ` +4 (${formatVnd(cost)})`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isReadOnly || actionBusy}
+                                  onClick={() => void runBackendAction({ type: 'toggle_shift', staffId: m.id })}
+                                  className={`btn btn-xs h-6 min-h-0 ${m.assigned ? 'btn-neutral' : 'btn-success'}`}
+                                >
+                                  {m.assigned ? 'Cho nghỉ ca' : 'Vào trực ca'}
+                                </button>
+                                {m.rank < 4 && (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isReadOnly || actionBusy || !promo.eligible || activeState.balanceVnd < promo.costVnd
+                                    }
+                                    onClick={() =>
+                                      void runBackendAction({ type: 'promote_staff', staffId: m.id })
+                                    }
+                                    title={promo.reason}
+                                    className="btn btn-xs btn-warning h-6 min-h-0"
+                                  >
+                                    Thăng B{promo.nextRank} · {formatVnd(promo.costVnd)}
+                                  </button>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={
+                                  isReadOnly || actionBusy || Boolean(m.busyOrderId) || roleTotals[m.role] <= 1
+                                }
+                                onClick={() => void runBackendAction({ type: 'dismiss_staff', staffId: m.id })}
+                                className="btn btn-xs btn-ghost text-error h-6 min-h-0"
+                              >
+                                Sa thải
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Station Slot Board (shared with 3D Live Mode) */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono opacity-80">
+                      <span>
+                        {fmtUi(
+                          `Rảnh: ${board.availableChefs.length} Bếp · ${board.availableBaristas.length} Pha chế · ${board.availableWaiters.length} Phục vụ`,
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                      {board.stations.map((st) => {
+                        const rolePool = restaurant.staffRoster.filter((m) => m.role === st.staffRole);
+                        const roleTag = st.role === 'stove' ? '🍳' : st.role === 'drinkBar' ? '🍹' : '💳';
+                        return (
+                          <div
+                            key={st.itemUid}
+                            className="rounded-sm border border-base-300 bg-base-100 p-2.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between text-xs font-semibold">
+                              <span>{fmtUi(`${roleTag} ${st.name}`)}</span>
+                              <span className="font-mono text-[10px] opacity-75">
+                                {st.slots.filter((sl) => Boolean(sl.occupant)).length}/{st.slots.length} slot
+                              </span>
+                            </div>
+                            {st.slots.length === 0 ? (
+                              <div className="text-[10px] text-warning">
+                                Bị chặn ô phía trước — hãy dọn lối đi trong Xưởng 3D.
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                {st.slots.map((sl) => (
+                                  <div key={sl.slotIndex} className="flex items-center gap-2 text-[11px]">
+                                    <span className="font-mono text-[10px] opacity-70 w-11 shrink-0">
+                                      Slot #{sl.slotIndex + 1}
+                                    </span>
+                                    <select
+                                      className="select select-xs select-bordered flex-1 font-mono text-[11px]"
+                                      disabled={isReadOnly || actionBusy}
+                                      value={sl.occupant?.id ?? ''}
+                                      onChange={(e) => {
+                                        const nextId = e.target.value ? e.target.value : null;
+                                        void runBackendAction({
+                                          type: 'assign_staff_slot',
+                                          itemUid: st.itemUid,
+                                          slotIndex: sl.slotIndex,
+                                          staffId: nextId,
+                                        });
+                                      }}
+                                    >
+                                      <option value="">-- Trống --</option>
+                                      {rolePool.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {fmtUi(
+                                            `${m.avatar} ${m.name} (B${m.rank} · ⚡${Math.round(m.energy)}% · x${computeStaffWorkSpeed(m).toFixed(2)})${
+                                              m.station &&
+                                              !(m.station.itemUid === st.itemUid && m.station.slotIndex === sl.slotIndex)
+                                                ? ' [đang trực chỗ khác]'
+                                                : ''
+                                            }`,
+                                          )}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
               );
             })()}
           </div>
@@ -1889,7 +2057,7 @@ export function Restaurant() {
                     <div className="space-y-0.5">
                       <div className="font-semibold">{q.title}</div>
                       <div className="font-mono text-[10px] opacity-75">
-                        {fmtUi(`Tiến độ: ${q.progress}/${q.target} · Thưởng: ${formatVnd(q.rewardVnd)} + ${q.rewardTickets} Vé`)}
+                        {fmtUi(`Tiến độ: ${q.progress}/${q.target} · Thưởng: ${formatVnd(q.rewardVnd)}`)}
                       </div>
                     </div>
                     <button

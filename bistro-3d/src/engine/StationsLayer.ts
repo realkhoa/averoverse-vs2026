@@ -30,7 +30,14 @@ import {
   NOOP_RAYCAST,
 } from './ThreePool';
 import type { OverlayConfig, WorldOverlayManager } from './WorldOverlayManager';
-import { elFloatingIcon, elPill } from './WorldOverlayManager';
+import { elPill } from './WorldOverlayManager';
+import {
+  applyWorldStatusSprite,
+  createWorldStatusSprite,
+  tickWorldStatusSprite,
+  type WorldIconAnimMode,
+  type WorldStatusIconSpec,
+} from './WorldIconSprites';
 
 /**
  * @file bistro-3d/src/engine/StationsLayer.ts
@@ -54,6 +61,13 @@ interface StationRecord {
   modelSlot: THREE.Group;
   dishSlot: THREE.Group;
   haloMesh: THREE.Mesh;
+  statusSprite: THREE.Sprite;
+  statusBaseY: number;
+  statusScale: number;
+  statusAnim: WorldIconAnimMode;
+  statusDesiredVisible: boolean;
+  statusHideWhenHovered: boolean;
+  phaseOffset: number;
   modelSig: string;
   dishSig: string;
   animKey: string;
@@ -72,6 +86,8 @@ export class StationsLayer {
   private readonly records = new Map<string, StationRecord>();
   private hoveredUid: string | null = null;
   private lastHideHtml = false;
+  private buildMode = false;
+  private nextPhaseIdx = 0;
 
   setHoveredUid(uid: string | null): void {
     this.hoveredUid = uid;
@@ -99,6 +115,7 @@ export class StationsLayer {
       selectedTableIndex,
       selectedStationUid,
     } = params;
+    this.buildMode = buildMode;
 
     const hasFlowerDecor = (restaurant.flowerDecorCyclesLeft ?? 0) > 0;
     const orderById = new Map(restaurant.orders.map((o) => [o.id, o]));
@@ -151,7 +168,8 @@ export class StationsLayer {
         haloMesh.position.set(0, 0.05, 0);
         haloMesh.raycast = NOOP_RAYCAST;
         haloMesh.visible = false;
-        root.add(modelSlot, dishSlot, haloMesh);
+        const statusSprite = createWorldStatusSprite(22);
+        root.add(modelSlot, dishSlot, haloMesh, statusSprite);
         this.group.add(root);
 
         rec = {
@@ -160,6 +178,13 @@ export class StationsLayer {
           modelSlot,
           dishSlot,
           haloMesh,
+          statusSprite,
+          statusBaseY: 1.5,
+          statusScale: 0.44,
+          statusAnim: 'none',
+          statusDesiredVisible: false,
+          statusHideWhenHovered: false,
+          phaseOffset: (this.nextPhaseIdx++ * 0.73) % (Math.PI * 2),
           modelSig: '',
           dishSig: '',
           animKey: '',
@@ -290,6 +315,66 @@ export class StationsLayer {
       const activeDishKind = activeOrder?.dishId ? RESTAURANT_DISHES[activeOrder.dishId]?.itemKind : undefined;
       const orderPriority = Boolean(activeOrder?.priority);
 
+      // In-world 3D status sprite (dining tables + fridge/shipping bin alerts) rendered directly in WebGL
+      let statusSpec: WorldStatusIconSpec | null = null;
+      let statusOffset: [number, number, number] = [0, 1.56, 0];
+      let hideWhenHovered = false;
+
+      if (!buildMode) {
+        if (spec.role === 'diningTable' && !isTableUnpaired && tblStatus && tblStatus !== 'empty' && tblNum !== undefined) {
+          const dishOff = tableAnchors?.dishLocalOffset ?? [0, 0.77, 0];
+          if (tblStatus === 'dirty') {
+            statusSpec = { icon: '🧽', scale: 0.44, anim: 'pulse' };
+            statusOffset = [dishOff[0], 1.14, dishOff[2]];
+          } else if (tblStatus === 'eating') {
+            statusSpec = { icon: activeDishKind === 'drink' ? '🧋' : '🍜', scale: 0.44, anim: 'none' };
+            statusOffset = [0, 1.56, 0];
+          } else if (patiencePct < 35) {
+            statusSpec = { icon: '😠', scale: 0.48, anim: 'bounce' };
+            statusOffset = [0, 1.62, 0];
+          } else if (orderPriority) {
+            statusSpec = { icon: '⚡', scale: 0.46, anim: 'pulse' };
+            statusOffset = [0, 1.58, 0];
+          } else if (custType === 'critic') {
+            statusSpec = { icon: '🎩', scale: 0.46, anim: 'none' };
+            statusOffset = [0, 1.58, 0];
+          } else {
+            statusSpec = { icon: '💭', scale: 0.42, anim: 'none' };
+            statusOffset = [0, 1.56, 0];
+          }
+        } else if (spec.role === 'fridge' && alertRed) {
+          statusSpec = {
+            icon: '!',
+            badgeBg: '#c23b2b',
+            badgeBorder: '#ffffff',
+            textColor: '#ffffff',
+            scale: 0.46,
+            anim: 'bounce',
+          };
+          statusOffset = [0, 2.38, 0];
+          hideWhenHovered = true;
+        } else if (spec.role === 'shippingBin' && cookableBinCount > 0) {
+          statusSpec = {
+            icon: '🌱',
+            badgeBg: '#2e7d52',
+            badgeBorder: '#ffffff',
+            scale: 0.44,
+            anim: 'bounce',
+          };
+          statusOffset = [0, 1.42, 0];
+          hideWhenHovered = true;
+        }
+      }
+
+      const applied = applyWorldStatusSprite(rec.statusSprite, statusSpec, statusOffset);
+      rec.statusBaseY = statusOffset[1];
+      rec.statusScale = applied.scale;
+      rec.statusAnim = applied.anim;
+      rec.statusDesiredVisible = applied.active;
+      rec.statusHideWhenHovered = hideWhenHovered;
+      rec.statusSprite.visible =
+        applied.active && !this.buildMode && !(hideWhenHovered && this.hoveredUid === rec.uid);
+
       const capturedRec = rec;
       rec.overlayBuilder = (isHovered, hideWorldHtml) => {
         if (hideWorldHtml) return null;
@@ -329,58 +414,39 @@ export class StationsLayer {
         }
 
         if (spec.role === 'fridge') {
-          if (!isHovered && !alertRed) return null;
-          const sig = isHovered ? `f:h:${fridgeUsed}:${alertRed ? 1 : 0}` : 'f:alert';
+          if (!isHovered) return null;
           return {
             key: `station:${capturedRec.uid}`,
             anchorObj: capturedRec.root,
             localOffset: [0, 2.35, 0],
             distanceFactor: 14,
             zIndexRange: [10, 1],
-            contentSig: sig,
+            contentSig: `f:h:${fridgeUsed}:${alertRed ? 1 : 0}`,
             renderContent: (el) => {
               el.innerHTML = '';
-              if (isHovered) {
-                el.appendChild(
-                  elPill(`🧊 ${fridgeUsed} kg (∞)`, {
-                    borderColor: alertRed ? 'var(--wax)' : 'var(--ceramic)',
-                  }),
-                );
-              } else {
-                const badge = document.createElement('div');
-                badge.className =
-                  'flex h-6 w-6 items-center justify-center rounded-full bg-[#c23b2b] border-2 border-white text-xs font-extrabold text-white shadow-lg animate-bounce';
-                badge.textContent = '!';
-                el.appendChild(badge);
-              }
+              el.appendChild(
+                elPill(`🧊 ${fridgeUsed} kg (∞)`, {
+                  borderColor: alertRed ? 'var(--wax)' : 'var(--ceramic)',
+                }),
+              );
             },
           };
         }
 
         if (spec.role === 'shippingBin') {
-          const hasItems = cookableBinCount > 0;
-          if (!isHovered && !hasItems) return null;
-          const sig = isHovered ? `bin:h:${cookableBinCount}` : 'bin:ready';
+          if (!isHovered) return null;
           return {
             key: `station:${capturedRec.uid}`,
             anchorObj: capturedRec.root,
             localOffset: [0, 1.35, 0],
             distanceFactor: 14,
             zIndexRange: [10, 1],
-            contentSig: sig,
+            contentSig: `bin:h:${cookableBinCount}`,
             renderContent: (el) => {
               el.innerHTML = '';
-              if (isHovered) {
-                el.appendChild(
-                  elPill(`🌱 Bin Vườn (${cookableBinCount} lô)`, { borderColor: 'var(--herb)' }),
-                );
-              } else {
-                const badge = document.createElement('div');
-                badge.className =
-                  'flex h-6 w-6 items-center justify-center rounded-full bg-[#2e7d52] border-2 border-white text-[11px] font-extrabold text-white shadow-lg animate-bounce';
-                badge.textContent = '🌱';
-                el.appendChild(badge);
-              }
+              el.appendChild(
+                elPill(`🌱 Bin Vườn (${cookableBinCount} lô)`, { borderColor: 'var(--herb)' }),
+              );
             },
           };
         }
@@ -420,8 +486,7 @@ export class StationsLayer {
         }
 
         if (spec.role === 'diningTable') {
-          if (isTableUnpaired) {
-            if (!isHovered) return null;
+          if (isTableUnpaired && isHovered) {
             const label = '⚠️ Đặt ghế hướng vào bàn để phục vụ';
             return {
               key: `station:${capturedRec.uid}`,
@@ -436,40 +501,7 @@ export class StationsLayer {
               },
             };
           }
-          if (!tblStatus || tblStatus === 'empty' || tblNum === undefined) return null;
-          let icon = '';
-          let extraClass = '';
-          if (tblStatus === 'dirty') {
-            icon = '🧽';
-            extraClass = 'animate-pulse';
-          } else if (tblStatus === 'eating') {
-            icon = activeDishKind === 'drink' ? '🧋' : '🍜';
-          } else if (patiencePct < 35) {
-            icon = '😠';
-            extraClass = 'animate-bounce';
-          } else if (orderPriority) {
-            icon = '⚡';
-          } else if (custType === 'critic') {
-            icon = '🎩';
-          } else {
-            icon = '💭';
-          }
-          const sig = `tbl:${tblNum}:${tblStatus}:${icon}:${extraClass}`;
-          const dishOff = tableAnchors?.dishLocalOffset ?? [0, 0.77, 0];
-          const offset: [number, number, number] =
-            tblStatus === 'dirty' ? [dishOff[0], 1.06, dishOff[2]] : [0, 1.48, 0];
-          return {
-            key: `station:${capturedRec.uid}`,
-            anchorObj: capturedRec.root,
-            localOffset: offset,
-            distanceFactor: 14,
-            zIndexRange: [10, 1],
-            contentSig: sig,
-            renderContent: (el) => {
-              el.innerHTML = '';
-              el.appendChild(elFloatingIcon(icon, { sizePx: 16, extraClass }));
-            },
-          };
+          return null;
         }
 
         return null;
@@ -505,11 +537,26 @@ export class StationsLayer {
         }
       }
       rec.tickFn?.(elapsedSec);
+      if (rec.statusSprite.visible) {
+        tickWorldStatusSprite(
+          rec.statusSprite,
+          elapsedSec,
+          rec.statusBaseY,
+          rec.statusScale,
+          rec.statusAnim,
+          rec.phaseOffset,
+        );
+      }
     }
   }
 
   syncOverlays(overlays: WorldOverlayManager, hideWorldHtml: boolean): void {
     this.lastHideHtml = hideWorldHtml;
+    for (const rec of this.records.values()) {
+      const hovered = this.hoveredUid === rec.uid;
+      rec.statusSprite.visible =
+        rec.statusDesiredVisible && !this.buildMode && !(rec.statusHideWhenHovered && hovered);
+    }
     if (hideWorldHtml) {
       overlays.removeByPrefix('station:');
       return;

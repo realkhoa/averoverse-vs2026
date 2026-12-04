@@ -93,7 +93,8 @@ import {
   RESTAURANT_CONFIG,
   RESTAURANT_DISHES,
   RUSH_HOUR_WINDOW_MS,
-  STAFF_POOL,
+  STAFF_RANK_META,
+  STAFF_TRAIT_LIST,
 } from '../src/restaurant/restaurantEngine';
 import { BUILD_CATALOG, DECOR_CATALOG, SURFACE_CATALOG } from '../src/restaurant/bistroSpatialEngine';
 import {
@@ -1250,7 +1251,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         cowMarketProducts: COW_MARKET_PRODUCTS,
         cowBarnMaterials: COW_BARN_MATERIALS,
         restaurantDishes: RESTAURANT_DISHES,
-        staffPool: STAFF_POOL,
+        staffTraits: STAFF_TRAIT_LIST,
+        staffRanks: STAFF_RANK_META,
         restaurantConfig: RESTAURANT_CONFIG,
         buildCatalog: BUILD_CATALOG,
         decorCatalog: DECOR_CATALOG,

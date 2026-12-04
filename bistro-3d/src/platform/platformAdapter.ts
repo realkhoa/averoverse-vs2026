@@ -11,7 +11,7 @@ export interface StorageAdapter {
   removeItem(key: string): void;
 }
 
-export type SfxKind = 'coin' | 'ding' | 'sizzle' | 'gacha' | 'error';
+export type SfxKind = 'coin' | 'ding' | 'sizzle' | 'hire' | 'error';
 
 const MUSIC_MUTED_KEY = 'averoverse_bistro3d_music_muted';
 const MUSIC_VOL_KEY = 'averoverse_bistro3d_music_volume';
@@ -212,7 +212,7 @@ class BistroAudioController {
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
         osc.start(now);
         osc.stop(now + 0.26);
-      } else if (kind === 'gacha') {
+      } else if (kind === 'hire') {
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(523.25, now);
         osc.frequency.setValueAtTime(659.25, now + 0.08);

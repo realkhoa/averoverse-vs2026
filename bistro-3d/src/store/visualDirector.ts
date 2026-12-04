@@ -1,9 +1,11 @@
 import {
+  isStaffExhausted,
   RESTAURANT_DISHES,
   type RestaurantCustomerReview,
   type RestaurantOrder,
-  type RestaurantStaffMember,
   type RestaurantState,
+  type StaffRank,
+  type StaffRole,
 } from '@averoverse-restaurant';
 import {
   BUILD_ASSET_BY_ID,
@@ -31,12 +33,11 @@ export type AgentAnimState = 'idle' | 'walk' | 'cook' | 'mix' | 'carry' | 'tired
 
 export interface StaffVisualPose {
   staffId: string;
-  templateId: string;
   name: string;
-  role: 'chef' | 'waiter';
-  rarity: RestaurantStaffMember['rarity'];
-  stars: number;
+  role: StaffRole;
+  rank: StaffRank;
   level: number;
+  energy: number;
   unpaid: boolean;
   anim: AgentAnimState;
   position: Vec3Tuple;
@@ -58,7 +59,9 @@ export interface FloatingFxEvent {
 }
 
 export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose[] {
-  const activeChefs = state.staffRoster.filter((s) => s.role === 'chef' && s.assigned);
+  const activeMakers = state.staffRoster.filter(
+    (s) => (s.role === 'chef' || s.role === 'barista') && s.assigned,
+  );
   const activeWaiters = state.staffRoster.filter((s) => s.role === 'waiter' && s.assigned);
   const orderMap = new Map<string, RestaurantOrder>();
   for (const ord of state.orders) {
@@ -81,12 +84,12 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
     }
   }
 
-  activeChefs.forEach((chef, idx) => {
-    const busyOrd = chef.busyOrderId ? orderMap.get(chef.busyOrderId) : undefined;
+  activeMakers.forEach((maker, idx) => {
+    const busyOrd = maker.busyOrderId ? orderMap.get(maker.busyOrderId) : undefined;
     const dishSpec = busyOrd ? RESTAURANT_DISHES[busyOrd.dishId] : undefined;
-    const isDrink = dishSpec?.itemKind === 'drink';
-    const mappedSlot = chef.station
-      ? stationSlotMap.get(`${chef.station.itemUid}:${chef.station.slotIndex}`)
+    const isDrink = maker.role === 'barista' || dishSpec?.itemKind === 'drink';
+    const mappedSlot = maker.station
+      ? stationSlotMap.get(`${maker.station.itemUid}:${maker.station.slotIndex}`)
       : undefined;
     const slotList = isDrink ? BAR_MIX_SLOTS : CHEF_COOK_SLOTS;
     let position: Vec3Tuple = slotList[idx % slotList.length] ?? CHEF_COOK_SLOTS[0];
@@ -101,20 +104,19 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
         ? Math.max(0, Math.min(1, busyOrd.cookProgressSec / busyOrd.cookDurationSec))
         : 0;
 
-    let anim: AgentAnimState = chef.unpaid ? 'tired' : 'idle';
+    let anim: AgentAnimState = maker.unpaid || isStaffExhausted(maker) ? 'tired' : 'idle';
     if (busyOrd && busyOrd.status === 'cooking') {
       anim = isDrink ? 'mix' : 'cook';
     }
 
     poses.push({
-      staffId: chef.id,
-      templateId: chef.templateId,
-      name: chef.name,
-      role: 'chef',
-      rarity: chef.rarity,
-      stars: chef.stars,
-      level: chef.level,
-      unpaid: chef.unpaid,
+      staffId: maker.id,
+      name: maker.name,
+      role: maker.role,
+      rank: maker.rank,
+      level: maker.level,
+      energy: maker.energy,
+      unpaid: maker.unpaid,
       anim,
       position,
       facingAngle,
@@ -135,12 +137,11 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
       const facingAngle = Math.atan2(dx, dz);
       poses.push({
         staffId: waiter.id,
-        templateId: waiter.templateId,
         name: waiter.name,
         role: 'waiter',
-        rarity: waiter.rarity,
-        stars: waiter.stars,
+        rank: waiter.rank,
         level: waiter.level,
+        energy: waiter.energy,
         unpaid: waiter.unpaid,
         anim: 'carry',
         position: pos,
@@ -151,14 +152,13 @@ export function computeStaffVisualPoses(state: RestaurantState): StaffVisualPose
     } else {
       poses.push({
         staffId: waiter.id,
-        templateId: waiter.templateId,
         name: waiter.name,
         role: 'waiter',
-        rarity: waiter.rarity,
-        stars: waiter.stars,
+        rank: waiter.rank,
         level: waiter.level,
+        energy: waiter.energy,
         unpaid: waiter.unpaid,
-        anim: waiter.unpaid ? 'tired' : 'idle',
+        anim: waiter.unpaid || isStaffExhausted(waiter) ? 'tired' : 'idle',
         position: idlePos,
         facingAngle: 0, // Facing dining hall (+Z)
         progress01: 0,

@@ -14,17 +14,23 @@ import {
   buyRestaurantSurface,
   claimRestaurantQuest,
   commitRestaurantBuild,
+  dismissStaffMember,
+  ensureStaffRecruitmentPool,
   expandRestaurantFloor,
   getRestaurantAmbienceOverview,
   getRestaurantState,
+  hireStaffCandidate,
   prioritizeRestaurantOrder,
-  pullStaffGacha,
+  promoteStaffMember,
+  refreshStaffCandidates,
   saveRestaurantLayout,
   sellRestaurantAsset,
   setRestaurantDailySpecial,
   setRestaurantOperatingStatus,
+  toggleAutoRotateStaff,
   toggleMenuDish,
   toggleStaffShiftWithResult,
+  trainStaffMember,
   unlockRestaurantDish,
   upgradeRestaurantFacility,
 } from '../src/restaurant/restaurantEngine';
@@ -83,7 +89,11 @@ export async function executeRestaurantAction(
     options?.preloaded ??
     (await loadOrCreatePlayerGarden(db, ownerId, username, displayName, false, false));
   let nextState: GardenState = loaded.state;
-  const currentRest = getRestaurantState(nextState.restaurant);
+  const currentRest = ensureStaffRecruitmentPool(
+    getRestaurantState(nextState.restaurant),
+    loaded.world.cycle,
+    ownerId,
+  );
   let actionLog = `Restaurant ${action.type}`;
   let actionMeta: Record<string, unknown> | undefined;
   let ok = true;
@@ -140,17 +150,59 @@ export async function executeRestaurantAction(
         : 'No transferable produce in Shipping Bin';
       break;
     }
-    case 'gacha_pull': {
-      const count = action.count === 10 ? 10 : 1;
-      const res = pullStaffGacha(currentRest, nextState.balanceVnd, count);
-      ok =
-        res.state.staffRoster.length > currentRest.staffRoster.length ||
-        res.state.gachaPullsCount > currentRest.gachaPullsCount;
+    case 'refresh_candidates': {
+      const res = refreshStaffCandidates(currentRest, nextState.balanceVnd, loaded.world.cycle, ownerId);
+      ok = res.ok;
       nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
-      actionLog = ok ? `Pulled staff gacha (${count}x)` : res.state.logs[0] ?? 'Insufficient funds for Gacha';
-      if (ok) {
-        actionMeta = { pulledResults: res.pulledResults };
+      actionLog = res.ok
+        ? res.state.logs[0] ?? 'Refreshed recruitment candidates'
+        : res.error ?? 'Cannot refresh recruitment candidates';
+      break;
+    }
+    case 'hire_staff': {
+      const res = hireStaffCandidate(currentRest, nextState.balanceVnd, action.candidateId);
+      ok = res.ok;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = res.ok
+        ? res.state.logs[0] ?? `Hired staff candidate ${action.candidateId}`
+        : res.error ?? `Cannot hire candidate ${action.candidateId}`;
+      if (res.hired) {
+        actionMeta = { hired: res.hired };
       }
+      break;
+    }
+    case 'dismiss_staff': {
+      const res = dismissStaffMember(currentRest, action.staffId);
+      ok = res.ok;
+      nextState = { ...nextState, restaurant: res.state };
+      actionLog = res.ok
+        ? res.state.logs[0] ?? `Dismissed staff ${action.staffId}`
+        : res.error ?? `Cannot dismiss staff ${action.staffId}`;
+      break;
+    }
+    case 'train_staff': {
+      const res = trainStaffMember(currentRest, nextState.balanceVnd, action.staffId, action.stat);
+      ok = res.ok;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = res.ok
+        ? res.state.logs[0] ?? `Trained staff ${action.staffId} (${action.stat})`
+        : res.error ?? `Cannot train staff ${action.staffId}`;
+      break;
+    }
+    case 'promote_staff': {
+      const res = promoteStaffMember(currentRest, nextState.balanceVnd, action.staffId);
+      ok = res.ok;
+      nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
+      actionLog = res.ok
+        ? res.state.logs[0] ?? `Promoted staff ${action.staffId}`
+        : res.error ?? `Cannot promote staff ${action.staffId}`;
+      break;
+    }
+    case 'toggle_auto_rotate_staff': {
+      const nextRest = toggleAutoRotateStaff(currentRest);
+      ok = true;
+      nextState = { ...nextState, restaurant: nextRest };
+      actionLog = nextRest.logs[0] ?? `Toggled autoRotateStaff=${nextRest.autoRotateStaff}`;
       break;
     }
     case 'toggle_shift': {
@@ -187,9 +239,7 @@ export async function executeRestaurantAction(
     }
     case 'claim_quest': {
       const res = claimRestaurantQuest(currentRest, nextState.balanceVnd, action.questId);
-      ok =
-        res.nextBalanceVnd > nextState.balanceVnd ||
-        res.state.gachaTickets > currentRest.gachaTickets;
+      ok = res.nextBalanceVnd > nextState.balanceVnd;
       nextState = { ...nextState, balanceVnd: res.nextBalanceVnd, restaurant: res.state };
       actionLog = ok ? `Claimed restaurant quest ${action.questId}` : `Cannot claim quest ${action.questId}`;
       break;

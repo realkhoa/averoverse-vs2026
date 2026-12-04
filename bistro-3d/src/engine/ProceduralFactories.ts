@@ -636,33 +636,39 @@ export function createPassCounterGroup(
 }
 
 export function createStaffAvatarGroup(
-  role: 'chef' | 'waiter',
-  rarity: 'N' | 'R' | 'SR' | 'SSR',
-  unpaid: boolean,
+  role: 'chef' | 'barista' | 'waiter',
+  rank: 1 | 2 | 3 | 4,
+  dimmed: boolean,
 ): ProceduralBuilt {
   const g = new THREE.Group();
-  const rarityAura =
-    rarity === 'SSR'
+  const rankAura =
+    rank === 4
       ? '#facc15'
-      : rarity === 'SR'
+      : rank === 3
         ? '#c084fc'
-        : rarity === 'R'
+        : rank === 2
           ? '#38bdf8'
           : '#94a3b8';
-  const outfitColor = unpaid
+  const outfitColor = dimmed
     ? '#64748b'
     : role === 'chef'
       ? '#f8fafc'
-      : rarity === 'SSR'
-        ? '#7c2d12'
-        : '#0f172a';
-  const apronColor = unpaid
+      : role === 'barista'
+        ? '#134e4a'
+        : rank === 4
+          ? '#7c2d12'
+          : '#0f172a';
+  const apronColor = dimmed
     ? '#475569'
     : role === 'chef'
-      ? rarity === 'SSR'
+      ? rank === 4
         ? '#f59e0b'
         : '#ea580c'
-      : '#e2e8f0';
+      : role === 'barista'
+        ? rank === 4
+          ? '#f59e0b'
+          : '#0d9488'
+        : '#e2e8f0';
 
   const legGeom = getCapsuleGeom(0.065, 0.24, 4, 8);
   const legMat = getStandardMat({ color: '#1e293b', roughness: 0.8 });
@@ -670,7 +676,11 @@ export function createStaffAvatarGroup(
   g.add(
     makeMesh(
       getRingGeom(0.28, 0.36, 18),
-      getStandardMat({ color: rarityAura, emissive: rarityAura, emissiveIntensity: rarity === 'SSR' ? 0.9 : 0.45 }),
+      getStandardMat({
+        color: rankAura,
+        emissive: rankAura,
+        emissiveIntensity: rank === 4 ? 0.9 : rank === 3 ? 0.6 : 0.4,
+      }),
       { pos: [0, 0.02, 0], rot: [-Math.PI / 2, 0, 0] },
     ),
     makeMesh(legGeom, legMat, { pos: [-0.1, 0.22, 0], castShadow: true }),
@@ -698,11 +708,25 @@ export function createStaffAvatarGroup(
       makeMesh(getSphereGeom(0.17, 10, 8), whiteMat, { pos: [0, 0.11, 0], castShadow: true }),
     );
     g.add(toque);
+  } else if (role === 'barista') {
+    const capColor = rank === 4 ? '#f59e0b' : '#0f766e';
+    g.add(
+      makeMesh(
+        getCylinderGeom(0.18, 0.19, 0.07, 12),
+        getStandardMat({ color: capColor, roughness: 0.5 }),
+        { pos: [0, 1.29, 0], castShadow: true },
+      ),
+      makeMesh(
+        getBoxGeom(0.22, 0.03, 0.14),
+        getStandardMat({ color: '#134e4a', roughness: 0.55 }),
+        { pos: [0, 1.26, 0.14], castShadow: true },
+      ),
+    );
   } else {
     g.add(
       makeMesh(
         getCylinderGeom(0.17, 0.19, 0.08, 12),
-        getStandardMat({ color: rarity === 'SSR' ? '#facc15' : '#334155', roughness: 0.45 }),
+        getStandardMat({ color: rank === 4 ? '#facc15' : '#334155', roughness: 0.45 }),
         { pos: [0, 1.28, 0.02], castShadow: true },
       ),
     );

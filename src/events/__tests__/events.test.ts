@@ -247,7 +247,7 @@ describe('Community Event Helpers', () => {
     expect(formatted).toContain('+2 Potion');
     expect(formatted).toContain('+3x pomeg-berry');
     expect(formatted).toContain('+★ PIKACHU Lv.15');
-    expect(formatted).toContain('+2 Vé Gacha Bistro');
+    expect(formatted).toContain('+700,000đ Quỹ Nhân Sự Bistro');
     expect(formatted).toContain('+8,000 Coin Đột Biến');
     expect(formatted).toContain('+2,500,000đ VNĐ Chứng khoán');
 

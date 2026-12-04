@@ -5,9 +5,11 @@ import type {
 import type {
   RestaurantConfigSpec,
   RestaurantDishSpec,
+  RestaurantStaffMember,
   RestaurantState,
-  StaffGachaPullEntry,
-  StaffTemplate,
+  StaffRank,
+  StaffRankMeta,
+  StaffTraitSpec,
 } from '@averoverse-restaurant';
 import type {
   BuildAssetSpec,
@@ -58,7 +60,8 @@ export interface GameCatalogResponse {
   seasonLengthCycles: number;
   rushHourWindowMs: number;
   restaurantDishes: Record<string, RestaurantDishSpec>;
-  staffPool: StaffTemplate[];
+  staffTraits?: StaffTraitSpec[];
+  staffRanks?: Record<StaffRank, StaffRankMeta>;
   restaurantConfig: RestaurantConfigSpec;
   buildCatalog?: BuildAssetSpec[];
   decorCatalog?: DecorCatalogItem[];
@@ -82,7 +85,7 @@ export interface RestaurantActionResponse {
   market?: MarketOverviewPayload;
   actionLog: string;
   actionMeta?: {
-    pulledResults?: StaffGachaPullEntry[];
+    hired?: RestaurantStaffMember;
     [key: string]: unknown;
   };
 }

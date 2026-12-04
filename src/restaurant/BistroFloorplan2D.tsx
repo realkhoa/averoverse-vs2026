@@ -92,11 +92,17 @@ export const BistroFloorplan2D: React.FC<BistroFloorplan2DProps> = ({ restaurant
       if (sp.itemKind === 'drink') hasDrink = true;
       else hasFood = true;
     }
+    const assignedChefs = restaurant.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+    const assignedBaristas = restaurant.staffRoster.filter((s) => s.role === 'barista' && s.assigned).length;
+    const assignedWaiters = restaurant.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
     return evaluateRestaurantReadiness(activeLayout, {
       activeMenuHasFood: hasFood,
       activeMenuHasDrink: hasDrink,
+      assignedChefs,
+      assignedBaristas,
+      assignedWaiters,
     });
-  }, [activeLayout, restaurant.activeMenu]);
+  }, [activeLayout, restaurant.activeMenu, restaurant.staffRoster]);
 
   const ambience = useMemo(
     () => computeBistroAmbience(activeLayout, undefined, readiness.validation.metrics),
@@ -148,7 +154,7 @@ export const BistroFloorplan2D: React.FC<BistroFloorplan2DProps> = ({ restaurant
           .map((s) => ({
             id: s.id,
             name: s.name,
-            role: s.role === 'chef' ? 'CHEF' : 'WAITER',
+            role: s.role === 'chef' ? 'CHEF' : s.role === 'barista' ? 'BARISTA' : 'WAITER',
             workSpeed: computeStaffWorkSpeed(s),
             avatarEmoji: s.avatar,
           }));
@@ -440,9 +446,11 @@ function renderReadOnlyCanvas(
       ctx.strokeStyle =
         ag.kind === 'CHEF'
           ? 'rgba(249, 115, 22, 0.78)'
-          : ag.kind === 'WAITER'
-            ? 'rgba(56, 189, 248, 0.78)'
-            : 'rgba(163, 230, 53, 0.75)';
+          : ag.kind === 'BARISTA'
+            ? 'rgba(20, 184, 166, 0.78)'
+            : ag.kind === 'WAITER'
+              ? 'rgba(56, 189, 248, 0.78)'
+              : 'rgba(163, 230, 53, 0.75)';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.stroke();
@@ -458,11 +466,13 @@ function renderReadOnlyCanvas(
     ctx.fillStyle =
       ag.kind === 'CHEF'
         ? '#f97316'
-        : ag.kind === 'WAITER'
-          ? '#0284c7'
-          : ag.kind === 'HOST'
-            ? '#9333ea'
-            : '#22c55e';
+        : ag.kind === 'BARISTA'
+          ? '#0d9488'
+          : ag.kind === 'WAITER'
+            ? '#0284c7'
+            : ag.kind === 'HOST'
+              ? '#9333ea'
+              : '#22c55e';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.6;
@@ -477,7 +487,13 @@ function renderReadOnlyCanvas(
     ctx.font = 'bold 8px sans-serif';
     ctx.textAlign = 'center';
     const shortTag =
-      ag.kind === 'CHEF' ? 'Bếp' : ag.kind === 'WAITER' ? 'PV' : ag.label.split(' ').pop() ?? 'Khách';
+      ag.kind === 'CHEF'
+        ? 'Bếp'
+        : ag.kind === 'BARISTA'
+          ? 'Bar'
+          : ag.kind === 'WAITER'
+            ? 'PV'
+            : ag.label.split(' ').pop() ?? 'Khách';
     ctx.fillText(shortTag, px, py + 3);
   }
 }

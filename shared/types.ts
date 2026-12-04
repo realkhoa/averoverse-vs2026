@@ -4,6 +4,7 @@
  */
 
 import type { BistroLayoutState } from '../src/restaurant/bistroSpatialEngine';
+import type { StaffStatKey } from '../src/restaurant/staffSystem';
 
 /**
  * @brief Node kind inside the Visual Studio Solution Explorer tree.
@@ -429,7 +430,12 @@ export type RestaurantActionPayload =
   | { type: 'toggle_menu'; dishId: string }
   | { type: 'buy_ingredient'; itemId: string; qty: number }
   | { type: 'transfer_from_garden'; targetCropId?: string }
-  | { type: 'gacha_pull'; count: 1 | 10; useTicket?: boolean }
+  | { type: 'refresh_candidates' }
+  | { type: 'hire_staff'; candidateId: string }
+  | { type: 'dismiss_staff'; staffId: string }
+  | { type: 'train_staff'; staffId: string; stat: StaffStatKey }
+  | { type: 'promote_staff'; staffId: string }
+  | { type: 'toggle_auto_rotate_staff' }
   | { type: 'toggle_shift'; staffId: string }
   | { type: 'assign_staff_slot'; itemUid: string; slotIndex: number; staffId: string | null }
   | { type: 'upgrade_facility'; kind: 'table' | 'stove' | 'drinkBar' | 'fridge' }

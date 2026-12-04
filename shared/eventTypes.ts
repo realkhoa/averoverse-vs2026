@@ -128,7 +128,7 @@ export interface CommunityEventReward {
   gardenVnd?: number;
   /** Garden seed/fertilizer/attachment/material items added to `GardenState.inventory`. */
   gardenInventory?: Record<string, number>;
-  /** Bistro staff gacha pull tickets added to `GardenState.restaurant.gachaTickets`. */
+  /** @deprecated Legacy D1 reward field; automatically converted to +350,000đ/ticket into `gardenVnd`. */
   bistroGachaTickets?: number;
   /** Bistro XP boost added to `GardenState.restaurant.xp`. */
   bistroXp?: number;
@@ -281,7 +281,7 @@ export interface AdminPlayerInspectResponse {
       cycle: number;
       restaurantLevel: number;
       restaurantServed: number;
-      bistroGachaTickets: number;
+      staffCount: number;
       flowersHarvested: number;
     };
     mutant: {

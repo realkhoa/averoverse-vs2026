@@ -1,8 +1,10 @@
 import {
   computeStaffWorkSpeed,
+  isStaffExhausted,
   RESTAURANT_DISHES,
   type RestaurantStaffMember,
   type RestaurantState,
+  type StaffRole,
 } from '@averoverse-restaurant';
 import {
   BISTRO_GRID_HEIGHT,
@@ -33,7 +35,14 @@ import {
   makeMesh,
   NOOP_RAYCAST,
 } from './ThreePool';
-import { elFloatingIcon, type OverlayConfig, type WorldOverlayManager } from './WorldOverlayManager';
+import type { WorldOverlayManager } from './WorldOverlayManager';
+import {
+  applyWorldStatusSprite,
+  createWorldStatusSprite,
+  tickWorldStatusSprite,
+  type WorldIconAnimMode,
+  type WorldStatusIconSpec,
+} from './WorldIconSprites';
 
 /**
  * @file bistro-3d/src/engine/AgentsAndFxLayer.ts
@@ -43,10 +52,15 @@ import { elFloatingIcon, type OverlayConfig, type WorldOverlayManager } from './
 
 interface StaffActorRecord {
   id: string;
-  role: 'chef' | 'waiter';
+  role: StaffRole;
   root: THREE.Group;
   bodySlot: THREE.Group;
   traySlot: THREE.Group;
+  statusSprite: THREE.Sprite;
+  statusIconSig: string;
+  statusScale: number;
+  statusAnim: WorldIconAnimMode;
+  phaseOffset: number;
   pathLine: THREE.Line | null;
   lastPathSig: string;
   bodySig: string;
@@ -58,6 +72,7 @@ interface StaffActorRecord {
   orderMode: 'cook' | 'mix' | 'carry' | 'clean' | 'idle';
   progress01: number;
   unpaid: boolean;
+  exhausted: boolean;
 }
 
 interface CustomerActorRecord {
@@ -227,6 +242,7 @@ export class AgentsAndFxLayer {
 
   private showDebugPaths = false;
   private buildMode = false;
+  private nextPhaseIdx = 0;
 
   sync(params: {
     restaurant: RestaurantState;
@@ -273,7 +289,7 @@ export class AgentsAndFxLayer {
     this.staffInputs = assignedStaff.map((s) => ({
       id: s.id,
       name: s.name,
-      role: s.role === 'chef' ? 'CHEF' : 'WAITER',
+      role: s.role === 'chef' ? 'CHEF' : s.role === 'barista' ? 'BARISTA' : 'WAITER',
       workSpeed: computeStaffWorkSpeed(s),
       station: s.station ?? null,
     }));
@@ -314,10 +330,11 @@ export class AgentsAndFxLayer {
 
     for (const member of assignedStaff) {
       seenStaff.add(member.id);
+      const isMaker = member.role === 'chef' || member.role === 'barista';
       const ord =
         (member.busyOrderId ? orderById.get(member.busyOrderId) : undefined) ??
         restaurant.orders.find((o) =>
-          member.role === 'chef'
+          isMaker
             ? o.status === 'cooking' && o.chefId === member.id
             : o.status === 'serving' && o.waiterId === member.id,
         );
@@ -325,8 +342,8 @@ export class AgentsAndFxLayer {
       let progress01 = 0;
       if (ord) {
         const dish = RESTAURANT_DISHES[ord.dishId];
-        if (member.role === 'chef' && ord.status === 'cooking') {
-          orderMode = dish?.itemKind === 'drink' ? 'mix' : 'cook';
+        if (isMaker && ord.status === 'cooking') {
+          orderMode = member.role === 'barista' || dish?.itemKind === 'drink' ? 'mix' : 'cook';
           progress01 = ord.cookDurationSec > 0 ? Math.min(1, ord.cookProgressSec / ord.cookDurationSec) : 0;
         } else if (member.role === 'waiter' && ord.status === 'serving') {
           orderMode = 'carry';
@@ -378,14 +395,45 @@ export class AgentsAndFxLayer {
     }
   }
 
+  private updateStaffStatusSprite(rec: StaffActorRecord): void {
+    let spec: WorldStatusIconSpec | null = null;
+    if (!this.buildMode) {
+      if (rec.unpaid) {
+        spec = { icon: '⚠️', scale: 0.44, anim: 'bounce' };
+      } else if (rec.exhausted) {
+        spec = { icon: '💤', scale: 0.44, anim: 'pulse' };
+      } else if (rec.orderMode === 'carry') {
+        spec = { icon: '🍽️', scale: 0.42, anim: 'none' };
+      } else if (rec.orderMode === 'clean') {
+        spec = { icon: '🧹', scale: 0.42, anim: 'pulse' };
+      } else if (rec.orderMode === 'mix') {
+        spec = { icon: '🍹', scale: 0.42, anim: 'none' };
+      } else if (rec.orderMode === 'cook') {
+        spec = { icon: '🔥', scale: 0.42, anim: 'pulse' };
+      }
+    }
+    const sig = spec ? `${spec.icon}:${spec.anim ?? 'none'}` : '';
+    if (rec.statusIconSig === sig) {
+      rec.statusSprite.visible = Boolean(spec);
+      return;
+    }
+    rec.statusIconSig = sig;
+    const applied = applyWorldStatusSprite(rec.statusSprite, spec, [0, 1.66, 0]);
+    rec.statusScale = applied.scale;
+    rec.statusAnim = applied.anim;
+  }
+
   private upsertStaffActor(
     member: RestaurantStaffMember,
     activeDishId: string | null,
     orderMode: 'cook' | 'mix' | 'carry' | 'clean' | 'idle',
     progress01: number,
   ): void {
-    const assetId = (member.templateId || (member.role === 'chef' ? 'chef_n_minh' : 'waiter_n_an')) as StaffAssetId;
-    const bodySig = `${assetId}:${member.role}:${member.rarity}:${member.unpaid ? 1 : 0}`;
+    const rank = member.rank ?? 1;
+    const assetId = `${member.role}_r${rank}` as StaffAssetId;
+    const exhausted = isStaffExhausted(member);
+    const dimmed = member.unpaid || exhausted;
+    const bodySig = `${assetId}:${member.role}:${rank}:${dimmed ? 1 : 0}`;
 
     let rec = this.staffActors.get(member.id);
     if (!rec) {
@@ -394,7 +442,9 @@ export class AgentsAndFxLayer {
       const bodySlot = new THREE.Group();
       const traySlot = new THREE.Group();
       traySlot.position.set(0, 0.86, 0.34);
-      root.add(bodySlot, traySlot);
+      const statusSprite = createWorldStatusSprite(24);
+      statusSprite.position.set(0, 1.66, 0);
+      root.add(bodySlot, traySlot, statusSprite);
       this.group.add(root);
 
       rec = {
@@ -403,6 +453,11 @@ export class AgentsAndFxLayer {
         root,
         bodySlot,
         traySlot,
+        statusSprite,
+        statusIconSig: '',
+        statusScale: 0.42,
+        statusAnim: 'none',
+        phaseOffset: (this.nextPhaseIdx++ * 0.91) % (Math.PI * 2),
         pathLine: null,
         lastPathSig: '',
         bodySig: '',
@@ -412,6 +467,7 @@ export class AgentsAndFxLayer {
         orderMode,
         progress01,
         unpaid: member.unpaid,
+        exhausted,
       };
       this.staffActors.set(member.id, rec);
     }
@@ -421,6 +477,7 @@ export class AgentsAndFxLayer {
     rec.activeDishId = activeDishId;
     rec.progress01 = progress01;
     rec.unpaid = member.unpaid;
+    rec.exhausted = exhausted;
     if (!this.buildMode) {
       rec.root.userData.__staffStationUid = member.station?.itemUid ?? null;
       this.staffHitRoots.push(rec.root);
@@ -431,15 +488,18 @@ export class AgentsAndFxLayer {
       rec.cancelGlb?.();
       clearChildSubtrees(rec.bodySlot);
       rec.cancelGlb = mountAssetSlotIntoGroup(rec.bodySlot, assetId, () =>
-        createStaffAvatarGroup(member.role, member.rarity, member.unpaid),
+        createStaffAvatarGroup(member.role, rank, dimmed),
       );
     }
 
+    this.updateStaffStatusSprite(rec);
+
     const simAgent = this.sim?.getAgent(`staff:${member.id}`);
+    const isMaker = member.role === 'chef' || member.role === 'barista';
     const shouldShowTray =
       activeDishId &&
       (simAgent
-        ? (member.role === 'chef' && simAgent.state === 'TO_PASS') ||
+        ? (isMaker && simAgent.state === 'TO_PASS') ||
           (member.role === 'waiter' &&
             (simAgent.state === 'TO_TABLE' || simAgent.state === 'SERVING'))
         : orderMode === 'carry');
@@ -462,10 +522,22 @@ export class AgentsAndFxLayer {
       } else if (agent.state === 'TO_TABLE' || agent.state === 'SERVING') {
         rec.orderMode = 'carry';
       }
+      this.updateStaffStatusSprite(rec);
+      if (rec.statusSprite.visible) {
+        tickWorldStatusSprite(
+          rec.statusSprite,
+          elapsedSec,
+          1.66,
+          rec.statusScale,
+          rec.statusAnim,
+          rec.phaseOffset,
+        );
+      }
 
+      const isMaker = rec.role === 'chef' || rec.role === 'barista';
       const trayDish =
         rec.activeDishId &&
-        ((rec.role === 'chef' && agent.state === 'TO_PASS') ||
+        ((isMaker && agent.state === 'TO_PASS') ||
           (rec.role === 'waiter' && (agent.state === 'TO_TABLE' || agent.state === 'SERVING')))
           ? rec.activeDishId
           : '';
@@ -498,12 +570,17 @@ export class AgentsAndFxLayer {
             const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz, 1, 1, this.gridW, this.gridH);
             pts.push([w.x, 0.08, w.z]);
           }
-          const isChef = agent.kind === 'CHEF';
+          const pathColor =
+            agent.kind === 'CHEF'
+              ? '#f97316'
+              : agent.kind === 'BARISTA'
+                ? '#14b8a6'
+                : '#38bdf8';
           rec.pathLine = updateDashedLine(
             rec.pathLine,
             this.group,
             pts,
-            isChef ? '#f97316' : '#38bdf8',
+            pathColor,
             0.25,
             0.15,
           );
@@ -729,47 +806,12 @@ export class AgentsAndFxLayer {
 
   syncOverlays(
     overlays: WorldOverlayManager,
-    hideWorldHtml: boolean,
+    _hideWorldHtml: boolean,
     hideFxHtml: boolean,
     floatingFx: FloatingFxEvent[],
   ): void {
-    if (hideWorldHtml) {
-      overlays.removeByPrefix('agent:');
-    } else {
-      const agentConfigs: OverlayConfig[] = [];
-      for (const rec of this.staffActors.values()) {
-        const icon = rec.unpaid
-          ? '💤'
-          : rec.orderMode === 'carry'
-            ? '🍽️'
-            : rec.orderMode === 'clean'
-              ? '🧹'
-              : rec.orderMode === 'mix'
-                ? '🍹'
-                : rec.orderMode === 'cook'
-                  ? '🔥'
-                  : '';
-        if (!icon) continue;
-        agentConfigs.push({
-          key: `agent:${rec.id}`,
-          anchorObj: rec.root,
-          localOffset: [0, 1.56, 0],
-          distanceFactor: 14,
-          zIndexRange: [10, 1],
-          contentSig: `st:${icon}`,
-          renderContent: (el) => {
-            el.innerHTML = '';
-            el.appendChild(
-              elFloatingIcon(icon, {
-                sizePx: 16,
-              }),
-            );
-          },
-        });
-      }
-      overlays.syncNamespace('agent:', agentConfigs);
-    }
-
+    // Staff status icons & Floating FX are now 100% WebGL world-space THREE.Sprites
+    overlays.removeByPrefix('agent:');
     overlays.removeByPrefix('fx:');
     this.syncFxSprites(floatingFx, hideFxHtml || this.buildMode);
   }

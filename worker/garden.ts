@@ -18,6 +18,7 @@ import {
   type WorldLocationId,
 } from '../src/garden/worldEngine';
 import {
+  ensureStaffRecruitmentPool,
   getRestaurantState,
   RUSH_HOUR_WINDOW_MS,
   simulateRestaurantDuration,
@@ -255,7 +256,16 @@ export function syncStateToWorldCycle(
   }
 
   // Catch up Restaurant simulation for elapsed wall-clock seconds within the active cycle
-  const restState = getRestaurantState(current.restaurant);
+  const rawRest = current.restaurant;
+  const migratedRest = getRestaurantState(rawRest);
+  const restState = ensureStaffRecruitmentPool(migratedRest, targetCycle);
+  if (!rawRest || rawRest.staffSystemVersion !== restState.staffSystemVersion || restState !== migratedRest) {
+    current = {
+      ...current,
+      restaurant: restState,
+    };
+    changed = true;
+  }
   const lastSimMs = current.restaurant?.lastSimMs ?? current.lastTickMs ?? now - 15_000;
   const elapsedSec = Math.max(0, Math.min(CYCLE_DURATION_MS / 1000, (now - lastSimMs) / 1000));
   if (elapsedSec >= 2) {

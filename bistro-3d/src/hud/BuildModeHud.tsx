@@ -220,6 +220,7 @@ export function BuildModeHud() {
   }, [restaurant.activeMenu]);
 
   const chefs = restaurant.staffRoster.filter((s) => s.role === 'chef' && s.assigned).length;
+  const baristas = restaurant.staffRoster.filter((s) => s.role === 'barista' && s.assigned).length;
   const waiters = restaurant.staffRoster.filter((s) => s.role === 'waiter' && s.assigned).length;
 
   const readiness = useMemo(
@@ -228,9 +229,10 @@ export function BuildModeHud() {
         activeMenuHasFood: menuKinds.hasFood,
         activeMenuHasDrink: menuKinds.hasDrink,
         assignedChefs: chefs,
+        assignedBaristas: baristas,
         assignedWaiters: waiters,
       }),
-    [activeLayout, menuKinds.hasFood, menuKinds.hasDrink, chefs, waiters],
+    [activeLayout, menuKinds.hasFood, menuKinds.hasDrink, chefs, baristas, waiters],
   );
 
   const ambience = useMemo(

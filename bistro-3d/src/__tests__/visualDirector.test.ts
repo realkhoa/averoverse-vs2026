@@ -311,31 +311,31 @@ describe('bistro-3d asset & visual director contracts', () => {
     expect(cust).toBeUndefined();
   });
 
-  it('positions chefs at their assigned real station slot tiles in both visualDirector and BistroAgentSimulator', () => {
+  it('positions chef and barista at their assigned real station slot tiles in visualDirector', () => {
     const base = createInitialRestaurantState();
     const poses = computeStaffVisualPoses(base);
-    const chef1 = poses.find((p) => p.staffId === 'staff-init-chef')!;
-    const chef2 = poses.find((p) => p.staffId === 'staff-init-chef-2')!;
-    const expectedTile0 = gridToWorldCenter(0, 1);
-    const expectedTile1 = gridToWorldCenter(1, 1);
-    expect(chef1.position[0]).toBeCloseTo(expectedTile0.x, 4);
-    expect(chef1.position[2]).toBeCloseTo(expectedTile0.z, 4);
-    expect(chef2.position[0]).toBeCloseTo(expectedTile1.x, 4);
-    expect(chef2.position[2]).toBeCloseTo(expectedTile1.z, 4);
+    const chef1 = poses.find((p) => p.staffId === 'staff-start-chef-1')!;
+    const barista1 = poses.find((p) => p.staffId === 'staff-start-barista-1')!;
+    const expectedStoveTile0 = gridToWorldCenter(0, 1);
+    const expectedBarTile0 = gridToWorldCenter(5, 1);
+    expect(chef1.position[0]).toBeCloseTo(expectedStoveTile0.x, 4);
+    expect(chef1.position[2]).toBeCloseTo(expectedStoveTile0.z, 4);
+    expect(barista1.position[0]).toBeCloseTo(expectedBarTile0.x, 4);
+    expect(barista1.position[2]).toBeCloseTo(expectedBarTile0.z, 4);
 
-    // Move chef-2 to drinkBar slot 0 (init_bar_1 is at gx=5, gz=0 -> front tile gx=5, gz=1)
-    const barState = {
+    // Move chef-1 to stove slot 1 (gx=1, gz=1)
+    const movedChefState = {
       ...base,
       staffRoster: base.staffRoster.map((s) =>
-        s.id === 'staff-init-chef-2'
-          ? { ...s, station: { itemUid: 'init_bar_1', slotIndex: 0 } }
+        s.id === 'staff-start-chef-1'
+          ? { ...s, station: { itemUid: 'init_stove_1', slotIndex: 1 } }
           : s,
       ),
     };
-    const barPoses = computeStaffVisualPoses(barState);
-    const barChef = barPoses.find((p) => p.staffId === 'staff-init-chef-2')!;
-    const expectedBarTile = gridToWorldCenter(5, 1);
-    expect(barChef.position[0]).toBeCloseTo(expectedBarTile.x, 4);
-    expect(barChef.position[2]).toBeCloseTo(expectedBarTile.z, 4);
+    const movedPoses = computeStaffVisualPoses(movedChefState);
+    const movedChef = movedPoses.find((p) => p.staffId === 'staff-start-chef-1')!;
+    const expectedStoveTile1 = gridToWorldCenter(1, 1);
+    expect(movedChef.position[0]).toBeCloseTo(expectedStoveTile1.x, 4);
+    expect(movedChef.position[2]).toBeCloseTo(expectedStoveTile1.z, 4);
   });
 });

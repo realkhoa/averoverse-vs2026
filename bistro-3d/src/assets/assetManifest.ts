@@ -56,14 +56,18 @@ export type DecorAssetId =
   | 'decor_flower_stand';
 
 export type StaffAssetId =
-  | 'chef_n_minh'
-  | 'chef_r_hung'
-  | 'chef_sr_kai'
-  | 'chef_ssr_lumiere'
-  | 'waiter_n_an'
-  | 'waiter_r_linh'
-  | 'waiter_sr_elodie'
-  | 'waiter_ssr_charles';
+  | 'chef_r1'
+  | 'chef_r2'
+  | 'chef_r3'
+  | 'chef_r4'
+  | 'barista_r1'
+  | 'barista_r2'
+  | 'barista_r3'
+  | 'barista_r4'
+  | 'waiter_r1'
+  | 'waiter_r2'
+  | 'waiter_r3'
+  | 'waiter_r4';
 
 export type CustomerAssetId = 'customer_regular' | 'customer_critic' | 'customer_tourist';
 
@@ -595,105 +599,153 @@ export const ASSET_MANIFEST: Record<AssetId, AssetManifestEntry> = {
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [1.8, 1.2, 0.2],
-    notes: 'Bảng tuyển dụng Gacha & Ca trực',
+    notes: 'Bảng Quản lý Nhân sự & Ca trực',
   },
 
-  // Staff Templates (8 templates)
-  chef_n_minh: {
-    id: 'chef_n_minh',
+  // Staff Workforce v2 Avatars (3 roles × 4 ranks)
+  chef_r1: {
+    id: 'chef_r1',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/chef_n_minh.glb',
+    glbUrl: '/models/staff/chef_r1.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.65, 1.45, 0.65],
     animationMap: STAFF_ANIMS,
-    notes: 'Bếp Phụ Minh (N)',
+    notes: 'Đầu Bếp Bậc 1 (Tập sự)',
   },
-  chef_r_hung: {
-    id: 'chef_r_hung',
+  chef_r2: {
+    id: 'chef_r2',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/chef_r_hung.glb',
+    glbUrl: '/models/staff/chef_r2.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.65, 1.5, 0.65],
     animationMap: STAFF_ANIMS,
-    notes: 'Đầu Bếp Hùng (R)',
+    notes: 'Đầu Bếp Bậc 2 (Chính thức)',
   },
-  chef_sr_kai: {
-    id: 'chef_sr_kai',
+  chef_r3: {
+    id: 'chef_r3',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/chef_sr_kai.glb',
+    glbUrl: '/models/staff/chef_r3.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.65, 1.55, 0.65],
     animationMap: STAFF_ANIMS,
-    notes: 'Bếp Trưởng Kai (SR)',
+    notes: 'Đầu Bếp Bậc 3 (Chuyên gia)',
   },
-  chef_ssr_lumiere: {
-    id: 'chef_ssr_lumiere',
+  chef_r4: {
+    id: 'chef_r4',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/chef_ssr_lumiere.glb',
+    glbUrl: '/models/staff/chef_r4.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.7, 1.65, 0.7],
     animationMap: STAFF_ANIMS,
-    notes: 'Michelin Chef Lumière (SSR)',
+    notes: 'Đầu Bếp Bậc 4 (Bậc thầy)',
   },
-  waiter_n_an: {
-    id: 'waiter_n_an',
+  barista_r1: {
+    id: 'barista_r1',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/waiter_n_an.glb',
+    glbUrl: '/models/staff/barista_r1.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [0.62, 1.44, 0.62],
+    animationMap: STAFF_ANIMS,
+    notes: 'Pha Chế Bậc 1 (Tập sự)',
+  },
+  barista_r2: {
+    id: 'barista_r2',
+    category: 'staff',
+    mode: 'procedural',
+    glbUrl: '/models/staff/barista_r2.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [0.62, 1.48, 0.62],
+    animationMap: STAFF_ANIMS,
+    notes: 'Pha Chế Bậc 2 (Chính thức)',
+  },
+  barista_r3: {
+    id: 'barista_r3',
+    category: 'staff',
+    mode: 'procedural',
+    glbUrl: '/models/staff/barista_r3.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [0.64, 1.52, 0.64],
+    animationMap: STAFF_ANIMS,
+    notes: 'Pha Chế Bậc 3 (Chuyên gia)',
+  },
+  barista_r4: {
+    id: 'barista_r4',
+    category: 'staff',
+    mode: 'procedural',
+    glbUrl: '/models/staff/barista_r4.glb',
+    scale: DEFAULT_SCALE,
+    positionOffset: ZERO_VEC,
+    rotationOffset: ZERO_VEC,
+    boundsMeters: [0.66, 1.6, 0.66],
+    animationMap: STAFF_ANIMS,
+    notes: 'Pha Chế Bậc 4 (Bậc thầy)',
+  },
+  waiter_r1: {
+    id: 'waiter_r1',
+    category: 'staff',
+    mode: 'procedural',
+    glbUrl: '/models/staff/waiter_r1.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.6, 1.42, 0.6],
     animationMap: STAFF_ANIMS,
-    notes: 'Phục Vụ An (N)',
+    notes: 'Phục Vụ Bậc 1 (Tập sự)',
   },
-  waiter_r_linh: {
-    id: 'waiter_r_linh',
+  waiter_r2: {
+    id: 'waiter_r2',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/waiter_r_linh.glb',
+    glbUrl: '/models/staff/waiter_r2.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
-    boundsMeters: [0.6, 1.42, 0.6],
+    boundsMeters: [0.6, 1.44, 0.6],
     animationMap: STAFF_ANIMS,
-    notes: 'Phục Vụ Linh (R)',
+    notes: 'Phục Vụ Bậc 2 (Chính thức)',
   },
-  waiter_sr_elodie: {
-    id: 'waiter_sr_elodie',
+  waiter_r3: {
+    id: 'waiter_r3',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/waiter_sr_elodie.glb',
+    glbUrl: '/models/staff/waiter_r3.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.62, 1.5, 0.62],
     animationMap: STAFF_ANIMS,
-    notes: 'Quản Lý Sảnh Élodie (SR)',
+    notes: 'Phục Vụ Bậc 3 (Chuyên gia)',
   },
-  waiter_ssr_charles: {
-    id: 'waiter_ssr_charles',
+  waiter_r4: {
+    id: 'waiter_r4',
     category: 'staff',
     mode: 'procedural',
-    glbUrl: '/models/staff/waiter_ssr_charles.glb',
+    glbUrl: '/models/staff/waiter_r4.glb',
     scale: DEFAULT_SCALE,
     positionOffset: ZERO_VEC,
     rotationOffset: ZERO_VEC,
     boundsMeters: [0.65, 1.58, 0.65],
     animationMap: STAFF_ANIMS,
-    notes: 'Maître D’ Charles (SSR)',
+    notes: 'Phục Vụ Bậc 4 (Bậc thầy)',
   },
 
   // Customer Archetypes (3)
