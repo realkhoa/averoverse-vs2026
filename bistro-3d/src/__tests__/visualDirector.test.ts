@@ -116,6 +116,69 @@ describe('bistro-3d asset & visual director contracts', () => {
     expect(fx.some((e) => e.kind === 'money')).toBe(true);
     expect(fx.some((e) => e.kind === 'star_review')).toBe(false);
     expect(fx.some((e) => e.kind === 'level_up')).toBe(true);
+
+    // Multi-table finish on expanded 16×13 floor splits revenue above each finished table at expanded world coords
+    const expPrev = {
+      ...base,
+      layout: {
+        ...base.layout!,
+        expansionLevel: 1,
+        gridWidth: 16,
+        gridHeight: 13,
+      },
+      tables: base.tables.map((t, i) =>
+        i < 2
+          ? {
+              ...t,
+              status: 'eating' as const,
+              eatRemainingSec: 0.1,
+              activeOrderId: `ord-exp-${i + 1}`,
+            }
+          : t,
+      ),
+      orders: [
+        {
+          id: 'ord-exp-1',
+          tableId: base.tables[0].id,
+          tableIndex: 1,
+          dishId: 'pho_bo',
+          dishName: 'Phở Bò',
+          priceVnd: 100_000,
+          status: 'eating' as const,
+          cookProgressSec: 4,
+          cookDurationSec: 4,
+          serveProgressSec: 2,
+          chefId: null,
+          waiterId: null,
+        },
+        {
+          id: 'ord-exp-2',
+          tableId: base.tables[1].id,
+          tableIndex: 2,
+          dishId: 'tra_dao_cam_sa',
+          dishName: 'Trà Đào',
+          priceVnd: 50_000,
+          status: 'eating' as const,
+          cookProgressSec: 3,
+          cookDurationSec: 3,
+          serveProgressSec: 2,
+          chefId: null,
+          waiterId: null,
+        },
+      ],
+    };
+    const expNext = {
+      ...expPrev,
+      totalRevenueVnd: expPrev.totalRevenueVnd + 150_000,
+      tables: expPrev.tables.map((t, i) => (i < 2 ? { ...t, status: 'dirty' as const } : t)),
+    };
+    const expFx = diffRestaurantFloatingFx(expPrev, expNext, 3000).filter((e) => e.kind === 'money');
+    expect(expFx).toHaveLength(2);
+    expect(expFx.map((e) => e.label)).toEqual(['+100,000 đ', '+50,000 đ']);
+    const tbl1 = expPrev.layout.items.find((it) => it.tableNumber === 1)!;
+    const expectedPos1 = gridToWorldCenter(tbl1.gx, tbl1.gz, 1, 1, 16, 13);
+    expect(expFx[0].position[0]).toBeCloseTo(expectedPos1.x, 4);
+    expect(expFx[0].position[2]).toBeCloseTo(expectedPos1.z, 4);
   });
 
   it('registers all unified BUILD_CATALOG and 19 DECOR_CATALOG items in ASSET_MANIFEST and steps multi-unit simulator cleanly', () => {

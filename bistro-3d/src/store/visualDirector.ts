@@ -7,6 +7,7 @@ import {
 } from '@averoverse-restaurant';
 import {
   BUILD_ASSET_BY_ID,
+  getLayoutGridSize,
   getRotatedFootprint,
   gridToWorldCenter,
   listStaffStations,
@@ -174,9 +175,10 @@ function resolveTableWorldPos(state: RestaurantState, tableNumber: number): Vec3
     (it) => BUILD_ASSET_BY_ID[it.assetId]?.role === 'diningTable' && it.tableNumber === tableNumber,
   );
   if (!item) return null;
+  const dims = getLayoutGridSize(state.layout);
   const spec = BUILD_ASSET_BY_ID[item.assetId];
   const fp = spec ? getRotatedFootprint(spec.width, spec.depth, item.rotation) : { w: 1, d: 1 };
-  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d);
+  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d, dims.width, dims.height);
   return [center.x, 1.45, center.z];
 }
 
@@ -187,9 +189,10 @@ function resolveRoleWorldPos(
 ): Vec3Tuple {
   const item = state.layout?.items?.find((it) => BUILD_ASSET_BY_ID[it.assetId]?.role === role);
   if (!item) return fallback;
+  const dims = getLayoutGridSize(state.layout);
   const spec = BUILD_ASSET_BY_ID[item.assetId];
   const fp = spec ? getRotatedFootprint(spec.width, spec.depth, item.rotation) : { w: 1, d: 1 };
-  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d);
+  const center = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d, dims.width, dims.height);
   return [center.x, 1.5, center.z];
 }
 
@@ -207,10 +210,6 @@ export function diffRestaurantFloatingFx(
     const nt = next.tables.find((t) => t.index === pt.index);
     return nt && (nt.status === 'dirty' || nt.status === 'empty');
   });
-  const firstFinishedPos =
-    finishedTables.length > 0
-      ? resolveTableWorldPos(next, finishedTables[0].index)
-      : null;
   const registerFallback = resolveRoleWorldPos(next, 'register', [
     STATION_ANCHORS.registerDesk[0],
     1.65,
@@ -219,14 +218,46 @@ export function diffRestaurantFloatingFx(
 
   const revDelta = next.totalRevenueVnd - prev.totalRevenueVnd;
   if (revDelta > 0) {
-    events.push({
-      id: `fx-money-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
-      kind: 'money',
-      label: `+${Math.round(revDelta).toLocaleString('en-US')} đ`,
-      position: firstFinishedPos ?? registerFallback,
-      createdAtMs: nowMs,
-      durationMs: 2200,
-    });
+    if (finishedTables.length <= 1) {
+      const pos =
+        finishedTables.length === 1
+          ? resolveTableWorldPos(next, finishedTables[0].index) ?? registerFallback
+          : registerFallback;
+      events.push({
+        id: `fx-money-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'money',
+        label: `+${Math.round(revDelta).toLocaleString('en-US')} đ`,
+        position: pos,
+        createdAtMs: nowMs,
+        durationMs: 2200,
+      });
+    } else {
+      const prevOrderById = new Map(prev.orders.map((o) => [o.id, o]));
+      const weights = finishedTables.map((ft) => {
+        const ord = ft.activeOrderId ? prevOrderById.get(ft.activeOrderId) : undefined;
+        return Math.max(1, ord?.priceVnd ?? 1);
+      });
+      const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+      let allocated = 0;
+      const totalRounded = Math.round(revDelta);
+      finishedTables.forEach((ft, idx) => {
+        const isLast = idx === finishedTables.length - 1;
+        const share = isLast
+          ? Math.max(0, totalRounded - allocated)
+          : Math.round((totalRounded * weights[idx]) / totalWeight);
+        allocated += share;
+        if (share <= 0) return;
+        const pos = resolveTableWorldPos(next, ft.index) ?? registerFallback;
+        events.push({
+          id: `fx-money-${nowMs}-${ft.index}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'money',
+          label: `+${share.toLocaleString('en-US')} đ`,
+          position: pos,
+          createdAtMs: nowMs,
+          durationMs: 2200,
+        });
+      });
+    }
   }
 
   // Detect angry-leave tables (waiting_order -> empty without serving)
