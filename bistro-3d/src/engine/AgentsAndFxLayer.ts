@@ -5,7 +5,10 @@ import {
   type RestaurantState,
 } from '@averoverse-restaurant';
 import {
+  BISTRO_GRID_HEIGHT,
+  BISTRO_GRID_WIDTH,
   BistroAgentSimulator,
+  getLayoutGridSize,
   gridToWorldCenter,
   type BistroLayoutState,
   type SimDirtyTableInput,
@@ -112,12 +115,105 @@ function updateDashedLine(
   return existing;
 }
 
+interface FloatingSpriteRecord {
+  id: string;
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  texture: THREE.CanvasTexture;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  baseScaleX: number;
+  baseScaleY: number;
+  createdAtMs: number;
+  durationMs: number;
+}
+
+function createFloatingFxSpriteResources(fx: FloatingFxEvent): {
+  texture: THREE.CanvasTexture;
+  material: THREE.SpriteMaterial;
+  aspect: number;
+} {
+  const textColor =
+    fx.kind === 'money'
+      ? '#4ade80'
+      : fx.kind === 'angry_leave'
+        ? '#f87171'
+        : fx.kind === 'level_up'
+          ? '#fde047'
+          : '#fef08a';
+
+  const texH = 88;
+  const font = '900 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  let texW = 320;
+
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    const measureCtx = canvas.getContext('2d');
+    if (measureCtx) {
+      measureCtx.font = font;
+      const measured = measureCtx.measureText(fx.label).width;
+      texW = Math.min(680, Math.max(140, Math.ceil(measured + 40)));
+    }
+    canvas.width = texW;
+    canvas.height = texH;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, texW, texH);
+      ctx.font = font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 3;
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.strokeText(fx.label, texW / 2, texH / 2);
+
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = textColor;
+      ctx.fillText(fx.label, texW / 2, texH / 2);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    });
+    return { texture, material, aspect: texW / texH };
+  }
+
+  const texture = new THREE.CanvasTexture(new Uint8Array([255, 255, 255, 255]) as unknown as HTMLCanvasElement);
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+  });
+  return { texture, material, aspect: texW / texH };
+}
+
 export class AgentsAndFxLayer {
   readonly group = new THREE.Group();
   readonly staffHitRoots: THREE.Object3D[] = [];
   readonly customerHitRoots: THREE.Object3D[] = [];
 
   private sim: BistroAgentSimulator | null = null;
+  private gridW = BISTRO_GRID_WIDTH;
+  private gridH = BISTRO_GRID_HEIGHT;
   private lastLayoutSig = '';
   private staffInputs: SimStaffMemberInput[] = [];
   private orderInputs: SimOrderInput[] = [];
@@ -125,6 +221,8 @@ export class AgentsAndFxLayer {
 
   private readonly staffActors = new Map<string, StaffActorRecord>();
   private readonly customerActors = new Map<string, CustomerActorRecord>();
+  private readonly fxSprites = new Map<string, FloatingSpriteRecord>();
+  private readonly finishedFxIds = new Set<string>();
   private readonly _targetVec = new THREE.Vector3();
 
   private showDebugPaths = false;
@@ -140,6 +238,10 @@ export class AgentsAndFxLayer {
     this.showDebugPaths = showDebugPaths;
     this.buildMode = buildMode;
 
+    const dims = getLayoutGridSize(layout);
+    this.gridW = dims.width;
+    this.gridH = dims.height;
+
     const itemsSig = layout.items
       .map((it) => `${it.uid}:${it.assetId}:${it.gx},${it.gz}:${it.rotation}:${it.tableNumber ?? ''}`)
       .join('|');
@@ -149,7 +251,7 @@ export class AgentsAndFxLayer {
           .map((k) => `${k}=${layout.walls![k]}`)
           .join(',')
       : '';
-    const layoutSig = `${itemsSig}#${wallsSig}`;
+    const layoutSig = `${dims.width}x${dims.height}#${itemsSig}#${wallsSig}`;
     if (!this.sim) {
       this.sim = new BistroAgentSimulator(layout);
       this.lastLayoutSig = layoutSig;
@@ -393,7 +495,7 @@ export class AgentsAndFxLayer {
           rec.lastPathSig = sig;
           const pts: [number, number, number][] = [[agent.x, 0.08, agent.z]];
           for (let i = agent.pathCursor; i < agent.path.length; i++) {
-            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz);
+            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz, 1, 1, this.gridW, this.gridH);
             pts.push([w.x, 0.08, w.z]);
           }
           const isChef = agent.kind === 'CHEF';
@@ -498,7 +600,7 @@ export class AgentsAndFxLayer {
           rec.lastPathSig = sig;
           const pts: [number, number, number][] = [[agent.x, 0.08, agent.z]];
           for (let i = agent.pathCursor; i < agent.path.length; i++) {
-            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz);
+            const w = gridToWorldCenter(agent.path[i].gx, agent.path[i].gz, 1, 1, this.gridW, this.gridH);
             pts.push([w.x, 0.08, w.z]);
           }
           rec.pathLine = updateDashedLine(
@@ -529,6 +631,100 @@ export class AgentsAndFxLayer {
         this.customerActors.delete(id);
       }
     }
+
+    // 3. Animate in-world 3D camera-facing Floating FX sprites at 60 FPS
+    this.tickFxSprites();
+  }
+
+  private removeFxSprite(id: string): void {
+    const rec = this.fxSprites.get(id);
+    if (!rec) return;
+    this.group.remove(rec.sprite);
+    rec.material.dispose();
+    rec.texture.dispose();
+    this.fxSprites.delete(id);
+  }
+
+  private markFxFinished(id: string): void {
+    this.finishedFxIds.add(id);
+    if (this.finishedFxIds.size > 64) {
+      const oldest = this.finishedFxIds.values().next().value;
+      if (oldest !== undefined) this.finishedFxIds.delete(oldest);
+    }
+  }
+
+  private tickFxSprites(): void {
+    if (this.fxSprites.size === 0) return;
+    const now = Date.now();
+    for (const [id, rec] of this.fxSprites.entries()) {
+      const elapsed = Math.max(0, now - rec.createdAtMs);
+      const t = rec.durationMs > 0 ? Math.min(1, elapsed / rec.durationMs) : 1;
+      if (t >= 1) {
+        this.markFxFinished(id);
+        this.removeFxSprite(id);
+        continue;
+      }
+      const liftY = 1.25 * (1 - Math.pow(1 - t, 2.2));
+      const pop =
+        t < 0.14
+          ? 0.65 + (t / 0.14) * 0.45
+          : t < 0.25
+            ? 1.1 - ((t - 0.14) / 0.11) * 0.1
+            : 1.0;
+      const opacity = t > 0.7 ? Math.max(0, 1 - (t - 0.7) / 0.3) : t < 0.08 ? t / 0.08 : 1;
+
+      rec.sprite.position.set(rec.baseX, rec.baseY + liftY, rec.baseZ);
+      rec.sprite.scale.set(rec.baseScaleX * pop, rec.baseScaleY * pop, 1);
+      rec.material.opacity = opacity;
+    }
+  }
+
+  private syncFxSprites(floatingFx: FloatingFxEvent[], hideFx: boolean): void {
+    const seenIds = new Set<string>();
+    const now = Date.now();
+
+    for (const fx of floatingFx) {
+      if (this.finishedFxIds.has(fx.id)) continue;
+      if (now - fx.createdAtMs >= fx.durationMs) {
+        this.markFxFinished(fx.id);
+        continue;
+      }
+      seenIds.add(fx.id);
+      let rec = this.fxSprites.get(fx.id);
+      if (!rec) {
+        const { texture, material, aspect } = createFloatingFxSpriteResources(fx);
+        const sprite = new THREE.Sprite(material);
+        sprite.raycast = NOOP_RAYCAST;
+        sprite.renderOrder = 28;
+        const baseScaleY = fx.kind === 'level_up' ? 0.62 : fx.kind === 'money' ? 0.56 : 0.48;
+        const baseScaleX = baseScaleY * aspect;
+        sprite.position.set(fx.position[0], fx.position[1], fx.position[2]);
+        sprite.scale.set(baseScaleX, baseScaleY, 1);
+        this.group.add(sprite);
+        rec = {
+          id: fx.id,
+          sprite,
+          material,
+          texture,
+          baseX: fx.position[0],
+          baseY: fx.position[1],
+          baseZ: fx.position[2],
+          baseScaleX,
+          baseScaleY,
+          createdAtMs: fx.createdAtMs,
+          durationMs: fx.durationMs,
+        };
+        this.fxSprites.set(fx.id, rec);
+      }
+      rec.sprite.visible = !hideFx;
+    }
+
+    for (const id of Array.from(this.fxSprites.keys())) {
+      if (!seenIds.has(id)) {
+        this.removeFxSprite(id);
+      }
+    }
+    this.tickFxSprites();
   }
 
   syncOverlays(
@@ -574,45 +770,15 @@ export class AgentsAndFxLayer {
       overlays.syncNamespace('agent:', agentConfigs);
     }
 
-    if (hideFxHtml || floatingFx.length === 0) {
-      overlays.removeByPrefix('fx:');
-    } else {
-      const fxConfigs: OverlayConfig[] = floatingFx.map((fx) => {
-        const textColor =
-          fx.kind === 'money'
-            ? '#4ade80'
-            : fx.kind === 'angry_leave'
-              ? '#f87171'
-              : fx.kind === 'level_up'
-                ? '#fde047'
-                : '#fef08a';
-        const fontSizePx = fx.kind === 'level_up' ? 16 : fx.kind === 'money' ? 15 : 13;
-        return {
-          key: `fx:${fx.id}`,
-          worldPos: fx.position,
-          distanceFactor: 13,
-          zIndexRange: [12, 1],
-          contentSig: `fx:${fx.id}:${fx.label}`,
-          renderContent: (el) => {
-            el.innerHTML = '';
-            const label = document.createElement('div');
-            label.className = 'bistro-fx-float font-num font-black whitespace-nowrap select-none';
-            label.style.color = textColor;
-            label.style.fontSize = `${fontSizePx}px`;
-            label.style.lineHeight = '1.1';
-            label.style.animationDuration = `${fx.durationMs}ms`;
-            label.style.textShadow =
-              '0 2px 4px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.65)';
-            label.textContent = fx.label;
-            el.appendChild(label);
-          },
-        };
-      });
-      overlays.syncNamespace('fx:', fxConfigs);
-    }
+    overlays.removeByPrefix('fx:');
+    this.syncFxSprites(floatingFx, hideFxHtml || this.buildMode);
   }
 
   dispose(): void {
+    for (const id of Array.from(this.fxSprites.keys())) {
+      this.removeFxSprite(id);
+    }
+    this.finishedFxIds.clear();
     for (const rec of this.staffActors.values()) {
       rec.cancelGlb?.();
       rec.cancelDishGlb?.();
