@@ -38,9 +38,11 @@ const DURABLE_FLUSH_RESTAURANT_ACTIONS = new Set<string>([
   'buy_decor',
   'gacha_pull',
   'upgrade_facility',
+  'expand_floor',
   'claim_quest',
   'transfer_from_garden',
   'save_layout',
+  'commit_build',
 ]);
 
 interface HotGardenSession {
@@ -548,10 +550,11 @@ export class GameSessionDO {
             skipPersist: !isDurable,
           },
         );
+        const didPersist = isDurable && !(parsed.action.type === 'commit_build' && !res.ok);
         hot.world = res.world;
         hot.worldFetchedAtMs = Date.now();
         hot.state = res.state;
-        if (isDurable || res.market !== undefined) {
+        if (didPersist || res.market !== undefined) {
           hot.dirty = false;
           hot.lastPersistedAtMs = Date.now();
         } else if (res.ok) {
@@ -565,6 +568,13 @@ export class GameSessionDO {
             actionType: parsed.action.type,
             actionLog: res.actionLog,
             ...(res.actionMeta ? { actionMeta: res.actionMeta } : {}),
+            ...(isDurable
+              ? {
+                  world: res.world,
+                  state: res.state,
+                  ...(res.market !== undefined ? { market: res.market } : {}),
+                }
+              : {}),
           } satisfies GameSocketServerEvent),
         );
         this.broadcast({

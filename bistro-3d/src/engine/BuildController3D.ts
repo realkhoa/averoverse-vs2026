@@ -15,6 +15,7 @@ import {
   hitPointToSubCell,
   isInBounds,
   parseWallPanelKey,
+  resolveDiningTableChairPairs,
   SURFACE_BY_ID,
   validateBistroLayout,
   WALL_EDGE_BY_ID,
@@ -206,6 +207,8 @@ export class BuildController3D {
   private readonly gridMat: THREE.ShaderMaterial;
   private readonly gridMesh: THREE.Mesh;
   private readonly collidersInst: THREE.InstancedMesh;
+  private readonly unpairedGeom: THREE.RingGeometry;
+  private readonly unpairedInst: THREE.InstancedMesh;
   private readonly hoverCellMesh: THREE.Mesh;
 
   private readonly ghostRoot = new THREE.Group();
@@ -299,6 +302,26 @@ export class BuildController3D {
     this.collidersInst.frustumCulled = false;
     this.collidersInst.raycast = NOOP_RAYCAST;
     this.group.add(this.collidersInst);
+
+    // 2b. Unpaired Table / Chair Amber Ring Highlight (1 draw call)
+    this.unpairedGeom = new THREE.RingGeometry(0.3, 0.44, 24);
+    this.unpairedInst = new THREE.InstancedMesh(
+      this.unpairedGeom,
+      getBasicMat({
+        color: '#f59e0b',
+        transparent: true,
+        opacity: 0.56,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+      64,
+    );
+    this.unpairedInst.count = 0;
+    this.unpairedInst.renderOrder = 4;
+    this.unpairedInst.frustumCulled = false;
+    this.unpairedInst.raycast = NOOP_RAYCAST;
+    this.group.add(this.unpairedInst);
 
     // 3. Hovered Cell Cursor Highlight
     this.hoverCellMesh = new THREE.Mesh(
@@ -616,7 +639,10 @@ export class BuildController3D {
     hoverWallKey: string | null;
     hoverEdgeKey?: string | null;
     balanceVnd: number;
+    projectedBalanceVnd?: number;
     ownedAssets?: Record<string, number>;
+    warehouseAvailableById?: Record<string, number>;
+    pendingSales?: Record<string, number>;
     onRotate: () => void;
   }): void {
     const {
@@ -628,7 +654,10 @@ export class BuildController3D {
       hoverWallKey,
       hoverEdgeKey = null,
       balanceVnd,
+      projectedBalanceVnd,
       ownedAssets = {},
+      warehouseAvailableById,
+      pendingSales = {},
       onRotate,
     } = params;
 
@@ -644,6 +673,7 @@ export class BuildController3D {
     const dims = getLayoutGridSize(draftLayout);
     this.applyGridBounds(dims.width, dims.height);
     const validation = validateBistroLayout(draftLayout);
+    const effectiveBalance = projectedBalanceVnd ?? balanceVnd;
 
     // Update SOLID collider instances
     let colIdx = 0;
@@ -662,13 +692,56 @@ export class BuildController3D {
     this.collidersInst.count = colIdx;
     this.collidersInst.instanceMatrix.needsUpdate = true;
 
+    // Update Unpaired Dining Table / Chair Rings
+    const pairing = resolveDiningTableChairPairs(draftLayout);
+    let unpairedIdx = 0;
+    for (const item of draftLayout.items) {
+      if (unpairedIdx >= 64) break;
+      if (!pairing.unpairedTableUids.has(item.uid) && !pairing.unpairedChairUids.has(item.uid)) {
+        continue;
+      }
+      const sp = BUILD_ASSET_BY_ID[item.assetId];
+      const fp = sp ? getRotatedFootprint(sp.width, sp.depth, item.rotation) : { w: 1, d: 1 };
+      const wc = gridToWorldCenter(item.gx, item.gz, fp.w, fp.d, dims.width, dims.height);
+      this.dummy.position.set(wc.x, 0.036, wc.z);
+      this.dummy.rotation.set(-Math.PI / 2, 0, 0);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      this.unpairedInst.setMatrixAt(unpairedIdx, this.dummy.matrix);
+      unpairedIdx += 1;
+    }
+    this.unpairedInst.count = unpairedIdx;
+    this.unpairedInst.instanceMatrix.needsUpdate = true;
+
+    const resolveUnitCostHint = (
+      id: string,
+      priceVnd: number,
+      mode: 'buy' | 'warehouse' | undefined,
+      placedFallbackCount: number,
+      verbLabel: string,
+    ): { label: string; affordable: boolean } => {
+      const hasStock = warehouseAvailableById
+        ? (warehouseAvailableById[id] ?? 0) + (pendingSales[id] ?? 0) > 0
+        : (ownedAssets[id] ?? 0) - placedFallbackCount > 0;
+      if (hasStock) {
+        return { label: `${verbLabel} (Kho 0đ)`, affordable: true };
+      }
+      if (mode === 'warehouse') {
+        return { label: 'Hết hàng trong kho', affordable: false };
+      }
+      if (effectiveBalance >= priceVnd) {
+        return { label: `${verbLabel}: -${formatVnd(priceVnd)}`, affordable: true };
+      }
+      return { label: 'Không đủ tiền', affordable: false };
+    };
+
     let ghostFootprint = { w: 1, d: 1 };
     let isWalkableAsset = false;
     let movingUid: string | null = null;
     let movingPlacedItem: BistroLayoutState['items'][number] | null = null;
     let previewCatalogAssetId: string | null = null;
     let badgeY = 1.85;
-    let buyPriceHint: number | null = null;
+    let ghostPriceInfo: { label: string; affordable: boolean } | null = null;
 
     const surfaceUnitSpec =
       selectedBuildTarget?.kind === 'surface_unit'
@@ -691,7 +764,14 @@ export class BuildController3D {
         ghostFootprint = getRotatedFootprint(sp.width, sp.depth, buildRotation);
         isWalkableAsset = sp.walkable;
         badgeY = badgeHeightForRole(sp.role);
-        if (selectedBuildTarget.mode === 'buy') buyPriceHint = sp.priceVnd;
+        const placedCount = draftLayout.items.filter((x) => x.assetId === sp.id).length;
+        ghostPriceInfo = resolveUnitCostHint(
+          sp.id,
+          sp.priceVnd,
+          selectedBuildTarget.mode,
+          placedCount,
+          'Đặt',
+        );
       }
     } else if (selectedBuildTarget?.kind === 'placed_item') {
       movingUid = selectedBuildTarget.uid;
@@ -705,7 +785,16 @@ export class BuildController3D {
       }
     } else if (selectedBuildTarget?.kind === 'surface_unit' && surfaceUnitSpec) {
       isWalkableAsset = true;
-      if (selectedBuildTarget.mode === 'buy') buyPriceHint = surfaceUnitSpec.priceVnd;
+      const placedTileCount = Object.values(draftLayout.floorTiles ?? {}).filter(
+        (id) => id === surfaceUnitSpec.id,
+      ).length + Object.values(draftLayout.wallPanels ?? {}).filter((id) => id === surfaceUnitSpec.id).length;
+      ghostPriceInfo = resolveUnitCostHint(
+        surfaceUnitSpec.id,
+        surfaceUnitSpec.priceVnd,
+        selectedBuildTarget.mode,
+        placedTileCount,
+        surfaceUnitSpec.slot === 'wallStyle' ? 'Dán 1m' : 'Lát 1×1',
+      );
     }
 
     let ghostWorld: { x: number; z: number } | null = null;
@@ -727,7 +816,7 @@ export class BuildController3D {
           }
         }
       }
-      if (buyPriceHint !== null && balanceVnd < buyPriceHint) {
+      if (ghostPriceInfo && !ghostPriceInfo.affordable) {
         ghostValid = false;
       }
     }
@@ -746,12 +835,13 @@ export class BuildController3D {
     if (isPlacingWallEdge && wallEdgeSpec && edgeCenter) {
       const existingWallId = draftLayout.walls?.[hoverEdgeKey!] ?? null;
       const isToggleRemove = existingWallId === wallEdgeSpec.id;
-      const owned = ownedAssets[wallEdgeSpec.id] ?? 0;
       const placed = Object.values(draftLayout.walls ?? {}).filter((id) => id === wallEdgeSpec.id).length;
-      const hasStock = owned - placed > 0;
+      const hasStock = warehouseAvailableById
+        ? (warehouseAvailableById[wallEdgeSpec.id] ?? 0) + (pendingSales[wallEdgeSpec.id] ?? 0) > 0
+        : (ownedAssets[wallEdgeSpec.id] ?? 0) - placed > 0;
       const canBuy = selectedBuildTarget?.kind === 'wall_edge' && selectedBuildTarget.mode === 'warehouse'
         ? hasStock
-        : hasStock || balanceVnd >= wallEdgeSpec.priceVnd;
+        : hasStock || effectiveBalance >= wallEdgeSpec.priceVnd;
       const valid = isToggleRemove || canBuy;
 
       this.edgeWallGhostGroup.position.set(edgeCenter.x, 0, edgeCenter.z);
@@ -866,19 +956,19 @@ export class BuildController3D {
           el.appendChild(makeRotateBadgeNode(buildRotation, false));
         },
       });
-      if (buyPriceHint !== null) {
+      if (ghostPriceInfo !== null) {
         this.overlayConfigs.push({
           key: 'build:ghost_price',
           anchorObj: this.ghostRoot,
           localOffset: [0, badgeY + 0.38, 0],
           distanceFactor: 14,
           zIndexRange: [20, 4],
-          contentSig: `gp:${buyPriceHint}:${ghostValid ? 1 : 0}`,
+          contentSig: `gp:${ghostPriceInfo.label}:${ghostValid ? 1 : 0}`,
           renderContent: (el) => {
             el.innerHTML = '';
             el.appendChild(
               makePriceHintNode(
-                ghostValid ? `Đặt: -${formatVnd(buyPriceHint!)}` : 'Không thể đặt',
+                ghostValid ? ghostPriceInfo!.label : ghostPriceInfo!.affordable ? 'Vị trí bị chặn' : ghostPriceInfo!.label,
                 ghostValid,
               ),
             );
@@ -902,22 +992,17 @@ export class BuildController3D {
       });
       this.floorTileGhostGroup.visible = true;
 
-      if (buyPriceHint !== null) {
+      if (ghostPriceInfo !== null) {
         this.overlayConfigs.push({
           key: 'build:tile_price',
           anchorObj: this.floorTileGhostGroup,
           localOffset: [0, 0.72, 0],
           distanceFactor: 14,
           zIndexRange: [20, 4],
-          contentSig: `tp:${buyPriceHint}:${ghostValid ? 1 : 0}`,
+          contentSig: `tp:${ghostPriceInfo.label}:${ghostValid ? 1 : 0}`,
           renderContent: (el) => {
             el.innerHTML = '';
-            el.appendChild(
-              makePriceHintNode(
-                ghostValid ? `Lát 1×1: -${formatVnd(buyPriceHint!)}` : 'Không đủ tiền',
-                ghostValid,
-              ),
-            );
+            el.appendChild(makePriceHintNode(ghostPriceInfo!.label, ghostValid));
           },
         });
       }
@@ -928,7 +1013,7 @@ export class BuildController3D {
     // 1m Wall Wallpaper Guides & Preview
     this.wallGuideGroup.visible = isPlacingWallpaper;
     const wallPreview = resolveWallPreview(isPlacingWallpaper, hoverWallKey, dims.width, dims.height);
-    const wallCanBuy = buyPriceHint === null || balanceVnd >= buyPriceHint;
+    const wallCanBuy = ghostPriceInfo === null || ghostPriceInfo.affordable;
     if (isPlacingWallpaper && wallPreview && surfaceUnitSpec) {
       this.wallPreviewGroup.position.set(wallPreview.x, 0, wallPreview.z);
       this.wallPreviewGroup.rotation.set(0, wallPreview.side === 'left' ? Math.PI / 2 : 0, 0);
@@ -940,22 +1025,17 @@ export class BuildController3D {
       );
       this.wallPreviewGroup.visible = true;
 
-      if (buyPriceHint !== null) {
+      if (ghostPriceInfo !== null) {
         this.overlayConfigs.push({
           key: 'build:wall_price',
           anchorObj: this.wallPreviewGroup,
           localOffset: [0, 2.1, 0],
           distanceFactor: 14,
           zIndexRange: [20, 4],
-          contentSig: `wp:${buyPriceHint}:${wallCanBuy ? 1 : 0}`,
+          contentSig: `wp:${ghostPriceInfo.label}:${wallCanBuy ? 1 : 0}`,
           renderContent: (el) => {
             el.innerHTML = '';
-            el.appendChild(
-              makePriceHintNode(
-                wallCanBuy ? `Dán mảng 1m: -${formatVnd(buyPriceHint!)}` : 'Không đủ tiền',
-                wallCanBuy,
-              ),
-            );
+            el.appendChild(makePriceHintNode(ghostPriceInfo!.label, wallCanBuy));
           },
         });
       }
@@ -1201,6 +1281,7 @@ export class BuildController3D {
     this.cancelGhostGlb?.();
     clearChildSubtrees(this.ghostModelHolder);
     this.gridMat.dispose();
+    this.unpairedGeom.dispose();
     this.floorTileGhostBox.material instanceof THREE.Material && this.floorTileGhostBox.material.dispose();
     this.wallPreviewUpper.material instanceof THREE.Material && this.wallPreviewUpper.material.dispose();
     this.wallPreviewLower.material instanceof THREE.Material && this.wallPreviewLower.material.dispose();

@@ -2026,6 +2026,198 @@ export function deriveDefaultOwnedAssetsFromLayout(
   return placed;
 }
 
+export interface BuildCommitLineItem {
+  id: string;
+  name: string;
+  kind: 'buy' | 'sell' | 'expand';
+  qty: number;
+  unitVnd: number;
+  totalVnd: number;
+}
+
+export interface BuildCommitPlanInput {
+  baselineOwnedAssets: Record<string, number>;
+  draftLayout: BistroLayoutState;
+  pendingSales?: Record<string, number>;
+  currentExpansionLevel: number;
+  targetExpansionLevel?: number;
+  currentBalanceVnd: number;
+  playerLevel?: number;
+}
+
+export interface BuildCommitPlan {
+  placedById: Record<string, number>;
+  toBuyById: Record<string, number>;
+  toSellById: Record<string, number>;
+  warehouseAvailableById: Record<string, number>;
+  buyCostVnd: number;
+  sellRefundVnd: number;
+  expansionCostVnd: number;
+  netDeltaVnd: number;
+  projectedBalanceVnd: number;
+  expansionSteps: BistroExpansionTier[];
+  lineItems: BuildCommitLineItem[];
+  errors: string[];
+}
+
+function lookupCatalogPriceAndName(id: string): { name: string; priceVnd: number } | null {
+  const asset = BUILD_ASSET_BY_ID[id];
+  if (asset) return { name: asset.name, priceVnd: asset.priceVnd };
+  const surf = SURFACE_BY_ID[id];
+  if (surf) return { name: surf.name, priceVnd: surf.priceVnd };
+  const wall = WALL_EDGE_BY_ID[id];
+  if (wall) return { name: wall.name, priceVnd: wall.priceVnd };
+  return null;
+}
+
+/**
+ * Pure diff & cost calculator shared identically between 3D Build Mode HUD and Server Commit validation.
+ * Counts placed furniture, 1x1 floor tiles, 1m wall panels, and wall edges against baseline inventory
+ * plus any staged 65% resales and floor expansions.
+ */
+export function computeBuildCommitPlan(input: BuildCommitPlanInput): BuildCommitPlan {
+  const errors: string[] = [];
+  const placedById: Record<string, number> = {};
+
+  for (const it of input.draftLayout.items) {
+    placedById[it.assetId] = (placedById[it.assetId] ?? 0) + 1;
+  }
+  for (const [surfId, qty] of Object.entries(countPlacedSurfaceUnits(input.draftLayout))) {
+    placedById[surfId] = (placedById[surfId] ?? 0) + qty;
+  }
+  for (const [wallId, qty] of Object.entries(countPlacedWallUnits(input.draftLayout))) {
+    placedById[wallId] = (placedById[wallId] ?? 0) + qty;
+  }
+
+  const toBuyById: Record<string, number> = {};
+  const toSellById: Record<string, number> = {};
+  const warehouseAvailableById: Record<string, number> = {};
+  const lineItems: BuildCommitLineItem[] = [];
+
+  let buyCostVnd = 0;
+  let sellRefundVnd = 0;
+  let expansionCostVnd = 0;
+
+  for (const [id, placed] of Object.entries(placedById)) {
+    const entry = lookupCatalogPriceAndName(id);
+    if (!entry) {
+      errors.push(`Vật phẩm không tồn tại trong danh mục: ${id}.`);
+      continue;
+    }
+    const owned = Math.max(0, Math.floor(input.baselineOwnedAssets[id] ?? 0));
+    const needBuy = Math.max(0, placed - owned);
+    if (needBuy > 0) {
+      toBuyById[id] = needBuy;
+      const totalVnd = needBuy * entry.priceVnd;
+      buyCostVnd += totalVnd;
+      lineItems.push({
+        id,
+        name: entry.name,
+        kind: 'buy',
+        qty: needBuy,
+        unitVnd: entry.priceVnd,
+        totalVnd,
+      });
+    }
+  }
+
+  if (input.pendingSales) {
+    for (const [id, rawQty] of Object.entries(input.pendingSales)) {
+      const qty = Math.floor(Number(rawQty) || 0);
+      if (qty <= 0) continue;
+      const entry = lookupCatalogPriceAndName(id);
+      if (!entry) {
+        errors.push(`Không thể bán vật phẩm không tồn tại: ${id}.`);
+        continue;
+      }
+      const owned = Math.max(0, Math.floor(input.baselineOwnedAssets[id] ?? 0));
+      const placed = placedById[id] ?? 0;
+      const maxSellable = Math.max(0, owned - placed);
+      const validQty = Math.min(qty, maxSellable);
+      if (qty > maxSellable) {
+        errors.push(`Không thể bán ${qty} ${entry.name} (chỉ dư ${maxSellable} trong kho).`);
+      }
+      if (validQty > 0) {
+        toSellById[id] = validQty;
+        const unitRefund = Math.round(entry.priceVnd * RESALE_REFUND_RATIO);
+        const totalRefund = validQty * unitRefund;
+        sellRefundVnd += totalRefund;
+        lineItems.push({
+          id,
+          name: entry.name,
+          kind: 'sell',
+          qty: validQty,
+          unitVnd: unitRefund,
+          totalVnd: totalRefund,
+        });
+      }
+    }
+  }
+
+  const allKeys = new Set<string>([
+    ...Object.keys(input.baselineOwnedAssets),
+    ...Object.keys(placedById),
+  ]);
+  for (const id of allKeys) {
+    const owned = Math.max(0, Math.floor(input.baselineOwnedAssets[id] ?? 0));
+    const placed = placedById[id] ?? 0;
+    const sold = toSellById[id] ?? 0;
+    warehouseAvailableById[id] = Math.max(0, owned - placed - sold);
+  }
+
+  const curExp = Math.max(0, Math.floor(input.currentExpansionLevel));
+  const tgtExp =
+    typeof input.targetExpansionLevel === 'number'
+      ? Math.floor(input.targetExpansionLevel)
+      : curExp;
+  const expansionSteps: BistroExpansionTier[] = [];
+
+  if (tgtExp < curExp || tgtExp >= BISTRO_EXPANSION_TIERS.length) {
+    errors.push('Cấp độ mở rộng mặt bằng không hợp lệ.');
+  } else if (tgtExp > curExp) {
+    for (let lvl = curExp + 1; lvl <= tgtExp; lvl++) {
+      const tier = BISTRO_EXPANSION_TIERS[lvl];
+      if (!tier) continue;
+      if (typeof input.playerLevel === 'number' && input.playerLevel < tier.requiredLevel) {
+        errors.push(`Cần Bistro Lv.${tier.requiredLevel} để mở rộng ${tier.label}.`);
+      }
+      expansionCostVnd += tier.costVnd;
+      expansionSteps.push(tier);
+      lineItems.push({
+        id: `expand_tier_${tier.level}`,
+        name: tier.label,
+        kind: 'expand',
+        qty: 1,
+        unitVnd: tier.costVnd,
+        totalVnd: tier.costVnd,
+      });
+    }
+  }
+
+  const netDeltaVnd = sellRefundVnd - buyCostVnd - expansionCostVnd;
+  const projectedBalanceVnd = input.currentBalanceVnd + netDeltaVnd;
+  if (projectedBalanceVnd < 0) {
+    errors.push(
+      `Thiếu ${Math.abs(projectedBalanceVnd).toLocaleString('en-US')} đ để hoàn tất xây dựng.`
+    );
+  }
+
+  return {
+    placedById,
+    toBuyById,
+    toSellById,
+    warehouseAvailableById,
+    buyCostVnd,
+    sellRefundVnd,
+    expansionCostVnd,
+    netDeltaVnd,
+    projectedBalanceVnd,
+    expansionSteps,
+    lineItems,
+    errors,
+  };
+}
+
 export function getRotatedFootprint(
   width: number,
   depth: number,

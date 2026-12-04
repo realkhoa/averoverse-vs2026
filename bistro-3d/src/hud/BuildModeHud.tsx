@@ -3,12 +3,11 @@ import {
   BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
   BUILD_CATALOG,
+  computeBuildCommitPlan,
   RESALE_REFUND_RATIO,
   SURFACE_CATALOG,
   WALL_EDGE_CATALOG,
   computeBistroAmbience,
-  countPlacedSurfaceUnits,
-  countPlacedWallUnits,
   evaluateRestaurantReadiness,
   getLayoutGridSize,
   normalizeBistroLayout,
@@ -27,15 +26,24 @@ import {
   ChevronUp,
   Coins,
   Eye,
+  Loader2,
   Maximize2,
   Package,
+  Receipt,
+  Redo2,
+  RotateCw,
   Save,
   Sparkles,
+  Undo2,
   X,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { useBistroStore } from '../store/useBistroStore';
+import {
+  getBaselineOwnedAssets,
+  isBuildDraftDirty,
+  useBistroStore,
+} from '../store/useBistroStore';
 import { BuildItemAvatar, SurfaceItemAvatar, WallEdgeItemAvatar } from './BuildItemAvatar';
 import { BuildThumbnailStudio } from './BuildThumbnailStudio';
 import { formatVnd, formatVndCompact } from './format';
@@ -52,6 +60,7 @@ type HoveredShopTooltip =
       item: BuildAssetSpec;
       owned: number;
       placed: number;
+      avail: number;
       resalePrice: number;
       centerX: number;
       topY: number;
@@ -61,6 +70,7 @@ type HoveredShopTooltip =
       surf: SurfaceCatalogItem;
       owned: number;
       placed: number;
+      avail: number;
       resalePrice: number;
       centerX: number;
       topY: number;
@@ -70,6 +80,7 @@ type HoveredShopTooltip =
       wall: WallEdgeSpec;
       owned: number;
       placed: number;
+      avail: number;
       resalePrice: number;
       centerX: number;
       topY: number;
@@ -111,21 +122,35 @@ function cardHighlightStyle(selected: boolean): CSSProperties {
 export function BuildModeHud() {
   const buildMode = useBistroStore((s) => s.buildMode);
   const draftLayout = useBistroStore((s) => s.draftLayout);
+  const draftBaselineLayout = useBistroStore((s) => s.draftBaselineLayout);
+  const draftPendingSales = useBistroStore((s) => s.draftPendingSales);
+  const draftTargetExpansionLevel = useBistroStore((s) => s.draftTargetExpansionLevel);
+  const draftHistoryPast = useBistroStore((s) => s.draftHistoryPast);
+  const draftHistoryFuture = useBistroStore((s) => s.draftHistoryFuture);
+  const buildSaveStatus = useBistroStore((s) => s.buildSaveStatus);
+  const buildSaveErrors = useBistroStore((s) => s.buildSaveErrors);
+  const buildExitConfirmOpen = useBistroStore((s) => s.buildExitConfirmOpen);
   const selectedBuildTarget = useBistroStore((s) => s.selectedBuildTarget);
   const gardenState = useBistroStore((s) => s.gardenState);
-  const actionBusy = useBistroStore((s) => s.actionBusy);
   const exitBuildMode = useBistroStore((s) => s.exitBuildMode);
+  const setBuildExitConfirmOpen = useBistroStore((s) => s.setBuildExitConfirmOpen);
+  const clearBuildSaveErrors = useBistroStore((s) => s.clearBuildSaveErrors);
   const setSelectedBuildTarget = useBistroStore((s) => s.setSelectedBuildTarget);
+  const rotateBuildTarget = useBistroStore((s) => s.rotateBuildTarget);
   const storeSelectedItem = useBistroStore((s) => s.storeSelectedItem);
+  const undoBuildDraft = useBistroStore((s) => s.undoBuildDraft);
+  const redoBuildDraft = useBistroStore((s) => s.redoBuildDraft);
+  const stageSellAsset = useBistroStore((s) => s.stageSellAsset);
+  const unstageSellAsset = useBistroStore((s) => s.unstageSellAsset);
+  const stageExpandFloor = useBistroStore((s) => s.stageExpandFloor);
   const saveDraftLayoutToServer = useBistroStore((s) => s.saveDraftLayoutToServer);
-  const expandFloor = useBistroStore((s) => s.expandFloor);
-  const dispatchRestaurantAction = useBistroStore((s) => s.dispatchRestaurantAction);
   const wallViewMode = useBistroStore((s) => s.wallViewMode);
   const cycleWallViewMode = useBistroStore((s) => s.cycleWallViewMode);
 
   const [tab, setTab] = useState<ShopHudTab>('kitchen');
   const [hoveredTooltip, setHoveredTooltip] = useState<HoveredShopTooltip | null>(null);
   const [readinessOpen, setReadinessOpen] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [scrollBounds, setScrollBounds] = useState({ left: false, right: false });
@@ -213,55 +238,91 @@ export function BuildModeHud() {
     [activeLayout, readiness.validation.metrics],
   );
 
-  const placedCountByAsset = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const it of activeLayout.items) {
-      map[it.assetId] = (map[it.assetId] ?? 0) + 1;
+  const baselineOwnedAssets = useMemo(
+    () => getBaselineOwnedAssets(restaurant),
+    [restaurant],
+  );
+
+  const currentExpansionLevel = useMemo(
+    () => getLayoutGridSize(draftBaselineLayout ?? restaurant.layout).expansionLevel,
+    [draftBaselineLayout, restaurant.layout],
+  );
+
+  const commitPlan = useMemo(
+    () =>
+      computeBuildCommitPlan({
+        baselineOwnedAssets,
+        draftLayout: activeLayout,
+        pendingSales: draftPendingSales,
+        currentExpansionLevel,
+        targetExpansionLevel: draftTargetExpansionLevel,
+        currentBalanceVnd: gardenState.balanceVnd,
+        playerLevel: restaurant.level,
+      }),
+    [
+      baselineOwnedAssets,
+      activeLayout,
+      draftPendingSales,
+      currentExpansionLevel,
+      draftTargetExpansionLevel,
+      gardenState.balanceVnd,
+      restaurant.level,
+    ],
+  );
+
+  const isDirty = useMemo(
+    () =>
+      isBuildDraftDirty({
+        draftLayout,
+        draftBaselineLayout,
+        draftPendingSales,
+        draftTargetExpansionLevel,
+      }),
+    [draftLayout, draftBaselineLayout, draftPendingSales, draftTargetExpansionLevel],
+  );
+
+  useEffect(() => {
+    if (commitPlan.lineItems.length === 0) {
+      setBillOpen(false);
     }
-    return map;
-  }, [activeLayout.items]);
-
-  const placedSurfaceUnits = useMemo(
-    () => countPlacedSurfaceUnits(activeLayout),
-    [activeLayout],
-  );
-
-  const placedWallUnits = useMemo(
-    () => countPlacedWallUnits(activeLayout),
-    [activeLayout],
-  );
+  }, [commitPlan.lineItems.length]);
 
   if (!buildMode) return null;
 
-  const ownedAssets = restaurant.ownedAssets ?? {};
+  const isSaving = buildSaveStatus === 'saving';
+  const canRotateTarget =
+    selectedBuildTarget?.kind === 'placed_item' || selectedBuildTarget?.kind === 'new_asset';
 
   const warehouseEntries: Array<
-    | { kind: 'asset'; item: BuildAssetSpec; owned: number; placed: number; avail: number }
-    | { kind: 'surface'; surf: SurfaceCatalogItem; owned: number; placed: number; avail: number }
-    | { kind: 'wall_edge'; wall: WallEdgeSpec; owned: number; placed: number; avail: number }
+    | { kind: 'asset'; item: BuildAssetSpec; owned: number; placed: number; avail: number; stagedSell: number }
+    | { kind: 'surface'; surf: SurfaceCatalogItem; owned: number; placed: number; avail: number; stagedSell: number }
+    | { kind: 'wall_edge'; wall: WallEdgeSpec; owned: number; placed: number; avail: number; stagedSell: number }
   > = [];
   for (const wall of WALL_EDGE_CATALOG) {
-    const owned = ownedAssets[wall.id] ?? 0;
-    const placed = placedWallUnits[wall.id] ?? 0;
-    const avail = Math.max(0, owned - placed);
-    if (avail > 0) {
-      warehouseEntries.push({ kind: 'wall_edge', wall, owned, placed, avail });
+    const owned = baselineOwnedAssets[wall.id] ?? 0;
+    const placed = commitPlan.placedById[wall.id] ?? 0;
+    const avail = commitPlan.warehouseAvailableById[wall.id] ?? 0;
+    const stagedSell = draftPendingSales[wall.id] ?? 0;
+    if (avail > 0 || stagedSell > 0) {
+      warehouseEntries.push({ kind: 'wall_edge', wall, owned, placed, avail, stagedSell });
     }
   }
   for (const item of BUILD_CATALOG) {
-    const owned = ownedAssets[item.id] ?? 0;
-    const placed = placedCountByAsset[item.id] ?? 0;
-    const avail = Math.max(0, owned - placed);
-    if (avail > 0) {
-      warehouseEntries.push({ kind: 'asset', item, owned, placed, avail });
+    const owned = baselineOwnedAssets[item.id] ?? 0;
+    const placed = commitPlan.placedById[item.id] ?? 0;
+    const avail = commitPlan.warehouseAvailableById[item.id] ?? 0;
+    const stagedSell = draftPendingSales[item.id] ?? 0;
+    if (avail > 0 || stagedSell > 0) {
+      warehouseEntries.push({ kind: 'asset', item, owned, placed, avail, stagedSell });
     }
   }
   for (const surf of SURFACE_CATALOG) {
-    const owned = ownedAssets[surf.id] ?? 0;
-    const placed = placedSurfaceUnits[surf.id] ?? 0;
-    const avail = Math.max(0, owned - placed);
-    if (avail > 0) {
-      warehouseEntries.push({ kind: 'surface', surf, owned, placed, avail });
+    const owned = baselineOwnedAssets[surf.id] ?? 0;
+    const placed = commitPlan.placedById[surf.id] ?? 0;
+    const avail = commitPlan.warehouseAvailableById[surf.id] ?? 0;
+    const stagedSell = draftPendingSales[surf.id] ?? 0;
+    if (avail > 0 || stagedSell > 0) {
+      warehouseEntries.push({ kind: 'surface', surf, owned, placed, avail, stagedSell });
     }
   }
   const warehouseTotalCount = warehouseEntries.reduce((acc, e) => acc + e.avail, 0);
@@ -370,7 +431,7 @@ export function BuildModeHud() {
         {/* Single-Row Action Pill Strip */}
         <div className="pointer-events-auto no-scrollbar flex flex-nowrap items-center justify-center gap-1.5 max-w-full overflow-x-auto px-1">
           <div
-            className="flex items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap shrink-0"
+            className="flex min-h-[36px] items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap shrink-0"
             style={{
               background: 'var(--hud-pill-bg)',
               color: 'var(--hud-pill-text)',
@@ -389,11 +450,62 @@ export function BuildModeHud() {
             </span>
           </div>
 
+          <button
+            type="button"
+            disabled={isSaving || draftHistoryPast.length === 0}
+            onClick={undoBuildDraft}
+            aria-label="Hoàn tác"
+            title="Hoàn tác (Ctrl+Z)"
+            className="game-btn flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border-2 px-2 text-[11px] font-extrabold disabled:opacity-35 shrink-0"
+            style={{
+              background: 'var(--paper-card)',
+              color: 'var(--ink-main)',
+              borderColor: 'var(--paper-line)',
+            }}
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={isSaving || draftHistoryFuture.length === 0}
+            onClick={redoBuildDraft}
+            aria-label="Làm lại"
+            title="Làm lại (Ctrl+Y)"
+            className="game-btn flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border-2 px-2 text-[11px] font-extrabold disabled:opacity-35 shrink-0"
+            style={{
+              background: 'var(--paper-card)',
+              color: 'var(--ink-main)',
+              borderColor: 'var(--paper-line)',
+            }}
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+
+          {canRotateTarget && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={rotateBuildTarget}
+              className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-45"
+              style={{
+                background: 'var(--paper-card)',
+                color: 'var(--ink-main)',
+                borderColor: 'var(--gold)',
+              }}
+              title="Phím tắt R: Xoay 90°"
+            >
+              <RotateCw className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--gold-deep)' }} />
+              <span>Xoay</span>
+            </button>
+          )}
+
           {selectedPlacedSpec && (
             <button
               type="button"
+              disabled={isSaving}
               onClick={storeSelectedItem}
-              className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white whitespace-nowrap shrink-0"
+              className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white whitespace-nowrap shrink-0 disabled:opacity-45"
               style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
               title={`Phím tắt X: Cất ${selectedPlacedSpec.name} vào kho`}
             >
@@ -405,7 +517,7 @@ export function BuildModeHud() {
           <button
             type="button"
             onClick={cycleWallViewMode}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+            className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
             style={{
               background: 'var(--paper-card)',
               color: 'var(--ink-main)',
@@ -425,23 +537,22 @@ export function BuildModeHud() {
           </button>
 
           {(() => {
-            const dims = getLayoutGridSize(activeLayout);
-            const nextTier = BISTRO_EXPANSION_TIERS[dims.expansionLevel + 1];
+            const nextTier = BISTRO_EXPANSION_TIERS[draftTargetExpansionLevel + 1];
             if (!nextTier) return null;
-            const canAfford = gardenState.balanceVnd >= nextTier.costVnd;
+            const canAfford = commitPlan.projectedBalanceVnd >= nextTier.costVnd;
             const meetsLevel = restaurant.level >= nextTier.requiredLevel;
             return (
               <button
                 type="button"
-                disabled={actionBusy || !canAfford || !meetsLevel}
-                onClick={() => void expandFloor()}
-                className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-45"
+                disabled={isSaving || !canAfford || !meetsLevel}
+                onClick={() => stageExpandFloor()}
+                className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-45"
                 style={{
                   background: 'var(--paper-card)',
                   color: 'var(--ink-main)',
                   borderColor: 'var(--gold)',
                 }}
-                title={`Mở rộng mặt bằng lên ${nextTier.width}×${nextTier.height}m (Yêu cầu Lv.${nextTier.requiredLevel} & ${formatVnd(nextTier.costVnd)})`}
+                title={`Xem trước mở rộng lên ${nextTier.width}×${nextTier.height}m trong nháp (Yêu cầu Lv.${nextTier.requiredLevel} & ${formatVnd(nextTier.costVnd)} khi Lưu)`}
               >
                 <Maximize2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ceramic)' }} />
                 <span>
@@ -451,41 +562,198 @@ export function BuildModeHud() {
             );
           })()}
 
+          {commitPlan.lineItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setBillOpen((v) => !v)}
+              className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+              style={{
+                background: billOpen ? 'var(--gold)' : 'var(--hud-pill-bg)',
+                color: billOpen ? 'var(--gold-text)' : 'var(--hud-pill-text)',
+                borderColor: 'var(--gold)',
+              }}
+              title="Xem chi tiết hóa đơn mua thêm / bán hoàn 65% trước khi Lưu"
+            >
+              <Receipt className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-num">Hóa đơn ({commitPlan.lineItems.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
-            disabled={actionBusy || !readiness.validation.valid}
+            disabled={isSaving || !readiness.validation.valid || commitPlan.projectedBalanceVnd < 0}
             onClick={() => void saveDraftLayoutToServer()}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-3 py-1 text-[11px] font-extrabold text-white disabled:opacity-40 whitespace-nowrap shrink-0"
             style={{
               background: 'var(--herb)',
               borderColor: 'var(--wood-border)',
             }}
-            title="Lưu bố cục hiện tại (giữ nguyên trạng thái Đóng/Mở của quán)"
+            title="Gửi bản thiết kế lên server kiểm tra & lưu (tự mở lại quán nếu đủ điều kiện)"
           >
-            <Save className="h-3.5 w-3.5 shrink-0" />
-            <span>Lưu</span>
+            {isSaving ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="font-num">
+              {isSaving
+                ? 'Đang lưu...'
+                : commitPlan.netDeltaVnd === 0
+                  ? isDirty
+                    ? 'Lưu (0đ)'
+                    : 'Lưu'
+                  : commitPlan.netDeltaVnd > 0
+                    ? `Lưu (+${formatVndCompact(commitPlan.netDeltaVnd)})`
+                    : `Lưu (-${formatVndCompact(Math.abs(commitPlan.netDeltaVnd))})`}
+            </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setHoveredTooltip(null);
-              exitBuildMode();
-            }}
-            className="game-btn flex items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
-            style={{
-              background: 'var(--wood-dark)',
-              color: '#fff',
-              borderColor: 'var(--hud-pill-border)',
-            }}
-          >
-            <X className="h-3.5 w-3.5 shrink-0" />
-            <span>Đóng</span>
-          </button>
+          {buildExitConfirmOpen && isDirty ? (
+            <div
+              className="flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2 py-0.5 text-[11px] font-extrabold shrink-0"
+              style={{
+                background: 'var(--hud-pill-bg)',
+                color: 'var(--hud-pill-text)',
+                borderColor: 'var(--wax)',
+              }}
+            >
+              <span className="whitespace-nowrap">Hủy nháp?</span>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => {
+                  setHoveredTooltip(null);
+                  setBillOpen(false);
+                  exitBuildMode();
+                }}
+                className="rounded-lg px-2 py-0.5 text-white hover:brightness-110"
+                style={{ background: 'var(--wax)' }}
+              >
+                Bỏ
+              </button>
+              <button
+                type="button"
+                onClick={() => setBuildExitConfirmOpen(false)}
+                className="rounded-lg bg-white/15 px-2 py-0.5 hover:bg-white/25"
+              >
+                Giữ
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setHoveredTooltip(null);
+                setBillOpen(false);
+                if (isDirty) {
+                  setBuildExitConfirmOpen(true);
+                } else {
+                  exitBuildMode();
+                }
+              }}
+              className="game-btn flex min-h-[36px] items-center gap-1 rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-40"
+              style={{
+                background: 'var(--wood-dark)',
+                color: '#fff',
+                borderColor: 'var(--hud-pill-border)',
+              }}
+            >
+              <X className="h-3.5 w-3.5 shrink-0" />
+              <span>Đóng</span>
+            </button>
+          )}
         </div>
 
-        {/* BFS Collision Errors */}
-        {!readiness.validation.valid && (
+        {/* Bill Summary Popover (expandable on demand) */}
+        {billOpen && commitPlan.lineItems.length > 0 && (
+          <div className="pointer-events-auto folio-shell w-full max-w-md rounded-2xl p-1 shadow-2xl">
+            <div className="folio-page rounded-xl p-2.5 space-y-2 text-[11px]">
+              <div
+                className="flex items-center justify-between border-b pb-1"
+                style={{ borderColor: 'var(--paper-line)' }}
+              >
+                <span className="font-display font-extrabold">🧾 Hóa đơn dự kiến khi Lưu</span>
+                <button
+                  type="button"
+                  onClick={() => setBillOpen(false)}
+                  className="rounded p-0.5 hover:bg-black/10"
+                  aria-label="Đóng hóa đơn"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                {commitPlan.lineItems.map((line) => (
+                  <div key={`${line.kind}-${line.id}`} className="flex items-center justify-between gap-2">
+                    <span className="truncate font-bold" style={{ color: 'var(--ink-main)' }}>
+                      {line.kind === 'sell' ? '💰 Bán ' : line.kind === 'expand' ? '🏗️ ' : '🛒 Mua '}
+                      {line.name}
+                      {line.kind !== 'expand' ? ` ×${line.qty}` : ''}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-num font-extrabold"
+                        style={{ color: line.kind === 'sell' ? 'var(--herb)' : 'var(--wax)' }}
+                      >
+                        {line.kind === 'sell' ? `+${formatVnd(line.totalVnd)}` : `-${formatVnd(line.totalVnd)}`}
+                      </span>
+                      {line.kind === 'sell' && (
+                        <button
+                          type="button"
+                          onClick={() => unstageSellAsset(line.id)}
+                          className="rounded border px-1.5 py-0.5 text-[9px] font-extrabold hover:brightness-95"
+                          style={{
+                            borderColor: 'var(--paper-line)',
+                            background: 'var(--paper-card)',
+                            color: 'var(--ink-main)',
+                          }}
+                        >
+                          Hoàn tác
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div
+                className="border-t pt-1.5 flex items-center justify-between font-num text-[11px] font-extrabold"
+                style={{ borderColor: 'var(--paper-line)' }}
+              >
+                <span>Ví: {formatVnd(gardenState.balanceVnd)}</span>
+                <span
+                  style={{
+                    color: commitPlan.projectedBalanceVnd < 0 ? 'var(--wax)' : 'var(--herb)',
+                  }}
+                >
+                  Sau lưu: {formatVnd(commitPlan.projectedBalanceVnd)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Server Save Reject Errors / BFS Collision Errors / Balance Shortage */}
+        {buildSaveErrors.length > 0 ? (
+          <div
+            className="pointer-events-auto flex items-center gap-2 rounded-xl border-2 px-3 py-1 text-[11px] font-bold text-white shadow-lg max-w-xl"
+            style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {buildSaveErrors[0]}
+              {buildSaveErrors.length > 1 ? ` (+${buildSaveErrors.length - 1} lỗi)` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={clearBuildSaveErrors}
+              aria-label="Ẩn thông báo lỗi"
+              className="rounded bg-black/20 p-0.5 hover:bg-black/35 shrink-0"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ) : !readiness.validation.valid ? (
           <div
             className="pointer-events-auto flex items-center gap-2 rounded-xl border-2 px-3 py-1 text-[11px] font-bold text-white shadow-lg"
             style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
@@ -493,7 +761,17 @@ export function BuildModeHud() {
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{readiness.validation.errors[0]}</span>
           </div>
-        )}
+        ) : commitPlan.projectedBalanceVnd < 0 ? (
+          <div
+            className="pointer-events-auto flex items-center gap-2 rounded-xl border-2 px-3 py-1 text-[11px] font-bold text-white shadow-lg"
+            style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Thiếu {formatVnd(Math.abs(commitPlan.projectedBalanceVnd))} để hoàn tất bản nháp (hãy cất bớt hoặc bán đồ).
+            </span>
+          </div>
+        ) : null}
 
         {/* Unified Construction Catalog Strip */}
         <div className="pointer-events-auto folio-shell w-full max-w-5xl rounded-2xl p-1">
@@ -581,10 +859,13 @@ export function BuildModeHud() {
               >
               {tab === 'structure' &&
                 WALL_EDGE_CATALOG.map((wall) => {
-                  const owned = ownedAssets[wall.id] ?? 0;
-                  const placed = placedWallUnits[wall.id] ?? 0;
-                  const avail = Math.max(0, owned - placed);
-                  const canBuy = avail > 0 || gardenState.balanceVnd >= wall.priceVnd;
+                  const owned = baselineOwnedAssets[wall.id] ?? 0;
+                  const placed = commitPlan.placedById[wall.id] ?? 0;
+                  const avail = commitPlan.warehouseAvailableById[wall.id] ?? 0;
+                  const toBuy = commitPlan.toBuyById[wall.id] ?? 0;
+                  const stagedSell = draftPendingSales[wall.id] ?? 0;
+                  const canBuy =
+                    avail > 0 || stagedSell > 0 || commitPlan.projectedBalanceVnd >= wall.priceVnd;
                   const isSelectedEdge =
                     selectedBuildTarget?.kind === 'wall_edge' &&
                     selectedBuildTarget.mode !== 'warehouse' &&
@@ -609,6 +890,7 @@ export function BuildModeHud() {
                           wall,
                           owned,
                           placed,
+                          avail,
                           resalePrice,
                           centerX,
                           topY,
@@ -666,16 +948,32 @@ export function BuildModeHud() {
                         <span
                           className="font-num text-[10.5px] font-extrabold truncate"
                           style={{
-                            color: avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                            color:
+                              avail > 0 || stagedSell > 0
+                                ? 'var(--herb)'
+                                : canBuy
+                                  ? 'var(--gold-deep)'
+                                  : 'var(--wax)',
                           }}
                         >
-                          {avail > 0 ? '0đ (Kho)' : formatVnd(wall.priceVnd)}
+                          {avail > 0
+                            ? '0đ (Kho)'
+                            : stagedSell > 0
+                              ? 'Hoàn kho 0đ'
+                              : formatVnd(wall.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"
-                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                          style={{
+                            color:
+                              avail > 0
+                                ? 'var(--herb)'
+                                : toBuy > 0
+                                  ? 'var(--ceramic)'
+                                  : 'var(--ink-muted)',
+                          }}
                         >
-                          SL {avail}
+                          {avail > 0 ? `Kho ${avail}` : toBuy > 0 ? `+${toBuy} mua` : 'SL 0'}
                         </span>
                       </div>
                     </button>
@@ -685,10 +983,13 @@ export function BuildModeHud() {
               {tab !== 'surfaces' &&
                 tab !== 'inventory' &&
                 BUILD_CATALOG.filter((item) => item.tab === tab).map((item) => {
-                  const owned = ownedAssets[item.id] ?? 0;
-                  const placed = placedCountByAsset[item.id] ?? 0;
-                  const avail = Math.max(0, owned - placed);
-                  const canBuy = gardenState.balanceVnd >= item.priceVnd;
+                  const owned = baselineOwnedAssets[item.id] ?? 0;
+                  const placed = commitPlan.placedById[item.id] ?? 0;
+                  const avail = commitPlan.warehouseAvailableById[item.id] ?? 0;
+                  const toBuy = commitPlan.toBuyById[item.id] ?? 0;
+                  const stagedSell = draftPendingSales[item.id] ?? 0;
+                  const canBuy =
+                    avail > 0 || stagedSell > 0 || commitPlan.projectedBalanceVnd >= item.priceVnd;
                   const isSelectedBuy =
                     selectedBuildTarget?.kind === 'new_asset' &&
                     selectedBuildTarget.mode === 'buy' &&
@@ -713,6 +1014,7 @@ export function BuildModeHud() {
                           item,
                           owned,
                           placed,
+                          avail,
                           resalePrice,
                           centerX,
                           topY,
@@ -765,16 +1067,31 @@ export function BuildModeHud() {
                           className="font-num text-[10.5px] font-extrabold truncate"
                           style={{
                             color:
-                              avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                              avail > 0 || stagedSell > 0
+                                ? 'var(--herb)'
+                                : canBuy
+                                  ? 'var(--gold-deep)'
+                                  : 'var(--wax)',
                           }}
                         >
-                          {avail > 0 ? '0đ (Kho)' : formatVnd(item.priceVnd)}
+                          {avail > 0
+                            ? '0đ (Kho)'
+                            : stagedSell > 0
+                              ? 'Hoàn kho 0đ'
+                              : formatVnd(item.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"
-                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                          style={{
+                            color:
+                              avail > 0
+                                ? 'var(--herb)'
+                                : toBuy > 0
+                                  ? 'var(--ceramic)'
+                                  : 'var(--ink-muted)',
+                          }}
                         >
-                          SL {avail}
+                          {avail > 0 ? `Kho ${avail}` : toBuy > 0 ? `+${toBuy} mua` : 'SL 0'}
                         </span>
                       </div>
                     </button>
@@ -783,10 +1100,13 @@ export function BuildModeHud() {
 
               {tab === 'surfaces' &&
                 SURFACE_CATALOG.map((surf) => {
-                  const owned = ownedAssets[surf.id] ?? 0;
-                  const placed = placedSurfaceUnits[surf.id] ?? 0;
-                  const avail = Math.max(0, owned - placed);
-                  const canBuy = gardenState.balanceVnd >= surf.priceVnd;
+                  const owned = baselineOwnedAssets[surf.id] ?? 0;
+                  const placed = commitPlan.placedById[surf.id] ?? 0;
+                  const avail = commitPlan.warehouseAvailableById[surf.id] ?? 0;
+                  const toBuy = commitPlan.toBuyById[surf.id] ?? 0;
+                  const stagedSell = draftPendingSales[surf.id] ?? 0;
+                  const canBuy =
+                    avail > 0 || stagedSell > 0 || commitPlan.projectedBalanceVnd >= surf.priceVnd;
                   const isWall = surf.slot === 'wallStyle';
                   const resalePrice = Math.round(surf.priceVnd * RESALE_REFUND_RATIO);
                   const isSelectedBuy =
@@ -812,6 +1132,7 @@ export function BuildModeHud() {
                           surf,
                           owned,
                           placed,
+                          avail,
                           resalePrice,
                           centerX,
                           topY,
@@ -873,16 +1194,31 @@ export function BuildModeHud() {
                           className="font-num text-[10.5px] font-extrabold truncate"
                           style={{
                             color:
-                              avail > 0 ? 'var(--herb)' : canBuy ? 'var(--gold-deep)' : 'var(--wax)',
+                              avail > 0 || stagedSell > 0
+                                ? 'var(--herb)'
+                                : canBuy
+                                  ? 'var(--gold-deep)'
+                                  : 'var(--wax)',
                           }}
                         >
-                          {avail > 0 ? '0đ (Kho)' : formatVnd(surf.priceVnd)}
+                          {avail > 0
+                            ? '0đ (Kho)'
+                            : stagedSell > 0
+                              ? 'Hoàn kho 0đ'
+                              : formatVnd(surf.priceVnd)}
                         </span>
                         <span
                           className="font-num text-[9.5px] font-bold shrink-0"
-                          style={{ color: avail > 0 ? 'var(--herb)' : 'var(--ink-muted)' }}
+                          style={{
+                            color:
+                              avail > 0
+                                ? 'var(--herb)'
+                                : toBuy > 0
+                                  ? 'var(--ceramic)'
+                                  : 'var(--ink-muted)',
+                          }}
                         >
-                          SL {avail}
+                          {avail > 0 ? `Kho ${avail}` : toBuy > 0 ? `+${toBuy} mua` : 'SL 0'}
                         </span>
                       </div>
                     </button>
@@ -943,6 +1279,7 @@ export function BuildModeHud() {
                               item: entry.item,
                               owned: entry.owned,
                               placed: entry.placed,
+                              avail: entry.avail,
                               resalePrice,
                               centerX,
                               topY,
@@ -953,6 +1290,7 @@ export function BuildModeHud() {
                               surf: entry.surf,
                               owned: entry.owned,
                               placed: entry.placed,
+                              avail: entry.avail,
                               resalePrice,
                               centerX,
                               topY,
@@ -963,6 +1301,7 @@ export function BuildModeHud() {
                               wall: entry.wall,
                               owned: entry.owned,
                               placed: entry.placed,
+                              avail: entry.avail,
                               resalePrice,
                               centerX,
                               topY,
@@ -985,6 +1324,7 @@ export function BuildModeHud() {
                         {/* Click card region to place directly from warehouse (0đ, no Đặt button needed) */}
                         <button
                           type="button"
+                          disabled={entry.avail <= 0}
                           onClick={() =>
                             setSelectedBuildTarget(
                               entry.kind === 'asset'
@@ -994,7 +1334,7 @@ export function BuildModeHud() {
                                   : { kind: 'wall_edge', wallAssetId: id, mode: 'warehouse' },
                             )
                           }
-                          className="flex flex-1 flex-col justify-between gap-1 text-left cursor-pointer min-h-0"
+                          className="flex flex-1 flex-col justify-between gap-1 text-left cursor-pointer min-h-0 disabled:opacity-65"
                         >
                           <div
                             className="relative flex h-12 w-full shrink-0 items-center justify-center rounded-lg border"
@@ -1010,12 +1350,22 @@ export function BuildModeHud() {
                             ) : (
                               <WallEdgeItemAvatar wall={entry.wall} />
                             )}
-                            <span
-                              className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.2 text-[9px] font-extrabold text-white shadow"
-                              style={{ background: 'var(--ceramic)' }}
-                            >
-                              ×{entry.avail}
-                            </span>
+                            {entry.avail > 0 && (
+                              <span
+                                className="font-num absolute right-1 top-1 rounded-full px-1.5 py-0.2 text-[9px] font-extrabold text-white shadow"
+                                style={{ background: 'var(--ceramic)' }}
+                              >
+                                ×{entry.avail}
+                              </span>
+                            )}
+                            {entry.stagedSell > 0 && (
+                              <span
+                                className="font-num absolute left-1 top-1 rounded-full px-1.5 py-0.2 text-[9px] font-extrabold text-white shadow"
+                                style={{ background: 'var(--wax)' }}
+                              >
+                                Bán ×{entry.stagedSell}
+                              </span>
+                            )}
                           </div>
 
                           <div
@@ -1026,20 +1376,73 @@ export function BuildModeHud() {
                           </div>
                         </button>
 
-                        {/* Warehouse Sell button (only available inside Kho tab) */}
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void dispatchRestaurantAction({ type: 'sell_asset', assetId: id });
-                          }}
-                          className="flex h-6 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold text-white disabled:opacity-40"
-                          style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
-                        >
-                          <Coins className="h-3 w-3 shrink-0" />
-                          <span className="truncate">Bán +{formatVnd(resalePrice)}</span>
-                        </button>
+                        {/* Warehouse Staged Sell / Undo controls */}
+                        {entry.stagedSell > 0 && entry.avail > 0 ? (
+                          <div className="flex h-6 w-full shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                stageSellAsset(id);
+                              }}
+                              className="flex h-full flex-1 items-center justify-center gap-0.5 rounded-lg border text-[9.5px] font-extrabold text-white disabled:opacity-40"
+                              style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
+                              title={`Bán thêm 1 (${formatVnd(resalePrice)})`}
+                            >
+                              <Coins className="h-2.5 w-2.5 shrink-0" />
+                              <span>+1</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                unstageSellAsset(id);
+                              }}
+                              className="flex h-full flex-1 items-center justify-center rounded-lg border text-[9.5px] font-extrabold disabled:opacity-40"
+                              style={{
+                                background: 'var(--paper-card)',
+                                color: 'var(--ink-main)',
+                                borderColor: 'var(--paper-line)',
+                              }}
+                              title="Hủy bán 1 món này"
+                            >
+                              Hủy ({entry.stagedSell})
+                            </button>
+                          </div>
+                        ) : entry.stagedSell > 0 ? (
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              unstageSellAsset(id);
+                            }}
+                            className="flex h-6 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold disabled:opacity-40"
+                            style={{
+                              background: 'var(--paper-card)',
+                              color: 'var(--ink-main)',
+                              borderColor: 'var(--paper-line)',
+                            }}
+                          >
+                            <span>Hoàn tác bán ({entry.stagedSell})</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isSaving || entry.avail <= 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              stageSellAsset(id);
+                            }}
+                            className="flex h-6 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[10px] font-extrabold text-white disabled:opacity-40"
+                            style={{ background: 'var(--wax)', borderColor: 'var(--wood-border)' }}
+                          >
+                            <Coins className="h-3 w-3 shrink-0" />
+                            <span className="truncate">Bán +{formatVnd(resalePrice)}</span>
+                          </button>
+                        )}
                       </div>
                     );
                   })
@@ -1128,7 +1531,7 @@ export function BuildModeHud() {
               </div>
               <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
                 <span>
-                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đặt {hoveredTooltip.placed}
+                  Tồn kho {hoveredTooltip.avail} · Đặt {hoveredTooltip.placed}
                 </span>
                 <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
               </div>
@@ -1157,7 +1560,7 @@ export function BuildModeHud() {
               </div>
               <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
                 <span>
-                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đang lát {hoveredTooltip.placed}
+                  Tồn kho {hoveredTooltip.avail} · Đang lát {hoveredTooltip.placed}
                 </span>
                 <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
               </div>
@@ -1190,7 +1593,7 @@ export function BuildModeHud() {
               </div>
               <div className="border-t border-white/15 pt-1 flex items-center justify-between text-[10px] text-amber-100/80 font-num">
                 <span>
-                  Tồn kho {Math.max(0, hoveredTooltip.owned - hoveredTooltip.placed)} · Đang đặt {hoveredTooltip.placed}
+                  Tồn kho {hoveredTooltip.avail} · Đang đặt {hoveredTooltip.placed}
                 </span>
                 <span>Bán hoàn 65%: +{formatVnd(hoveredTooltip.resalePrice)}</span>
               </div>

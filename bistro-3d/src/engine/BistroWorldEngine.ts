@@ -4,7 +4,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BistroGraphicsSettings } from '../platform/graphicsConfig';
 import { audioController } from '../platform/platformAdapter';
-import { selectActiveRestaurant, useBistroStore, type BistroDrawerTab } from '../store/useBistroStore';
+import {
+  selectActiveRestaurant,
+  selectBuildCommitPlan,
+  useBistroStore,
+  type BistroDrawerTab,
+} from '../store/useBistroStore';
 import { AgentsAndFxLayer } from './AgentsAndFxLayer';
 import { BuildController3D } from './BuildController3D';
 import { EnvironmentLayer } from './EnvironmentLayer';
@@ -277,6 +282,7 @@ export class BistroWorldEngine {
     });
     this.stations.syncOverlays(this.overlays, hideWorldHtml);
 
+    const commitPlan = st.buildMode ? selectBuildCommitPlan(st) : null;
     this.buildCtrl.sync({
       buildMode: st.buildMode,
       draftLayout: st.draftLayout,
@@ -286,7 +292,10 @@ export class BistroWorldEngine {
       hoverWallKey: st.hoverWallKey,
       hoverEdgeKey: st.hoverEdgeKey,
       balanceVnd: st.gardenState.balanceVnd,
+      projectedBalanceVnd: commitPlan?.projectedBalanceVnd,
       ownedAssets: restaurant.ownedAssets ?? {},
+      warehouseAvailableById: commitPlan?.warehouseAvailableById,
+      pendingSales: st.draftPendingSales,
       onRotate: st.rotateBuildTarget,
     });
     this.buildCtrl.syncOverlays(this.overlays);

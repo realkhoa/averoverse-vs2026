@@ -5,6 +5,7 @@ import {
   assistRestaurantTable,
   assignStaffToSlot,
   createInitialRestaurantState,
+  getRestaurantAmbienceOverview,
   getRestaurantState,
   prioritizeRestaurantOrder,
   RUSH_HOUR_WINDOW_MS,
@@ -17,11 +18,11 @@ import {
   type StaffGachaPullEntry,
 } from '@averoverse-restaurant';
 import {
+  BISTRO_EXPANSION_TIERS,
   BUILD_ASSET_BY_ID,
-  countPlacedSurfaceUnits,
-  countPlacedWallUnits,
+  computeBuildCommitPlan,
   DEFAULT_OWNED_SURFACES,
-  evaluateRestaurantReadiness,
+  deriveDefaultOwnedAssetsFromLayout,
   getLayoutGridSize,
   getRotatedFootprint,
   isValidInteriorWallEdge,
@@ -32,6 +33,7 @@ import {
   validateBistroLayout,
   WALL_EDGE_BY_ID,
   type BistroLayoutState,
+  type BuildCommitPlan,
   type GridRotation,
 } from '@averoverse-spatial';
 import type {
@@ -125,6 +127,86 @@ export interface FeedbackToast {
   text: string;
 }
 
+export interface BuildDraftSnapshot {
+  draftLayout: BistroLayoutState;
+  draftPendingSales: Record<string, number>;
+  draftTargetExpansionLevel: number;
+}
+
+const MAX_BUILD_HISTORY = 40;
+
+export function getBaselineOwnedAssets(rest: RestaurantState): Record<string, number> {
+  if (rest.unifiedBuildV2 && rest.ownedAssets) {
+    return rest.ownedAssets;
+  }
+  const layout = normalizeBistroLayout(rest.layout, {
+    tableCount: rest.tableCount,
+    stoveTier: rest.stoveTier,
+    drinkBarTier: rest.drinkBarTier,
+    fridgeCapacity: rest.fridgeCapacity,
+  });
+  return deriveDefaultOwnedAssetsFromLayout(layout, rest.ownedDecor);
+}
+
+function stableRecordEqual(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): boolean {
+  const entriesA = Object.entries(a ?? {});
+  const entriesB = Object.entries(b ?? {});
+  if (entriesA.length !== entriesB.length) return false;
+  for (const [k, v] of entriesA) {
+    if ((b ?? {})[k] !== v) return false;
+  }
+  return true;
+}
+
+function layoutsEqual(a: BistroLayoutState, b: BistroLayoutState): boolean {
+  if (
+    a.surfaces.diningFloor !== b.surfaces.diningFloor ||
+    a.surfaces.kitchenTile !== b.surfaces.kitchenTile ||
+    a.surfaces.wallStyle !== b.surfaces.wallStyle ||
+    a.items.length !== b.items.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.items.length; i++) {
+    const x = a.items[i];
+    const y = b.items[i];
+    if (
+      x.uid !== y.uid ||
+      x.assetId !== y.assetId ||
+      x.gx !== y.gx ||
+      x.gz !== y.gz ||
+      x.rotation !== y.rotation
+    ) {
+      return false;
+    }
+  }
+  return (
+    stableRecordEqual(a.floorTiles, b.floorTiles) &&
+    stableRecordEqual(a.wallPanels, b.wallPanels) &&
+    stableRecordEqual(a.walls, b.walls)
+  );
+}
+
+export function isBuildDraftDirty(state: {
+  draftLayout: BistroLayoutState | null;
+  draftBaselineLayout: BistroLayoutState | null;
+  draftPendingSales: Record<string, number>;
+  draftTargetExpansionLevel: number;
+}): boolean {
+  if (!state.draftLayout || !state.draftBaselineLayout) return false;
+  if (Object.values(state.draftPendingSales).some((q) => q > 0)) return true;
+  if (
+    state.draftTargetExpansionLevel !==
+    getLayoutGridSize(state.draftBaselineLayout).expansionLevel
+  ) {
+    return true;
+  }
+  return !layoutsEqual(state.draftLayout, state.draftBaselineLayout);
+}
+
 interface BistroStoreState {
   authChecked: boolean;
   hydrated: boolean;
@@ -159,10 +241,18 @@ interface BistroStoreState {
   musicMuted: boolean;
   musicVolume: number;
   sfxMuted: boolean;
-  // 3D Build & Decor Mode state
+  // 3D Build & Decor Mode state (local sandbox -> single atomic commit_build)
   buildMode: boolean;
   wasOpenBeforeBuild: boolean;
   draftLayout: BistroLayoutState | null;
+  draftBaselineLayout: BistroLayoutState | null;
+  draftPendingSales: Record<string, number>;
+  draftTargetExpansionLevel: number;
+  draftHistoryPast: BuildDraftSnapshot[];
+  draftHistoryFuture: BuildDraftSnapshot[];
+  buildSaveStatus: 'idle' | 'saving' | 'error';
+  buildSaveErrors: string[];
+  buildExitConfirmOpen: boolean;
   selectedBuildTarget: SelectedBuildTarget;
   buildRotation: GridRotation;
   hoverGridCell: { gx: number; gz: number } | null;
@@ -213,6 +303,14 @@ interface BistroStoreState {
   pruneFloatingFx: (nowMs?: number) => void;
   enterBuildMode: () => void;
   exitBuildMode: () => void;
+  setBuildExitConfirmOpen: (open: boolean) => void;
+  clearBuildSaveErrors: () => void;
+  undoBuildDraft: () => void;
+  redoBuildDraft: () => void;
+  resetBuildDraft: () => void;
+  stageSellAsset: (assetId: string) => void;
+  unstageSellAsset: (assetId: string) => void;
+  stageExpandFloor: () => boolean;
   setSelectedBuildTarget: (target: SelectedBuildTarget) => void;
   setHoverGridCell: (cell: { gx: number; gz: number } | null) => void;
   setHoverWallKey: (wallKey: string | null) => void;
@@ -409,13 +507,26 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     ok: boolean;
     logMsg: string;
     pulled?: StaffGachaPullEntry[];
+    actionMeta?: Record<string, unknown>;
+    world?: GardenWorldInfo;
+    state?: BistroGardenSnapshot;
+    market?: MarketOverviewPayload;
     httpRes: Awaited<ReturnType<typeof postRestaurantActionHttp>> | null;
   }> => {
     if (socketClient?.isOpen() && action.type !== 'buy_ingredient') {
       try {
         const wsRes = await socketClient.sendRestaurantAction(action, 30_000);
         const pulled = wsRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
-        return { ok: wsRes.ok, logMsg: wsRes.actionLog, pulled, httpRes: null };
+        return {
+          ok: wsRes.ok,
+          logMsg: wsRes.actionLog,
+          pulled,
+          actionMeta: wsRes.actionMeta,
+          world: wsRes.world,
+          state: wsRes.state as BistroGardenSnapshot | undefined,
+          market: wsRes.market as MarketOverviewPayload | undefined,
+          httpRes: null,
+        };
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : '';
         const notSent = errMsg === 'WebSocket is not connected';
@@ -426,111 +537,48 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     }
     const httpRes = await postRestaurantActionHttp(guestId, action);
     const pulled = httpRes.actionMeta?.pulledResults as StaffGachaPullEntry[] | undefined;
-    return { ok: httpRes.ok, logMsg: httpRes.actionLog, pulled, httpRes };
+    return {
+      ok: httpRes.ok,
+      logMsg: httpRes.actionLog,
+      pulled,
+      actionMeta: httpRes.actionMeta,
+      world: httpRes.world,
+      state: httpRes.state,
+      market: httpRes.market,
+      httpRes,
+    };
   };
 
-  const queueBackgroundBuyAsset = (
-    assetId: string,
-    priceVnd: number,
-    nextLayout: BistroLayoutState,
-    rollbackDraft: (draft: BistroLayoutState) => BistroLayoutState,
-    clearSelectionIfOutOfMoney = false,
-  ) => {
-    set((curr) => {
-      const r = getRestaurantState(curr.gardenState.restaurant);
-      const nextOwned = {
-        ...(r.ownedAssets ?? {}),
-        [assetId]: ((r.ownedAssets ?? {})[assetId] ?? 0) + 1,
-      };
-      const nextBalance = Math.max(0, curr.gardenState.balanceVnd - priceVnd);
-      return {
-        draftLayout: nextLayout,
-        selectedBuildTarget:
-          clearSelectionIfOutOfMoney && nextBalance < priceVnd ? null : curr.selectedBuildTarget,
-        gardenState: {
-          ...curr.gardenState,
-          balanceVnd: nextBalance,
-          restaurant: { ...r, ownedAssets: nextOwned },
-        },
-      };
-    });
-
-    pendingMutationCount += 1;
-    const syncBuy = async () => {
-      try {
-        const guestId = get().guestId;
-        const { ok, logMsg, httpRes } = await sendActionWithFallback(guestId, {
-          type: 'buy_asset',
-          assetId,
-        });
-
-        if (!ok) {
-          audioController.playSfx('error');
-          set((curr) => {
-            const r = getRestaurantState(curr.gardenState.restaurant);
-            const curOwned = (r.ownedAssets ?? {})[assetId] ?? 0;
-            const nextOwned = {
-              ...(r.ownedAssets ?? {}),
-              [assetId]: Math.max(0, curOwned - 1),
-            };
-            return {
-              draftLayout: curr.draftLayout ? rollbackDraft(curr.draftLayout) : curr.draftLayout,
-              selectedBuildTarget: logMsg.includes('không tồn tại')
-                ? null
-                : curr.selectedBuildTarget,
-              feedback: {
-                id: Date.now(),
-                ok: false,
-                text: logMsg || 'Không thể mua vật phẩm này.',
-              },
-              gardenState: {
-                ...curr.gardenState,
-                balanceVnd: curr.gardenState.balanceVnd + priceVnd,
-                restaurant: { ...r, ownedAssets: nextOwned },
-              },
-            };
-          });
-          if (httpRes) {
-            applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
-          } else if (socketClient?.isOpen()) {
-            socketClient.requestSync();
-          }
-        } else if (httpRes && pendingMutationCount === 1) {
-          applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
-        }
-        return ok;
-      } catch (err) {
-        audioController.playSfx('error');
-        set((curr) => {
-          const r = getRestaurantState(curr.gardenState.restaurant);
-          const curOwned = (r.ownedAssets ?? {})[assetId] ?? 0;
-          return {
-            draftLayout: curr.draftLayout ? rollbackDraft(curr.draftLayout) : curr.draftLayout,
-            feedback: {
-              id: Date.now(),
-              ok: false,
-              text: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.',
-            },
-            gardenState: {
-              ...curr.gardenState,
-              balanceVnd: curr.gardenState.balanceVnd + priceVnd,
-              restaurant: {
-                ...r,
-                ownedAssets: { ...(r.ownedAssets ?? {}), [assetId]: Math.max(0, curOwned - 1) },
-              },
-            },
-          };
-        });
-        if (socketClient?.isOpen()) {
-          socketClient.requestSync();
-        }
-        return false;
-      } finally {
-        pendingMutationCount = Math.max(0, pendingMutationCount - 1);
-      }
+  const pushBuildHistory = (curr: BistroStoreState): Partial<BistroStoreState> => {
+    if (!curr.draftLayout) return {};
+    const snapshot: BuildDraftSnapshot = {
+      draftLayout: curr.draftLayout,
+      draftPendingSales: { ...curr.draftPendingSales },
+      draftTargetExpansionLevel: curr.draftTargetExpansionLevel,
     };
-    const queued = actionSendChain.then(syncBuy, syncBuy);
-    actionSendChain = queued;
+    return {
+      draftHistoryPast: [...curr.draftHistoryPast.slice(-(MAX_BUILD_HISTORY - 1)), snapshot],
+      draftHistoryFuture: [],
+      buildSaveStatus: 'idle',
+      buildSaveErrors: [],
+      buildExitConfirmOpen: false,
+    };
+  };
+
+  const computePlanForState = (curr: BistroStoreState): BuildCommitPlan | null => {
+    if (!curr.draftLayout) return null;
+    const rest = getRestaurantState(curr.gardenState.restaurant);
+    const baselineLayout = curr.draftBaselineLayout ?? rest.layout;
+    const curExp = getLayoutGridSize(baselineLayout).expansionLevel;
+    return computeBuildCommitPlan({
+      baselineOwnedAssets: getBaselineOwnedAssets(rest),
+      draftLayout: curr.draftLayout,
+      pendingSales: curr.draftPendingSales,
+      currentExpansionLevel: curExp,
+      targetExpansionLevel: curr.draftTargetExpansionLevel,
+      currentBalanceVnd: curr.gardenState.balanceVnd,
+      playerLevel: rest.level,
+    });
   };
 
   return {
@@ -570,6 +618,14 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     buildMode: false,
     wasOpenBeforeBuild: false,
     draftLayout: null,
+    draftBaselineLayout: null,
+    draftPendingSales: {},
+    draftTargetExpansionLevel: 0,
+    draftHistoryPast: [],
+    draftHistoryFuture: [],
+    buildSaveStatus: 'idle',
+    buildSaveErrors: [],
+    buildExitConfirmOpen: false,
     selectedBuildTarget: null,
     buildRotation: 0,
     hoverGridCell: null,
@@ -893,8 +949,11 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       const runTransactional = async (): Promise<boolean> => {
         try {
           const guestId = get().guestId;
-          const { ok, logMsg, pulled, httpRes } = await sendActionWithFallback(guestId, action);
-          if (httpRes) {
+          const { ok, logMsg, pulled, world, state, market, httpRes } =
+            await sendActionWithFallback(guestId, action);
+          if (world && state) {
+            applyAuthoritativeState(world, state, market);
+          } else if (httpRes) {
             applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
           }
           if (ok && Array.isArray(pulled) && pulled.length > 0) {
@@ -1104,6 +1163,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         drinkBarTier: rest.drinkBarTier,
         fridgeCapacity: rest.fridgeCapacity,
       });
+      const baseExpansionLevel = getLayoutGridSize(layout).expansionLevel;
       const resetRest: RestaurantState = {
         ...rest,
         operatingStatus: 'CLOSED',
@@ -1128,6 +1188,14 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         selectedTableIndex: null,
         selectedStationUid: null,
         draftLayout: layout,
+        draftBaselineLayout: layout,
+        draftPendingSales: {},
+        draftTargetExpansionLevel: baseExpansionLevel,
+        draftHistoryPast: [],
+        draftHistoryFuture: [],
+        buildSaveStatus: 'idle',
+        buildSaveErrors: [],
+        buildExitConfirmOpen: false,
         selectedBuildTarget: null,
         buildRotation: 0,
         hoverGridCell: null,
@@ -1146,11 +1214,20 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
 
     exitBuildMode: () => {
       const s = get();
+      if (s.buildSaveStatus === 'saving') return;
       const shouldReopen = s.wasOpenBeforeBuild && !s.visitingOwner && Boolean(s.user);
       set({
         buildMode: false,
         wasOpenBeforeBuild: false,
         draftLayout: null,
+        draftBaselineLayout: null,
+        draftPendingSales: {},
+        draftTargetExpansionLevel: 0,
+        draftHistoryPast: [],
+        draftHistoryFuture: [],
+        buildSaveStatus: 'idle',
+        buildSaveErrors: [],
+        buildExitConfirmOpen: false,
         selectedBuildTarget: null,
         hoverGridCell: null,
         hoverWallKey: null,
@@ -1158,10 +1235,89 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       });
       if (shouldReopen) {
         const rest = getRestaurantState(get().gardenState.restaurant);
-        if (evaluateRestaurantReadiness(rest.layout ?? createInitialRestaurantState().layout!).canOpen) {
+        if (getRestaurantAmbienceOverview(rest).readiness.canOpen) {
           void get().dispatchRestaurantAction({ type: 'set_operating_status', status: 'OPEN' });
         }
       }
+    },
+
+    setBuildExitConfirmOpen: (open) => set({ buildExitConfirmOpen: open }),
+    clearBuildSaveErrors: () => set({ buildSaveErrors: [], buildSaveStatus: 'idle' }),
+
+    undoBuildDraft: () => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || s.draftHistoryPast.length === 0 || !s.draftLayout) {
+        return;
+      }
+      const prev = s.draftHistoryPast[s.draftHistoryPast.length - 1];
+      const curSnapshot: BuildDraftSnapshot = {
+        draftLayout: s.draftLayout,
+        draftPendingSales: { ...s.draftPendingSales },
+        draftTargetExpansionLevel: s.draftTargetExpansionLevel,
+      };
+      const curTarget = s.selectedBuildTarget;
+      const nextTarget =
+        curTarget?.kind === 'placed_item' &&
+        !prev.draftLayout.items.some((it) => it.uid === curTarget.uid)
+          ? null
+          : curTarget;
+      set({
+        draftLayout: prev.draftLayout,
+        draftPendingSales: prev.draftPendingSales,
+        draftTargetExpansionLevel: prev.draftTargetExpansionLevel,
+        draftHistoryPast: s.draftHistoryPast.slice(0, -1),
+        draftHistoryFuture: [curSnapshot, ...s.draftHistoryFuture].slice(0, MAX_BUILD_HISTORY),
+        buildSaveStatus: 'idle',
+        buildSaveErrors: [],
+        buildExitConfirmOpen: false,
+        selectedBuildTarget: nextTarget,
+      });
+      audioController.playSfx('ding');
+    },
+
+    redoBuildDraft: () => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || s.draftHistoryFuture.length === 0 || !s.draftLayout) {
+        return;
+      }
+      const next = s.draftHistoryFuture[0];
+      const curSnapshot: BuildDraftSnapshot = {
+        draftLayout: s.draftLayout,
+        draftPendingSales: { ...s.draftPendingSales },
+        draftTargetExpansionLevel: s.draftTargetExpansionLevel,
+      };
+      const curTarget = s.selectedBuildTarget;
+      const nextTarget =
+        curTarget?.kind === 'placed_item' &&
+        !next.draftLayout.items.some((it) => it.uid === curTarget.uid)
+          ? null
+          : curTarget;
+      set({
+        draftLayout: next.draftLayout,
+        draftPendingSales: next.draftPendingSales,
+        draftTargetExpansionLevel: next.draftTargetExpansionLevel,
+        draftHistoryPast: [...s.draftHistoryPast.slice(-(MAX_BUILD_HISTORY - 1)), curSnapshot],
+        draftHistoryFuture: s.draftHistoryFuture.slice(1),
+        buildSaveStatus: 'idle',
+        buildSaveErrors: [],
+        buildExitConfirmOpen: false,
+        selectedBuildTarget: nextTarget,
+      });
+      audioController.playSfx('ding');
+    },
+
+    resetBuildDraft: () => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || !s.draftBaselineLayout) return;
+      const baseExp = getLayoutGridSize(s.draftBaselineLayout).expansionLevel;
+      set({
+        ...pushBuildHistory(s),
+        draftLayout: s.draftBaselineLayout,
+        draftPendingSales: {},
+        draftTargetExpansionLevel: baseExp,
+        selectedBuildTarget: null,
+      });
+      audioController.playSfx('ding');
     },
 
     setSelectedBuildTarget: (target) => {
@@ -1177,6 +1333,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         buildRotation: nextRot,
         hoverWallKey: null,
         hoverEdgeKey: null,
+        buildExitConfirmOpen: false,
       });
     },
 
@@ -1198,6 +1355,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
 
     rotateBuildTarget: () => {
       const s = get();
+      if (s.buildSaveStatus === 'saving') return;
       const nextRot = ((s.buildRotation + 90) % 360) as GridRotation;
       if (!s.draftLayout || s.selectedBuildTarget?.kind !== 'placed_item') {
         set({ buildRotation: nextRot });
@@ -1210,19 +1368,62 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           it.uid === uid ? { ...it, rotation: nextRot } : it,
         ),
       });
-      set({ buildRotation: nextRot, draftLayout: updated });
+      set({
+        ...pushBuildHistory(s),
+        buildRotation: nextRot,
+        draftLayout: updated,
+      });
     },
 
     placeOrMoveAtCell: (gx, gz) => {
       const s = get();
-      if (!s.buildMode || !s.draftLayout || !s.selectedBuildTarget) return;
+      if (
+        !s.buildMode ||
+        s.buildSaveStatus === 'saving' ||
+        !s.draftLayout ||
+        !s.selectedBuildTarget
+      ) {
+        return;
+      }
       const dims = getLayoutGridSize(s.draftLayout);
       const clampedGx = Math.max(0, Math.min(dims.width - 1, gx));
       const clampedGz = Math.max(0, Math.min(dims.height - 1, gz));
       const target = s.selectedBuildTarget;
       const rot = s.buildRotation;
-      const rest = getRestaurantState(s.gardenState.restaurant);
-      const ownedMap = rest.ownedAssets ?? {};
+
+      const consumeUnit = (
+        id: string,
+        unitPriceVnd: number,
+        mode: 'buy' | 'warehouse',
+      ): { ok: boolean; nextSales: Record<string, number>; availBefore: number; errorText?: string } => {
+        const plan = computePlanForState(s);
+        if (!plan) {
+          return { ok: false, nextSales: s.draftPendingSales, availBefore: 0 };
+        }
+        const avail = plan.warehouseAvailableById[id] ?? 0;
+        if (avail > 0) {
+          return { ok: true, nextSales: s.draftPendingSales, availBefore: avail };
+        }
+        const stagedSell = s.draftPendingSales[id] ?? 0;
+        if (stagedSell > 0) {
+          const nextSales = { ...s.draftPendingSales };
+          if (stagedSell - 1 > 0) nextSales[id] = stagedSell - 1;
+          else delete nextSales[id];
+          return { ok: true, nextSales, availBefore: 1 };
+        }
+        if (mode === 'warehouse') {
+          return { ok: false, nextSales: s.draftPendingSales, availBefore: 0 };
+        }
+        if (plan.projectedBalanceVnd < unitPriceVnd) {
+          return {
+            ok: false,
+            nextSales: s.draftPendingSales,
+            availBefore: 0,
+            errorText: 'Số dư dự kiến không đủ VNĐ.',
+          };
+        }
+        return { ok: true, nextSales: s.draftPendingSales, availBefore: 0 };
+      };
 
       if (target.kind === 'surface_unit') {
         const surf = SURFACE_BY_ID[target.surfaceId];
@@ -1231,57 +1432,30 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         const prevTile = s.draftLayout.floorTiles?.[coordKey];
         if (prevTile === surf.id) return;
 
-        const owned = ownedMap[surf.id] ?? 0;
-        const placedBefore = countPlacedSurfaceUnits(s.draftLayout)[surf.id] ?? 0;
-        const hasStock = owned - placedBefore > 0;
-
-        if (hasStock) {
-          const nextFloorTiles = { ...(s.draftLayout.floorTiles ?? {}), [coordKey]: surf.id };
-          const nextLayout = normalizeBistroLayout({
-            ...s.draftLayout,
-            floorTiles: nextFloorTiles,
-          });
-          const placedAfter = countPlacedSurfaceUnits(nextLayout)[surf.id] ?? 0;
-          set({
-            draftLayout: nextLayout,
-            selectedBuildTarget:
-              target.mode === 'warehouse' && placedAfter >= owned ? null : target,
-          });
-          audioController.playSfx('ding');
+        const consumed = consumeUnit(surf.id, surf.priceVnd, target.mode);
+        if (!consumed.ok) {
+          if (consumed.errorText) {
+            audioController.playSfx('error');
+            set({ feedback: { id: Date.now(), ok: false, text: consumed.errorText } });
+          } else {
+            set({ selectedBuildTarget: null });
+          }
           return;
         }
 
-        if (target.mode === 'warehouse') {
-          set({ selectedBuildTarget: null });
-          return;
-        }
-
-        if (s.gardenState.balanceVnd < surf.priceVnd) {
-          audioController.playSfx('error');
-          set({
-            feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
-          });
-          return;
-        }
         const nextFloorTiles = { ...(s.draftLayout.floorTiles ?? {}), [coordKey]: surf.id };
         const nextLayout = normalizeBistroLayout({
           ...s.draftLayout,
           floorTiles: nextFloorTiles,
         });
+        set({
+          ...pushBuildHistory(s),
+          draftLayout: nextLayout,
+          draftPendingSales: consumed.nextSales,
+          selectedBuildTarget:
+            target.mode === 'warehouse' && consumed.availBefore <= 1 ? null : target,
+        });
         audioController.playSfx('ding');
-        queueBackgroundBuyAsset(
-          surf.id,
-          surf.priceVnd,
-          nextLayout,
-          (draft) => {
-            if (draft.floorTiles?.[coordKey] !== surf.id) return draft;
-            const restored = { ...(draft.floorTiles ?? {}) };
-            if (prevTile) restored[coordKey] = prevTile;
-            else delete restored[coordKey];
-            return normalizeBistroLayout({ ...draft, floorTiles: restored });
-          },
-          true,
-        );
         return;
       }
 
@@ -1321,41 +1495,17 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         }
 
         const mode = target.mode ?? 'warehouse';
-        const owned = ownedMap[target.assetId] ?? 0;
-        const alreadyPlaced = s.draftLayout.items.filter((x) => x.assetId === target.assetId).length;
-        const hasStock = owned - alreadyPlaced > 0;
-
-        if (hasStock) {
-          const uid = `${target.assetId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-          const nextLayout = normalizeBistroLayout({
-            ...s.draftLayout,
-            items: [
-              ...s.draftLayout.items,
-              { uid, assetId: target.assetId, gx: px, gz: pz, rotation: rot },
-            ],
-          });
-          const placedCountNow = nextLayout.items.filter((x) => x.assetId === target.assetId).length;
-          set({
-            draftLayout: nextLayout,
-            selectedBuildTarget:
-              mode === 'warehouse' && placedCountNow >= owned ? null : target,
-          });
-          audioController.playSfx('ding');
+        const consumed = consumeUnit(spec.id, spec.priceVnd, mode);
+        if (!consumed.ok) {
+          if (consumed.errorText) {
+            audioController.playSfx('error');
+            set({ feedback: { id: Date.now(), ok: false, text: consumed.errorText } });
+          } else {
+            set({ selectedBuildTarget: null });
+          }
           return;
         }
 
-        if (mode === 'warehouse') {
-          set({ selectedBuildTarget: null });
-          return;
-        }
-
-        if (s.gardenState.balanceVnd < spec.priceVnd) {
-          audioController.playSfx('error');
-          set({
-            feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
-          });
-          return;
-        }
         const uid = `${target.assetId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
         const nextLayout = normalizeBistroLayout({
           ...s.draftLayout,
@@ -1364,18 +1514,14 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
             { uid, assetId: target.assetId, gx: px, gz: pz, rotation: rot },
           ],
         });
+        set({
+          ...pushBuildHistory(s),
+          draftLayout: nextLayout,
+          draftPendingSales: consumed.nextSales,
+          selectedBuildTarget:
+            mode === 'warehouse' && consumed.availBefore <= 1 ? null : target,
+        });
         audioController.playSfx('ding');
-        queueBackgroundBuyAsset(
-          spec.id,
-          spec.priceVnd,
-          nextLayout,
-          (draft) =>
-            normalizeBistroLayout({
-              ...draft,
-              items: draft.items.filter((it) => it.uid !== uid),
-            }),
-          true,
-        );
         return;
       }
 
@@ -1392,14 +1538,25 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
             it.uid === target.uid ? { ...it, gx: px, gz: pz, rotation: rot } : it,
           ),
         });
-        set({ draftLayout: nextLayout, selectedBuildTarget: null });
+        set({
+          ...pushBuildHistory(s),
+          draftLayout: nextLayout,
+          selectedBuildTarget: null,
+        });
         audioController.playSfx('ding');
       }
     },
 
     placeWallPanel: (wallKey) => {
       const s = get();
-      if (!s.buildMode || !s.draftLayout || s.selectedBuildTarget?.kind !== 'surface_unit') return;
+      if (
+        !s.buildMode ||
+        s.buildSaveStatus === 'saving' ||
+        !s.draftLayout ||
+        s.selectedBuildTarget?.kind !== 'surface_unit'
+      ) {
+        return;
+      }
       const dims = getLayoutGridSize(s.draftLayout);
       const target = s.selectedBuildTarget;
       const surf = SURFACE_BY_ID[target.surfaceId];
@@ -1408,64 +1565,54 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
       const prevPanel = s.draftLayout.wallPanels?.[wallKey];
       if (prevPanel === surf.id) return;
 
-      const rest = getRestaurantState(s.gardenState.restaurant);
-      const ownedMap = rest.ownedAssets ?? {};
-      const owned = ownedMap[surf.id] ?? 0;
-      const placedBefore = countPlacedSurfaceUnits(s.draftLayout)[surf.id] ?? 0;
-      const hasStock = owned - placedBefore > 0;
+      const plan = computePlanForState(s);
+      if (!plan) return;
+      const avail = plan.warehouseAvailableById[surf.id] ?? 0;
+      const stagedSell = s.draftPendingSales[surf.id] ?? 0;
+      let nextSales = s.draftPendingSales;
+      let availBefore = avail;
 
-      if (hasStock) {
-        const nextWallPanels = { ...(s.draftLayout.wallPanels ?? {}), [wallKey]: surf.id };
-        const nextLayout = normalizeBistroLayout({
-          ...s.draftLayout,
-          wallPanels: nextWallPanels,
-        });
-        const placedAfter = countPlacedSurfaceUnits(nextLayout)[surf.id] ?? 0;
-        set({
-          draftLayout: nextLayout,
-          selectedBuildTarget:
-            target.mode === 'warehouse' && placedAfter >= owned ? null : target,
-        });
-        audioController.playSfx('ding');
-        return;
+      if (avail <= 0) {
+        if (stagedSell > 0) {
+          nextSales = { ...s.draftPendingSales };
+          if (stagedSell - 1 > 0) nextSales[surf.id] = stagedSell - 1;
+          else delete nextSales[surf.id];
+          availBefore = 1;
+        } else if (target.mode === 'warehouse') {
+          set({ selectedBuildTarget: null });
+          return;
+        } else if (plan.projectedBalanceVnd < surf.priceVnd) {
+          audioController.playSfx('error');
+          set({ feedback: { id: Date.now(), ok: false, text: 'Số dư dự kiến không đủ VNĐ.' } });
+          return;
+        }
       }
 
-      if (target.mode === 'warehouse') {
-        set({ selectedBuildTarget: null });
-        return;
-      }
-
-      if (s.gardenState.balanceVnd < surf.priceVnd) {
-        audioController.playSfx('error');
-        set({
-          feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
-        });
-        return;
-      }
       const nextWallPanels = { ...(s.draftLayout.wallPanels ?? {}), [wallKey]: surf.id };
       const nextLayout = normalizeBistroLayout({
         ...s.draftLayout,
         wallPanels: nextWallPanels,
       });
+      set({
+        ...pushBuildHistory(s),
+        draftLayout: nextLayout,
+        draftPendingSales: nextSales,
+        selectedBuildTarget:
+          target.mode === 'warehouse' && availBefore <= 1 ? null : target,
+      });
       audioController.playSfx('ding');
-      queueBackgroundBuyAsset(
-        surf.id,
-        surf.priceVnd,
-        nextLayout,
-        (draft) => {
-          if (draft.wallPanels?.[wallKey] !== surf.id) return draft;
-          const restored = { ...(draft.wallPanels ?? {}) };
-          if (prevPanel) restored[wallKey] = prevPanel;
-          else delete restored[wallKey];
-          return normalizeBistroLayout({ ...draft, wallPanels: restored });
-        },
-        true,
-      );
     },
 
     placeOrRemoveWallEdge: (edgeKey) => {
       const s = get();
-      if (!s.buildMode || !s.draftLayout || s.selectedBuildTarget?.kind !== 'wall_edge') return;
+      if (
+        !s.buildMode ||
+        s.buildSaveStatus === 'saving' ||
+        !s.draftLayout ||
+        s.selectedBuildTarget?.kind !== 'wall_edge'
+      ) {
+        return;
+      }
       const dims = getLayoutGridSize(s.draftLayout);
       if (!isValidInteriorWallEdge(edgeKey, dims.width, dims.height)) return;
       const target = s.selectedBuildTarget;
@@ -1481,43 +1628,35 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
           ...s.draftLayout,
           walls: nextWalls,
         });
-        set({ draftLayout: nextLayout });
-        audioController.playSfx('ding');
-        return;
-      }
-
-      const rest = getRestaurantState(s.gardenState.restaurant);
-      const owned = (rest.ownedAssets ?? {})[spec.id] ?? 0;
-      const placedBefore = countPlacedWallUnits(s.draftLayout)[spec.id] ?? 0;
-      const hasStock = owned - placedBefore > 0;
-
-      if (hasStock) {
-        const nextWalls = { ...(s.draftLayout.walls ?? {}), [edgeKey]: spec.id };
-        const nextLayout = normalizeBistroLayout({
-          ...s.draftLayout,
-          walls: nextWalls,
-        });
-        const placedAfter = countPlacedWallUnits(nextLayout)[spec.id] ?? 0;
         set({
+          ...pushBuildHistory(s),
           draftLayout: nextLayout,
-          selectedBuildTarget:
-            target.mode === 'warehouse' && placedAfter >= owned ? null : target,
         });
         audioController.playSfx('ding');
         return;
       }
 
-      if (target.mode === 'warehouse') {
-        set({ selectedBuildTarget: null });
-        return;
-      }
+      const plan = computePlanForState(s);
+      if (!plan) return;
+      const avail = plan.warehouseAvailableById[spec.id] ?? 0;
+      const stagedSell = s.draftPendingSales[spec.id] ?? 0;
+      let nextSales = s.draftPendingSales;
+      let availBefore = avail;
 
-      if (s.gardenState.balanceVnd < spec.priceVnd) {
-        audioController.playSfx('error');
-        set({
-          feedback: { id: Date.now(), ok: false, text: 'Số dư VNĐ không đủ.' },
-        });
-        return;
+      if (avail <= 0) {
+        if (stagedSell > 0) {
+          nextSales = { ...s.draftPendingSales };
+          if (stagedSell - 1 > 0) nextSales[spec.id] = stagedSell - 1;
+          else delete nextSales[spec.id];
+          availBefore = 1;
+        } else if (target.mode === 'warehouse') {
+          set({ selectedBuildTarget: null });
+          return;
+        } else if (plan.projectedBalanceVnd < spec.priceVnd) {
+          audioController.playSfx('error');
+          set({ feedback: { id: Date.now(), ok: false, text: 'Số dư dự kiến không đủ VNĐ.' } });
+          return;
+        }
       }
 
       const nextWalls = { ...(s.draftLayout.walls ?? {}), [edgeKey]: spec.id };
@@ -1525,37 +1664,116 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         ...s.draftLayout,
         walls: nextWalls,
       });
+      set({
+        ...pushBuildHistory(s),
+        draftLayout: nextLayout,
+        draftPendingSales: nextSales,
+        selectedBuildTarget:
+          target.mode === 'warehouse' && availBefore <= 1 ? null : target,
+      });
       audioController.playSfx('ding');
-      queueBackgroundBuyAsset(
-        spec.id,
-        spec.priceVnd,
-        nextLayout,
-        (draft) => {
-          if (draft.walls?.[edgeKey] !== spec.id) return draft;
-          const restored = { ...(draft.walls ?? {}) };
-          if (prevWallId) restored[edgeKey] = prevWallId;
-          else delete restored[edgeKey];
-          return normalizeBistroLayout({ ...draft, walls: restored });
-        },
-        false,
-      );
     },
 
     storeSelectedItem: () => {
       const s = get();
-      if (!s.draftLayout || s.selectedBuildTarget?.kind !== 'placed_item') return;
+      if (!s.draftLayout || s.buildSaveStatus === 'saving' || s.selectedBuildTarget?.kind !== 'placed_item') {
+        return;
+      }
       const uid = s.selectedBuildTarget.uid;
       const nextLayout = normalizeBistroLayout({
         ...s.draftLayout,
         items: s.draftLayout.items.filter((it) => it.uid !== uid),
       });
-      set({ draftLayout: nextLayout, selectedBuildTarget: null });
+      set({
+        ...pushBuildHistory(s),
+        draftLayout: nextLayout,
+        selectedBuildTarget: null,
+      });
       audioController.playSfx('ding');
+    },
+
+    stageSellAsset: (assetId) => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || !s.draftLayout) return;
+      const plan = computePlanForState(s);
+      if (!plan) return;
+      const avail = plan.warehouseAvailableById[assetId] ?? 0;
+      if (avail <= 0) {
+        audioController.playSfx('error');
+        return;
+      }
+      const nextSales = {
+        ...s.draftPendingSales,
+        [assetId]: (s.draftPendingSales[assetId] ?? 0) + 1,
+      };
+      set({
+        ...pushBuildHistory(s),
+        draftPendingSales: nextSales,
+      });
+      audioController.playSfx('coin');
+    },
+
+    unstageSellAsset: (assetId) => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || !s.draftLayout) return;
+      const cur = s.draftPendingSales[assetId] ?? 0;
+      if (cur <= 0) return;
+      const nextSales = { ...s.draftPendingSales };
+      if (cur - 1 > 0) nextSales[assetId] = cur - 1;
+      else delete nextSales[assetId];
+      set({
+        ...pushBuildHistory(s),
+        draftPendingSales: nextSales,
+      });
+      audioController.playSfx('ding');
+    },
+
+    stageExpandFloor: () => {
+      const s = get();
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || !s.draftLayout) return false;
+      const nextTier = BISTRO_EXPANSION_TIERS[s.draftTargetExpansionLevel + 1];
+      if (!nextTier) {
+        audioController.playSfx('error');
+        return false;
+      }
+      const rest = getRestaurantState(s.gardenState.restaurant);
+      if (rest.level < nextTier.requiredLevel) {
+        audioController.playSfx('error');
+        set({
+          feedback: {
+            id: Date.now(),
+            ok: false,
+            text: `Cần Bistro Lv.${nextTier.requiredLevel} để mở rộng ${nextTier.label}.`,
+          },
+        });
+        return false;
+      }
+      const plan = computePlanForState(s);
+      if (!plan || plan.projectedBalanceVnd < nextTier.costVnd) {
+        audioController.playSfx('error');
+        set({
+          feedback: { id: Date.now(), ok: false, text: 'Số dư dự kiến không đủ để mở rộng.' },
+        });
+        return false;
+      }
+      const expandedDraft = normalizeBistroLayout({
+        ...s.draftLayout,
+        expansionLevel: nextTier.level,
+        gridWidth: nextTier.width,
+        gridHeight: nextTier.height,
+      });
+      set({
+        ...pushBuildHistory(s),
+        draftLayout: expandedDraft,
+        draftTargetExpansionLevel: nextTier.level,
+      });
+      audioController.playSfx('ding');
+      return true;
     },
 
     applyDraftSurface: (surfaceId) => {
       const s = get();
-      if (!s.buildMode || !s.draftLayout) return false;
+      if (!s.buildMode || s.buildSaveStatus === 'saving' || !s.draftLayout) return false;
       const surf = SURFACE_BY_ID[surfaceId];
       if (!surf) return false;
       const rest = getRestaurantState(s.gardenState.restaurant);
@@ -1565,6 +1783,7 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
         return false;
       }
       set({
+        ...pushBuildHistory(s),
         draftLayout: {
           ...s.draftLayout,
           surfaces: {
@@ -1578,62 +1797,130 @@ export const useBistroStore = create<BistroStoreState>((set, get) => {
     },
 
     expandFloor: async () => {
-      const ok = await get().dispatchRestaurantAction({ type: 'expand_floor' });
-      if (!ok) return false;
-      const st = get();
-      if (st.buildMode && st.draftLayout) {
-        const syncedLayout = getRestaurantState(st.gardenState.restaurant).layout;
-        const newDims = getLayoutGridSize(syncedLayout);
-        set({
-          draftLayout: normalizeBistroLayout({
-            ...st.draftLayout,
-            expansionLevel: newDims.expansionLevel,
-            gridWidth: newDims.width,
-            gridHeight: newDims.height,
-          }),
-        });
+      if (get().buildMode) {
+        return get().stageExpandFloor();
       }
-      return true;
+      return await get().dispatchRestaurantAction({ type: 'expand_floor' });
     },
 
     saveDraftLayoutToServer: async () => {
-      if (!get().draftLayout) return false;
-      pendingTransactionalCount += 1;
-      set({ actionBusy: true });
-      try {
-        try {
-          await actionSendChain;
-        } catch {
-          // Ignore prior queued failure; inspect latest post-rollback draft below
-        }
-        const latestDraft = get().draftLayout;
-        if (!latestDraft) return false;
-        const wasOpen = get().wasOpenBeforeBuild;
-        const ok = await get().dispatchRestaurantAction({
-          type: 'save_layout',
-          layout: latestDraft,
-        });
-        if (!ok) return false;
-        set({
-          buildMode: false,
-          wasOpenBeforeBuild: false,
-          draftLayout: null,
-          selectedBuildTarget: null,
-          hoverGridCell: null,
-          hoverWallKey: null,
-          hoverEdgeKey: null,
-        });
-        if (wasOpen && evaluateRestaurantReadiness(latestDraft).canOpen) {
-          void get().dispatchRestaurantAction({ type: 'set_operating_status', status: 'OPEN' });
-        }
-        return true;
-      } finally {
-        pendingTransactionalCount = Math.max(0, pendingTransactionalCount - 1);
-        set({ actionBusy: pendingTransactionalCount > 0 });
+      const st = get();
+      if (!st.draftLayout || st.buildSaveStatus === 'saving' || st.visitingOwner) {
+        return false;
       }
+      pendingMutationCount += 1;
+      pendingTransactionalCount += 1;
+      set({
+        actionBusy: true,
+        buildSaveStatus: 'saving',
+        buildSaveErrors: [],
+        buildExitConfirmOpen: false,
+      });
+
+      const runCommit = async (): Promise<boolean> => {
+        try {
+          const latest = get();
+          const latestDraft = latest.draftLayout;
+          if (!latestDraft) return false;
+
+          const { ok, logMsg, actionMeta, world, state, market, httpRes } =
+            await sendActionWithFallback(latest.guestId, {
+              type: 'commit_build',
+              layout: latestDraft,
+              pendingSales: latest.draftPendingSales,
+              targetExpansionLevel: latest.draftTargetExpansionLevel,
+              desiredOperatingStatus: 'OPEN',
+            });
+
+          if (world && state) {
+            applyAuthoritativeState(world, state, market);
+          } else if (httpRes) {
+            applyAuthoritativeState(httpRes.world, httpRes.state, httpRes.market);
+          } else if (ok && socketClient?.isOpen()) {
+            socketClient.requestSync();
+          }
+
+          if (!ok) {
+            const rawErrs = actionMeta?.errors;
+            const errors =
+              Array.isArray(rawErrs) && rawErrs.length > 0
+                ? rawErrs.map((e) => String(e))
+                : [logMsg || 'Server từ chối lưu bố cục.'];
+            audioController.playSfx('error');
+            set({
+              buildSaveStatus: 'error',
+              buildSaveErrors: errors,
+              feedback: { id: Date.now(), ok: false, text: errors[0] },
+            });
+            return false;
+          }
+
+          audioController.playSfx('ding');
+          set({
+            buildMode: false,
+            wasOpenBeforeBuild: false,
+            draftLayout: null,
+            draftBaselineLayout: null,
+            draftPendingSales: {},
+            draftTargetExpansionLevel: 0,
+            draftHistoryPast: [],
+            draftHistoryFuture: [],
+            buildSaveStatus: 'idle',
+            buildSaveErrors: [],
+            buildExitConfirmOpen: false,
+            selectedBuildTarget: null,
+            hoverGridCell: null,
+            hoverWallKey: null,
+            hoverEdgeKey: null,
+            feedback: {
+              id: Date.now(),
+              ok: true,
+              text: logMsg || 'Đã lưu bố cục & mở cửa đón khách!',
+            },
+          });
+          return true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Lỗi kết nối máy chủ.';
+          audioController.playSfx('error');
+          set({
+            buildSaveStatus: 'error',
+            buildSaveErrors: [msg],
+            feedback: { id: Date.now(), ok: false, text: msg },
+          });
+          return false;
+        } finally {
+          pendingMutationCount = Math.max(0, pendingMutationCount - 1);
+          pendingTransactionalCount = Math.max(0, pendingTransactionalCount - 1);
+          set({ actionBusy: pendingTransactionalCount > 0 });
+        }
+      };
+
+      const queued = actionSendChain.then(runCommit, runCommit);
+      actionSendChain = queued;
+      return queued;
     },
   };
 });
+
+/**
+ * Selects the live Build Commit Plan (warehouse stock, staged buys/sales, projected balance) during Build Mode.
+ * For imperative callers (e.g. BistroWorldEngine.syncFromStore); in React components use stable selectors + useMemo.
+ */
+export function selectBuildCommitPlan(s: BistroStoreState): BuildCommitPlan | null {
+  if (!s.buildMode || !s.draftLayout) return null;
+  const rest = selectActiveRestaurant(s);
+  const baselineLayout = s.draftBaselineLayout ?? rest.layout;
+  const curExp = getLayoutGridSize(baselineLayout).expansionLevel;
+  return computeBuildCommitPlan({
+    baselineOwnedAssets: getBaselineOwnedAssets(rest),
+    draftLayout: s.draftLayout,
+    pendingSales: s.draftPendingSales,
+    currentExpansionLevel: curExp,
+    targetExpansionLevel: s.draftTargetExpansionLevel,
+    currentBalanceVnd: s.gardenState.balanceVnd,
+    playerLevel: rest.level,
+  });
+}
 
 /** Selects the active RestaurantState without repeating full layout normalization on every 250ms tick. */
 export function selectActiveRestaurant(s: BistroStoreState): RestaurantState {
