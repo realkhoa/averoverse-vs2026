@@ -233,22 +233,61 @@ export async function fetchChatRooms(): Promise<ChatRoom[]> {
 }
 
 /**
- * @brief Creates a new persistent chat room via POST /api/chat/rooms.
+ * @brief Creates a new persistent chat room via POST /api/chat/rooms with an optional password.
  * @param name Desired room name.
- * @return Promise resolving to the created ChatRoom.
+ * @param password Optional room password (leave blank for a public room).
+ * @return Promise resolving to the created ChatRoom and optional room access token.
  * @throws Error with server validation message when creation fails.
  */
-export async function createChatRoom(name: string): Promise<ChatRoom> {
+export async function createChatRoom(
+  name: string,
+  password?: string,
+): Promise<{ room: ChatRoom; accessToken: string | null }> {
+  const cleanPassword = password?.trim() ?? '';
   const response = await fetch('/api/chat/rooms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({
+      name,
+      ...(cleanPassword ? { password: cleanPassword } : {}),
+    }),
   });
-  const data = (await response.json()) as { room?: ChatRoom; error?: string };
+  const data = (await response.json()) as {
+    room?: ChatRoom;
+    accessToken?: string | null;
+    error?: string;
+  };
   if (!response.ok || !data.room) {
     throw new Error(data.error ?? `Failed to create room (${response.status})`);
   }
-  return data.room;
+  return { room: data.room, accessToken: data.accessToken ?? null };
+}
+
+/**
+ * @brief Verifies a password for a locked chat room via POST /api/chat/rooms/unlock.
+ * @param roomId Target room slug identifier.
+ * @param password Candidate plaintext password.
+ * @return Promise resolving to a signed room access token (or null when room has no password).
+ * @throws Error when verification fails or password is incorrect.
+ */
+export async function unlockChatRoom(
+  roomId: string,
+  password: string,
+): Promise<{ accessToken: string | null }> {
+  const response = await fetch('/api/chat/rooms/unlock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId, password }),
+  });
+  const data = (await response.json()) as {
+    unlocked?: boolean;
+    accessToken?: string | null;
+    error?: string;
+  };
+  if (!response.ok || !data.unlocked) {
+    throw new Error(data.error ?? `Failed to unlock room (${response.status})`);
+  }
+  return { accessToken: data.accessToken ?? null };
 }
 
 /**

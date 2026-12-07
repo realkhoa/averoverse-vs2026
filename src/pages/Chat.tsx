@@ -16,6 +16,9 @@ import {
   Volume2,
   VolumeX,
   BellRing,
+  Lock,
+  Unlock,
+  KeyRound,
 } from 'lucide-react';
 import type {
   AuthUser,
@@ -25,7 +28,13 @@ import type {
   ChatRoom,
   ChatSocketEvent,
 } from '../../shared/types';
-import { createChatRoom, fetchChatRooms, fetchChatUsers, uploadDropboxFile } from '../services/workerApi';
+import {
+  createChatRoom,
+  fetchChatRooms,
+  fetchChatUsers,
+  unlockChatRoom,
+  uploadDropboxFile,
+} from '../services/workerApi';
 import { StealthMediaGate, UiDivider, UiIcon, UiStatusDot } from '../components/StealthPrimitives';
 import { playNotificationSound } from '../utils/sound';
 import type { IdeNotification } from '../components/NotificationCenter';
@@ -49,6 +58,41 @@ export interface ChatProps {
 }
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🚀', '👀', '😂'];
+const ROOM_TOKENS_STORAGE_KEY = 'averoverse_chat_room_tokens';
+
+/**
+ * @brief Reads previously unlocked chat room access tokens from browser sessionStorage.
+ * @return Map of room ID to signed access token.
+ */
+function loadStoredRoomTokens(): Record<string, string> {
+  try {
+    const raw = sessionStorage.getItem(ROOM_TOKENS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * @brief Persists unlocked chat room access tokens to browser sessionStorage.
+ * @param tokens Map of room ID to signed access token.
+ */
+function saveStoredRoomTokens(tokens: Record<string, string>): void {
+  try {
+    sessionStorage.setItem(ROOM_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
+}
 
 /**
  * @brief Formats an ISO timestamp into HH:MM for Visual Studio message timestamps.
@@ -154,8 +198,10 @@ function renderMessageText(
  */
 export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify }: ChatProps) {
   const [rooms, setRooms] = useState<ChatRoom[]>([
-    { id: 'general', name: 'general', createdBy: 'system', createdAt: '' },
+    { id: 'general', name: 'general', createdBy: 'system', createdAt: '', hasPassword: true },
   ]);
+  const [roomsLoaded, setRoomsLoaded] = useState(false);
+  const [roomTokens, setRoomTokens] = useState<Record<string, string>>(loadStoredRoomTokens);
   const [activeRoomId, setActiveRoomId] = useState<string>(() => getQueryParam('room') || 'general');
 
   /**
@@ -170,7 +216,9 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
     Array<{ username: string; displayName: string; isAuthenticated: boolean }>
   >([]);
   const [draft, setDraft] = useState('');
-  const [connState, setConnState] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
+  const [connState, setConnState] = useState<'connecting' | 'connected' | 'disconnected' | 'locked'>(
+    'connecting',
+  );
   const [desktopPerm, setDesktopPerm] = useState<NotificationPermission>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'default',
   );
@@ -182,10 +230,29 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
 
   const [showNewRoom, setShowNewRoom] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
+  const [newRoomPassword, setNewRoomPassword] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
   const [creatingRoom, setCreatingRoom] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockingRoom, setUnlockingRoom] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+
+  /**
+   * @brief Updates or clears a cached room access token in both React state and sessionStorage.
+   * @param roomId Target room identifier.
+   * @param token Signed access token, or null to revoke cached access.
+   */
+  const updateRoomToken = (roomId: string, token: string | null) => {
+    setRoomTokens((prev) => {
+      const next = { ...prev };
+      if (token) next[roomId] = token;
+      else delete next[roomId];
+      saveStoredRoomTokens(next);
+      return next;
+    });
+  };
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -198,6 +265,10 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   soundEnabledRef.current = soundEnabled;
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+
+  const activeRoom = rooms.find((r) => r.id === activeRoomId);
+  const activeRoomToken = roomTokens[activeRoomId] ?? '';
+  const needsPassword = Boolean(activeRoom?.hasPassword) && !activeRoomToken;
 
   /**
    * @brief Loads persistent chat rooms and registered users from Cloudflare D1 on mount.
@@ -213,6 +284,9 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
       })
       .catch(() => {
         // Keep default fallback room if offline
+      })
+      .finally(() => {
+        if (!cancelled) setRoomsLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -220,9 +294,29 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   }, [currentUser?.id]);
 
   /**
+   * @brief Resets transient unlock input state when switching channels.
+   */
+  useEffect(() => {
+    setUnlockPassword('');
+    setUnlockError(null);
+  }, [activeRoomId]);
+
+  /**
    * @brief Establishes and manages the WebSocket connection for the active room and identity.
    */
   useEffect(() => {
+    if (!roomsLoaded) {
+      setConnState('connecting');
+      return;
+    }
+    if (needsPassword) {
+      setMessages([]);
+      setOnlineUsers([]);
+      setReplyingTo(null);
+      setConnState('locked');
+      return;
+    }
+
     setConnState('connecting');
     setMessages([]);
     setOnlineUsers([]);
@@ -230,12 +324,15 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const guestParam = currentUser ? '' : `&guest=${encodeURIComponent(guestHandleRef.current)}`;
-    const wsUrl = `${proto}//${window.location.host}/api/chat/ws?room=${encodeURIComponent(activeRoomId)}${guestParam}`;
+    const accessParam = activeRoomToken ? `&access=${encodeURIComponent(activeRoomToken)}` : '';
+    const wsUrl = `${proto}//${window.location.host}/api/chat/ws?room=${encodeURIComponent(activeRoomId)}${guestParam}${accessParam}`;
 
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
+    let opened = false;
 
     ws.onopen = () => {
+      opened = true;
       setConnState('connected');
     };
 
@@ -289,6 +386,12 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
     };
 
     ws.onclose = () => {
+      if (!opened && activeRoom?.hasPassword && activeRoomToken) {
+        updateRoomToken(activeRoomId, null);
+        setUnlockError('Room session expired or invalid password. Please unlock again.');
+        setConnState('locked');
+        return;
+      }
       setConnState('disconnected');
     };
 
@@ -300,7 +403,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
       ws.close();
       wsRef.current = null;
     };
-  }, [activeRoomId, currentUser?.id]);
+  }, [activeRoomId, activeRoomToken, activeRoom?.hasPassword, needsPassword, roomsLoaded, currentUser?.id]);
 
   /**
    * @brief Scrolls the message stream to the newest entry when messages are appended.
@@ -443,7 +546,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   };
 
   /**
-   * @brief Creates a new room via POST /api/chat/rooms and switches to it.
+   * @brief Creates a new room via POST /api/chat/rooms (optionally password-protected) and switches to it.
    * @param e Form submit event.
    */
   const handleCreateRoom = async (e: React.FormEvent) => {
@@ -453,10 +556,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
     setRoomError(null);
     setCreatingRoom(true);
     try {
-      const created = await createChatRoom(trimmed);
+      const { room: created, accessToken } = await createChatRoom(trimmed, newRoomPassword);
       setRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [...prev, created]));
+      if (accessToken) {
+        updateRoomToken(created.id, accessToken);
+      }
       setActiveRoomId(created.id);
       setNewRoomName('');
+      setNewRoomPassword('');
       setShowNewRoom(false);
     } catch (err) {
       setRoomError(err instanceof Error ? err.message : 'Failed to create room');
@@ -465,7 +572,30 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
     }
   };
 
-  const activeRoom = rooms.find((r) => r.id === activeRoomId);
+  /**
+   * @brief Unlocks the active password-protected chat room via POST /api/chat/rooms/unlock.
+   * @param e Form submit event.
+   */
+  const handleUnlockRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPass = unlockPassword.trim();
+    if (!cleanPass || unlockingRoom) return;
+    setUnlockError(null);
+    setUnlockingRoom(true);
+    try {
+      const res = await unlockChatRoom(activeRoomId, cleanPass);
+      if (res.accessToken) {
+        updateRoomToken(activeRoomId, res.accessToken);
+      } else {
+        setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, hasPassword: false } : r)));
+      }
+      setUnlockPassword('');
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Incorrect room password.');
+    } finally {
+      setUnlockingRoom(false);
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 bg-base-100 text-xs">
@@ -496,6 +626,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               className="input input-xs h-6 w-full rounded-sm border-base-300 bg-base-200 text-[11px]"
               autoFocus
             />
+            <input
+              type="password"
+              value={newRoomPassword}
+              onChange={(e) => setNewRoomPassword(e.target.value)}
+              placeholder="password (optional)"
+              maxLength={64}
+              className="input input-xs h-6 w-full rounded-sm border-base-300 bg-base-200 text-[11px]"
+            />
             {roomError && (
               <div className="flex items-center gap-1 text-[10px] text-error">
                 <UiIcon icon={AlertCircle} ascii="[!]" className="h-3 w-3 shrink-0" />
@@ -506,7 +644,11 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               <button
                 type="button"
                 className="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-[10px] rounded-sm"
-                onClick={() => setShowNewRoom(false)}
+                onClick={() => {
+                  setShowNewRoom(false);
+                  setNewRoomPassword('');
+                  setRoomError(null);
+                }}
               >
                 Cancel
               </button>
@@ -524,6 +666,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
           {rooms.map((room) => {
             const isActive = room.id === activeRoomId;
+            const isUnlocked = Boolean(roomTokens[room.id]);
             return (
               <button
                 key={room.id}
@@ -536,7 +679,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                 }`}
               >
                 <UiIcon icon={Hash} ascii="#" className="h-3 w-3 shrink-0 opacity-70" />
-                <span className="truncate">{room.name}</span>
+                <span className="truncate flex-1">{room.name}</span>
+                {room.hasPassword && (
+                  <UiIcon
+                    icon={isUnlocked ? Unlock : Lock}
+                    ascii={isUnlocked ? '[OK]' : '[LK]'}
+                    className={`h-3 w-3 shrink-0 ${isUnlocked ? 'text-success/80' : 'text-warning/80'}`}
+                  />
+                )}
               </button>
             );
           })}
@@ -560,6 +710,13 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
           <div className="flex items-center gap-1.5 font-semibold text-xs">
             <UiIcon icon={Hash} ascii="#" className="h-3.5 w-3.5 text-primary" />
             <span>{activeRoom?.name ?? activeRoomId}</span>
+            {activeRoom?.hasPassword && (
+              <UiIcon
+                icon={needsPassword ? Lock : Unlock}
+                ascii={needsPassword ? '[LOCKED]' : '[OPEN]'}
+                className={`h-3 w-3 ${needsPassword ? 'text-warning' : 'text-success/80'}`}
+              />
+            )}
           </div>
           <div className="flex items-center gap-2 text-[10px]">
             {typeof Notification !== 'undefined' && desktopPerm !== 'granted' && (
@@ -595,18 +752,24 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
               className={`flex items-center gap-1 transition-colors ${
                 connState === 'connected'
                   ? 'text-success'
-                  : connState === 'connecting'
+                  : connState === 'connecting' || connState === 'locked'
                     ? 'text-warning'
                     : 'text-error'
               }`}
             >
-              <UiIcon icon={Radio} ascii="[WS]" className={`h-3 w-3 ${connState === 'connected' ? 'animate-pulse' : ''}`} />
+              <UiIcon
+                icon={connState === 'locked' ? Lock : Radio}
+                ascii={connState === 'locked' ? '[LK]' : '[WS]'}
+                className={`h-3 w-3 ${connState === 'connected' ? 'animate-pulse' : ''}`}
+              />
               <span>
                 {connState === 'connected'
                   ? 'WebSocket Connected'
-                  : connState === 'connecting'
-                    ? 'Connecting...'
-                    : 'Disconnected'}
+                  : connState === 'locked'
+                    ? 'Locked (Password Required)'
+                    : connState === 'connecting'
+                      ? 'Connecting...'
+                      : 'Disconnected'}
               </span>
             </span>
           </div>
@@ -640,9 +803,50 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
           </div>
         )}
 
-        {/* Messages */}
+        {/* Messages or Password Gate */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2 select-text">
-          {messages.length === 0 ? (
+          {roomsLoaded && needsPassword ? (
+            <div className="mx-auto mt-10 max-w-sm rounded-sm border border-base-300 bg-base-200/70 p-4 space-y-3 shadow-sm">
+              <div className="flex items-center gap-2 border-b border-base-300 pb-2">
+                <UiIcon icon={KeyRound} ascii="[KEY]" className="h-4 w-4 text-warning shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">
+                    #{activeRoom?.name ?? activeRoomId} is password-protected
+                  </div>
+                  <div className="text-[10px] text-base-content/65">
+                    Enter room password to connect and read messages.
+                  </div>
+                </div>
+              </div>
+              <form onSubmit={handleUnlockRoom} className="space-y-2">
+                <input
+                  type="password"
+                  value={unlockPassword}
+                  onChange={(e) => setUnlockPassword(e.target.value)}
+                  placeholder="Enter room password..."
+                  maxLength={64}
+                  autoFocus
+                  className="input input-xs h-7 w-full rounded-sm border-base-300 bg-base-100 text-xs focus:border-primary"
+                />
+                {unlockError && (
+                  <div className="flex items-center gap-1 text-[11px] text-error">
+                    <UiIcon icon={AlertCircle} ascii="[!]" className="h-3.5 w-3.5 shrink-0" />
+                    <span>{unlockError}</span>
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={unlockingRoom || !unlockPassword.trim()}
+                    className="btn btn-primary btn-xs h-7 gap-1 rounded-sm px-3 text-[11px]"
+                  >
+                    <UiIcon icon={Unlock} ascii="[OPEN]" className="h-3 w-3" />
+                    <span>{unlockingRoom ? 'Unlocking...' : 'Unlock Room'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : messages.length === 0 ? (
             <div className="vs-animate-msg rounded-sm border border-base-300 bg-base-200/40 p-3 text-[11px] text-base-content/70">
               Connected to <strong>#{activeRoom?.name ?? activeRoomId}</strong>. Type <code>@</code> to tag someone, hover a message to reply or react.
             </div>

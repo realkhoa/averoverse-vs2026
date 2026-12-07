@@ -18,6 +18,14 @@ import {
   handleRegister,
   verifySessionToken,
 } from './auth';
+import {
+  ensureChatRoomsSchema,
+  hashChatRoomPassword,
+  MAX_CHAT_ROOM_PASSWORD_LENGTH,
+  signChatRoomAccessToken,
+  verifyChatRoomAccessToken,
+  verifyChatRoomPassword,
+} from './chatRooms';
 import { getStockBoardLive, getStockIndicesLive, inspectStockSymbolLive } from './stock';
 import {
   addStockComment,
@@ -1097,14 +1105,22 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   }
 
   if (url.pathname === '/api/chat/rooms' && request.method === 'GET') {
+    await ensureChatRoomsSchema(env.DB);
     const result = await env.DB.prepare(
-      'SELECT id, name, created_by, created_at FROM chat_rooms ORDER BY created_at ASC',
-    ).all<{ id: string; name: string; created_by: string; created_at: string }>();
+      'SELECT id, name, created_by, created_at, password_hash FROM chat_rooms ORDER BY created_at ASC',
+    ).all<{
+      id: string;
+      name: string;
+      created_by: string;
+      created_at: string;
+      password_hash: string | null;
+    }>();
     const rooms: ChatRoom[] = (result.results ?? []).map((r) => ({
       id: r.id,
       name: r.name,
       createdBy: r.created_by,
       createdAt: r.created_at,
+      hasPassword: Boolean(r.password_hash),
     }));
     return jsonResponse({ rooms }, 200, request);
   }
@@ -1122,9 +1138,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   }
 
   if (url.pathname === '/api/chat/rooms' && request.method === 'POST') {
-    let body: { name?: string };
+    await ensureChatRoomsSchema(env.DB);
+    let body: { name?: string; password?: string };
     try {
-      body = (await request.json()) as { name?: string };
+      body = (await request.json()) as { name?: string; password?: string };
     } catch {
       return jsonResponse({ error: 'Invalid JSON request body.' }, 400, request);
     }
@@ -1138,6 +1155,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (!slug || slug.length < 2) {
       return jsonResponse({ error: 'Room name must be at least 2 characters.' }, 400, request);
     }
+    const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+    if (rawPassword.length > MAX_CHAT_ROOM_PASSWORD_LENGTH) {
+      return jsonResponse(
+        { error: `Room password must be at most ${MAX_CHAT_ROOM_PASSWORD_LENGTH} characters.` },
+        400,
+        request,
+      );
+    }
 
     const existing = await env.DB.prepare('SELECT id FROM chat_rooms WHERE id = ?1 OR name = ?2 LIMIT 1')
       .bind(slug, rawName)
@@ -1150,31 +1175,93 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
     const createdBy = authUser?.username ?? 'guest';
     const createdAt = new Date().toISOString();
+    const creds = rawPassword.length > 0 ? await hashChatRoomPassword(rawPassword) : null;
 
     await env.DB.prepare(
-      'INSERT INTO chat_rooms (id, name, created_by, created_at) VALUES (?1, ?2, ?3, ?4)',
+      'INSERT INTO chat_rooms (id, name, created_by, created_at, password_hash, password_salt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
     )
-      .bind(slug, rawName, createdBy, createdAt)
+      .bind(slug, rawName, createdBy, createdAt, creds?.hash ?? null, creds?.salt ?? null)
       .run();
 
-    const room: ChatRoom = { id: slug, name: rawName, createdBy, createdAt };
+    const hasPassword = Boolean(creds);
+    const accessToken = hasPassword ? await signChatRoomAccessToken(slug, sessionSecret) : null;
+    const room: ChatRoom = { id: slug, name: rawName, createdBy, createdAt, hasPassword };
     await recordServerLog(env.DB, {
       actor: authUser ? `@${authUser.username}` : 'guest',
       category: 'chat',
       action: 'CREATE_ROOM',
-      detail: `Created chat room #${room.name}`,
+      detail: `Created ${hasPassword ? 'password-protected' : 'public'} chat room #${room.name}`,
       colo,
     });
-    return jsonResponse({ room }, 201, request);
+    return jsonResponse(accessToken ? { room, accessToken } : { room }, 201, request);
+  }
+
+  if (url.pathname === '/api/chat/rooms/unlock' && request.method === 'POST') {
+    await ensureChatRoomsSchema(env.DB);
+    let body: { roomId?: string; password?: string };
+    try {
+      body = (await request.json()) as { roomId?: string; password?: string };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, request);
+    }
+    const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
+    if (!roomId) {
+      return jsonResponse({ error: 'Room ID is required.' }, 400, request);
+    }
+
+    const row = await env.DB.prepare(
+      'SELECT id, name, password_hash, password_salt FROM chat_rooms WHERE id = ?1 LIMIT 1',
+    )
+      .bind(roomId)
+      .first<{ id: string; name: string; password_hash: string | null; password_salt: string | null }>();
+    if (!row) {
+      return jsonResponse({ error: 'Chat room not found.' }, 404, request);
+    }
+    if (!row.password_hash || !row.password_salt) {
+      return jsonResponse({ unlocked: true, roomId: row.id, accessToken: null }, 200, request);
+    }
+    if (!password || !(await verifyChatRoomPassword(password, row.password_salt, row.password_hash))) {
+      return jsonResponse({ error: 'Incorrect room password.' }, 403, request);
+    }
+    const accessToken = await signChatRoomAccessToken(row.id, sessionSecret);
+    return jsonResponse({ unlocked: true, roomId: row.id, accessToken }, 200, request);
   }
 
   if (url.pathname === '/api/chat/ws') {
+    await ensureChatRoomsSchema(env.DB);
     const roomId = (url.searchParams.get('room') ?? 'general').trim() || 'general';
+    const roomRow = await env.DB.prepare(
+      'SELECT id, password_hash, password_salt FROM chat_rooms WHERE id = ?1 LIMIT 1',
+    )
+      .bind(roomId)
+      .first<{ id: string; password_hash: string | null; password_salt: string | null }>();
+
+    if (roomRow?.password_hash && roomRow.password_salt) {
+      const accessParam = (url.searchParams.get('access') ?? '').trim();
+      const headerPass = (request.headers.get('X-Room-Password') ?? '').trim();
+      const tokenOk = accessParam
+        ? await verifyChatRoomAccessToken(accessParam, roomId, sessionSecret)
+        : false;
+      const passOk =
+        !tokenOk && headerPass
+          ? await verifyChatRoomPassword(headerPass, roomRow.password_salt, roomRow.password_hash)
+          : false;
+      if (!tokenOk && !passOk) {
+        return jsonResponse(
+          { error: 'Room password required or invalid.', requiresPassword: true },
+          403,
+          request,
+        );
+      }
+    }
+
     const token = extractAuthToken(request);
     const authUser = token ? await verifySessionToken(token, sessionSecret) : null;
     const guestParam = (url.searchParams.get('guest') ?? '').trim().slice(0, 24);
 
     const forwardHeaders = new Headers(request.headers);
+    forwardHeaders.delete('X-Room-Password');
     const actorLabel = authUser
       ? `@${authUser.username}`
       : guestParam || `Guest-${Math.floor(1000 + Math.random() * 9000)}`;

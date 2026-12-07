@@ -310,6 +310,8 @@ interface StoredRoomRow {
   name: string;
   created_by: string;
   created_at: string;
+  password_hash?: string | null;
+  password_salt?: string | null;
 }
 
 /**
@@ -319,8 +321,16 @@ interface StoredRoomRow {
 function createMockD1(): D1Database {
   const rows: StoredUserRow[] = [];
   const rooms: StoredRoomRow[] = [
-    { id: 'general', name: 'general', created_by: 'system', created_at: '2026-11-27T00:00:00Z' },
+    {
+      id: 'general',
+      name: 'general',
+      created_by: 'system',
+      created_at: '2026-11-27T00:00:00Z',
+      password_hash: null,
+      password_salt: null,
+    },
   ];
+  const chatRoomMigrations = new Set<string>();
   const world = { anchor_ms: Date.now(), cycle_offset: 0 };
   const gardens = new Map<
     string,
@@ -750,6 +760,10 @@ function createMockD1(): D1Database {
             );
             return (found ?? null) as T | null;
           }
+          if (q.includes('SELECT migration_id FROM chat_room_migrations')) {
+            const [migrationId] = bound as [string];
+            return (chatRoomMigrations.has(migrationId) ? { migration_id: migrationId } : null) as T | null;
+          }
           if (query.includes('SELECT id FROM chat_rooms')) {
             const [id, name] = bound as [string, string];
             const found = rooms.find(
@@ -757,16 +771,34 @@ function createMockD1(): D1Database {
             );
             return (found ? { id: found.id } : null) as T | null;
           }
+          if (q.includes('FROM chat_rooms WHERE id = ?1')) {
+            const [id] = bound as [string];
+            const found = rooms.find((r) => r.id === id);
+            return (found ?? null) as T | null;
+          }
           return null;
         },
         async run() {
+          const q = query.replace(/\s+/g, ' ').trim();
           if (query.startsWith('INSERT INTO users')) {
             const [id, username, email, display_name, password_hash, salt, created_at] =
               bound as [string, string, string, string, string, string, string];
             rows.push({ id, username, email, display_name, password_hash, salt, created_at });
+          } else if (q.startsWith('INSERT OR IGNORE INTO chat_room_migrations')) {
+            const [migrationId] = bound as [string, string];
+            chatRoomMigrations.add(migrationId);
+          } else if (q.startsWith('UPDATE chat_rooms SET password_hash = ?1, password_salt = ?2')) {
+            const [hash, salt] = bound as [string, string];
+            for (const room of rooms) {
+              if (!room.password_hash) {
+                room.password_hash = hash;
+                room.password_salt = salt;
+              }
+            }
           } else if (query.startsWith('INSERT INTO chat_rooms')) {
-            const [id, name, created_by, created_at] = bound as [string, string, string, string];
-            rooms.push({ id, name, created_by, created_at });
+            const [id, name, created_by, created_at, password_hash = null, password_salt = null] =
+              bound as [string, string, string, string, string | null?, string | null?];
+            rooms.push({ id, name, created_by, created_at, password_hash, password_salt });
           } else if (query.includes('UPDATE garden_world SET cycle_offset')) {
             world.cycle_offset += 1;
           } else if (query.includes('INSERT INTO garden_states')) {
@@ -1848,17 +1880,63 @@ describe('Cloudflare D1 Independent Authentication', () => {
 });
 
 describe('Chat Rooms API', () => {
-  it('lists default rooms and creates new rooms without duplicates', async () => {
+  it('backfills existing rooms to 123456, supports password-protected room creation/unlock, and gates WebSocket access', async () => {
     const env = createMockEnv();
 
+    // Seeded existing room `general` gets automatically backfilled to password `123456`
     const listRes = await handleRequest(
       new Request('https://averoverse.workers.dev/api/chat/rooms'),
       env,
     );
     expect(listRes.status).toBe(200);
-    const listData = (await listRes.json()) as { rooms: Array<{ id: string }> };
-    expect(listData.rooms.some((r) => r.id === 'general')).toBe(true);
+    const listData = (await listRes.json()) as {
+      rooms: Array<{ id: string; hasPassword?: boolean; password_hash?: string; password_salt?: string }>;
+    };
+    const generalRoom = listData.rooms.find((r) => r.id === 'general');
+    expect(generalRoom?.hasPassword).toBe(true);
+    expect(generalRoom?.password_hash).toBeUndefined();
+    expect(generalRoom?.password_salt).toBeUndefined();
 
+    // WebSocket connection to locked `general` fails without a valid unlock token or password header
+    const blockedWsRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/chat/ws?room=general'),
+      env,
+    );
+    expect(blockedWsRes.status).toBe(403);
+
+    // Wrong password rejected; default `123456` unlocks and issues a WebSocket access token
+    const wrongUnlockRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/chat/rooms/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: 'general', password: 'wrong-password' }),
+      }),
+      env,
+    );
+    expect(wrongUnlockRes.status).toBe(403);
+
+    const okUnlockRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/chat/rooms/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: 'general', password: '123456' }),
+      }),
+      env,
+    );
+    expect(okUnlockRes.status).toBe(200);
+    const unlockData = (await okUnlockRes.json()) as { unlocked: boolean; accessToken: string | null };
+    expect(unlockData.unlocked).toBe(true);
+    expect(typeof unlockData.accessToken).toBe('string');
+
+    const authedWsRes = await handleRequest(
+      new Request(
+        `https://averoverse.workers.dev/api/chat/ws?room=general&access=${encodeURIComponent(unlockData.accessToken!)}`,
+      ),
+      env,
+    );
+    expect(authedWsRes.status).toBe(200);
+
+    // Creating a room without password stays public (`hasPassword: false`)
     const createRes = await handleRequest(
       new Request('https://averoverse.workers.dev/api/chat/rooms', {
         method: 'POST',
@@ -1868,8 +1946,13 @@ describe('Chat Rooms API', () => {
       env,
     );
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { room: { id: string; name: string } };
+    const created = (await createRes.json()) as {
+      room: { id: string; name: string; hasPassword?: boolean };
+      accessToken?: string;
+    };
     expect(created.room.id).toBe('team-sync');
+    expect(created.room.hasPassword).toBe(false);
+    expect(created.accessToken).toBeUndefined();
 
     const dupRes = await handleRequest(
       new Request('https://averoverse.workers.dev/api/chat/rooms', {
@@ -1880,6 +1963,41 @@ describe('Chat Rooms API', () => {
       env,
     );
     expect(dupRes.status).toBe(409);
+
+    // Creating a room with custom password sets `hasPassword: true`, returns creator token, and enforces unlock
+    const secretCreateRes = await handleRequest(
+      new Request('https://averoverse.workers.dev/api/chat/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Secret Ops', password: 'alpha-99' }),
+      }),
+      env,
+    );
+    expect(secretCreateRes.status).toBe(201);
+    const secretCreated = (await secretCreateRes.json()) as {
+      room: { id: string; hasPassword?: boolean };
+      accessToken?: string;
+    };
+    expect(secretCreated.room.id).toBe('secret-ops');
+    expect(secretCreated.room.hasPassword).toBe(true);
+    expect(typeof secretCreated.accessToken).toBe('string');
+
+    // Creator token works immediately, while general's token cannot cross-unlock secret-ops
+    const crossRoomWsRes = await handleRequest(
+      new Request(
+        `https://averoverse.workers.dev/api/chat/ws?room=secret-ops&access=${encodeURIComponent(unlockData.accessToken!)}`,
+      ),
+      env,
+    );
+    expect(crossRoomWsRes.status).toBe(403);
+
+    const secretWsRes = await handleRequest(
+      new Request(
+        `https://averoverse.workers.dev/api/chat/ws?room=secret-ops&access=${encodeURIComponent(secretCreated.accessToken!)}`,
+      ),
+      env,
+    );
+    expect(secretWsRes.status).toBe(200);
   });
 
   it('supports replyTo and reaction toggling in ChatRoomDO', async () => {

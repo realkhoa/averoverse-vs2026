@@ -198,6 +198,8 @@ export interface ChatRoom {
   createdBy: string;
   /** ISO-8601 creation timestamp. */
   createdAt: string;
+  /** Whether joining this room requires a password. */
+  hasPassword?: boolean;
 }
 
 /**
