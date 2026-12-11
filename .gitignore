@@ -6,3 +6,5 @@ dist/
 .dev.vars
 .DS_Store
 run-local.cmd
+extension.crx
+extension.pem
