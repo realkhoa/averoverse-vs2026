@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   User,
   AlertCircle,
+  ArrowDown,
   Reply,
   X,
   AtSign,
@@ -238,6 +239,8 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   const [unlockingRoom, setUnlockingRoom] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  /** Whether the "new messages" jump pill is visible (reader scrolled up while messages arrived). */
+  const [showJump, setShowJump] = useState(false);
 
   /**
    * @brief Updates or clears a cached room access token in both React state and sessionStorage.
@@ -256,9 +259,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const guestHandleRef = useRef<string>(`Guest-${Math.floor(1000 + Math.random() * 9000)}`);
+  /** Tracks whether the reader is pinned to the newest message (Messenger-style auto-scroll). */
+  const stickToBottomRef = useRef(true);
+  /** Previous message count, used to distinguish history backfill from a single live message. */
+  const prevMsgCountRef = useRef(0);
 
   const myUsername = currentUser?.username ?? guestHandleRef.current;
   const soundEnabledRef = useRef(soundEnabled);
@@ -406,11 +414,51 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
   }, [activeRoomId, activeRoomToken, activeRoom?.hasPassword, needsPassword, roomsLoaded, currentUser?.id]);
 
   /**
-   * @brief Scrolls the message stream to the newest entry when messages are appended.
+   * @brief Scrolls the message stream to the newest entry (Messenger-style conversation pinned to the bottom).
+   * @param behavior Scroll behavior passed to `scrollTo`.
+   */
+  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    stickToBottomRef.current = true;
+    setShowJump(false);
+  };
+
+  /**
+   * @brief Keeps the auto-scroll pin in sync with the reader's scroll position.
+   */
+  const handleStreamScroll = () => {
+    const el = streamRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const pinned = distanceFromBottom < 96;
+    stickToBottomRef.current = pinned;
+    if (pinned) setShowJump(false);
+  };
+
+  /**
+   * @brief Anchors new messages to the bottom only while the reader is pinned there; otherwise offers a jump pill.
    */
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const delta = messages.length - prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+    if (stickToBottomRef.current || delta > 1) {
+      const behavior: ScrollBehavior = delta === 1 ? 'smooth' : 'auto';
+      requestAnimationFrame(() => scrollToBottom(behavior));
+    } else if (delta === 1) {
+      setShowJump(true);
+    }
   }, [messages.length]);
+
+  /**
+   * @brief Re-pins the stream to the bottom whenever the active room changes.
+   */
+  useEffect(() => {
+    stickToBottomRef.current = true;
+    prevMsgCountRef.current = 0;
+    setShowJump(false);
+  }, [activeRoomId]);
 
   /**
    * @brief Detects an active `@query` token at the end of the draft for IntelliSense @mention completion.
@@ -497,6 +545,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
     );
     setDraft('');
     setReplyingTo(null);
+    scrollToBottom('smooth');
   };
 
   /**
@@ -804,7 +853,11 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
         )}
 
         {/* Messages or Password Gate */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-2 select-text">
+        <div
+          ref={streamRef}
+          onScroll={handleStreamScroll}
+          className="relative flex flex-1 min-h-0 flex-col overflow-y-auto overscroll-contain p-3 select-text"
+        >
           {roomsLoaded && needsPassword ? (
             <div className="mx-auto mt-10 max-w-sm rounded-sm border border-base-300 bg-base-200/70 p-4 space-y-3 shadow-sm">
               <div className="flex items-center gap-2 border-b border-base-300 pb-2">
@@ -846,12 +899,14 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                 </div>
               </form>
             </div>
-          ) : messages.length === 0 ? (
-            <div className="vs-animate-msg rounded-sm border border-base-300 bg-base-200/40 p-3 text-[11px] text-base-content/70">
-              Connected to <strong>#{activeRoom?.name ?? activeRoomId}</strong>. Type <code>@</code> to tag someone, hover a message to reply or react.
-            </div>
           ) : (
-            messages.map((msg) => {
+            <div className="mt-auto flex w-full shrink-0 flex-col space-y-2">
+              {messages.length === 0 ? (
+                <div className="vs-animate-msg rounded-sm border border-base-300 bg-base-200/40 p-3 text-[11px] text-base-content/70">
+                  Connected to <strong>#{activeRoom?.name ?? activeRoomId}</strong>. Type <code>@</code> to tag someone, hover a message to reply or react.
+                </div>
+              ) : (
+                messages.map((msg) => {
               const isSelf = msg.username === myUsername;
               const mentionsMe =
                 msg.text.toLowerCase().includes(`@${myUsername.toLowerCase()}`) ||
@@ -984,10 +1039,25 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                   </div>
                 </div>
               );
-            })
+                })
+              )}
+            </div>
           )}
           <div ref={bottomRef} />
         </div>
+
+        {/* Jump-to-latest pill: the stream is bottom-anchored, so only appears when the reader scrolled up */}
+        {showJump && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom('smooth')}
+            className="vs-animate-slide-up absolute bottom-14 left-1/2 z-20 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-primary/40 bg-base-200/95 px-2.5 py-1 text-[10px] font-medium text-primary shadow-lg backdrop-blur transition-colors hover:bg-base-300"
+            title="Jump to the newest messages"
+          >
+            <UiIcon icon={ArrowDown} ascii="v" className="h-3 w-3" />
+            <span>New messages</span>
+          </button>
+        )}
 
         {/* IntelliSense-style @mention Autocomplete Popup */}
         {mentionCandidates.length > 0 && (
@@ -1106,6 +1176,7 @@ export function Chat({ currentUser, soundEnabled = true, onToggleSound, onNotify
                 );
                 setDraft('');
                 setReplyingTo(null);
+                scrollToBottom('smooth');
               } catch (err) {
                 setPasteNotice(err instanceof Error ? err.message : 'Upload ảnh thất bại.');
               } finally {
